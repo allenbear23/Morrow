@@ -1,0 +1,220 @@
+/**
+ * LINE Messaging API 推播模組 (完全無表情符號)
+ */
+const CATEGORY_META = {
+  exam: { label: '考試', color: '#EF4444', textColor: '#DC2626', tagBg: '#FEE2E2' },
+  homework: { label: '作業', color: '#F59E0B', textColor: '#D97706', tagBg: '#FEF3C7' },
+  bring: { label: '帶東西', color: '#10B981', textColor: '#059669', tagBg: '#D1FAE5' },
+  course: { label: '課程', color: '#4F46E5', textColor: '#4338CA', tagBg: '#EEF2FF' },
+  other: { label: '其他', color: '#8B5CF6', textColor: '#7C3AED', tagBg: '#EDE9FE' }
+};
+
+async function sendLinePushMessage(token, targetId, messages) {
+  if (!token) {
+    throw new Error('未設定 LINE Channel Access Token');
+  }
+  if (!targetId) {
+    throw new Error('未設定目標 LINE Group ID / User ID');
+  }
+
+  const payload = {
+    to: targetId.trim(),
+    messages: Array.isArray(messages) ? messages : [messages]
+  };
+
+  const response = await fetch('https://api.line.me/v2/bot/message/push', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${token.trim()}`
+    },
+    body: JSON.stringify(payload)
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    let parsed;
+    try {
+      parsed = JSON.parse(errorText);
+    } catch {
+      parsed = { message: errorText };
+    }
+    throw new Error(`LINE API 錯誤 (${response.status}): ${parsed.message || errorText}`);
+  }
+
+  return await response.json().catch(() => ({ success: true }));
+}
+
+/**
+ * 將行程資料格式化為文字與 Flex Message 格式 (無表情符號)
+ */
+function formatScheduleMessage(targetDateStr, dayName, schedules) {
+  // 純文字格式
+  let text = `【明日行程提醒】${targetDateStr} (${dayName})\n`;
+  text += `━━━━━━━━━━━━━━━\n`;
+
+  if (!schedules || schedules.length === 0) {
+    text += `明天目前沒有排定的課程、考試或待辦事項。\n祝順心！`;
+  } else {
+    schedules.forEach((item, index) => {
+      const cat = CATEGORY_META[item.category] || CATEGORY_META.course;
+      text += `[${cat.label}] ${item.start_time} - ${item.end_time}\n`;
+      text += `   事項：${item.title}\n`;
+      if (item.location) text += `   地點：${item.location}\n`;
+      if (item.instructor) text += `   講師：${item.instructor}\n`;
+      if (item.note) text += `   備註：${item.note}\n`;
+      if (index < schedules.length - 1) text += `\n`;
+    });
+    text += `━━━━━━━━━━━━━━━\n`;
+    text += `共 ${schedules.length} 項行程，請記得確認準備事項。`;
+  }
+
+  // Flex Message
+  const contents = [];
+  if (!schedules || schedules.length === 0) {
+    contents.push({
+      type: 'text',
+      text: '明日無排定行程，祝順心。',
+      color: '#6B7280',
+      size: 'sm',
+      align: 'center',
+      margin: 'md'
+    });
+  } else {
+    schedules.forEach((item) => {
+      const cat = CATEGORY_META[item.category] || CATEGORY_META.course;
+
+      contents.push({
+        type: 'box',
+        layout: 'vertical',
+        backgroundColor: '#F8FAFC',
+        cornerRadius: 'md',
+        paddingAll: 'md',
+        margin: 'md',
+        contents: [
+          {
+            type: 'box',
+            layout: 'horizontal',
+            contents: [
+              {
+                type: 'text',
+                text: `${item.start_time} ~ ${item.end_time}`,
+                size: 'xs',
+                color: '#64748B',
+                weight: 'bold',
+                gravity: 'center'
+              },
+              {
+                type: 'box',
+                layout: 'horizontal',
+                backgroundColor: cat.tagBg,
+                cornerRadius: 'sm',
+                paddingStart: 'sm',
+                paddingEnd: 'sm',
+                paddingTop: 'xs',
+                paddingBottom: 'xs',
+                contents: [
+                  {
+                    type: 'text',
+                    text: `[${cat.label}]`,
+                    size: 'xxs',
+                    color: cat.textColor,
+                    weight: 'bold'
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            type: 'text',
+            text: item.title,
+            size: 'md',
+            weight: 'bold',
+            color: '#1E293B',
+            margin: 'sm'
+          },
+          ...(item.location ? [{
+            type: 'text',
+            text: `地點：${item.location}`,
+            size: 'xs',
+            color: '#64748B',
+            margin: 'xs'
+          }] : []),
+          ...(item.instructor ? [{
+            type: 'text',
+            text: `講師：${item.instructor}`,
+            size: 'xs',
+            color: '#64748B',
+            margin: 'xs'
+          }] : []),
+          ...(item.note ? [{
+            type: 'text',
+            text: `備註：${item.note}`,
+            size: 'xs',
+            color: '#475569',
+            wrap: true,
+            margin: 'xs'
+          }] : [])
+        ]
+      });
+    });
+  }
+
+  const flexMessage = {
+    type: 'flex',
+    altText: `明日提醒通知 (${targetDateStr})`,
+    contents: {
+      type: 'bubble',
+      header: {
+        type: 'box',
+        layout: 'vertical',
+        backgroundColor: '#4F46E5',
+        paddingAll: 'lg',
+        contents: [
+          {
+            type: 'text',
+            text: '明日行程提醒',
+            color: '#FFFFFF',
+            weight: 'bold',
+            size: 'lg'
+          },
+          {
+            type: 'text',
+            text: `${targetDateStr} (${dayName})`,
+            color: '#E0E7FF',
+            size: 'sm',
+            margin: 'xs'
+          }
+        ]
+      },
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: 'lg',
+        contents: contents
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: 'sm',
+        contents: [
+          {
+            type: 'text',
+            text: 'Smart Reminder 提醒系統',
+            size: 'xxs',
+            color: '#94A3B8',
+            align: 'center'
+          }
+        ]
+      }
+    }
+  };
+
+  return { textMessage: { type: 'text', text }, flexMessage };
+}
+
+module.exports = {
+  CATEGORY_META,
+  sendLinePushMessage,
+  formatScheduleMessage
+};

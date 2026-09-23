@@ -1,0 +1,10 @@
+node_modules/
+client/node_modules/
+client/dist/
+server/*.sqlite
+server/*.sqlite-shm
+server/*.sqlite-wal
+.env
+.env.*
+.DS_Store
+npm-debug.log*
