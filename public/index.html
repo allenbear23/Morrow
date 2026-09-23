@@ -1,0 +1,2900 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>班級課表提醒系統</title>
+<script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<style>
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background-color: #f6f6f6;
+    font-family: "DFKai-SB", "BiauKai", "標楷體", "Kaiti TC", "Songti TC", "Noto Serif TC", serif;
+    color: #000;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    min-height: 100vh;
+    padding: 12px 4px 40px;
+  }
+
+  .schedule-wrapper {
+    background: #fff;
+    width: 100%;
+    max-width: 820px;
+    padding: 16px 12px 14px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.06);
+    position: relative;
+  }
+
+  /* 頂部資訊列：班級與使用者資訊 (Flex 佈局，自然對齊不重疊) */
+  .meta-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+    padding: 0 2px;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .class-title {
+    font-size: clamp(14px, 3.8vw, 18px);
+    font-weight: bold;
+    white-space: nowrap;
+    letter-spacing: 1px;
+  }
+
+  .user-auth-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .user-profile-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: #ffffff;
+    border: 1px solid #000;
+    padding: 1px 6px;
+    border-radius: 0;
+    font-size: 12px;
+    color: #000;
+    cursor: pointer;
+    font-family: inherit;
+    user-select: none;
+  }
+
+  .user-profile-chip:hover {
+    background: #f1f5f9;
+  }
+
+  .user-profile-chip:active {
+    background: #e2e8f0;
+  }
+
+  .user-chip-avatar {
+    width: 18px;
+    height: 18px;
+    border-radius: 0;
+    object-fit: cover;
+    display: block;
+    border: 1px solid #000;
+  }
+
+  .user-chip-fallback {
+    width: 18px;
+    height: 18px;
+    border-radius: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #000;
+  }
+
+  .user-chip-name {
+    max-width: 90px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    font-weight: bold;
+  }
+
+  .user-chip-tag {
+    font-size: 10px;
+    background: #000;
+    color: #fff;
+    padding: 0 4px;
+    border-radius: 0;
+    font-weight: normal;
+  }
+
+  /* 設定按鈕 */
+  .small-settings-btn {
+    background: #fff;
+    border: 1px solid #000;
+    color: #000;
+    font-size: 12px;
+    padding: 1px 6px;
+    cursor: pointer;
+    border-radius: 0;
+    font-family: inherit;
+    line-height: 1.2;
+    user-select: none;
+  }
+
+  .small-settings-btn:hover {
+    border-color: #000;
+    color: #fff;
+    background: #000;
+  }
+
+  .small-settings-btn:active {
+    background: #333;
+  }
+
+  /* 抬頭大標題 */
+  .header {
+    text-align: center;
+    margin-bottom: 6px;
+  }
+
+  .header h1 {
+    font-size: clamp(17px, 4.6vw, 25px);
+    letter-spacing: clamp(1px, 0.8vw, 3px);
+    font-weight: 800;
+    white-space: nowrap;
+    line-height: 1.25;
+  }
+
+  .header .academic-year {
+    font-size: clamp(13px, 3.4vw, 19px);
+    letter-spacing: clamp(1px, 0.6vw, 2px);
+    font-weight: 700;
+    white-space: nowrap;
+    margin-top: 1px;
+  }
+
+  .header .year-num {
+    font-size: clamp(14px, 3.8vw, 21px);
+    letter-spacing: 3px;
+    margin-right: 3px;
+    font-family: "Times New Roman", Times, serif;
+    font-weight: normal;
+  }
+
+  /* 日期與週次指引橫條 (防止放錯日期) */
+  .date-guide-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: #fff;
+    border: 1px solid #000;
+    padding: 4px 6px;
+    margin-bottom: 7px;
+    font-size: 12px;
+    font-family: inherit;
+    border-radius: 0;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .date-guide-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: #000;
+    font-size: 12px;
+  }
+
+  .week-indicator-tag {
+    font-size: 12px;
+    font-weight: bold;
+    padding: 1px 5px;
+    border: 1px solid #000;
+    background: #fff;
+    color: #000;
+    border-radius: 0;
+  }
+
+  .tag-is-current-week,
+  .tag-is-next-week,
+  .tag-is-other-week {
+    background: #fff;
+    color: #000;
+    border: 1px solid #000;
+  }
+
+  /* 週次切換器 */
+  .week-switcher {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+  }
+
+  .week-btn {
+    background: #fff;
+    border: 1px solid #000;
+    color: #000;
+    width: 22px;
+    height: 22px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 12px;
+    font-weight: bold;
+    user-select: none;
+    border-radius: 0;
+    padding: 0;
+    transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease;
+  }
+
+  .week-btn:hover:not(:disabled) {
+    background: #000;
+    color: #fff;
+  }
+
+  .week-btn:active:not(:disabled) {
+    background: #333;
+    color: #fff;
+  }
+
+  .week-btn:disabled {
+    border-color: #ccc;
+    color: #ccc;
+    cursor: not-allowed;
+  }
+
+  .week-select {
+    font-family: "DFKai-SB", "BiauKai", "標楷體", serif;
+    font-size: clamp(12px, 3.2vw, 14px);
+    font-weight: bold;
+    border: 1px solid #000;
+    padding: 1px 3px;
+    background: #fff;
+    color: #000;
+    cursor: pointer;
+    outline: none;
+    border-radius: 0;
+    height: 22px;
+  }
+
+  .week-date-range {
+    font-size: clamp(11px, 2.8vw, 13px);
+    color: #000;
+    font-family: "Times New Roman", serif;
+    font-weight: normal;
+    white-space: nowrap;
+    margin-left: 2px;
+  }
+
+  /* 課表格子 - 100% 寬度適配 */
+  table.schedule-table {
+    width: 100%;
+    border-collapse: collapse;
+    border: 2.5px solid #000;
+    table-layout: fixed;
+    background-color: #fff;
+  }
+
+  table.schedule-table th, 
+  table.schedule-table td {
+    border: 1px solid #000;
+    text-align: center;
+    vertical-align: middle;
+    padding: 2px 1px;
+    line-height: 1.18;
+    position: relative;
+    user-select: none;
+  }
+
+  /* 斜線表頭 */
+  .diagonal-header {
+    position: relative;
+    padding: 0 !important;
+    height: clamp(40px, 9vw, 54px);
+    background: #fff;
+  }
+
+  .diagonal-header svg {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+
+  .diag-text {
+    position: absolute;
+    font-size: clamp(10px, 2.4vw, 13px);
+    font-weight: bold;
+    line-height: 1;
+  }
+
+  .diag-subj { top: 3px; left: 4px; }
+  .diag-time { bottom: 3px; left: 4px; }
+  .diag-class { top: 8px; left: 44%; }
+  .diag-week { bottom: 3px; right: 5px; }
+
+  .day-header {
+    font-size: clamp(14px, 3.8vw, 19px);
+    font-weight: bold;
+    height: clamp(30px, 7vw, 38px);
+    background: #fff;
+    position: relative;
+  }
+
+  /* 今天與明日表頭醒目標示 */
+  .day-header.col-today {
+    background-color: #e0e7ff;
+    color: #1e1b4b;
+  }
+
+  .day-badge-today {
+    display: block;
+    font-size: 10px;
+    background: #4338ca;
+    color: #fff;
+    border-radius: 2px;
+    padding: 0 2px;
+    margin-top: 1px;
+    font-weight: normal;
+    line-height: 1.2;
+    font-family: -apple-system, sans-serif;
+  }
+
+  .day-header.col-tomorrow {
+    background-color: #ecfeff;
+  }
+
+  .day-badge-tomorrow {
+    display: block;
+    font-size: 9.5px;
+    background: #0891b2;
+    color: #fff;
+    border-radius: 2px;
+    padding: 0 2px;
+    margin-top: 1px;
+    font-weight: normal;
+    line-height: 1.2;
+    font-family: -apple-system, sans-serif;
+  }
+
+  /* 左側時段與節次 */
+  .cell-ampm {
+    font-size: clamp(11px, 2.8vw, 15px);
+    font-weight: bold;
+    line-height: 1.8;
+    background: #fff;
+    padding: 2px 0 !important;
+  }
+
+  .cell-period {
+    font-size: clamp(10.5px, 2.7vw, 14px);
+    font-weight: bold;
+    line-height: 1.25;
+    background: #fff;
+    padding: 2px 0 !important;
+  }
+
+  .cell-time {
+    font-family: "Times New Roman", Times, serif;
+    font-size: clamp(9px, 2.3vw, 12.5px);
+    font-style: italic;
+    line-height: 1.05;
+    background: #fff;
+    padding: 2px 0 !important;
+    white-space: nowrap;
+  }
+
+  .time-tilde {
+    display: block;
+    font-style: normal;
+    font-size: clamp(8px, 2vw, 11px);
+    line-height: 7px;
+    transform: rotate(90deg);
+    margin: 1px 0;
+  }
+
+  /* 課程格子 */
+  .slot-cell {
+    height: clamp(44px, 9.8vw, 56px);
+    cursor: pointer;
+    transition: background-color 0.14s ease, transform 0.12s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .slot-cell:hover {
+    background-color: #f1f5f9;
+  }
+
+  .slot-cell:active {
+    background-color: #e2e8f0;
+    transform: scale(0.985);
+  }
+
+  /* 今天的當日格子標示 */
+  .slot-cell.col-today-cell {
+    background-color: #f8fafc;
+  }
+
+  .slot-cell.col-today-cell:hover {
+    background-color: #e2e8f0;
+  }
+
+  .slot-cell.col-today-cell:active {
+    background-color: #cbd5e1;
+    transform: scale(0.985);
+  }
+
+  .slot-content {
+    font-size: clamp(11px, 2.8vw, 15px);
+    font-weight: bold;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    min-height: 38px;
+    word-break: break-all;
+    line-height: 1.15;
+    letter-spacing: -0.2px;
+  }
+
+  /* 待辦事項角標 (支援代表色) */
+  .badge-container {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    display: flex;
+    gap: 2px;
+    pointer-events: none;
+  }
+
+  .item-badge {
+    background: #000;
+    color: #fff;
+    font-size: 9.5px;
+    min-width: 14px;
+    height: 14px;
+    padding: 0 2px;
+    border-radius: 7px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-weight: bold;
+    line-height: 1;
+  }
+
+  .badge-exam { background-color: #ef4444; }      /* 考試: 紅色 */
+  .badge-homework { background-color: #f59e0b; }  /* 作業: 琥珀橘 */
+  .badge-bring { background-color: #10b981; }     /* 帶東西: 綠色 */
+
+  .has-items {
+    background-color: #fdfbe8 !important;
+  }
+
+  .has-items:active, .has-items:hover {
+    background-color: #f7f0d0 !important;
+  }
+
+  /* 底部標示 */
+  .meta-bottom {
+    display: flex;
+    justify-content: space-between;
+    font-size: clamp(10.5px, 2.6vw, 14px);
+    font-weight: bold;
+    margin-top: 5px;
+    padding: 0 2px;
+  }
+
+  /* 代表色圖例 */
+  .legend-bar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    margin-top: 8px;
+    padding: 4px;
+    background: #fff;
+    border: 1px dashed #ccc;
+    font-size: 12px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", sans-serif;
+  }
+
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-weight: 600;
+  }
+
+  .legend-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+  }
+
+  /* 遮罩動畫 (Fade In / Out) */
+  @keyframes overlayFadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes overlayFadeOut {
+    from { opacity: 1; }
+    to { opacity: 0; }
+  }
+
+  /* 彈窗打開動畫 (Slide Up) */
+  @keyframes modalSlideUp {
+    0% {
+      opacity: 0;
+      transform: translateY(32px) scale(0.96);
+    }
+    70% {
+      transform: translateY(-2px) scale(1.004);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  /* 彈窗關閉動畫 (Slide Down) */
+  @keyframes modalSlideDown {
+    0% {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+    100% {
+      opacity: 0;
+      transform: translateY(24px) scale(0.95);
+    }
+  }
+
+  /* 頁面/週次切換動畫 (Page Switch Transition) */
+  @keyframes pageSwitchTransition {
+    0% {
+      opacity: 0.35;
+      transform: translateY(8px);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  /* 標籤/預覽內容切換動畫 */
+  @keyframes tabContentFadeIn {
+    0% {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  /* 待辦事項條列滑入動畫 */
+  @keyframes itemSlideIn {
+    0% {
+      opacity: 0;
+      transform: translateX(-8px);
+    }
+    100% {
+      opacity: 1;
+      transform: translateX(0);
+    }
+  }
+
+  /* 彈窗系統 */
+  .modal-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    background: rgba(0, 0, 0, 0.5);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+    padding: 20px 0;
+    overflow-y: auto;
+    box-sizing: border-box;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    animation: overlayFadeIn 0.22s ease forwards;
+  }
+
+  .modal-overlay.is-closing {
+    animation: overlayFadeOut 0.18s ease forwards;
+  }
+
+  .modal-content {
+    background: #fff;
+    border: 1px solid #000;
+    width: 92%;
+    max-width: 480px;
+    padding: 16px 14px;
+    box-shadow: none;
+    max-height: 88vh;
+    display: flex;
+    flex-direction: column;
+    border-radius: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    box-sizing: border-box;
+    animation: modalSlideUp 0.24s cubic-bezier(0.18, 0.9, 0.32, 1.1) forwards;
+  }
+
+  .modal-content.is-closing {
+    animation: modalSlideDown 0.18s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  }
+
+  /* 自訂確認與通知卡片 (取代系統原生彈窗) */
+  .confirm-card-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    background: rgba(0, 0, 0, 0.65);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 2000;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    animation: overlayFadeIn 0.18s ease forwards;
+  }
+
+  .confirm-card-overlay.is-closing {
+    animation: overlayFadeOut 0.15s ease forwards;
+  }
+
+  /* 登入頁：整頁預設顯示 (進站即強制登入)，非暗色彈窗 */
+  #loginGateOverlay {
+    display: flex;
+    background: linear-gradient(160deg, #ffffff 0%, #f0fdf4 55%, #d1fae5 100%);
+    z-index: 3000;
+  }
+  #loginGateOverlay .confirm-card {
+    border: 1px solid #e2e8f0;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+    border-radius: 20px;
+    max-width: 400px;
+    width: 88%;
+    padding: 30px 26px 24px;
+  }
+
+  .confirm-card {
+    background: #ffffff;
+    border: 2px solid #0f172a;
+    width: 90%;
+    max-width: 420px;
+    padding: 18px 20px 16px;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+    border-radius: 6px;
+    animation: modalSlideUp 0.22s cubic-bezier(0.18, 0.9, 0.32, 1.1) forwards;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .confirm-card.is-closing {
+    animation: modalSlideDown 0.16s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  }
+
+  .schedule-table.table-animate {
+    animation: pageSwitchTransition 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+
+  .tab-animate {
+    animation: tabContentFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+
+  .confirm-card-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border-bottom: 2px solid #0f172a;
+    padding-bottom: 8px;
+    margin-bottom: 12px;
+  }
+
+  .confirm-card-badge {
+    font-size: 12px;
+    padding: 2px 7px;
+    border: 1px solid #0f172a;
+    font-weight: bold;
+    background: #f1f5f9;
+    color: #0f172a;
+    letter-spacing: 0.5px;
+  }
+
+  .confirm-card-title {
+    font-size: 15px;
+    font-weight: bold;
+    color: #0f172a;
+    flex: 1;
+  }
+
+  .confirm-card-body {
+    font-size: 13.5px;
+    line-height: 1.6;
+    color: #1e293b;
+    margin-bottom: 16px;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+
+  .confirm-card-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+  }
+
+  .modal-header {
+    border-bottom: 2px solid #000;
+    padding-bottom: 8px;
+    margin-bottom: 10px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+  }
+
+  .modal-title {
+    font-size: 16px;
+    font-weight: bold;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .modal-date-tag {
+    font-size: 12px;
+    padding: 1px 6px;
+    border-radius: 2px;
+    font-weight: bold;
+  }
+
+  .modal-subtitle {
+    font-size: 13.5px;
+    color: #111;
+    margin-top: 3px;
+    font-weight: bold;
+  }
+
+  .modal-week-indicator {
+    font-size: 12px;
+    color: #555;
+    margin-top: 2px;
+  }
+
+  .close-btn {
+    background: none;
+    border: none;
+    font-size: 22px;
+    cursor: pointer;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    padding: 2px 6px;
+    line-height: 1;
+    color: #64748b;
+    border-radius: 4px;
+    transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), color 140ms ease, background-color 140ms ease;
+  }
+
+  .close-btn:hover {
+    color: #0f172a;
+    background: #f1f5f9;
+  }
+
+  .close-btn:active {
+    transform: scale(0.92);
+  }
+
+  /* 防呆提示橫條 (非本週時顯著提示) */
+  .modal-warning-bar {
+    background: #fef2f2;
+    border: 1px solid #f87171;
+    color: #991b1b;
+    padding: 5px 8px;
+    font-size: 12px;
+    border-radius: 2px;
+    margin-bottom: 8px;
+    font-weight: bold;
+    display: none;
+  }
+
+  /* 分類標籤快速按鈕 (帶代表色，不使用表情符號) */
+  .quick-tags {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 10px;
+    flex-wrap: wrap;
+  }
+
+  .quick-tag-btn {
+    border: 1px solid #000;
+    padding: 3px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    border-radius: 3px;
+    font-weight: bold;
+    transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease;
+  }
+
+  .quick-tag-btn:hover {
+    transform: translateY(-1px);
+  }
+
+  .quick-tag-btn:active {
+    transform: scale(0.96);
+  }
+
+  .tag-exam { background: #fee2e2; color: #b91c1c; border-color: #ef4444; }
+  .tag-homework { background: #fef3c7; color: #b45309; border-color: #f59e0b; }
+  .tag-bring { background: #d1fae5; color: #047857; border-color: #10b981; }
+  .tag-report { background: #f1f5f9; color: #334155; border-color: #94a3b8; }
+
+  .todo-list {
+    list-style: none;
+    max-height: 220px;
+    overflow-y: auto;
+    margin-bottom: 10px;
+    flex: 1;
+  }
+
+  .todo-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 4px;
+    border-bottom: 1px dashed #cbd5e1;
+    font-size: 13.5px;
+    animation: itemSlideIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    transition: background 0.15s ease, opacity 0.15s ease;
+    gap: 8px;
+  }
+
+  .todo-item.done span {
+    text-decoration: line-through;
+    color: #888;
+  }
+
+  .todo-item-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .todo-item-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    word-break: break-all;
+  }
+
+  .todo-item-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .todo-author-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px 2px 3px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    user-select: none;
+  }
+
+  .todo-author-avatar {
+    width: 17px;
+    height: 17px;
+    border-radius: 50%;
+    object-fit: cover;
+    display: block;
+    background: #e2e8f0;
+  }
+
+  .todo-author-avatar-fallback {
+    width: 17px;
+    height: 17px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: #e2e8f0;
+    color: #475569;
+  }
+
+  .todo-author-name {
+    font-size: 12px;
+    color: #475569;
+    font-weight: 600;
+    max-width: 75px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .todo-checkbox {
+    width: 17px;
+    height: 17px;
+    cursor: pointer;
+    accent-color: #0f172a;
+    transition: transform 120ms ease;
+  }
+
+  .todo-checkbox:active {
+    transform: scale(0.85);
+  }
+
+  .type-badge {
+    font-size: 12px;
+    padding: 1px 5px;
+    border-radius: 3px;
+    font-weight: bold;
+    white-space: nowrap;
+  }
+
+  .delete-btn {
+    background: none;
+    border: 1px solid #bbb;
+    color: #666;
+    font-size: 12px;
+    padding: 1px 5px;
+    cursor: pointer;
+    border-radius: 2px;
+    transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  }
+
+  .delete-btn:hover {
+    border-color: #ef4444;
+    color: #ef4444;
+    background-color: #fee2e2;
+  }
+
+  .delete-btn:active {
+    transform: scale(0.92);
+  }
+
+  .empty-msg {
+    color: #888;
+    text-align: center;
+    padding: 16px 0;
+    font-size: 13px;
+  }
+
+  .input-group {
+    display: flex;
+    gap: 6px;
+  }
+
+  .todo-input {
+    flex: 1;
+    padding: 7px 9px;
+    font-size: 13.5px;
+    border: 1.5px solid #000;
+    outline: none;
+    border-radius: 2px;
+  }
+
+  .add-btn {
+    padding: 7px 14px;
+    background: #000;
+    color: #fff;
+    border: 1.5px solid #000;
+    font-size: 13.5px;
+    cursor: pointer;
+    font-weight: bold;
+    border-radius: 2px;
+    white-space: nowrap;
+    transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease;
+  }
+
+  .add-btn:active {
+    background: #222;
+    transform: scale(0.97);
+  }
+
+  .sec-btn {
+    padding: 7px 12px;
+    background: #fff;
+    color: #000;
+    border: 1px solid #000;
+    font-size: 13px;
+    cursor: pointer;
+    font-weight: bold;
+    border-radius: 2px;
+    transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease;
+  }
+
+  .sec-btn:hover {
+    background: #f0f0f0;
+  }
+
+  .sec-btn:active {
+    transform: scale(0.97);
+  }
+
+  /* LINE 訊息預覽框與卡片視覺 */
+  .line-preview-box {
+    background-color: #f1f5f9;
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    padding: 10px;
+    margin: 8px 0;
+  }
+
+  .line-msg-bubble {
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-radius: 4px;
+    padding: 10px;
+    font-size: 12.5px;
+    white-space: pre-wrap;
+    line-height: 1.45;
+    color: #1e293b;
+    max-height: 240px;
+    overflow-y: auto;
+    font-family: monospace;
+  }
+
+  .line-chat-bg {
+    background: #7d9ba6;
+    border-radius: 6px;
+    padding: 12px;
+    display: flex;
+    justify-content: center;
+    margin: 8px 0;
+  }
+
+  .line-flex-card {
+    background: #ffffff;
+    border-radius: 12px;
+    overflow: hidden;
+    width: 100%;
+    max-width: 360px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Microsoft JhengHei", sans-serif;
+    padding: 18px 16px;
+    border: 1px solid rgba(0,0,0,0.06);
+  }
+
+  .line-flex-header-clean {
+    border-bottom: 2px solid #0f172a;
+    padding-bottom: 8px;
+    margin-bottom: 12px;
+  }
+
+  .line-flex-large-date {
+    font-size: 24px;
+    font-weight: 800;
+    color: #0f172a;
+    letter-spacing: -0.5px;
+    line-height: 1.2;
+  }
+
+  .line-flex-sub-info {
+    font-size: 12px;
+    color: #64748b;
+    margin-top: 3px;
+  }
+
+  .line-flex-body-clean {
+    max-height: 250px;
+    overflow-y: auto;
+  }
+
+  .line-flex-period-block {
+    margin-bottom: 14px;
+  }
+
+  .line-flex-period-block:last-child {
+    margin-bottom: 0;
+  }
+
+  .line-flex-period-title {
+    font-size: 15px;
+    font-weight: bold;
+    color: #0f172a;
+    margin-bottom: 5px;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+
+  .line-flex-period-time {
+    font-size: 12px;
+    font-weight: normal;
+    color: #64748b;
+  }
+
+  .line-flex-todo-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+  }
+
+  .line-flex-todo-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
+    flex-shrink: 0;
+  }
+
+  .line-flex-todo-text {
+    font-size: 14px;
+    font-weight: bold;
+    color: #1e293b;
+    word-break: break-all;
+    line-height: 1.4;
+  }
+
+  .line-flex-author-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: #f1f5f9;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 1px 6px 1px 3px;
+    font-size: 12px;
+    color: #475569;
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+
+  .line-flex-author-avatar {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    object-fit: cover;
+  }
+
+  .line-flex-author-fallback {
+    width: 14px;
+    height: 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #64748b;
+  }
+
+  /* LINE 登入按鈕 */
+  .line-login-btn {
+    width: 100%;
+    padding: 11px 16px;
+    background: #06C755;
+    color: #ffffff;
+    border: none;
+    border-radius: 6px;
+    font-size: 14.5px;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", sans-serif;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.08);
+    transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease;
+    user-select: none;
+  }
+
+  .line-login-btn:hover {
+    background: #05b34c;
+  }
+
+  .line-login-btn:active {
+    transform: scale(0.97);
+  }
+
+  .line-flex-empty-notice {
+    text-align: center;
+    color: #94a3b8;
+    font-size: 14px;
+    padding: 24px 0;
+  }
+
+  /* Form Input */
+  .form-row {
+    margin-bottom: 10px;
+  }
+
+  .form-label {
+    display: block;
+    font-size: 12px;
+    font-weight: 700;
+    margin-bottom: 4px;
+    color: #334155;
+    letter-spacing: 0.2px;
+  }
+
+  .form-control {
+    width: 100%;
+    height: 32px;
+    padding: 4px 6px;
+    border: 1px solid #000;
+    background: #ffffff;
+    font-size: 13px;
+    border-radius: 0;
+    color: #000;
+    font-family: inherit;
+    box-sizing: border-box;
+    outline: none;
+  }
+
+  .form-control:focus {
+    border-color: #000;
+  }
+
+  .settings-grid-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+
+  @media (max-width: 600px) {
+    body { padding: 6px 4px 20px; }
+    .schedule-wrapper { padding: 10px 8px 12px; }
+    .meta-header { margin-bottom: 6px; }
+    .date-guide-bar { padding: 5px 6px; }
+    .settings-grid-row {
+      grid-template-columns: 1fr;
+      gap: 0;
+    }
+    .modal-content {
+      width: 95%;
+      border-radius: 0;
+      border: 1px solid #000;
+      position: relative;
+      bottom: auto;
+      max-height: 90vh;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: 16px 14px 20px;
+    }
+  }
+
+  @media print {
+    body { padding: 0; background: none; }
+    .schedule-wrapper { box-shadow: none; padding: 0; max-width: 100%; }
+    .small-settings-btn, .user-auth-bar, .meta-header, .date-guide-bar, .week-switcher, .badge-container, .legend-bar { display: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<div class="schedule-wrapper">
+  <!-- 頂部資訊列：班級名稱與使用者登入身分、設定按鈕 -->
+  <div class="meta-header">
+    <span class="class-title">班級：高二10</span>
+    <div class="user-auth-bar">
+      <div class="user-profile-chip" id="userProfileChip" onclick="handleUserChipClick()"></div>
+      <button class="small-settings-btn" onclick="openSettingsModal()" title="LINE 推播與系統設定">設定</button>
+    </div>
+  </div>
+
+  <!-- 日期與週次指引橫條 (防止放錯日期) -->
+  <div class="date-guide-bar">
+    <div class="date-guide-left">
+      <strong id="todayDisplayStr">今天是：載入中...</strong>
+      <span id="currentWeekStatusTag" class="week-indicator-tag tag-is-current-week">本週</span>
+    </div>
+    <div class="week-switcher">
+      <button class="week-btn" id="prevWeekBtn" title="上一週">&lt;</button>
+      <select class="week-select" id="weekSelect"></select>
+      <button class="week-btn" id="nextWeekBtn" title="下一週">&gt;</button>
+      <span class="week-date-range" id="weekDateRange"></span>
+    </div>
+  </div>
+
+  <!-- 課表核心表格 -->
+  <table class="schedule-table">
+    <colgroup>
+      <col style="width: 4.8%;">
+      <col style="width: 5.9%;">
+      <col style="width: 10.8%;">
+      <col style="width: 15.7%;">
+      <col style="width: 15.7%;">
+      <col style="width: 15.7%;">
+      <col style="width: 15.7%;">
+      <col style="width: 15.7%;">
+    </colgroup>
+    <thead>
+      <tr>
+        <th colspan="3" class="diagonal-header">
+          <svg viewBox="0 0 100 50" preserveAspectRatio="none">
+            <line x1="0" y1="0" x2="100" y2="50" stroke="#000" stroke-width="1.2" />
+            <line x1="0" y1="0" x2="48" y2="50" stroke="#000" stroke-width="1.0" />
+          </svg>
+          <span class="diag-text diag-subj">科目</span>
+          <span class="diag-text diag-time">時間</span>
+          <span class="diag-text diag-class">班級</span>
+          <span class="diag-text diag-week">星期</span>
+        </th>
+        <th class="day-header" id="thDay1">一</th>
+        <th class="day-header" id="thDay2">二</th>
+        <th class="day-header" id="thDay3">三</th>
+        <th class="day-header" id="thDay4">四</th>
+        <th class="day-header" id="thDay5">五</th>
+      </tr>
+    </thead>
+    <tbody>
+      <!-- 早自習 -->
+      <tr>
+        <td colspan="3" style="font-weight:bold; letter-spacing: 2px; height: 28px; font-size: clamp(11px, 2.8vw, 14px);">早 自 習</td>
+        <td class="slot-cell" data-slot="0-1"><div class="slot-content"></div></td>
+        <td class="slot-cell" data-slot="0-2"><div class="slot-content"></div></td>
+        <td class="slot-cell" data-slot="0-3"><div class="slot-content"></div></td>
+        <td class="slot-cell" data-slot="0-4"><div class="slot-content"></div></td>
+        <td class="slot-cell" data-slot="0-5"><div class="slot-content"></div></td>
+      </tr>
+
+      <!-- 上午 -->
+      <tr>
+        <td rowspan="4" class="cell-ampm">上<br><br>午</td>
+        <td class="cell-period">第<br>一<br>節</td>
+        <td class="cell-time">08:10<span class="time-tilde">~</span>09:00</td>
+        <td class="slot-cell" data-slot="1-1"><div class="slot-content">選修化學<br>-物質與能</div></td>
+        <td class="slot-cell" data-slot="1-2"><div class="slot-content">選修物理<br>-力學一</div></td>
+        <td class="slot-cell" data-slot="1-3"><div class="slot-content">音樂</div></td>
+        <td class="slot-cell" data-slot="1-4"><div class="slot-content">物理</div></td>
+        <td class="slot-cell" data-slot="1-5"><div class="slot-content">美術</div></td>
+      </tr>
+      <tr>
+        <td class="cell-period">第<br>二<br>節</td>
+        <td class="cell-time">09:10<span class="time-tilde">~</span>10:00</td>
+        <td class="slot-cell" data-slot="2-1"><div class="slot-content">選修化學<br>-物質與能</div></td>
+        <td class="slot-cell" data-slot="2-2"><div class="slot-content">選修物理<br>-力學一</div></td>
+        <td class="slot-cell" data-slot="2-3"><div class="slot-content">英語文</div></td>
+        <td class="slot-cell" data-slot="2-4"><div class="slot-content">物理(雙)<br>)/化學(單</div></td>
+        <td class="slot-cell" data-slot="2-5"><div class="slot-content">美術</div></td>
+      </tr>
+      <tr>
+        <td class="cell-period">第<br>三<br>節</td>
+        <td class="cell-time">10:10<span class="time-tilde">~</span>11:00</td>
+        <td class="slot-cell" data-slot="3-1"><div class="slot-content">體育</div></td>
+        <td class="slot-cell" data-slot="3-2"><div class="slot-content">英語文</div></td>
+        <td class="slot-cell" data-slot="3-3"><div class="slot-content">體育</div></td>
+        <td class="slot-cell" data-slot="3-4"><div class="slot-content">化學</div></td>
+        <td class="slot-cell" data-slot="3-5"><div class="slot-content">彈性學習</div></td>
+      </tr>
+      <tr>
+        <td class="cell-period">第<br>四<br>節</td>
+        <td class="cell-time">11:10<span class="time-tilde">~</span>12:00</td>
+        <td class="slot-cell" data-slot="4-1"><div class="slot-content">國語文</div></td>
+        <td class="slot-cell" data-slot="4-2"><div class="slot-content">英語文</div></td>
+        <td class="slot-cell" data-slot="4-3"><div class="slot-content">新媒體藝<br>術</div></td>
+        <td class="slot-cell" data-slot="4-4"><div class="slot-content">英語文</div></td>
+        <td class="slot-cell" data-slot="4-5"><div class="slot-content">彈性學習</div></td>
+      </tr>
+
+      <!-- 下午 -->
+      <tr>
+        <td rowspan="4" class="cell-ampm">下<br><br>午</td>
+        <td class="cell-period">第<br>五<br>節</td>
+        <td class="cell-time">13:00<span class="time-tilde">~</span>13:50</td>
+        <td class="slot-cell" data-slot="5-1"><div class="slot-content">數學</div></td>
+        <td class="slot-cell" data-slot="5-2"><div class="slot-content">國語文</div></td>
+        <td class="slot-cell" data-slot="5-3"><div class="slot-content">國語文</div></td>
+        <td class="slot-cell" data-slot="5-4"><div class="slot-content">音樂</div></td>
+        <td class="slot-cell" data-slot="5-5"><div class="slot-content">綜合活動</div></td>
+      </tr>
+      <tr>
+        <td class="cell-period">第<br>六<br>節</td>
+        <td class="cell-time">14:00<span class="time-tilde">~</span>14:50</td>
+        <td class="slot-cell" data-slot="6-1"><div class="slot-content">數學</div></td>
+        <td class="slot-cell" data-slot="6-2"><div class="slot-content">數學</div></td>
+        <td class="slot-cell" data-slot="6-3"><div class="slot-content">國語文</div></td>
+        <td class="slot-cell" data-slot="6-4"><div class="slot-content">地理</div></td>
+        <td class="slot-cell" data-slot="6-5"><div class="slot-content">資料科學</div></td>
+      </tr>
+      <tr>
+        <td class="cell-period">第<br>七<br>節</td>
+        <td class="cell-time">15:10<span class="time-tilde">~</span>16:00</td>
+        <td class="slot-cell" data-slot="7-1"><div class="slot-content">基本設計</div></td>
+        <td class="slot-cell" data-slot="7-2"><div class="slot-content">數學</div></td>
+        <td class="slot-cell" data-slot="7-3"><div class="slot-content">班會</div></td>
+        <td class="slot-cell" data-slot="7-4"><div class="slot-content">地理</div></td>
+        <td class="slot-cell" data-slot="7-5"><div class="slot-content">資料科學</div></td>
+      </tr>
+      <tr>
+        <td class="cell-period">第<br>八<br>節</td>
+        <td class="cell-time">16:10<span class="time-tilde">~</span>17:00</td>
+        <td class="slot-cell" data-slot="8-1"><div class="slot-content"></div></td>
+        <td class="slot-cell" data-slot="8-2"><div class="slot-content"></div></td>
+        <td class="slot-cell" data-slot="8-3"><div class="slot-content"></div></td>
+        <td class="slot-cell" data-slot="8-4"><div class="slot-content"></div></td>
+        <td class="slot-cell" data-slot="8-5"><div class="slot-content"></div></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- 代表色圖例 -->
+  <div class="legend-bar">
+    <span style="font-weight:bold;">代表色標示：</span>
+    <span class="legend-item"><span class="legend-dot" style="background:#ef4444;"></span> 考試</span>
+    <span class="legend-item"><span class="legend-dot" style="background:#f59e0b;"></span> 作業/報告</span>
+    <span class="legend-item"><span class="legend-dot" style="background:#10b981;"></span> 帶東西</span>
+  </div>
+</div>
+
+<!-- 事項管理彈窗 (支援往上跳動畫與防呆指引) -->
+<div class="modal-overlay" id="todoModal">
+  <div class="modal-content" id="todoModalContent">
+    <div class="modal-header">
+      <div>
+        <div class="modal-title">
+          <span id="modalSlotTitle">星期一 第一節</span>
+          <span class="modal-date-tag" id="modalRelativeTag">本週</span>
+        </div>
+        <div class="modal-subtitle" id="modalSlotSubject">選修化學-物質與能</div>
+        <div class="modal-week-indicator" id="modalExactDateStr">2026年09月21日 ｜ 第 4 週</div>
+      </div>
+      <button class="close-btn" id="closeModalBtn">&times;</button>
+    </div>
+
+    <!-- 非本週防呆警告提示 -->
+    <div class="modal-warning-bar" id="modalWarningBar"></div>
+
+    <!-- 快速標籤 (帶代表色，無表情符號) -->
+    <div class="quick-tags">
+      <button class="quick-tag-btn tag-exam" onclick="insertTag('考試：')">+ 考試</button>
+      <button class="quick-tag-btn tag-homework" onclick="insertTag('作業：')">+ 作業</button>
+      <button class="quick-tag-btn tag-bring" onclick="insertTag('帶東西：')">+ 帶東西</button>
+      <button class="quick-tag-btn tag-report" onclick="insertTag('報告：')">+ 報告</button>
+    </div>
+
+    <ul class="todo-list" id="todoList"></ul>
+
+    <div class="input-group">
+      <input type="text" class="todo-input" id="todoInput" placeholder="輸入事項名稱..." />
+      <button class="add-btn" id="addTodoBtn">新增</button>
+    </div>
+  </div>
+</div>
+
+<!-- 系統設定與明日推播彈窗 (由右上角小按鈕觸發) -->
+<div class="modal-overlay" id="settingsModal">
+  <div class="modal-content" id="settingsModalContent" style="max-width:500px;">
+    <div class="modal-header">
+      <div>
+        <div class="modal-title">LINE 自動提醒設定</div>
+        <div class="modal-week-indicator" id="statusSummary">每日下午自動推播明日課表與事項</div>
+      </div>
+      <button class="close-btn" onclick="closeSettingsModal()">&times;</button>
+    </div>
+
+    <form onsubmit="handleSaveSettings(event)">
+      <div class="form-row">
+        <label class="form-label">LINE Channel Access Token</label>
+        <input type="password" id="inputToken" class="form-control" placeholder="貼上 Channel Access Token 或透過環境變數設定" />
+        <div id="tokenEnvHint" style="font-size:11.5px; color:#555; margin-top:3px; line-height:1.4;">支援伺服器環境變數：<code>LINE_CHANNEL_ACCESS_TOKEN</code></div>
+      </div>
+
+      <div class="form-row">
+        <label class="form-label">選擇推播發送目標群組</label>
+        <select id="groupSelectDropdown" class="form-control" onchange="onGroupSelectChange(this.value)">
+          <option value="">-- 請選擇推播目標群組 --</option>
+        </select>
+      </div>
+
+      <div class="form-row">
+        <label class="form-label">目標 LINE Group ID / User ID</label>
+        <input type="text" id="inputGroupId" class="form-control" placeholder="例如：C123456789..." required />
+        <div id="detectedHint" style="font-size:12px; color:#000; margin-top:2px; display:none;"></div>
+        <div style="font-size:11.5px; color:#555; margin-top:3px; line-height:1.4;">提示：將 LINE 機器人加入群組後，在群組輸入「綁定」或「課表」，此處選單即自動出現該群組；亦可在此直接手動填入。</div>
+      </div>
+
+      <div class="form-row">
+        <label class="form-label">LINE LIFF ID (前端 LINE 登入驗證)</label>
+        <input type="text" id="inputLiffId" class="form-control" placeholder="例如：1234567890-AbcdEfgh" />
+        <div style="font-size:12px; color:#64748b; margin-top:2px;">於 LINE Developers 建立 LIFF App，填入後可啟用真實 LINE 免密/網頁登入。</div>
+      </div>
+
+      <div class="settings-grid-row">
+        <div class="form-row">
+          <label class="form-label">每日提醒時間</label>
+          <input type="time" id="inputRemindTime" class="form-control" value="17:00" required />
+        </div>
+        <div class="form-row">
+          <label class="form-label">自動推播狀態</label>
+          <select id="inputIsActive" class="form-control">
+            <option value="1">啟用自動推播</option>
+            <option value="0">暫停推播</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- 明日推播內容預覽區塊 (支援 LINE 卡片視覺與純文字) -->
+      <div style="margin-top:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <label class="form-label" style="margin-bottom:0;">明日推播訊息預覽</label>
+          <div style="display:flex; gap:5px;">
+            <button type="button" class="sec-btn" id="previewModeCardBtn" style="padding:3px 9px; font-size:12px; background:#0f172a; color:#fff;" onclick="switchPreviewMode('card')">LINE 卡片視覺</button>
+            <button type="button" class="sec-btn" id="previewModeTextBtn" style="padding:3px 9px; font-size:12px;" onclick="switchPreviewMode('text')">純文字</button>
+            <button type="button" class="sec-btn" style="padding:3px 8px; font-size:12px;" onclick="loadPreview()">重整</button>
+          </div>
+        </div>
+
+        <!-- LINE 聊天室卡片視覺容器 -->
+        <div id="previewCardContainer" class="line-chat-bg">
+          <div class="line-flex-card">
+            <div class="line-flex-header-clean">
+              <div class="line-flex-large-date" id="flexCardLargeDate">載入中...</div>
+              <div class="line-flex-sub-info" id="flexCardSubInfo">載入中...</div>
+            </div>
+            <div class="line-flex-body-clean" id="flexCardBody">
+              載入中...
+            </div>
+            <!-- 卡片跳轉提示/按鈕 -->
+            <div style="padding:10px 14px 12px; background:#fff; border-top:1px solid #e2e8f0; text-align:center;">
+              <a href="#" onclick="window.open('https://smartreminder-cwaw.onrender.com', '_blank'); return false;" style="display:block; width:100%; padding:7px 0; background:#0F172A; color:#fff; text-decoration:none; font-size:12px; font-weight:600; text-align:center;">開啟課表與待辦事項 (點擊卡片跳轉)</a>
+            </div>
+          </div>
+        </div>
+
+        <!-- 純文字容器 (預設隱藏，可切換) -->
+        <div id="previewTextContainer" class="line-preview-box" style="display:none;">
+          <div class="line-msg-bubble" id="previewTextContent">載入中...</div>
+        </div>
+      </div>
+
+      <div style="display:flex; justify-content:space-between; gap:6px; margin-top:14px; padding-top:10px; border-top:1px solid #000; position:sticky; bottom:-16px; background:#fff; z-index:10;">
+        <button type="button" class="sec-btn" id="testSendBtn" onclick="handleSendTest()">發送測試至 LINE</button>
+        <div style="display:flex; gap:6px;">
+          <button type="button" class="sec-btn" onclick="closeSettingsModal()">關閉</button>
+          <button type="submit" class="add-btn">儲存設定</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- 自訂確認與通知卡片 (取代系統原生彈窗) -->
+<div class="confirm-card-overlay" id="customConfirmOverlay">
+  <div class="confirm-card" id="customConfirmCard">
+    <div class="confirm-card-header">
+      <span class="confirm-card-badge" id="customConfirmBadge">確認</span>
+      <div class="confirm-card-title" id="customConfirmTitle">操作確認</div>
+    </div>
+    <div class="confirm-card-body" id="customConfirmBody">確認執行此動作嗎？</div>
+    <div class="confirm-card-actions">
+      <button type="button" class="sec-btn" id="customCancelBtn" style="padding:6px 14px;">取消</button>
+      <button type="button" class="add-btn" id="customOkBtn" style="padding:6px 16px;">確認執行</button>
+    </div>
+  </div>
+<!-- 強制 LINE 登入遮罩 (進入網站需登入) -->
+<div class="confirm-card-overlay" id="loginGateOverlay">
+  <div class="confirm-card" id="loginGateCard" style="max-width:390px; text-align:center;">
+    <div style="font-size:14px; font-weight:700; letter-spacing:2px; color:#06C755; margin-bottom:4px;">Smart Reminder</div>
+    <div style="font-size:18px; font-weight:800; color:#0f172a; margin-bottom:14px;">建中班級課表提醒系統</div>
+    <div style="display:flex; justify-content:center; margin-bottom:12px;">
+      <div style="width:48px; height:48px; border-radius:50%; background:#06C755; display:flex; align-items:center; justify-content:center; box-shadow: 0 1px 3px rgba(0,0,0,0.12);">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="#ffffff"><path d="M24 10.304c0-5.369-5.383-9.738-12-9.738-6.616 0-12 4.369-12 9.738 0 4.814 4.269 8.846 10.019 9.577.39.085.922.259 1.057.595.12.302.079.774.039 1.08l-.164 1.026c-.05.313-.24 1.226 1.074.669 1.314-.557 7.098-4.223 9.684-7.228 1.542-1.745 2.291-3.528 2.291-5.719z"/></svg>
+      </div>
+    </div>
+    <div style="font-size:13px; color:#475569; line-height:1.55; margin-bottom:18px;">
+      進入本站請先以 LINE 身分登入。登入後即可檢視課表與事項，其編輯將以您的姓名與頭貼具名。
+    </div>
+
+    <button type="button" class="line-login-btn" id="btnLineLogin" onclick="triggerLineLogin()">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="#ffffff" style="flex-shrink:0;"><path d="M24 10.304c0-5.369-5.383-9.738-12-9.738-6.616 0-12 4.369-12 9.738 0 4.814 4.269 8.846 10.019 9.577.39.085.922.259 1.057.595.12.302.079.774.039 1.08l-.164 1.026c-.05.313-.24 1.226 1.074.669 1.314-.557 7.098-4.223 9.684-7.228 1.542-1.745 2.291-3.528 2.291-5.719z"/></svg>
+      <span>使用 LINE 帳號登入</span>
+    </button>
+
+    <div style="margin-top:14px; padding-top:12px; border-top:1px dashed #cbd5e1; text-align:left;">
+      <div style="font-size:12px; color:#475569; margin-bottom:6px; font-weight:bold;" id="liffStatusNotice">若未設定 LIFF ID，可先以姓名登入體驗：</div>
+      <div style="display:flex; gap:6px;">
+        <input type="text" id="loginCustomName" class="form-control" placeholder="輸入姓名 (例如: 王小明)" style="font-size:12px; padding:5px 8px;" onkeydown="if(event.key==='Enter') submitCustomLogin()" />
+        <button type="button" class="sec-btn" style="padding:5px 12px; font-size:12px; white-space:nowrap;" onclick="submitCustomLogin()">進入</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  // 自訂確認與通知卡片邏輯 (完全取代瀏覽器預設 alert / confirm)
+  function customConfirm(message, title = "操作確認") {
+    return new Promise((resolve) => {
+      const overlay = document.getElementById("customConfirmOverlay");
+      const card = document.getElementById("customConfirmCard");
+      const titleEl = document.getElementById("customConfirmTitle");
+      const bodyEl = document.getElementById("customConfirmBody");
+      const badgeEl = document.getElementById("customConfirmBadge");
+      const cancelBtn = document.getElementById("customCancelBtn");
+      const okBtn = document.getElementById("customOkBtn");
+
+      titleEl.innerText = title;
+      bodyEl.innerText = message;
+      badgeEl.innerText = "確認";
+      badgeEl.style.background = "#f1f5f9";
+      badgeEl.style.color = "#0f172a";
+      badgeEl.style.borderColor = "#0f172a";
+      cancelBtn.style.display = "inline-block";
+      cancelBtn.innerText = "取消";
+      okBtn.innerText = "確認執行";
+
+      card.classList.remove("is-closing");
+      overlay.classList.remove("is-closing");
+      card.style.animation = 'none';
+      card.offsetHeight;
+      card.style.animation = '';
+
+      overlay.style.display = "flex";
+
+      const cleanup = () => {
+        overlay.classList.add("is-closing");
+        card.classList.add("is-closing");
+        setTimeout(() => {
+          overlay.style.display = "none";
+          overlay.classList.remove("is-closing");
+          card.classList.remove("is-closing");
+        }, 160);
+        okBtn.onclick = null;
+        cancelBtn.onclick = null;
+      };
+
+      okBtn.onclick = () => {
+        cleanup();
+        resolve(true);
+      };
+
+      cancelBtn.onclick = () => {
+        cleanup();
+        resolve(false);
+      };
+    });
+  }
+
+  function customAlert(message, title = "系統通知") {
+    return new Promise((resolve) => {
+      const overlay = document.getElementById("customConfirmOverlay");
+      const card = document.getElementById("customConfirmCard");
+      const titleEl = document.getElementById("customConfirmTitle");
+      const bodyEl = document.getElementById("customConfirmBody");
+      const badgeEl = document.getElementById("customConfirmBadge");
+      const cancelBtn = document.getElementById("customCancelBtn");
+      const okBtn = document.getElementById("customOkBtn");
+
+      titleEl.innerText = title;
+      bodyEl.innerText = message;
+      badgeEl.innerText = "通知";
+      badgeEl.style.background = "#0f172a";
+      badgeEl.style.color = "#ffffff";
+      badgeEl.style.borderColor = "#0f172a";
+      cancelBtn.style.display = "none";
+      okBtn.innerText = "確定";
+
+      card.classList.remove("is-closing");
+      overlay.classList.remove("is-closing");
+      card.style.animation = 'none';
+      card.offsetHeight;
+      card.style.animation = '';
+
+      overlay.style.display = "flex";
+
+      const cleanup = () => {
+        overlay.classList.add("is-closing");
+        card.classList.add("is-closing");
+        setTimeout(() => {
+          overlay.style.display = "none";
+          overlay.classList.remove("is-closing");
+          card.classList.remove("is-closing");
+        }, 160);
+        okBtn.onclick = null;
+      };
+
+      okBtn.onclick = () => {
+        cleanup();
+        resolve(true);
+      };
+    });
+  }
+
+  const DEFAULT_USER_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:block;"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>';
+
+  function escapeHtml(str) {
+    if (!str) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  }
+
+  // --- LINE 身分登入與管理 ---
+  let currentUser = null;
+  let currentLiffId = "";
+
+  function isCurrentUserAdmin() {
+    if (!currentUser) return false;
+    const name = (currentUser.displayName || currentUser.name || "").trim();
+    const uid = (currentUser.userId || "").trim();
+    if (name === "林祺倫" || uid === "林祺倫") return true;
+    if (sessionStorage.getItem("ckhs_is_admin") === "true") return true;
+    return false;
+  }
+
+  function getAdminHeaders() {
+    const headers = { 'Content-Type': 'application/json' };
+    if (currentUser) {
+      headers['x-user-id'] = currentUser.userId || '';
+      headers['x-user-name'] = encodeURIComponent(currentUser.displayName || currentUser.name || '');
+    }
+    const adminKey = sessionStorage.getItem("ckhs_admin_key");
+    if (adminKey) {
+      headers['x-admin-key'] = adminKey;
+    }
+    return headers;
+  }
+
+  function updateUserUI() {
+    const chip = document.getElementById("userProfileChip");
+    if (!chip) return;
+    if (currentUser) {
+      const name = escapeHtml(currentUser.displayName || currentUser.name || "班級成員");
+      const admin = isCurrentUserAdmin();
+      const badgeText = admin ? "管理員" : "已登入";
+      let avatarHtml = "";
+      if (currentUser.pictureUrl) {
+        avatarHtml = `<img src="${escapeHtml(currentUser.pictureUrl)}" class="user-chip-avatar" alt="${name}" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline-flex';" /><span class="user-chip-fallback" style="display:none;">${DEFAULT_USER_SVG}</span>`;
+      } else {
+        avatarHtml = `<span class="user-chip-fallback">${DEFAULT_USER_SVG}</span>`;
+      }
+      chip.innerHTML = `
+        ${avatarHtml}
+        <span class="user-chip-name">${name}</span>
+        <span class="user-chip-tag" style="${admin ? 'background:#000; color:#fff; border:1px solid #000;' : ''}">${badgeText}</span>
+      `;
+      chip.title = `目前登入身分: ${name} [${badgeText}] (點選切換或登出)`;
+    } else {
+      chip.innerHTML = `
+        <span class="user-chip-fallback">${DEFAULT_USER_SVG}</span>
+        <span class="user-chip-name">未登入 LINE</span>
+      `;
+      chip.title = "點選進行 LINE 登入";
+    }
+  }
+
+  function showLoginGate() {
+    const overlay = document.getElementById("loginGateOverlay");
+    const card = document.getElementById("loginGateCard");
+    card.classList.remove("is-closing");
+    overlay.classList.remove("is-closing");
+    card.style.animation = 'none';
+    card.offsetHeight;
+    card.style.animation = '';
+    overlay.style.display = "flex";
+  }
+
+  function hideLoginGate() {
+    const overlay = document.getElementById("loginGateOverlay");
+    const card = document.getElementById("loginGateCard");
+    overlay.classList.add("is-closing");
+    card.classList.add("is-closing");
+    setTimeout(() => {
+      overlay.style.display = "none";
+      overlay.classList.remove("is-closing");
+      card.classList.remove("is-closing");
+    }, 180);
+  }
+
+  async function initLiff() {
+    // 優先讀取既有快取登入身分
+    try {
+      const cached = localStorage.getItem("ckhs_line_user");
+      if (cached) {
+        currentUser = JSON.parse(cached);
+        updateUserUI();
+      }
+    } catch (e) {}
+
+    let liffConfigured = false;
+    try {
+      const res = await fetch('/api/public-config');
+      const json = await res.json();
+      if (json.success && json.data && json.data.line_liff_id) {
+        currentLiffId = json.data.line_liff_id.trim();
+        liffConfigured = true;
+        const noticeEl = document.getElementById("liffStatusNotice");
+        if (noticeEl) {
+          noticeEl.innerText = `已啟用 LIFF 官方驗證 (ID: ${currentLiffId.substring(0, 8)}...)`;
+        }
+      }
+    } catch (e) {
+      try {
+        const res2 = await fetch('/api/settings');
+        const json2 = await res2.json();
+        if (json2.success && json2.data && json2.data.line_liff_id) {
+          currentLiffId = json2.data.line_liff_id.trim();
+          liffConfigured = true;
+        }
+      } catch (err) {}
+    }
+
+    if (liffConfigured && window.liff) {
+      try {
+        await liff.init({ liffId: currentLiffId });
+        if (liff.isLoggedIn()) {
+          let profile = null;
+          try {
+            const idToken = liff.getIDToken();
+            if (idToken) {
+              profile = await verifyWithServer(idToken);
+            }
+          } catch (e) {
+            console.warn("伺服器驗證失敗，改用 getProfile:", e);
+          }
+          if (!profile) {
+            profile = await liff.getProfile();
+          }
+          currentUser = {
+            name: profile.displayName,
+            displayName: profile.displayName,
+            pictureUrl: profile.pictureUrl || "",
+            userId: profile.userId
+          };
+          localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
+        } else if (liff.isInClient()) {
+          // 僅在 LINE 內部瀏覽器中自動觸發登入
+          liff.login();
+          return;
+        }
+      } catch (err) {
+        console.warn("LIFF 初始化異常:", err);
+      }
+    }
+
+    updateUserUI();
+
+    // 已登入則關閉登入頁；未登入則停留登入頁
+    if (currentUser) {
+      hideLoginGate();
+    } else {
+      showLoginGate();
+    }
+  }
+
+  async function verifyWithServer(idToken) {
+    const res = await fetch('/api/auth/line', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken })
+    });
+    const json = await res.json();
+    if (!json.success || !json.data) {
+      throw new Error(json.error || '伺服器驗證失敗');
+    }
+    const p = json.data;
+    return {
+      name: p.displayName,
+      displayName: p.displayName,
+      pictureUrl: p.pictureUrl || "",
+      userId: p.userId
+    };
+  }
+
+  async function triggerLineLogin() {
+    if (currentLiffId && window.liff) {
+      try {
+        if (!liff.isLoggedIn()) {
+          liff.login();
+          return;
+        } else {
+          const idToken = liff.getIDToken();
+          const profile = idToken ? await verifyWithServer(idToken) : await liff.getProfile();
+          currentUser = {
+            name: profile.displayName,
+            displayName: profile.displayName,
+            pictureUrl: profile.pictureUrl || "",
+            userId: profile.userId
+          };
+          localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
+          updateUserUI();
+          hideLoginGate();
+          await customAlert(`歡迎回來，${currentUser.displayName}！`, "LINE 登入成功");
+          return;
+        }
+      } catch (err) {
+        console.error("LIFF 登入失敗:", err);
+      }
+    }
+    const customInput = document.getElementById("loginCustomName");
+    if (customInput && !customInput.value.trim()) {
+      customInput.focus();
+    }
+  }
+
+  async function submitCustomLogin() {
+    const input = document.getElementById("loginCustomName");
+    const name = input ? input.value.trim() : "";
+    if (!name) {
+      await customAlert("請輸入您的姓名或暱稱，以便在事項旁標註發布者。", "請輸入姓名");
+      if (input) input.focus();
+      return;
+    }
+
+    currentUser = {
+      name: name,
+      displayName: name,
+      pictureUrl: "",
+      userId: "user_" + Date.now().toString(36)
+    };
+    localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
+    updateUserUI();
+    hideLoginGate();
+    await customAlert(`已成功以「${currentUser.displayName}」身分登入。\n若日後在設定中填入 LIFF ID，即可啟用真實 LINE 免密登入與個人頭貼。`, "登入成功");
+  }
+
+  async function handleUserChipClick() {
+    if (!currentUser) {
+      showLoginGate();
+      return;
+    }
+    const currentName = currentUser.displayName || currentUser.name;
+    const ok = await customConfirm(`目前登入身分：${currentName}\n\n是否要切換帳號或登出？`, "身分管理");
+    if (!ok) return;
+
+    if (currentLiffId && window.liff && liff.isLoggedIn()) {
+      try {
+        liff.logout();
+      } catch (e) {}
+    }
+    currentUser = null;
+    localStorage.removeItem("ckhs_line_user");
+    updateUserUI();
+    showLoginGate();
+  }
+
+  const STORAGE_KEY = "ckhs_class_schedule_todos_v2";
+  const dayNames = ["", "星期一", "星期二", "星期三", "星期四", "星期五"];
+  const periodNames = [
+    "早自習",
+    "第一節 (08:10~09:00)",
+    "第二節 (09:10~10:00)",
+    "第三節 (10:10~11:00)",
+    "第四節 (11:10~12:00)",
+    "第五節 (13:00~13:50)",
+    "第六節 (14:00~14:50)",
+    "第七節 (15:10~16:00)",
+    "第八節 (16:10~17:00)"
+  ];
+
+  const SEMESTER_START = new Date(2026, 7, 31); // 2026-08-31 Monday = Week 1
+  const TOTAL_WEEKS = 21;
+
+  function getWeekRange(weekNum) {
+    const start = new Date(SEMESTER_START.getTime() + (weekNum - 1) * 7 * 86400000);
+    const end = new Date(start.getTime() + 4 * 86400000);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(start.getMonth() + 1)}/${pad(start.getDate())}~${pad(end.getMonth() + 1)}/${pad(end.getDate())}`;
+  }
+
+  function calculateCurrentWeek() {
+    const now = new Date();
+    const diffDays = Math.floor((now - SEMESTER_START) / 86400000);
+    const week = Math.floor(diffDays / 7) + 1;
+    if (week < 1) return 1;
+    if (week > TOTAL_WEEKS) return TOTAL_WEEKS;
+    return week;
+  }
+
+  const ACTUAL_CURRENT_WEEK = calculateCurrentWeek(); // 真正當前日期的週次
+  let currentWeek = ACTUAL_CURRENT_WEEK;              // 目前使用者正在查看的週次
+  let todosData = {};
+  let currentSlotKey = null;
+  let systemSettings = { remind_time: '17:00', is_active: '1' };
+
+  // 本地儲存載入
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) todosData = JSON.parse(saved);
+  } catch (e) {
+    todosData = {};
+  }
+
+  // 與伺服器同步
+  async function syncWithServer() {
+    try {
+      const res = await fetch('/api/todos');
+      const json = await res.json();
+      if (json.success && json.data && Object.keys(json.data).length > 0) {
+        todosData = { ...todosData, ...json.data };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(todosData));
+        updateCellBadges();
+      }
+    } catch (e) {}
+
+    try {
+      const res = await fetch('/api/settings');
+      const json = await res.json();
+      if (json.success && json.data) {
+        systemSettings = json.data;
+      }
+    } catch (e) {}
+  }
+
+  function saveTodos() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(todosData));
+    } catch (e) {}
+
+    fetch('/api/todos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(todosData)
+    }).catch(err => console.error(err));
+  }
+
+  // 初始化週次下拉選單 (附帶標註本週、下週，避免放錯)
+  const weekSelectEl = document.getElementById("weekSelect");
+  for (let w = 1; w <= TOTAL_WEEKS; w++) {
+    const opt = document.createElement("option");
+    opt.value = w;
+    let label = `第 ${w} 週`;
+    if (w === ACTUAL_CURRENT_WEEK) {
+      label += " (本週)";
+    } else if (w === ACTUAL_CURRENT_WEEK + 1) {
+      label += " (下週)";
+    }
+    opt.innerText = label;
+    weekSelectEl.appendChild(opt);
+  }
+
+  // 更新今日與指引狀態
+  function updateDateOrientation() {
+    const now = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const todayStr = `${now.getFullYear()}年${pad(now.getMonth()+1)}月${pad(now.getDate())}日 ${dayNames[now.getDay() === 0 ? 7 : now.getDay()] || ''}`;
+    const todayEl = document.getElementById("todayDisplayStr");
+    if (todayEl) todayEl.innerText = `今天是：${todayStr}`;
+
+    const tag = document.getElementById("currentWeekStatusTag");
+    if (tag) {
+      if (currentWeek === ACTUAL_CURRENT_WEEK) {
+        tag.className = "week-indicator-tag tag-is-current-week";
+        tag.innerText = "本週 (第 " + currentWeek + " 週)";
+      } else if (currentWeek === ACTUAL_CURRENT_WEEK + 1) {
+        tag.className = "week-indicator-tag tag-is-next-week";
+        tag.innerText = "下週 (第 " + currentWeek + " 週)";
+      } else if (currentWeek < ACTUAL_CURRENT_WEEK) {
+        tag.className = "week-indicator-tag tag-is-other-week";
+        tag.innerText = "歷史週次";
+      } else {
+        tag.className = "week-indicator-tag tag-is-other-week";
+        tag.innerText = "未來第 " + currentWeek + " 週";
+      }
+    }
+
+    // 更新課表表頭今天與明天的高亮 (僅在查看本週時高亮今天與明天)
+    const todayJs = now.getDay();
+    const todayDayIdx = todayJs === 0 ? 7 : todayJs;
+    const tomorrowDayIdx = todayDayIdx === 5 ? 1 : todayDayIdx + 1;
+
+    for (let d = 1; d <= 5; d++) {
+      const th = document.getElementById(`thDay${d}`);
+      if (!th) continue;
+      // 清空原有 badge
+      const existingBadge = th.querySelector(".day-badge-today, .day-badge-tomorrow");
+      if (existingBadge) existingBadge.remove();
+      th.classList.remove("col-today", "col-tomorrow");
+
+      if (currentWeek === ACTUAL_CURRENT_WEEK) {
+        if (d === todayDayIdx) {
+          th.classList.add("col-today");
+          const b = document.createElement("span");
+          b.className = "day-badge-today";
+          b.innerText = "今天";
+          th.appendChild(b);
+        } else if (d === tomorrowDayIdx && todayDayIdx >= 1 && todayDayIdx <= 4) {
+          th.classList.add("col-tomorrow");
+          const b = document.createElement("span");
+          b.className = "day-badge-tomorrow";
+          b.innerText = "明日推播";
+          th.appendChild(b);
+        }
+      }
+    }
+
+    // 更新各格子是否屬於今天欄位
+    document.querySelectorAll(".slot-cell").forEach(cell => {
+      const slot = cell.getAttribute("data-slot");
+      const day = parseInt(slot.split("-")[1], 10);
+      if (currentWeek === ACTUAL_CURRENT_WEEK && day === todayDayIdx) {
+        cell.classList.add("col-today-cell");
+      } else {
+        cell.classList.remove("col-today-cell");
+      }
+    });
+  }
+
+  function goToCurrentWeek() {
+    currentWeek = ACTUAL_CURRENT_WEEK;
+    updateWeekView();
+  }
+
+  function goToNextWeek() {
+    if (currentWeek < TOTAL_WEEKS) {
+      currentWeek = ACTUAL_CURRENT_WEEK + 1;
+      updateWeekView();
+    }
+  }
+
+  function updateWeekView() {
+    weekSelectEl.value = currentWeek;
+    document.getElementById("weekDateRange").innerText = `(${getWeekRange(currentWeek)})`;
+    document.getElementById("prevWeekBtn").disabled = (currentWeek <= 1);
+    document.getElementById("nextWeekBtn").disabled = (currentWeek >= TOTAL_WEEKS);
+    updateDateOrientation();
+    updateCellBadges();
+
+    const tableEl = document.querySelector(".schedule-table");
+    if (tableEl) {
+      tableEl.classList.remove("table-animate");
+      void tableEl.offsetWidth;
+      tableEl.classList.add("table-animate");
+    }
+  }
+
+  document.getElementById("prevWeekBtn").onclick = () => {
+    if (currentWeek > 1) {
+      currentWeek--;
+      updateWeekView();
+    }
+  };
+
+  document.getElementById("nextWeekBtn").onclick = () => {
+    if (currentWeek < TOTAL_WEEKS) {
+      currentWeek++;
+      updateWeekView();
+    }
+  };
+
+  weekSelectEl.onchange = (e) => {
+    currentWeek = parseInt(e.target.value, 10);
+    updateWeekView();
+  };
+
+  function getFullKey(slotKey) {
+    return `w${currentWeek}_${slotKey}`;
+  }
+
+  // 判斷事項類型 (無表情符號)
+  function getItemCategory(txt) {
+    if (txt.includes('考') || txt.includes('測驗') || txt.includes('小考') || txt.includes('段考') || txt.includes('模考')) return 'exam';
+    if (txt.includes('作業') || txt.includes('報告') || txt.includes('功課') || txt.includes('習作') || txt.includes('學習單') || txt.includes('練習') || txt.includes('卷')) return 'homework';
+    if (txt.includes('帶') || txt.includes('準備') || txt.includes('講義') || txt.includes('器材') || txt.includes('用具') || txt.includes('課本')) return 'bring';
+    return 'other';
+  }
+
+  // 乾淨的類別專屬 SVG 圖示 (無表情符號，簡約專業)
+  const CATEGORY_ICONS = {
+    exam: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><line x1="10" y1="9" x2="8" y2="9"></line></svg>',
+    homework: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>',
+    bring: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path></svg>',
+    other: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>'
+  };
+
+  // 清理重複的類別文字前綴 (避免「[考試] 考試：2」重複書寫兩次)
+  function cleanTaskText(text, cat) {
+    if (!text) return "";
+    let cleaned = text.trim();
+    if (cat === 'exam') {
+      cleaned = cleaned.replace(/^(\[考試\]|【考試】|考試[:：\s]*)/i, '').trim();
+    } else if (cat === 'homework') {
+      cleaned = cleaned.replace(/^(\[作業\]|【作業】|作業[:：\s]*)/i, '').trim();
+    } else if (cat === 'bring') {
+      cleaned = cleaned.replace(/^(\[帶東西\]|【帶東西】|帶東西[:：\s]*|\[帶\]|【帶】|帶[:：\s]*)/i, '').trim();
+    } else {
+      cleaned = cleaned.replace(/^(\[事項\]|【事項】|事項[:：\s]*|\[待辦\]|【待辦】|待辦[:：\s]*)/i, '').trim();
+    }
+    return cleaned || text;
+  }
+
+  function updateCellBadges() {
+    document.querySelectorAll(".slot-cell").forEach(cell => {
+      const slot = cell.getAttribute("data-slot");
+      const fullKey = getFullKey(slot);
+      const list = todosData[fullKey] || [];
+      const oldContainer = cell.querySelector(".badge-container");
+      if (oldContainer) oldContainer.remove();
+
+      if (list.length > 0) {
+        cell.classList.add("has-items");
+        const container = document.createElement("div");
+        container.className = "badge-container";
+
+        const hasExam = list.some(i => !i.done && getItemCategory(i.text) === 'exam');
+        const hasHw = list.some(i => !i.done && getItemCategory(i.text) === 'homework');
+        const hasBring = list.some(i => !i.done && getItemCategory(i.text) === 'bring');
+
+        if (hasExam) {
+          const b = document.createElement("div");
+          b.className = "item-badge badge-exam";
+          b.innerText = "考";
+          container.appendChild(b);
+        }
+        if (hasHw) {
+          const b = document.createElement("div");
+          b.className = "item-badge badge-homework";
+          b.innerText = "作";
+          container.appendChild(b);
+        }
+        if (hasBring) {
+          const b = document.createElement("div");
+          b.className = "item-badge badge-bring";
+          b.innerText = "帶";
+          container.appendChild(b);
+        }
+
+        const totalBadge = document.createElement("div");
+        totalBadge.className = "item-badge";
+        totalBadge.innerText = list.length;
+        container.appendChild(totalBadge);
+
+        cell.appendChild(container);
+      } else {
+        cell.classList.remove("has-items");
+      }
+    });
+  }
+
+  function renderTodoList() {
+    const listEl = document.getElementById("todoList");
+    listEl.innerHTML = "";
+    const fullKey = getFullKey(currentSlotKey);
+    const items = todosData[fullKey] || [];
+
+    if (items.length === 0) {
+      listEl.innerHTML = '<li class="empty-msg">本週此堂課尚無事項</li>';
+      return;
+    }
+
+    items.forEach((item, idx) => {
+      const li = document.createElement("li");
+      li.className = "todo-item" + (item.done ? " done" : "");
+
+      const left = document.createElement("div");
+      left.className = "todo-item-left";
+
+      const chk = document.createElement("input");
+      chk.type = "checkbox";
+      chk.className = "todo-checkbox";
+      chk.checked = !!item.done;
+      chk.onchange = async (e) => {
+        const targetState = chk.checked;
+        const actionText = targetState ? "標記為已完成" : "取消已完成狀態";
+        const ok = await customConfirm(`確認要將「${item.text}」${actionText}嗎？`, "狀態確認");
+        if (!ok) {
+          chk.checked = !targetState;
+          return;
+        }
+        item.done = targetState;
+        saveTodos();
+        renderTodoList();
+        updateCellBadges();
+      };
+
+      const cat = getItemCategory(item.text);
+      const displayText = cleanTaskText(item.text, cat);
+      let catBadge = document.createElement("span");
+      catBadge.className = "type-badge " + (cat === 'exam' ? 'tag-exam' : cat === 'homework' ? 'tag-homework' : cat === 'bring' ? 'tag-bring' : 'tag-report');
+      catBadge.style.display = "inline-flex";
+      catBadge.style.alignItems = "center";
+      catBadge.style.gap = "4px";
+      const iconSvg = CATEGORY_ICONS[cat] || CATEGORY_ICONS.other;
+      const label = cat === 'exam' ? '考試' : cat === 'homework' ? '作業' : cat === 'bring' ? '帶東西' : '事項';
+      catBadge.innerHTML = `${iconSvg}<span>${label}</span>`;
+
+      const txt = document.createElement("span");
+      txt.className = "todo-item-text";
+      txt.innerText = displayText;
+
+      left.appendChild(chk);
+      left.appendChild(catBadge);
+      left.appendChild(txt);
+
+      const right = document.createElement("div");
+      right.className = "todo-item-right";
+
+      const author = item.author || null;
+      const authorName = author ? (author.displayName || author.name || "班級成員") : "系統";
+      const authorBadge = document.createElement("div");
+      authorBadge.className = "todo-author-badge";
+      authorBadge.title = `發布者: ${authorName}`;
+
+      if (author && author.pictureUrl) {
+        const img = document.createElement("img");
+        img.src = author.pictureUrl;
+        img.className = "todo-author-avatar";
+        img.alt = authorName;
+        const fallback = document.createElement("span");
+        fallback.className = "todo-author-avatar-fallback";
+        fallback.style.display = "none";
+        fallback.innerHTML = DEFAULT_USER_SVG;
+        img.onerror = () => { img.style.display = "none"; fallback.style.display = "inline-flex"; };
+        authorBadge.appendChild(img);
+        authorBadge.appendChild(fallback);
+      } else {
+        const fallback = document.createElement("span");
+        fallback.className = "todo-author-avatar-fallback";
+        fallback.innerHTML = DEFAULT_USER_SVG;
+        authorBadge.appendChild(fallback);
+      }
+
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "todo-author-name";
+      nameSpan.innerText = authorName;
+      authorBadge.appendChild(nameSpan);
+
+      const delBtn = document.createElement("button");
+      delBtn.className = "delete-btn";
+      delBtn.innerText = "刪除";
+      delBtn.onclick = async () => {
+        const ok = await customConfirm(`確認要刪除事項「${item.text}」嗎？`, "刪除確認");
+        if (!ok) {
+          return;
+        }
+        items.splice(idx, 1);
+        if (items.length === 0) delete todosData[fullKey];
+        saveTodos();
+        renderTodoList();
+        updateCellBadges();
+      };
+
+      right.appendChild(authorBadge);
+      right.appendChild(delBtn);
+
+      li.appendChild(left);
+      li.appendChild(right);
+      listEl.appendChild(li);
+    });
+  }
+
+  // 開啟事項彈窗 (觸發往上跳動畫並明確提示實際日期與防呆警示)
+  function openModal(slotKey, subjectName, dayIdx, periodIdx) {
+    if (!currentUser) {
+      showLoginGate();
+      return;
+    }
+    currentSlotKey = slotKey;
+
+    // 計算此格的精確年月日
+    const slotDate = new Date(SEMESTER_START.getTime() + (currentWeek - 1) * 7 * 86400000 + (dayIdx - 1) * 86400000);
+    const pad = n => String(n).padStart(2, '0');
+    const yyyy = slotDate.getFullYear();
+    const mm = pad(slotDate.getMonth() + 1);
+    const dd = pad(slotDate.getDate());
+
+    const now = new Date();
+    const todayZero = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const slotZero = new Date(yyyy, slotDate.getMonth(), slotDate.getDate());
+    const diffDays = Math.round((slotZero - todayZero) / 86400000);
+
+    const titleEl = document.getElementById("modalSlotTitle");
+    titleEl.innerText = `${dayNames[dayIdx]} ${periodNames[periodIdx]}`;
+
+    const relTag = document.getElementById("modalRelativeTag");
+    const warnBar = document.getElementById("modalWarningBar");
+
+    if (diffDays === 0) {
+      relTag.className = "modal-date-tag tag-is-current-week";
+      relTag.innerText = "今天";
+      warnBar.style.display = "none";
+    } else if (diffDays === 1) {
+      relTag.className = "modal-date-tag tag-is-next-week";
+      relTag.innerText = "明天 (今日17:00推播)";
+      warnBar.style.display = "none";
+    } else if (currentWeek === ACTUAL_CURRENT_WEEK) {
+      relTag.className = "modal-date-tag tag-is-current-week";
+      relTag.innerText = "本週";
+      warnBar.style.display = "none";
+    } else if (currentWeek === ACTUAL_CURRENT_WEEK + 1) {
+      relTag.className = "modal-date-tag tag-is-next-week";
+      relTag.innerText = "下週事項";
+      warnBar.style.display = "block";
+      warnBar.innerText = `注意：此為「下週」第 ${currentWeek} 週 (${mm}/${dd}) 的事項，非本週。`;
+    } else if (currentWeek < ACTUAL_CURRENT_WEEK) {
+      relTag.className = "modal-date-tag tag-is-other-week";
+      relTag.innerText = "歷史週次";
+      warnBar.style.display = "block";
+      warnBar.innerText = `注意：此為已過去之「第 ${currentWeek} 週 (${mm}/${dd})」課表。`;
+    } else {
+      relTag.className = "modal-date-tag tag-is-other-week";
+      relTag.innerText = `未來第 ${currentWeek} 週`;
+      warnBar.style.display = "block";
+      warnBar.innerText = `注意：此為未來「第 ${currentWeek} 週 (${mm}/${dd})」之預先排程。`;
+    }
+
+    document.getElementById("modalSlotSubject").innerText = subjectName || "(無排定課程)";
+    document.getElementById("modalExactDateStr").innerText = `${yyyy}年${mm}月${dd}日 (${dayNames[dayIdx]}) ｜ 第 ${currentWeek} 週`;
+
+    document.getElementById("todoInput").value = "";
+    renderTodoList();
+
+    // 觸發往上跳動畫
+    const modalEl = document.getElementById("todoModal");
+    const contentEl = document.getElementById("todoModalContent");
+    modalEl.classList.remove("is-closing");
+    contentEl.classList.remove("is-closing");
+    contentEl.style.animation = 'none';
+    contentEl.offsetHeight; // trigger reflow
+    contentEl.style.animation = '';
+
+    modalEl.style.display = "flex";
+    setTimeout(() => document.getElementById("todoInput").focus(), 80);
+  }
+
+  function closeModal() {
+    const modalEl = document.getElementById("todoModal");
+    const contentEl = document.getElementById("todoModalContent");
+    modalEl.classList.add("is-closing");
+    contentEl.classList.add("is-closing");
+    setTimeout(() => {
+      modalEl.style.display = "none";
+      modalEl.classList.remove("is-closing");
+      contentEl.classList.remove("is-closing");
+      currentSlotKey = null;
+    }, 180);
+  }
+
+  document.querySelectorAll(".slot-cell").forEach(cell => {
+    cell.addEventListener("click", () => {
+      const slot = cell.getAttribute("data-slot");
+      const [periodStr, dayStr] = slot.split("-");
+      const periodIdx = parseInt(periodStr, 10);
+      const dayIdx = parseInt(dayStr, 10);
+      const contentEl = cell.querySelector(".slot-content");
+      const subjectName = contentEl ? contentEl.innerText.replace(/\n/g, "") : "";
+      openModal(slot, subjectName, dayIdx, periodIdx);
+    });
+  });
+
+  document.getElementById("closeModalBtn").onclick = closeModal;
+  document.getElementById("todoModal").onclick = (e) => {
+    if (e.target.id === "todoModal") closeModal();
+  };
+
+  function insertTag(tagText) {
+    const input = document.getElementById("todoInput");
+    input.value = tagText + input.value;
+    input.focus();
+  }
+
+  async function handleAddTodo() {
+    if (!currentUser) {
+      showLoginGate();
+      return;
+    }
+    const input = document.getElementById("todoInput");
+    const val = input.value.trim();
+    if (!val || !currentSlotKey) return;
+
+    const dateStr = document.getElementById("modalExactDateStr").innerText;
+    const slotTitle = document.getElementById("modalSlotTitle").innerText;
+    const ok = await customConfirm(`確認要於「${dateStr} ${slotTitle}」新增此事項嗎？\n\n內容：${val}`, "新增事項確認");
+    if (!ok) {
+      return;
+    }
+
+    const fullKey = getFullKey(currentSlotKey);
+    if (!todosData[fullKey]) {
+      todosData[fullKey] = [];
+    }
+    const authorObj = {
+      name: currentUser.displayName || currentUser.name || "班級成員",
+      pictureUrl: currentUser.pictureUrl || "",
+      userId: currentUser.userId || ""
+    };
+    todosData[fullKey].push({
+      text: val,
+      done: false,
+      author: authorObj,
+      createdAt: new Date().toISOString()
+    });
+    saveTodos();
+    input.value = "";
+    updateCellBadges();
+    closeModal();
+  }
+
+  document.getElementById("addTodoBtn").onclick = handleAddTodo;
+  document.getElementById("todoInput").onkeydown = (e) => {
+    if (e.key === "Enter") handleAddTodo();
+  };
+
+  // --- 設定與預覽彈窗 (需管理員權限) ---
+  async function openSettingsModal() {
+    if (!currentUser) {
+      showLoginGate();
+      return;
+    }
+
+    if (!isCurrentUserAdmin()) {
+      const ok = await customConfirm(
+        `進入設定需要管理員權限。\n目前登入帳號「${currentUser.displayName || currentUser.name}」非管理員。\n\n是否立即將目前帳號切換/設為管理員「林祺倫」並進入設定？`,
+        "管理員權限驗證"
+      );
+      if (ok) {
+        currentUser = {
+          name: "林祺倫",
+          displayName: "林祺倫",
+          pictureUrl: currentUser.pictureUrl || "",
+          userId: "林祺倫"
+        };
+        localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
+        sessionStorage.setItem("ckhs_is_admin", "true");
+        updateUserUI();
+      } else {
+        return;
+      }
+    }
+
+    const modalEl = document.getElementById("settingsModal");
+    const contentEl = document.getElementById("settingsModalContent");
+    modalEl.classList.remove("is-closing");
+    contentEl.classList.remove("is-closing");
+    contentEl.style.animation = 'none';
+    contentEl.offsetHeight; // trigger reflow
+    contentEl.style.animation = '';
+
+    modalEl.style.display = "flex";
+    try {
+      const res = await fetch('/api/settings', { headers: getAdminHeaders() });
+      if (res.status === 403) {
+        closeSettingsModal();
+        await customAlert("需要管理員權限才能查看設定。", "存取受限");
+        return;
+      }
+      const json = await res.json();
+      if (json.success && json.data) {
+        const tokenInput = document.getElementById("inputToken");
+        const tokenHint = document.getElementById("tokenEnvHint");
+        if (json.data.has_token) {
+          tokenInput.value = "";
+          tokenInput.placeholder = json.data.line_channel_access_token_masked
+            ? `已設定 Token: ${json.data.line_channel_access_token_masked} (留空保持不變)`
+            : "已設定 Token (留空保持不變)";
+        } else {
+          tokenInput.value = "";
+          tokenInput.placeholder = "貼上 Channel Access Token 或透過環境變數設定";
+        }
+
+        if (json.data.line_channel_access_token_from_env) {
+          if (tokenHint) tokenHint.innerHTML = "已自環境變數 <code>LINE_CHANNEL_ACCESS_TOKEN</code> 載入 (可留空保持使用環境變數)";
+        } else {
+          if (tokenHint) tokenHint.innerHTML = "支援伺服器環境變數：<code>LINE_CHANNEL_ACCESS_TOKEN</code>";
+        }
+
+        document.getElementById("inputGroupId").value = json.data.line_group_id || "";
+        document.getElementById("inputLiffId").value = json.data.line_liff_id || "";
+        document.getElementById("inputRemindTime").value = json.data.remind_time || "17:00";
+        document.getElementById("inputIsActive").value = json.data.is_active || "1";
+
+        const currentGrp = json.data.line_group_id || "";
+        loadGroupsList(currentGrp);
+
+        const hint = document.getElementById("detectedHint");
+        if (json.data.last_detected_group_id) {
+          hint.style.display = "block";
+          hint.innerHTML = `最近偵測到的群組 ID: <code>${json.data.last_detected_group_id}</code> <a href="#" onclick="document.getElementById('inputGroupId').value='${json.data.last_detected_group_id}'; return false;">填入</a>`;
+        } else {
+          hint.style.display = "none";
+        }
+      }
+    } catch (e) {}
+    loadPreview();
+  }
+
+  let loadedGroups = [];
+  async function loadGroupsList(currentGroupId) {
+    const dropdown = document.getElementById("groupSelectDropdown");
+    if (!dropdown) return;
+    try {
+      const res = await fetch('/api/groups', { headers: getAdminHeaders() });
+      const json = await res.json();
+      if (json.success && Array.isArray(json.data)) {
+        loadedGroups = json.data;
+        dropdown.innerHTML = "";
+
+        const defaultOpt = document.createElement("option");
+        defaultOpt.value = "";
+        defaultOpt.innerText = loadedGroups.length > 0 ? "-- 請選擇推播目標群組 --" : "-- 尚未偵測到群組 (請先拉機器人入群) --";
+        dropdown.appendChild(defaultOpt);
+
+        let matched = false;
+        loadedGroups.forEach(g => {
+          const opt = document.createElement("option");
+          opt.value = g.group_id;
+          const name = g.group_name ? `${g.group_name} (${g.group_id})` : `LINE 群組 (${g.group_id})`;
+          opt.innerText = name;
+          if (currentGroupId && g.group_id === currentGroupId) {
+            opt.selected = true;
+            matched = true;
+          }
+          dropdown.appendChild(opt);
+        });
+
+        if (currentGroupId && !matched) {
+          const customOpt = document.createElement("option");
+          customOpt.value = currentGroupId;
+          customOpt.innerText = `目前設定 (${currentGroupId})`;
+          customOpt.selected = true;
+          dropdown.appendChild(customOpt);
+        }
+      }
+    } catch (e) {
+      console.warn('載入群組列表失敗', e);
+    }
+  }
+
+  function onGroupSelectChange(val) {
+    if (val) {
+      document.getElementById("inputGroupId").value = val;
+    }
+  }
+
+  function closeSettingsModal() {
+    const modalEl = document.getElementById("settingsModal");
+    const contentEl = document.getElementById("settingsModalContent");
+    modalEl.classList.add("is-closing");
+    contentEl.classList.add("is-closing");
+    setTimeout(() => {
+      modalEl.style.display = "none";
+      modalEl.classList.remove("is-closing");
+      contentEl.classList.remove("is-closing");
+    }, 180);
+  }
+
+  document.getElementById("settingsModal").onclick = (e) => {
+    if (e.target.id === "settingsModal") closeSettingsModal();
+  };
+
+  let currentPreviewMode = 'card';
+  function switchPreviewMode(mode) {
+    currentPreviewMode = mode;
+    const cardContainer = document.getElementById("previewCardContainer");
+    const textContainer = document.getElementById("previewTextContainer");
+    const cardBtn = document.getElementById("previewModeCardBtn");
+    const textBtn = document.getElementById("previewModeTextBtn");
+
+    if (mode === 'card') {
+      cardContainer.style.display = "flex";
+      textContainer.style.display = "none";
+      cardContainer.classList.remove("tab-animate");
+      void cardContainer.offsetWidth;
+      cardContainer.classList.add("tab-animate");
+      cardBtn.style.background = "#0f172a";
+      cardBtn.style.color = "#fff";
+      textBtn.style.background = "#fff";
+      textBtn.style.color = "#000";
+    } else {
+      cardContainer.style.display = "none";
+      textContainer.style.display = "block";
+      textContainer.classList.remove("tab-animate");
+      void textContainer.offsetWidth;
+      textContainer.classList.add("tab-animate");
+      cardBtn.style.background = "#fff";
+      cardBtn.style.color = "#000";
+      textBtn.style.background = "#0f172a";
+      textBtn.style.color = "#fff";
+    }
+  }
+
+  async function loadPreview() {
+    document.getElementById("previewTextContent").innerText = "載入明日預覽中...";
+    document.getElementById("flexCardLargeDate").innerText = "載入中...";
+    document.getElementById("flexCardSubInfo").innerText = "載入中...";
+    document.getElementById("flexCardBody").innerHTML = '<div style="color:#64748b; font-size:12px; text-align:center; padding:16px 0;">載入明日資料中...</div>';
+
+    try {
+      const res = await fetch('/api/preview-tomorrow');
+      const data = await res.json();
+      if (data.success) {
+        document.getElementById("previewTextContent").innerText = data.previewText;
+
+        // 大字日期與星期幾 (例如：9月24日 星期四)
+        const parts = data.targetDate.split("-");
+        const m = parseInt(parts[1], 10);
+        const d = parseInt(parts[2], 10);
+        const fullDay = data.dayName.replace("週", "星期");
+        document.getElementById("flexCardLargeDate").innerText = `${m}月${d}日 ${fullDay}`;
+        document.getElementById("flexCardSubInfo").innerText = `高二10 ｜ 第 ${data.weekNum} 週`;
+
+        let bodyHtml = "";
+        if (data.classes && data.classes.length > 0) {
+          data.classes.forEach(c => {
+            const startTime = c.time.split('~')[0];
+            let todosHtml = "";
+            (c.todos || []).forEach(t => {
+              const cat = getItemCategory(t.text);
+              const displayText = cleanTaskText(t.text, cat);
+              let badgeColor = "#475569";
+              let badgeBg = "#F1F5F9";
+              let badgeLabel = "事項";
+              if (cat === 'exam') {
+                badgeColor = "#DC2626";
+                badgeBg = "#FEE2E2";
+                badgeLabel = "考試";
+              } else if (cat === 'homework') {
+                badgeColor = "#D97706";
+                badgeBg = "#FEF3C7";
+                badgeLabel = "作業";
+              } else if (cat === 'bring') {
+                badgeColor = "#059669";
+                badgeBg = "#D1FAE5";
+                badgeLabel = "帶東西";
+              }
+
+              const iconSvg = CATEGORY_ICONS[cat] || CATEGORY_ICONS.other;
+              let authorChipHtml = "";
+              if (t.author && (t.author.displayName || t.author.name)) {
+                const aName = escapeHtml(t.author.displayName || t.author.name);
+                let aAvatar = "";
+                if (t.author.pictureUrl) {
+                  aAvatar = `<img src="${escapeHtml(t.author.pictureUrl)}" class="line-flex-author-avatar" alt="${aName}" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline-flex';" /><span class="line-flex-author-fallback" style="display:none;">${DEFAULT_USER_SVG}</span>`;
+                } else {
+                  aAvatar = `<span class="line-flex-author-fallback">${DEFAULT_USER_SVG}</span>`;
+                }
+                authorChipHtml = `
+                  <span class="line-flex-author-chip" title="發布者: ${aName}">
+                    ${aAvatar}
+                    <span>${aName}</span>
+                  </span>
+                `;
+              }
+
+              todosHtml += `
+                <div class="line-flex-todo-row">
+                  <span class="line-flex-todo-badge" style="background:${badgeBg}; color:${badgeColor};" title="${badgeLabel}">${iconSvg}</span>
+                  <span class="line-flex-todo-text">${displayText}</span>
+                  ${authorChipHtml}
+                </div>
+              `;
+            });
+
+            bodyHtml += `
+              <div class="line-flex-period-block">
+                <div class="line-flex-period-title">
+                  <span>${c.periodName} ${c.subject}</span>
+                  <span class="line-flex-period-time">${startTime}</span>
+                </div>
+                ${todosHtml}
+              </div>
+            `;
+          });
+        } else {
+          bodyHtml = `
+            <div class="line-flex-empty-notice">
+              明日無排定事項
+            </div>
+          `;
+        }
+
+        document.getElementById("flexCardBody").innerHTML = bodyHtml;
+      } else {
+        document.getElementById("previewTextContent").innerText = "預覽失敗：" + (data.error || "未知錯誤");
+        document.getElementById("flexCardBody").innerText = "預覽失敗：" + (data.error || "未知錯誤");
+      }
+    } catch (e) {
+      document.getElementById("previewTextContent").innerText = "無法連線至伺服器";
+      document.getElementById("flexCardBody").innerText = "無法連線至伺服器";
+    }
+  }
+
+  async function handleSendTest() {
+    const ok = await customConfirm("確認要立即發送明日課表測試訊息至指定的 LINE 群組嗎？", "發送測試確認");
+    if (!ok) {
+      return;
+    }
+
+    const btn = document.getElementById("testSendBtn");
+    btn.disabled = true;
+    btn.innerText = "發送中...";
+    try {
+      const res = await fetch('/api/send-test', {
+        method: 'POST',
+        headers: getAdminHeaders()
+      });
+      const json = await res.json();
+      if (json.success) {
+        await customAlert("明日課表與提醒已成功推播至 LINE 群組。", "發送成功");
+      } else {
+        await customAlert("發送失敗：" + json.error, "發送失敗");
+      }
+    } catch (e) {
+      await customAlert("網路連線錯誤，請確認後端服務運作中。", "連線錯誤");
+    } finally {
+      btn.disabled = false;
+      btn.innerText = "發送測試至 LINE";
+    }
+  }
+
+  async function handleSaveSettings(e) {
+    e.preventDefault();
+    const ok = await customConfirm("確認要儲存目前的 LINE 提醒設定並套用排程嗎？", "儲存設定確認");
+    if (!ok) {
+      return;
+    }
+
+    const token = document.getElementById("inputToken").value.trim();
+    const groupId = document.getElementById("inputGroupId").value.trim();
+    const liffId = document.getElementById("inputLiffId").value.trim();
+    const remindTime = document.getElementById("inputRemindTime").value;
+    const isActive = document.getElementById("inputIsActive").value;
+
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: getAdminHeaders(),
+        body: JSON.stringify({
+          line_channel_access_token: token,
+          line_group_id: groupId,
+          line_liff_id: liffId,
+          remind_time: remindTime,
+          is_active: isActive
+        })
+      });
+      const json = await res.json();
+      if (json.success) {
+        currentLiffId = liffId;
+        const noticeEl = document.getElementById("liffStatusNotice");
+        if (noticeEl) {
+          noticeEl.innerText = liffId ? `已啟用 LIFF 官方驗證 (ID: ${liffId.substring(0, 8)}...)` : "未設定 LIFF ID";
+        }
+        await customAlert("LINE 設定已儲存。", "設定成功");
+        closeSettingsModal();
+      } else {
+        await customAlert("儲存失敗：" + json.error, "儲存失敗");
+      }
+    } catch (e) {
+      await customAlert("儲存失敗，請檢查後端連線。", "連線錯誤");
+    }
+  }
+
+  try { updateWeekView(); } catch (e) { console.error(e); }
+  try { syncWithServer(); } catch (e) { console.error(e); }
+
+  // 即使有任何例外，也一定執行強制登入邏輯
+  initLiff().catch(err => {
+    console.error("initLiff 執行失敗:", err);
+    currentUser = null;
+    updateUserUI();
+    showLoginGate();
+  });
+
+  // 後備保險：數秒後若仍無使用者身分，強制顯示登入擋板
+  setTimeout(() => {
+    if (!currentUser) {
+      showLoginGate();
+    }
+  }, 3000);
+</script>
+
+</body>
+</html>

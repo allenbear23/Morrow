@@ -1,0 +1,105 @@
+const Database = require('better-sqlite3');
+const path = require('path');
+const fs = require('fs');
+
+const defaultPath = path.resolve(__dirname, 'database.sqlite');
+const dbPath = process.env.DB_PATH ? path.resolve(process.env.DB_PATH) : defaultPath;
+
+const dbDir = path.dirname(dbPath);
+if (!fs.existsSync(dbDir)) {
+  fs.mkdirSync(dbDir, { recursive: true });
+}
+
+const db = new Database(dbPath);
+
+// 啟用 WAL 模式以提升效能
+db.pragma('journal_mode = WAL');
+
+// 初始化資料庫綱要
+db.exec(`
+  CREATE TABLE IF NOT EXISTS schedules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    category TEXT DEFAULT 'course', -- course=課程, exam=考試, homework=作業, bring=帶東西, other=其他
+    day_of_week INTEGER, -- 1=週一, 2=週二, ..., 7=週日
+    start_time TEXT NOT NULL, -- HH:mm
+    end_time TEXT NOT NULL,   -- HH:mm
+    location TEXT,
+    instructor TEXT,
+    color TEXT DEFAULT '#4F46E5',
+    note TEXT,
+    is_recurring INTEGER DEFAULT 1, -- 1: 每週重複, 0: 單次行程
+    specific_date TEXT,            -- YYYY-MM-DD
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS todos (
+    key TEXT PRIMARY KEY,
+    data TEXT NOT NULL,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS line_groups (
+    group_id TEXT PRIMARY KEY,
+    group_name TEXT,
+    picture_url TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS admin_users (
+    user_id TEXT PRIMARY KEY,
+    user_name TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+`);
+
+// 自動遷移 category 欄位 (若先前建立之資料表尚未包含)
+try {
+  db.exec("ALTER TABLE schedules ADD COLUMN category TEXT DEFAULT 'course'");
+} catch (e) {
+  // 欄位已存在則忽略
+}
+
+// 初始化預設管理員「林祺倫」
+try {
+  db.prepare(`
+    INSERT OR IGNORE INTO admin_users (user_id, user_name)
+    VALUES ('林祺倫', '林祺倫')
+  `).run();
+} catch (e) {}
+
+// 初始化已知的預設目標群組
+try {
+  db.prepare(`
+    INSERT OR IGNORE INTO line_groups (group_id, group_name)
+    VALUES ('C564521f67b22a69898f091bfe27a9a26', '林祺倫')
+  `).run();
+} catch (e) {}
+
+// 預設設定
+const defaultSettings = [
+  { key: 'line_channel_access_token', value: '' },
+  { key: 'line_group_id', value: 'C564521f67b22a69898f091bfe27a9a26' },
+  { key: 'remind_time', value: '17:00' }, // 每日提醒時間 (HH:mm)
+  { key: 'is_active', value: '1' }         // 是否啟用自動提醒
+];
+
+const insertSetting = db.prepare(`
+  INSERT OR IGNORE INTO settings (key, value) VALUES (@key, @value)
+`);
+
+for (const setting of defaultSettings) {
+  insertSetting.run(setting);
+}
+
+try {
+  db.prepare(`UPDATE settings SET value = 'C564521f67b22a69898f091bfe27a9a26' WHERE key = 'line_group_id' AND (value IS NULL OR value = '')`).run();
+} catch (e) {}
+
+module.exports = db;
