@@ -51,6 +51,12 @@ db.exec(`
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
   );
+
+  CREATE TABLE IF NOT EXISTS admin_users (
+    user_id TEXT PRIMARY KEY,
+    user_name TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
 `);
 
 // 自動遷移 category 欄位 (若先前建立之資料表尚未包含)
@@ -59,6 +65,14 @@ try {
 } catch (e) {
   // 欄位已存在則忽略
 }
+
+// 初始化預設管理員「林祺倫」
+try {
+  db.prepare(`
+    INSERT OR IGNORE INTO admin_users (user_id, user_name)
+    VALUES ('林祺倫', '林祺倫')
+  `).run();
+} catch (e) {}
 
 // 預設設定
 const defaultSettings = [

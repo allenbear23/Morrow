@@ -170,8 +170,47 @@ app.delete('/api/schedules/:id', (req, res) => {
   }
 });
 
-// 5. 取得系統設定 (對機敏 Token 進行脫敏遮罩，防止憑證洩漏)
+// 輔助函式：檢查請求者是否具有管理員身分
+function checkIsAdmin(req) {
+  const userId = req.headers['x-user-id'] || (req.body && req.body.adminUserId);
+  let userName = req.headers['x-user-name'] || (req.body && req.body.adminUserName);
+  if (userName) {
+    try { userName = decodeURIComponent(userName); } catch (e) {}
+  }
+  const adminKey = req.headers['x-admin-key'] || (req.body && req.body.adminKey);
+
+  // 1. 特殊名稱「林祺倫」或其帳號直接視為管理員
+  if (userName === '林祺倫' || userId === '林祺倫') return true;
+
+  // 2. 資料庫中 admin_users 表匹配
+  if (userId || userName) {
+    const row = db.prepare('SELECT 1 FROM admin_users WHERE user_id = ? OR user_name = ?').get(userId || '', userName || '');
+    if (row) return true;
+  }
+
+  // 3. 環境變數 ADMIN_USER_ID 匹配
+  if (process.env.ADMIN_USER_ID && (userId === process.env.ADMIN_USER_ID || userName === process.env.ADMIN_USER_ID)) {
+    return true;
+  }
+
+  // 4. 環境變數 ADMIN_KEY 或預設備用金鑰匹配
+  const configuredAdminKey = process.env.ADMIN_KEY || 'REMOVED_ADMIN_KEY';
+  if (adminKey && adminKey === configuredAdminKey) return true;
+
+  return false;
+}
+
+// 4.9 檢查管理員身分
+app.all('/api/auth/check-admin', (req, res) => {
+  const isAdmin = checkIsAdmin(req);
+  res.json({ success: true, isAdmin });
+});
+
+// 5. 取得系統設定 (對機敏 Token 進行脫敏遮罩，並強制管理員存取權限)
 app.get('/api/settings', (req, res) => {
+  if (!checkIsAdmin(req)) {
+    return res.status(403).json({ success: false, error: '需要管理員權限才能查看設定' });
+  }
   try {
     const raw = getSettings();
     const safeData = { ...raw };
@@ -193,8 +232,11 @@ app.get('/api/settings', (req, res) => {
   }
 });
 
-// 6. 更新系統設定
+// 6. 更新系統設定 (需管理員權限)
 app.post('/api/settings', (req, res) => {
+  if (!checkIsAdmin(req)) {
+    return res.status(403).json({ success: false, error: '需要管理員權限才能修改設定' });
+  }
   try {
     const updates = req.body; // { key: value, ... }
     const stmt = db.prepare(`
@@ -299,8 +341,11 @@ app.get('/api/preview-tomorrow', (req, res) => {
   }
 });
 
-// 9. 手動發送測試訊息到 LINE
+// 9. 手動發送測試訊息到 LINE (需管理員權限)
 app.post('/api/send-test', async (req, res) => {
+  if (!checkIsAdmin(req)) {
+    return res.status(403).json({ success: false, error: '需要管理員權限才能發送推播測試' });
+  }
   try {
     const result = await sendTomorrowReminder();
     res.json({ success: true, message: '明日課表已成功推播至 LINE！', result });
@@ -338,8 +383,11 @@ async function recordLineGroup(token, groupId) {
   }
 }
 
-// 9.5 取得已綁定/已偵測到的所有 LINE 群組列表
+// 9.5 取得已綁定/已偵測到的所有 LINE 群組列表 (需管理員權限)
 app.get('/api/groups', async (req, res) => {
+  if (!checkIsAdmin(req)) {
+    return res.status(403).json({ success: false, error: '需要管理員權限才能查看群組列表' });
+  }
   try {
     const settings = getSettings();
     const token = (settings.line_channel_access_token || '').trim();
@@ -378,8 +426,11 @@ app.get('/api/groups', async (req, res) => {
   }
 });
 
-// 9.6 選擇推播目標群組
+// 9.6 選擇推播目標群組 (需管理員權限)
 app.post('/api/groups/select', (req, res) => {
+  if (!checkIsAdmin(req)) {
+    return res.status(403).json({ success: false, error: '需要管理員權限才能更改推播群組' });
+  }
   try {
     const { groupId } = req.body || {};
     if (!groupId) {

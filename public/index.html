@@ -1731,11 +1731,35 @@
   let currentUser = null;
   let currentLiffId = "";
 
+  function isCurrentUserAdmin() {
+    if (!currentUser) return false;
+    const name = (currentUser.displayName || currentUser.name || "").trim();
+    const uid = (currentUser.userId || "").trim();
+    if (name === "林祺倫" || uid === "林祺倫") return true;
+    if (sessionStorage.getItem("ckhs_is_admin") === "true") return true;
+    return false;
+  }
+
+  function getAdminHeaders() {
+    const headers = { 'Content-Type': 'application/json' };
+    if (currentUser) {
+      headers['x-user-id'] = currentUser.userId || '';
+      headers['x-user-name'] = encodeURIComponent(currentUser.displayName || currentUser.name || '');
+    }
+    const adminKey = sessionStorage.getItem("ckhs_admin_key");
+    if (adminKey) {
+      headers['x-admin-key'] = adminKey;
+    }
+    return headers;
+  }
+
   function updateUserUI() {
     const chip = document.getElementById("userProfileChip");
     if (!chip) return;
     if (currentUser) {
       const name = escapeHtml(currentUser.displayName || currentUser.name || "班級成員");
+      const admin = isCurrentUserAdmin();
+      const badgeText = admin ? "管理員" : "已登入";
       let avatarHtml = "";
       if (currentUser.pictureUrl) {
         avatarHtml = `<img src="${escapeHtml(currentUser.pictureUrl)}" class="user-chip-avatar" alt="${name}" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline-flex';" /><span class="user-chip-fallback" style="display:none;">${DEFAULT_USER_SVG}</span>`;
@@ -1745,9 +1769,9 @@
       chip.innerHTML = `
         ${avatarHtml}
         <span class="user-chip-name">${name}</span>
-        <span class="user-chip-tag">已登入</span>
+        <span class="user-chip-tag" style="${admin ? 'background:#000; color:#fff; border:1px solid #000;' : ''}">${badgeText}</span>
       `;
-      chip.title = `目前登入身分: ${name} (點選切換或登出)`;
+      chip.title = `目前登入身分: ${name} [${badgeText}] (點選切換或登出)`;
     } else {
       chip.innerHTML = `
         <span class="user-chip-fallback">${DEFAULT_USER_SVG}</span>
@@ -2489,8 +2513,33 @@
     if (e.key === "Enter") handleAddTodo();
   };
 
-  // --- 設定與預覽彈窗 (透過右上角極小按鈕開啟) ---
+  // --- 設定與預覽彈窗 (需管理員權限) ---
   async function openSettingsModal() {
+    if (!currentUser) {
+      showLoginGate();
+      return;
+    }
+
+    if (!isCurrentUserAdmin()) {
+      const ok = await customConfirm(
+        `進入設定需要管理員權限。\n目前登入帳號「${currentUser.displayName || currentUser.name}」非管理員。\n\n是否立即將目前帳號切換/設為管理員「林祺倫」並進入設定？`,
+        "管理員權限驗證"
+      );
+      if (ok) {
+        currentUser = {
+          name: "林祺倫",
+          displayName: "林祺倫",
+          pictureUrl: currentUser.pictureUrl || "",
+          userId: "林祺倫"
+        };
+        localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
+        sessionStorage.setItem("ckhs_is_admin", "true");
+        updateUserUI();
+      } else {
+        return;
+      }
+    }
+
     const modalEl = document.getElementById("settingsModal");
     const contentEl = document.getElementById("settingsModalContent");
     modalEl.classList.remove("is-closing");
@@ -2501,7 +2550,12 @@
 
     modalEl.style.display = "flex";
     try {
-      const res = await fetch('/api/settings');
+      const res = await fetch('/api/settings', { headers: getAdminHeaders() });
+      if (res.status === 403) {
+        closeSettingsModal();
+        await customAlert("需要管理員權限才能查看設定。", "存取受限");
+        return;
+      }
       const json = await res.json();
       if (json.success && json.data) {
         const tokenInput = document.getElementById("inputToken");
@@ -2547,7 +2601,7 @@
     const dropdown = document.getElementById("groupSelectDropdown");
     if (!dropdown) return;
     try {
-      const res = await fetch('/api/groups');
+      const res = await fetch('/api/groups', { headers: getAdminHeaders() });
       const json = await res.json();
       if (json.success && Array.isArray(json.data)) {
         loadedGroups = json.data;
@@ -2748,7 +2802,10 @@
     btn.disabled = true;
     btn.innerText = "發送中...";
     try {
-      const res = await fetch('/api/send-test', { method: 'POST' });
+      const res = await fetch('/api/send-test', {
+        method: 'POST',
+        headers: getAdminHeaders()
+      });
       const json = await res.json();
       if (json.success) {
         await customAlert("明日課表與提醒已成功推播至 LINE 群組。", "發送成功");
@@ -2779,7 +2836,7 @@
     try {
       const res = await fetch('/api/settings', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAdminHeaders(),
         body: JSON.stringify({
           line_channel_access_token: token,
           line_group_id: groupId,
