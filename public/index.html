@@ -2491,9 +2491,8 @@
     });
     saveTodos();
     input.value = "";
-    renderTodoList();
     updateCellBadges();
-    input.focus();
+    closeModal();
   }
 
   document.getElementById("addTodoBtn").onclick = handleAddTodo;
