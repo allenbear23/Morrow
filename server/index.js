@@ -1,10 +1,11 @@
+require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
 const db = require('./db');
 const { getSettings } = require('./config');
 const { initScheduler, getTomorrowScheduleData, sendTomorrowReminder, getAllTodos } = require('./scheduler');
-const { sendLinePushMessage, verifyLineIdToken } = require('./line');
+const { sendLinePushMessage, sendLineReplyMessage, getGroupSummary, verifyLineIdToken } = require('./line');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -173,6 +174,11 @@ app.post('/api/settings', (req, res) => {
 
     const updateTx = db.transaction((data) => {
       for (const [key, value] of Object.entries(data)) {
+        if (value === undefined || value === null) continue;
+        // 若環境變數已設定 Token 且前端傳入空值，略過更新避免覆蓋
+        if (key === 'line_channel_access_token' && String(value).trim() === '' && process.env.LINE_CHANNEL_ACCESS_TOKEN) {
+          continue;
+        }
         stmt.run(key, String(value));
       }
     });
@@ -260,23 +266,194 @@ app.post('/api/send-test', async (req, res) => {
   }
 });
 
-// 10. LINE Webhook (接收並記錄 Group ID，方便使用者查找群組 ID)
-app.post('/api/webhook', (req, res) => {
+// 輔助函式：記錄或更新已加入的 LINE 群組資訊
+async function recordLineGroup(token, groupId) {
+  if (!groupId) return;
+  let groupName = null;
+  let pictureUrl = null;
+  if (token) {
+    try {
+      const summary = await getGroupSummary(token, groupId);
+      if (summary) {
+        groupName = summary.groupName || null;
+        pictureUrl = summary.pictureUrl || null;
+      }
+    } catch (e) {}
+  }
+
+  try {
+    db.prepare(`
+      INSERT INTO line_groups (group_id, group_name, picture_url, updated_at)
+      VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+      ON CONFLICT(group_id) DO UPDATE SET
+        group_name = COALESCE(excluded.group_name, line_groups.group_name),
+        picture_url = COALESCE(excluded.picture_url, line_groups.picture_url),
+        updated_at = CURRENT_TIMESTAMP
+    `).run(groupId, groupName, pictureUrl);
+  } catch (err) {
+    console.warn('[LINE Groups DB] 記錄群組失敗:', err.message);
+  }
+}
+
+// 9.5 取得已綁定/已偵測到的所有 LINE 群組列表
+app.get('/api/groups', async (req, res) => {
+  try {
+    const settings = getSettings();
+    const token = (settings.line_channel_access_token || '').trim();
+    const currentGroupId = (settings.line_group_id || '').trim();
+
+    // 如果 currentGroupId 存在但尚未在表中，主動插入
+    if (currentGroupId) {
+      await recordLineGroup(token, currentGroupId);
+    }
+    if (settings.last_detected_group_id) {
+      await recordLineGroup(token, settings.last_detected_group_id);
+    }
+
+    const groups = db.prepare('SELECT * FROM line_groups ORDER BY updated_at DESC').all();
+
+    // 對於尚未有群組名稱的項目，嘗試即時非同步補全名稱
+    for (const g of groups) {
+      if (!g.group_name && token) {
+        const summary = await getGroupSummary(token, g.group_id);
+        if (summary && summary.groupName) {
+          g.group_name = summary.groupName;
+          g.picture_url = summary.pictureUrl || null;
+          db.prepare('UPDATE line_groups SET group_name = ?, picture_url = ? WHERE group_id = ?')
+            .run(g.group_name, g.picture_url, g.group_id);
+        }
+      }
+    }
+
+    res.json({
+      success: true,
+      current_group_id: currentGroupId,
+      data: groups
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 9.6 選擇推播目標群組
+app.post('/api/groups/select', (req, res) => {
+  try {
+    const { groupId } = req.body || {};
+    if (!groupId) {
+      return res.status(400).json({ success: false, error: '未提供 groupId' });
+    }
+
+    db.prepare(`
+      INSERT INTO settings (key, value) VALUES ('line_group_id', ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `).run(groupId);
+
+    res.json({ success: true, line_group_id: groupId });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 10. LINE Webhook (接收並記錄 Group ID、進群自動綁定、支援群組查詢指令)
+app.post('/api/webhook', async (req, res) => {
+  // 立即回傳 200 給 LINE，避免逾時重發
+  res.status(200).json({ success: true });
+
   try {
     const events = req.body.events || [];
-    events.forEach(evt => {
+    const settings = getSettings();
+    const token = (settings.line_channel_access_token || '').trim();
+
+    for (const evt of events) {
       const source = evt.source || {};
-      if (source.groupId) {
-        console.log(`[LINE Webhook] 偵測到 Group ID: ${source.groupId}`);
+      const groupId = source.groupId || source.roomId;
+
+      // 1. 若事件來自群組/聊天室，持續更新最後偵測到的群組 ID 並記錄群組清單
+      if (groupId) {
+        console.log(`[LINE Webhook] 偵測到群組 ID: ${groupId}`);
         db.prepare(`
           INSERT INTO settings (key, value) VALUES ('last_detected_group_id', ?)
           ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        `).run(source.groupId);
+        `).run(groupId);
+
+        // 異步儲存/更新群組名稱與資訊
+        recordLineGroup(token, groupId).catch(() => {});
+
+        // 若系統尚未設定目標群組 ID，自動直接綁定為目標群組
+        if (!settings.line_group_id) {
+          db.prepare(`
+            INSERT INTO settings (key, value) VALUES ('line_group_id', ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+          `).run(groupId);
+          console.log(`[LINE Webhook] 系統尚未綁定群組，已自動將此群組設為推播目標: ${groupId}`);
+        }
       }
-    });
-    res.json({ success: true });
+
+      // 2. 機器人被加入群組事件 (join)
+      if (evt.type === 'join' && groupId && evt.replyToken && token) {
+        try {
+          db.prepare(`
+            INSERT INTO settings (key, value) VALUES ('line_group_id', ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+          `).run(groupId);
+
+          const welcomeMsg = {
+            type: 'text',
+            text: `【建中高二10 課表提醒系統】\n已成功加入群組！\n本群組 ID：${groupId}\n\n已自動設定為每日提醒推播目標群組。\n每日將於 ${settings.remind_time || '17:00'} 自動推送明日課表。\n在群組輸入「課表」可隨時查詢明日課表。`
+          };
+          await sendLineReplyMessage(token, evt.replyToken, welcomeMsg);
+        } catch (err) {
+          console.error('[LINE Webhook] join 事件處理失敗:', err.message);
+        }
+      }
+
+      // 3. 群組文字訊息事件 (message) - 支援關鍵字互動
+      if (evt.type === 'message' && evt.message && evt.message.type === 'text' && evt.replyToken && token) {
+        const text = evt.message.text.trim();
+
+        // (1) 查詢明日課表
+        if (text === '課表' || text === '明日課表' || text === '明天課表') {
+          try {
+            const data = getTomorrowScheduleData();
+            let msgToSend = data.flexMessage;
+            try {
+              await sendLineReplyMessage(token, evt.replyToken, msgToSend);
+            } catch {
+              await sendLineReplyMessage(token, evt.replyToken, data.textMessage);
+            }
+          } catch (err) {
+            console.error('[LINE Webhook] 課表查詢回覆失敗:', err.message);
+          }
+        }
+        // (2) 群組 ID / 手動綁定
+        else if (text === '群組ID' || text === '群組id' || text === '綁定' || text === '綁定群組') {
+          try {
+            if (groupId) {
+              db.prepare(`
+                INSERT INTO settings (key, value) VALUES ('line_group_id', ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+              `).run(groupId);
+
+              const bindMsg = {
+                type: 'text',
+                text: `本群組 ID：\n${groupId}\n\n已成功綁定為課表推播目標！每日提醒將推送到此群組。`
+              };
+              await sendLineReplyMessage(token, evt.replyToken, bindMsg);
+            } else {
+              const personalMsg = {
+                type: 'text',
+                text: `您好，您的個人 User ID 為：\n${source.userId || '未知'}`
+              };
+              await sendLineReplyMessage(token, evt.replyToken, personalMsg);
+            }
+          } catch (err) {
+            console.error('[LINE Webhook] 綁定回覆失敗:', err.message);
+          }
+        }
+      }
+    }
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('[LINE Webhook] 處理例外:', err.message);
   }
 });
 

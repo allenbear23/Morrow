@@ -43,6 +43,14 @@ db.exec(`
     data TEXT NOT NULL,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
   );
+
+  CREATE TABLE IF NOT EXISTS line_groups (
+    group_id TEXT PRIMARY KEY,
+    group_name TEXT,
+    picture_url TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
 `);
 
 // 自動遷移 category 欄位 (若先前建立之資料表尚未包含)

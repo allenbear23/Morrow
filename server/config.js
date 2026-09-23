@@ -1,3 +1,4 @@
+require('dotenv').config();
 const db = require('./db');
 
 const ENV_MAP = {
@@ -24,6 +25,7 @@ function getSettings() {
   for (const [key, envKey] of Object.entries(ENV_MAP)) {
     if (process.env[envKey] !== undefined && process.env[envKey] !== '') {
       settings[key] = process.env[envKey];
+      settings[`${key}_from_env`] = true;
     }
   }
   return settings;

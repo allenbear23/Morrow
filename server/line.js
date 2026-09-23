@@ -79,6 +79,54 @@ async function sendLinePushMessage(token, targetId, messages) {
   return await response.json().catch(() => ({ success: true }));
 }
 
+async function sendLineReplyMessage(token, replyToken, messages) {
+  if (!token) {
+    throw new Error('未設定 LINE Channel Access Token');
+  }
+  if (!replyToken) {
+    throw new Error('缺少 replyToken');
+  }
+
+  const payload = {
+    replyToken: replyToken,
+    messages: Array.isArray(messages) ? messages : [messages]
+  };
+
+  const response = await fetch('https://api.line.me/v2/bot/message/reply', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${token.trim()}`
+    },
+    body: JSON.stringify(payload)
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    console.error(`[LINE Reply] 回覆失敗 (${response.status}):`, errorText);
+  }
+
+  return await response.json().catch(() => ({ success: true }));
+}
+
+async function getGroupSummary(token, groupId) {
+  if (!token || !groupId) return null;
+  try {
+    const response = await fetch(`https://api.line.me/v2/bot/group/${encodeURIComponent(groupId)}/summary`, {
+      method: 'GET',
+      headers: {
+        'Authorization': `Bearer ${token.trim()}`
+      }
+    });
+    if (response.ok) {
+      return await response.json();
+    }
+  } catch (err) {
+    console.warn(`[LINE Group Summary] 取得群組資訊失敗 (${groupId}):`, err.message);
+  }
+  return null;
+}
+
 /**
  * 將行程資料格式化為文字與 Flex Message 格式 (無表情符號)
  */
@@ -251,5 +299,7 @@ module.exports = {
   CATEGORY_META,
   verifyLineIdToken,
   sendLinePushMessage,
+  sendLineReplyMessage,
+  getGroupSummary,
   formatScheduleMessage
 };
