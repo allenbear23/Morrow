@@ -200,19 +200,46 @@ function checkIsAdmin(req) {
   return false;
 }
 
+// 4.8 公開站點設定 (供前端 LIFF 登入初始化使用，無任何機敏憑證)
+app.get('/api/public-config', (req, res) => {
+  try {
+    const settings = getSettings();
+    res.json({
+      success: true,
+      data: {
+        line_liff_id: (settings.line_liff_id || '').trim(),
+        site_url: getSetting('site_url')
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // 4.9 檢查管理員身分
 app.all('/api/auth/check-admin', (req, res) => {
   const isAdmin = checkIsAdmin(req);
   res.json({ success: true, isAdmin });
 });
 
-// 5. 取得系統設定 (對機敏 Token 進行脫敏遮罩，並強制管理員存取權限)
+// 5. 取得系統設定 (對機敏 Token 進行脫敏遮罩；非管理員僅回傳公開欄位)
 app.get('/api/settings', (req, res) => {
-  if (!checkIsAdmin(req)) {
-    return res.status(403).json({ success: false, error: '需要管理員權限才能查看設定' });
-  }
   try {
     const raw = getSettings();
+    const isAdmin = checkIsAdmin(req);
+
+    if (!isAdmin) {
+      // 非管理員僅允許讀取公開的 LIFF ID，隱藏所有推播 Token 與敏感設定
+      return res.json({
+        success: true,
+        data: {
+          line_liff_id: (raw.line_liff_id || '').trim(),
+          site_url: getSetting('site_url'),
+          requires_admin: true
+        }
+      });
+    }
+
     const safeData = { ...raw };
     if (safeData.line_channel_access_token) {
       const tok = safeData.line_channel_access_token.trim();

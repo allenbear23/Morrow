@@ -1805,12 +1805,18 @@
   }
 
   async function initLiff() {
-    // 進入網站一律強制登入：忽略 localStorage 舊快取
-    currentUser = null;
+    // 優先讀取既有快取登入身分
+    try {
+      const cached = localStorage.getItem("ckhs_line_user");
+      if (cached) {
+        currentUser = JSON.parse(cached);
+        updateUserUI();
+      }
+    } catch (e) {}
 
     let liffConfigured = false;
     try {
-      const res = await fetch('/api/settings');
+      const res = await fetch('/api/public-config');
       const json = await res.json();
       if (json.success && json.data && json.data.line_liff_id) {
         currentLiffId = json.data.line_liff_id.trim();
@@ -1820,7 +1826,16 @@
           noticeEl.innerText = `已啟用 LIFF 官方驗證 (ID: ${currentLiffId.substring(0, 8)}...)`;
         }
       }
-    } catch (e) {}
+    } catch (e) {
+      try {
+        const res2 = await fetch('/api/settings');
+        const json2 = await res2.json();
+        if (json2.success && json2.data && json2.data.line_liff_id) {
+          currentLiffId = json2.data.line_liff_id.trim();
+          liffConfigured = true;
+        }
+      } catch (err) {}
+    }
 
     if (liffConfigured && window.liff) {
       try {
@@ -1845,8 +1860,8 @@
             userId: profile.userId
           };
           localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
-        } else {
-          // 進入網站自動觸發 LINE 登入（LINE 會自行跳出授權頁面）
+        } else if (liff.isInClient()) {
+          // 僅在 LINE 內部瀏覽器中自動觸發登入
           liff.login();
           return;
         }
@@ -1857,7 +1872,7 @@
 
     updateUserUI();
 
-    // 已登入則關閉登入頁；未登入則停在登入頁
+    // 已登入則關閉登入頁；未登入則停留登入頁
     if (currentUser) {
       hideLoginGate();
     } else {
