@@ -74,10 +74,18 @@ try {
   `).run();
 } catch (e) {}
 
+// 初始化已知的預設目標群組
+try {
+  db.prepare(`
+    INSERT OR IGNORE INTO line_groups (group_id, group_name)
+    VALUES ('C564521f67b22a69898f091bfe27a9a26', '林祺倫')
+  `).run();
+} catch (e) {}
+
 // 預設設定
 const defaultSettings = [
   { key: 'line_channel_access_token', value: '' },
-  { key: 'line_group_id', value: '' },
+  { key: 'line_group_id', value: 'C564521f67b22a69898f091bfe27a9a26' },
   { key: 'remind_time', value: '17:00' }, // 每日提醒時間 (HH:mm)
   { key: 'is_active', value: '1' }         // 是否啟用自動提醒
 ];
@@ -89,5 +97,9 @@ const insertSetting = db.prepare(`
 for (const setting of defaultSettings) {
   insertSetting.run(setting);
 }
+
+try {
+  db.prepare(`UPDATE settings SET value = 'C564521f67b22a69898f091bfe27a9a26' WHERE key = 'line_group_id' AND (value IS NULL OR value = '')`).run();
+} catch (e) {}
 
 module.exports = db;
