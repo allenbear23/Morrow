@@ -20,3 +20,7 @@ services:
         sync: false
       - key: LINE_GROUP_ID
         sync: false
+      - key: SUPABASE_URL
+        value: https://ejakzjzvrfvmvdwqylyw.supabase.co
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
