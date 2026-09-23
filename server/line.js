@@ -242,11 +242,18 @@ function formatScheduleMessage(targetDateStr, dayName, schedules) {
     });
   }
 
+  const siteUrl = process.env.SITE_URL || 'https://smartreminder-cwaw.onrender.com';
+
   const flexMessage = {
     type: 'flex',
     altText: `明日提醒通知 (${targetDateStr})`,
     contents: {
       type: 'bubble',
+      action: {
+        type: 'uri',
+        label: '前往課表網站',
+        uri: siteUrl
+      },
       header: {
         type: 'box',
         layout: 'vertical',
@@ -273,6 +280,11 @@ function formatScheduleMessage(targetDateStr, dayName, schedules) {
         type: 'box',
         layout: 'vertical',
         paddingAll: 'lg',
+        action: {
+          type: 'uri',
+          label: '前往課表網站',
+          uri: siteUrl
+        },
         contents: contents
       },
       footer: {
@@ -281,11 +293,15 @@ function formatScheduleMessage(targetDateStr, dayName, schedules) {
         paddingAll: 'sm',
         contents: [
           {
-            type: 'text',
-            text: 'Smart Reminder 提醒系統',
-            size: 'xxs',
-            color: '#94A3B8',
-            align: 'center'
+            type: 'button',
+            action: {
+              type: 'uri',
+              label: '開啟課表與待辦事項',
+              uri: siteUrl
+            },
+            style: 'secondary',
+            color: '#0F172A',
+            height: 'sm'
           }
         ]
       }

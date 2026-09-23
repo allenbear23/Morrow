@@ -6,7 +6,8 @@ const ENV_MAP = {
   line_group_id: 'LINE_GROUP_ID',
   line_liff_id: 'LINE_LIFF_ID',
   remind_time: 'LINE_REMIND_TIME',
-  is_active: 'LINE_IS_ACTIVE'
+  is_active: 'LINE_IS_ACTIVE',
+  site_url: 'SITE_URL'
 };
 
 function getSetting(key) {
@@ -15,7 +16,9 @@ function getSetting(key) {
     return process.env[envKey];
   }
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
-  return row ? row.value : null;
+  if (row && row.value) return row.value;
+  if (key === 'site_url') return 'https://smartreminder-cwaw.onrender.com';
+  return null;
 }
 
 function getSettings() {
