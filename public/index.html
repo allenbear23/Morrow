@@ -692,6 +692,21 @@
     animation: overlayFadeOut 0.15s ease forwards;
   }
 
+  /* 登入頁：整頁預設顯示 (進站即強制登入)，非暗色彈窗 */
+  #loginGateOverlay {
+    display: flex;
+    background: linear-gradient(160deg, #ffffff 0%, #f0fdf4 55%, #d1fae5 100%);
+    z-index: 3000;
+  }
+  #loginGateOverlay .confirm-card {
+    border: 1px solid #e2e8f0;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+    border-radius: 20px;
+    max-width: 400px;
+    width: 88%;
+    padding: 30px 26px 24px;
+  }
+
   .confirm-card {
     background: #ffffff;
     border: 2px solid #0f172a;
@@ -1586,14 +1601,15 @@
 <!-- 強制 LINE 登入遮罩 (進入網站需登入) -->
 <div class="confirm-card-overlay" id="loginGateOverlay">
   <div class="confirm-card" id="loginGateCard" style="max-width:390px; text-align:center;">
+    <div style="font-size:14px; font-weight:700; letter-spacing:2px; color:#06C755; margin-bottom:4px;">Smart Reminder</div>
+    <div style="font-size:18px; font-weight:800; color:#0f172a; margin-bottom:14px;">建中班級課表提醒系統</div>
     <div style="display:flex; justify-content:center; margin-bottom:12px;">
       <div style="width:48px; height:48px; border-radius:50%; background:#06C755; display:flex; align-items:center; justify-content:center; box-shadow: 0 1px 3px rgba(0,0,0,0.12);">
         <svg width="28" height="28" viewBox="0 0 24 24" fill="#ffffff"><path d="M24 10.304c0-5.369-5.383-9.738-12-9.738-6.616 0-12 4.369-12 9.738 0 4.814 4.269 8.846 10.019 9.577.39.085.922.259 1.057.595.12.302.079.774.039 1.08l-.164 1.026c-.05.313-.24 1.226 1.074.669 1.314-.557 7.098-4.223 9.684-7.228 1.542-1.745 2.291-3.528 2.291-5.719z"/></svg>
       </div>
     </div>
-    <div style="font-size:17px; font-weight:800; color:#0f172a; margin-bottom:6px;">LINE 帳號身分驗證</div>
     <div style="font-size:13px; color:#475569; line-height:1.55; margin-bottom:18px;">
-      為維護班級課程事項品質，進入本站請先以 LINE 身分登入。新增之事項將具名標註您的姓名與頭貼。
+      進入本站請先以 LINE 身分登入。登入後即可檢視課表與事項，其編輯將以您的姓名與頭貼具名。
     </div>
 
     <button type="button" class="line-login-btn" id="btnLineLogin" onclick="triggerLineLogin()">
@@ -1776,18 +1792,16 @@
   }
 
   async function initLiff() {
-    const savedUser = localStorage.getItem("ckhs_line_user");
-    if (savedUser) {
-      try {
-        currentUser = JSON.parse(savedUser);
-      } catch (e) {}
-    }
+    // 進入網站一律強制登入：忽略 localStorage 舊快取
+    currentUser = null;
 
+    let liffConfigured = false;
     try {
       const res = await fetch('/api/settings');
       const json = await res.json();
       if (json.success && json.data && json.data.line_liff_id) {
         currentLiffId = json.data.line_liff_id.trim();
+        liffConfigured = true;
         const noticeEl = document.getElementById("liffStatusNotice");
         if (noticeEl) {
           noticeEl.innerText = `已啟用 LIFF 官方驗證 (ID: ${currentLiffId.substring(0, 8)}...)`;
@@ -1795,11 +1809,22 @@
       }
     } catch (e) {}
 
-    if (currentLiffId && window.liff) {
+    if (liffConfigured && window.liff) {
       try {
         await liff.init({ liffId: currentLiffId });
         if (liff.isLoggedIn()) {
-          const profile = await liff.getProfile();
+          let profile = null;
+          try {
+            const idToken = liff.getIDToken();
+            if (idToken) {
+              profile = await verifyWithServer(idToken);
+            }
+          } catch (e) {
+            console.warn("伺服器驗證失敗，改用 getProfile:", e);
+          }
+          if (!profile) {
+            profile = await liff.getProfile();
+          }
           currentUser = {
             name: profile.displayName,
             displayName: profile.displayName,
@@ -1807,6 +1832,10 @@
             userId: profile.userId
           };
           localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
+        } else {
+          // 進入網站自動觸發 LINE 登入（LINE 會自行跳出授權頁面）
+          liff.login();
+          return;
         }
       } catch (err) {
         console.warn("LIFF 初始化異常:", err);
@@ -1815,11 +1844,31 @@
 
     updateUserUI();
 
-    if (!currentUser) {
-      showLoginGate();
-    } else {
+    // 已登入則關閉登入頁；未登入則停在登入頁
+    if (currentUser) {
       hideLoginGate();
+    } else {
+      showLoginGate();
     }
+  }
+
+  async function verifyWithServer(idToken) {
+    const res = await fetch('/api/auth/line', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken })
+    });
+    const json = await res.json();
+    if (!json.success || !json.data) {
+      throw new Error(json.error || '伺服器驗證失敗');
+    }
+    const p = json.data;
+    return {
+      name: p.displayName,
+      displayName: p.displayName,
+      pictureUrl: p.pictureUrl || "",
+      userId: p.userId
+    };
   }
 
   async function triggerLineLogin() {
@@ -1829,7 +1878,8 @@
           liff.login();
           return;
         } else {
-          const profile = await liff.getProfile();
+          const idToken = liff.getIDToken();
+          const profile = idToken ? await verifyWithServer(idToken) : await liff.getProfile();
           currentUser = {
             name: profile.displayName,
             displayName: profile.displayName,
@@ -2313,6 +2363,10 @@
 
   // 開啟事項彈窗 (觸發往上跳動畫並明確提示實際日期與防呆警示)
   function openModal(slotKey, subjectName, dayIdx, periodIdx) {
+    if (!currentUser) {
+      showLoginGate();
+      return;
+    }
     currentSlotKey = slotKey;
 
     // 計算此格的精確年月日
@@ -2708,9 +2762,23 @@
     }
   }
 
-  updateWeekView();
-  syncWithServer();
-  initLiff();
+  try { updateWeekView(); } catch (e) { console.error(e); }
+  try { syncWithServer(); } catch (e) { console.error(e); }
+
+  // 即使有任何例外，也一定執行強制登入邏輯
+  initLiff().catch(err => {
+    console.error("initLiff 執行失敗:", err);
+    currentUser = null;
+    updateUserUI();
+    showLoginGate();
+  });
+
+  // 後備保險：數秒後若仍無使用者身分，強制顯示登入擋板
+  setTimeout(() => {
+    if (!currentUser) {
+      showLoginGate();
+    }
+  }, 3000);
 </script>
 
 </body>

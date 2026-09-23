@@ -1,5 +1,5 @@
 /**
- * LINE Messaging API 推播模組 (完全無表情符號)
+ * LINE Messaging API 推播與 ID Token 驗證模組 (完全無表情符號)
  */
 const CATEGORY_META = {
   exam: { label: '考試', color: '#EF4444', textColor: '#DC2626', tagBg: '#FEE2E2' },
@@ -8,6 +8,40 @@ const CATEGORY_META = {
   course: { label: '課程', color: '#4F46E5', textColor: '#4338CA', tagBg: '#EEF2FF' },
   other: { label: '其他', color: '#8B5CF6', textColor: '#7C3AED', tagBg: '#EDE9FE' }
 };
+
+/**
+ * 使用 LINE 官方 verify API 驗證 LIFF ID Token。
+ * 只需提供 client_id（LIFF 所在 Channel ID，可由 LIFF ID 開頭推導），不需 secret。
+ * 回傳 profile（含 sub/userId、name、picture）或拋出錯誤。
+ */
+async function verifyLineIdToken(idToken, clientId) {
+  if (!idToken) throw new Error('缺少 ID Token');
+  if (!clientId) throw new Error('未設定 LINE Channel ID');
+
+  const form = new URLSearchParams({
+    id_token: idToken,
+    client_id: clientId
+  });
+
+  const response = await fetch('https://api.line.me/oauth2/v2.1/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: form.toString()
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`LINE ID Token 驗證失敗 (${response.status}): ${errorText}`);
+  }
+
+  const data = await response.json();
+  return {
+    userId: data.sub,
+    displayName: data.name || '',
+    pictureUrl: data.picture || '',
+    email: data.email || ''
+  };
+}
 
 async function sendLinePushMessage(token, targetId, messages) {
   if (!token) {
@@ -215,6 +249,7 @@ function formatScheduleMessage(targetDateStr, dayName, schedules) {
 
 module.exports = {
   CATEGORY_META,
+  verifyLineIdToken,
   sendLinePushMessage,
   formatScheduleMessage
 };

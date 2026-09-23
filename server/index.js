@@ -4,7 +4,7 @@ const path = require('path');
 const db = require('./db');
 const { getSettings } = require('./config');
 const { initScheduler, getTomorrowScheduleData, sendTomorrowReminder, getAllTodos } = require('./scheduler');
-const { sendLinePushMessage } = require('./line');
+const { sendLinePushMessage, verifyLineIdToken } = require('./line');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -185,6 +185,26 @@ app.post('/api/settings', (req, res) => {
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 6.5 LINE ID Token 驗證登入 (伺服器端驗證 real LINE login)
+app.post('/api/auth/line', async (req, res) => {
+  try {
+    const { idToken } = req.body || {};
+    const settings = getSettings();
+    const liffId = (settings.line_liff_id || '').trim();
+    if (!liffId) {
+      return res.status(400).json({ success: false, error: '未設定 LINE LIFF ID' });
+    }
+    const clientId = liffId.split('-')[0];
+    if (!clientId) {
+      return res.status(400).json({ success: false, error: 'LIFF ID 格式錯誤' });
+    }
+    const profile = await verifyLineIdToken(idToken, clientId);
+    res.json({ success: true, data: profile });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
   }
 });
 
