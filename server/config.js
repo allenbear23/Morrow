@@ -3,6 +3,7 @@ const db = require('./db');
 
 const ENV_MAP = {
   line_channel_access_token: 'LINE_CHANNEL_ACCESS_TOKEN',
+  line_channel_secret: 'LINE_CHANNEL_SECRET',
   line_group_id: 'LINE_GROUP_ID',
   line_liff_id: 'LINE_LIFF_ID',
   remind_time: 'LINE_REMIND_TIME',

@@ -5,13 +5,29 @@ const path = require('path');
 const db = require('./db');
 const { getSettings } = require('./config');
 const { initScheduler, getTomorrowScheduleData, sendTomorrowReminder, getAllTodos } = require('./scheduler');
-const { sendLinePushMessage, sendLineReplyMessage, getGroupSummary, verifyLineIdToken } = require('./line');
+const { sendLinePushMessage, sendLineReplyMessage, getGroupSummary, validateSignature, verifyLineIdToken } = require('./line');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
 
 app.use(cors());
-app.use(express.json({ limit: '10mb' }));
+
+// 安全性 HTTP 標頭防護
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('X-XSS-Protection', '1; mode=block');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+
+// 限制 Payload 大小為 1MB 並記錄 Raw Body 供 LINE 簽章驗證
+app.use(express.json({
+  limit: '1mb',
+  verify: (req, res, buf) => {
+    req.rawBody = buf;
+  }
+}));
 
 // 靜態檔案託管 (優先託管 public 目錄)
 const publicDir = path.resolve(__dirname, '../public');
@@ -154,10 +170,24 @@ app.delete('/api/schedules/:id', (req, res) => {
   }
 });
 
-// 5. 取得系統設定
+// 5. 取得系統設定 (對機敏 Token 進行脫敏遮罩，防止憑證洩漏)
 app.get('/api/settings', (req, res) => {
   try {
-    res.json({ success: true, data: getSettings() });
+    const raw = getSettings();
+    const safeData = { ...raw };
+    if (safeData.line_channel_access_token) {
+      const tok = safeData.line_channel_access_token.trim();
+      safeData.has_token = true;
+      safeData.line_channel_access_token_masked = tok.length > 10 ? tok.slice(0, 4) + '...' + tok.slice(-4) : '******';
+      safeData.line_channel_access_token = safeData.line_channel_access_token_masked;
+    } else {
+      safeData.has_token = false;
+      safeData.line_channel_access_token_masked = '';
+    }
+    if (safeData.line_channel_secret) {
+      safeData.line_channel_secret = safeData.line_channel_secret.slice(0, 4) + '...';
+    }
+    res.json({ success: true, data: safeData });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -175,11 +205,17 @@ app.post('/api/settings', (req, res) => {
     const updateTx = db.transaction((data) => {
       for (const [key, value] of Object.entries(data)) {
         if (value === undefined || value === null) continue;
+        const strVal = String(value).trim();
         // 若環境變數已設定 Token 且前端傳入空值，略過更新避免覆蓋
-        if (key === 'line_channel_access_token' && String(value).trim() === '' && process.env.LINE_CHANNEL_ACCESS_TOKEN) {
-          continue;
+        if (key === 'line_channel_access_token') {
+          if (strVal === '' && process.env.LINE_CHANNEL_ACCESS_TOKEN) continue;
+          if (strVal.includes('...') || strVal.includes('******')) continue; // 遮罩字串不覆寫原 Token
         }
-        stmt.run(key, String(value));
+        if (key === 'line_channel_secret') {
+          if (strVal === '' && process.env.LINE_CHANNEL_SECRET) continue;
+          if (strVal.includes('...')) continue;
+        }
+        stmt.run(key, strVal);
       }
     });
 
@@ -227,10 +263,17 @@ app.get('/api/todos', (req, res) => {
 app.post('/api/todos', (req, res) => {
   try {
     const payload = req.body;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return res.status(400).json({ success: false, error: '待辦事項資料格式錯誤' });
+    }
+    const str = JSON.stringify(payload);
+    if (str.length > 500000) {
+      return res.status(400).json({ success: false, error: '資料大小超出上限' });
+    }
     db.prepare(`
       INSERT INTO todos (key, data, updated_at) VALUES ('all', ?, CURRENT_TIMESTAMP)
       ON CONFLICT(key) DO UPDATE SET data = excluded.data, updated_at = CURRENT_TIMESTAMP
-    `).run(JSON.stringify(payload));
+    `).run(str);
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -356,12 +399,23 @@ app.post('/api/groups/select', (req, res) => {
 
 // 10. LINE Webhook (接收並記錄 Group ID、進群自動綁定、支援群組查詢指令)
 app.post('/api/webhook', async (req, res) => {
+  const settings = getSettings();
+  const channelSecret = (settings.line_channel_secret || process.env.LINE_CHANNEL_SECRET || '').trim();
+  const signature = req.headers['x-line-signature'];
+
+  // 若系統配置了 Channel Secret，強制驗證 Webhook 簽章防偽造
+  if (channelSecret) {
+    if (!signature || !validateSignature(req.rawBody, channelSecret, signature)) {
+      console.warn('[LINE Webhook] 收到未經授權的 Webhook 請求 (簽章驗證失敗)');
+      return res.status(401).json({ success: false, error: 'Invalid signature' });
+    }
+  }
+
   // 立即回傳 200 給 LINE，避免逾時重發
   res.status(200).json({ success: true });
 
   try {
     const events = req.body.events || [];
-    const settings = getSettings();
     const token = (settings.line_channel_access_token || '').trim();
 
     for (const evt of events) {

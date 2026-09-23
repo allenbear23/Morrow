@@ -2506,13 +2506,20 @@
       if (json.success && json.data) {
         const tokenInput = document.getElementById("inputToken");
         const tokenHint = document.getElementById("tokenEnvHint");
-        tokenInput.value = json.data.line_channel_access_token || "";
+        if (json.data.has_token) {
+          tokenInput.value = "";
+          tokenInput.placeholder = json.data.line_channel_access_token_masked
+            ? `已設定 Token: ${json.data.line_channel_access_token_masked} (留空保持不變)`
+            : "已設定 Token (留空保持不變)";
+        } else {
+          tokenInput.value = "";
+          tokenInput.placeholder = "貼上 Channel Access Token 或透過環境變數設定";
+        }
+
         if (json.data.line_channel_access_token_from_env) {
           if (tokenHint) tokenHint.innerHTML = "已自環境變數 <code>LINE_CHANNEL_ACCESS_TOKEN</code> 載入 (可留空保持使用環境變數)";
-          tokenInput.placeholder = "已設定環境變數 (留空則沿用環境變數)";
         } else {
           if (tokenHint) tokenHint.innerHTML = "支援伺服器環境變數：<code>LINE_CHANNEL_ACCESS_TOKEN</code>";
-          tokenInput.placeholder = "貼上 Channel Access Token 或透過環境變數設定";
         }
 
         document.getElementById("inputGroupId").value = json.data.line_group_id || "";

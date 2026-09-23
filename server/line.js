@@ -311,11 +311,26 @@ function formatScheduleMessage(targetDateStr, dayName, schedules) {
   return { textMessage: { type: 'text', text }, flexMessage };
 }
 
+function validateSignature(rawBody, channelSecret, signature) {
+  if (!rawBody || !channelSecret || !signature) return false;
+  try {
+    const crypto = require('crypto');
+    const hash = crypto
+      .createHmac('sha256', channelSecret)
+      .update(rawBody)
+      .digest('base64');
+    return hash === signature;
+  } catch (e) {
+    return false;
+  }
+}
+
 module.exports = {
   CATEGORY_META,
   verifyLineIdToken,
   sendLinePushMessage,
   sendLineReplyMessage,
   getGroupSummary,
+  validateSignature,
   formatScheduleMessage
 };
