@@ -43,6 +43,20 @@ db.exec(`
     data TEXT NOT NULL,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
   );
+
+  CREATE TABLE IF NOT EXISTS line_groups (
+    group_id TEXT PRIMARY KEY,
+    group_name TEXT,
+    picture_url TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS admin_users (
+    user_id TEXT PRIMARY KEY,
+    user_name TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
 `);
 
 // 自動遷移 category 欄位 (若先前建立之資料表尚未包含)
@@ -52,10 +66,26 @@ try {
   // 欄位已存在則忽略
 }
 
+// 初始化預設管理員「林祺倫」
+try {
+  db.prepare(`
+    INSERT OR IGNORE INTO admin_users (user_id, user_name)
+    VALUES ('林祺倫', '林祺倫')
+  `).run();
+} catch (e) {}
+
+// 初始化已知的預設目標群組
+try {
+  db.prepare(`
+    INSERT OR IGNORE INTO line_groups (group_id, group_name)
+    VALUES ('C564521f67b22a69898f091bfe27a9a26', '林祺倫')
+  `).run();
+} catch (e) {}
+
 // 預設設定
 const defaultSettings = [
   { key: 'line_channel_access_token', value: '' },
-  { key: 'line_group_id', value: '' },
+  { key: 'line_group_id', value: 'C564521f67b22a69898f091bfe27a9a26' },
   { key: 'remind_time', value: '17:00' }, // 每日提醒時間 (HH:mm)
   { key: 'is_active', value: '1' }         // 是否啟用自動提醒
 ];
@@ -67,5 +97,9 @@ const insertSetting = db.prepare(`
 for (const setting of defaultSettings) {
   insertSetting.run(setting);
 }
+
+try {
+  db.prepare(`UPDATE settings SET value = 'C564521f67b22a69898f091bfe27a9a26' WHERE key = 'line_group_id' AND (value IS NULL OR value = '')`).run();
+} catch (e) {}
 
 module.exports = db;

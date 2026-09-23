@@ -330,16 +330,28 @@ function getTomorrowScheduleData(referenceDate = new Date()) {
     });
   }
 
+  const siteUrl = getSetting('site_url') || 'https://smartreminder-cwaw.onrender.com';
+
   const flexMessage = {
     type: 'flex',
     altText: `${displayDateTitle} 課堂事項`,
     contents: {
       type: 'bubble',
       size: 'mega',
+      action: {
+        type: 'uri',
+        label: '前往課表網站',
+        uri: siteUrl
+      },
       body: {
         type: 'box',
         layout: 'vertical',
         paddingAll: 'xl',
+        action: {
+          type: 'uri',
+          label: '前往課表網站',
+          uri: siteUrl
+        },
         contents: [
           {
             type: 'text',
@@ -365,6 +377,25 @@ function getTomorrowScheduleData(referenceDate = new Date()) {
             layout: 'vertical',
             margin: 'lg',
             contents: flexClassItems
+          }
+        ]
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: 'md',
+        paddingTop: 'none',
+        contents: [
+          {
+            type: 'button',
+            action: {
+              type: 'uri',
+              label: '開啟課表與待辦事項',
+              uri: siteUrl
+            },
+            style: 'secondary',
+            color: '#0F172A',
+            height: 'sm'
           }
         ]
       }

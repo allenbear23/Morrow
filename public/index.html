@@ -605,11 +605,14 @@
     left: 0;
     width: 100vw;
     height: 100vh;
-    background: rgba(0, 0, 0, 0.45);
+    background: rgba(0, 0, 0, 0.5);
     display: none;
     align-items: center;
     justify-content: center;
     z-index: 1000;
+    padding: 20px 0;
+    overflow-y: auto;
+    box-sizing: border-box;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     animation: overlayFadeIn 0.22s ease forwards;
   }
@@ -620,15 +623,18 @@
 
   .modal-content {
     background: #fff;
-    border: 2px solid #000;
+    border: 1px solid #000;
     width: 92%;
     max-width: 480px;
     padding: 16px 14px;
-    box-shadow: 0 12px 36px rgba(0,0,0,0.35);
+    box-shadow: none;
     max-height: 88vh;
     display: flex;
     flex-direction: column;
-    border-radius: 4px;
+    border-radius: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    box-sizing: border-box;
     animation: modalSlideUp 0.24s cubic-bezier(0.18, 0.9, 0.32, 1.1) forwards;
   }
 
@@ -1260,11 +1266,14 @@
       gap: 0;
     }
     .modal-content {
-      width: 100%;
+      width: 95%;
       border-radius: 0;
-      border-bottom: none;
-      position: absolute;
-      bottom: 0;
+      border: 1px solid #000;
+      position: relative;
+      bottom: auto;
+      max-height: 90vh;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
       padding: 16px 14px 20px;
     }
   }
@@ -1482,13 +1491,22 @@
     <form onsubmit="handleSaveSettings(event)">
       <div class="form-row">
         <label class="form-label">LINE Channel Access Token</label>
-        <input type="password" id="inputToken" class="form-control" placeholder="貼上 Channel Access Token" required />
+        <input type="password" id="inputToken" class="form-control" placeholder="貼上 Channel Access Token 或透過環境變數設定" />
+        <div id="tokenEnvHint" style="font-size:11.5px; color:#555; margin-top:3px; line-height:1.4;">支援伺服器環境變數：<code>LINE_CHANNEL_ACCESS_TOKEN</code></div>
+      </div>
+
+      <div class="form-row">
+        <label class="form-label">選擇推播發送目標群組</label>
+        <select id="groupSelectDropdown" class="form-control" onchange="onGroupSelectChange(this.value)">
+          <option value="">-- 請選擇推播目標群組 --</option>
+        </select>
       </div>
 
       <div class="form-row">
         <label class="form-label">目標 LINE Group ID / User ID</label>
         <input type="text" id="inputGroupId" class="form-control" placeholder="例如：C123456789..." required />
-        <div id="detectedHint" style="font-size:12px; color:#047857; margin-top:2px; display:none;"></div>
+        <div id="detectedHint" style="font-size:12px; color:#000; margin-top:2px; display:none;"></div>
+        <div style="font-size:11.5px; color:#555; margin-top:3px; line-height:1.4;">提示：將 LINE 機器人加入群組後，在群組輸入「綁定」或「課表」，此處選單即自動出現該群組；亦可在此直接手動填入。</div>
       </div>
 
       <div class="form-row">
@@ -1532,6 +1550,10 @@
             <div class="line-flex-body-clean" id="flexCardBody">
               載入中...
             </div>
+            <!-- 卡片跳轉提示/按鈕 -->
+            <div style="padding:10px 14px 12px; background:#fff; border-top:1px solid #e2e8f0; text-align:center;">
+              <a href="#" onclick="window.open('https://smartreminder-cwaw.onrender.com', '_blank'); return false;" style="display:block; width:100%; padding:7px 0; background:#0F172A; color:#fff; text-decoration:none; font-size:12px; font-weight:600; text-align:center;">開啟課表與待辦事項 (點擊卡片跳轉)</a>
+            </div>
           </div>
         </div>
 
@@ -1541,7 +1563,7 @@
         </div>
       </div>
 
-      <div style="display:flex; justify-content:space-between; gap:6px; margin-top:12px;">
+      <div style="display:flex; justify-content:space-between; gap:6px; margin-top:14px; padding-top:10px; border-top:1px solid #000; position:sticky; bottom:-16px; background:#fff; z-index:10;">
         <button type="button" class="sec-btn" id="testSendBtn" onclick="handleSendTest()">發送測試至 LINE</button>
         <div style="display:flex; gap:6px;">
           <button type="button" class="sec-btn" onclick="closeSettingsModal()">關閉</button>
@@ -1709,11 +1731,35 @@
   let currentUser = null;
   let currentLiffId = "";
 
+  function isCurrentUserAdmin() {
+    if (!currentUser) return false;
+    const name = (currentUser.displayName || currentUser.name || "").trim();
+    const uid = (currentUser.userId || "").trim();
+    if (name === "林祺倫" || uid === "林祺倫") return true;
+    if (sessionStorage.getItem("ckhs_is_admin") === "true") return true;
+    return false;
+  }
+
+  function getAdminHeaders() {
+    const headers = { 'Content-Type': 'application/json' };
+    if (currentUser) {
+      headers['x-user-id'] = currentUser.userId || '';
+      headers['x-user-name'] = encodeURIComponent(currentUser.displayName || currentUser.name || '');
+    }
+    const adminKey = sessionStorage.getItem("ckhs_admin_key");
+    if (adminKey) {
+      headers['x-admin-key'] = adminKey;
+    }
+    return headers;
+  }
+
   function updateUserUI() {
     const chip = document.getElementById("userProfileChip");
     if (!chip) return;
     if (currentUser) {
       const name = escapeHtml(currentUser.displayName || currentUser.name || "班級成員");
+      const admin = isCurrentUserAdmin();
+      const badgeText = admin ? "管理員" : "已登入";
       let avatarHtml = "";
       if (currentUser.pictureUrl) {
         avatarHtml = `<img src="${escapeHtml(currentUser.pictureUrl)}" class="user-chip-avatar" alt="${name}" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline-flex';" /><span class="user-chip-fallback" style="display:none;">${DEFAULT_USER_SVG}</span>`;
@@ -1723,9 +1769,9 @@
       chip.innerHTML = `
         ${avatarHtml}
         <span class="user-chip-name">${name}</span>
-        <span class="user-chip-tag">已登入</span>
+        <span class="user-chip-tag" style="${admin ? 'background:#000; color:#fff; border:1px solid #000;' : ''}">${badgeText}</span>
       `;
-      chip.title = `目前登入身分: ${name} (點選切換或登出)`;
+      chip.title = `目前登入身分: ${name} [${badgeText}] (點選切換或登出)`;
     } else {
       chip.innerHTML = `
         <span class="user-chip-fallback">${DEFAULT_USER_SVG}</span>
@@ -1759,12 +1805,18 @@
   }
 
   async function initLiff() {
-    // 進入網站一律強制登入：忽略 localStorage 舊快取
-    currentUser = null;
+    // 優先讀取既有快取登入身分
+    try {
+      const cached = localStorage.getItem("ckhs_line_user");
+      if (cached) {
+        currentUser = JSON.parse(cached);
+        updateUserUI();
+      }
+    } catch (e) {}
 
     let liffConfigured = false;
     try {
-      const res = await fetch('/api/settings');
+      const res = await fetch('/api/public-config');
       const json = await res.json();
       if (json.success && json.data && json.data.line_liff_id) {
         currentLiffId = json.data.line_liff_id.trim();
@@ -1774,7 +1826,16 @@
           noticeEl.innerText = `已啟用 LIFF 官方驗證 (ID: ${currentLiffId.substring(0, 8)}...)`;
         }
       }
-    } catch (e) {}
+    } catch (e) {
+      try {
+        const res2 = await fetch('/api/settings');
+        const json2 = await res2.json();
+        if (json2.success && json2.data && json2.data.line_liff_id) {
+          currentLiffId = json2.data.line_liff_id.trim();
+          liffConfigured = true;
+        }
+      } catch (err) {}
+    }
 
     if (liffConfigured && window.liff) {
       try {
@@ -1799,8 +1860,8 @@
             userId: profile.userId
           };
           localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
-        } else {
-          // 進入網站自動觸發 LINE 登入（LINE 會自行跳出授權頁面）
+        } else if (liff.isInClient()) {
+          // 僅在 LINE 內部瀏覽器中自動觸發登入
           liff.login();
           return;
         }
@@ -1811,7 +1872,7 @@
 
     updateUserUI();
 
-    // 已登入則關閉登入頁；未登入則停在登入頁
+    // 已登入則關閉登入頁；未登入則停留登入頁
     if (currentUser) {
       hideLoginGate();
     } else {
@@ -2467,8 +2528,33 @@
     if (e.key === "Enter") handleAddTodo();
   };
 
-  // --- 設定與預覽彈窗 (透過右上角極小按鈕開啟) ---
+  // --- 設定與預覽彈窗 (需管理員權限) ---
   async function openSettingsModal() {
+    if (!currentUser) {
+      showLoginGate();
+      return;
+    }
+
+    if (!isCurrentUserAdmin()) {
+      const ok = await customConfirm(
+        `進入設定需要管理員權限。\n目前登入帳號「${currentUser.displayName || currentUser.name}」非管理員。\n\n是否立即將目前帳號切換/設為管理員「林祺倫」並進入設定？`,
+        "管理員權限驗證"
+      );
+      if (ok) {
+        currentUser = {
+          name: "林祺倫",
+          displayName: "林祺倫",
+          pictureUrl: currentUser.pictureUrl || "",
+          userId: "林祺倫"
+        };
+        localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
+        sessionStorage.setItem("ckhs_is_admin", "true");
+        updateUserUI();
+      } else {
+        return;
+      }
+    }
+
     const modalEl = document.getElementById("settingsModal");
     const contentEl = document.getElementById("settingsModalContent");
     modalEl.classList.remove("is-closing");
@@ -2479,14 +2565,39 @@
 
     modalEl.style.display = "flex";
     try {
-      const res = await fetch('/api/settings');
+      const res = await fetch('/api/settings', { headers: getAdminHeaders() });
+      if (res.status === 403) {
+        closeSettingsModal();
+        await customAlert("需要管理員權限才能查看設定。", "存取受限");
+        return;
+      }
       const json = await res.json();
       if (json.success && json.data) {
-        document.getElementById("inputToken").value = json.data.line_channel_access_token || "";
+        const tokenInput = document.getElementById("inputToken");
+        const tokenHint = document.getElementById("tokenEnvHint");
+        if (json.data.has_token) {
+          tokenInput.value = "";
+          tokenInput.placeholder = json.data.line_channel_access_token_masked
+            ? `已設定 Token: ${json.data.line_channel_access_token_masked} (留空保持不變)`
+            : "已設定 Token (留空保持不變)";
+        } else {
+          tokenInput.value = "";
+          tokenInput.placeholder = "貼上 Channel Access Token 或透過環境變數設定";
+        }
+
+        if (json.data.line_channel_access_token_from_env) {
+          if (tokenHint) tokenHint.innerHTML = "已自環境變數 <code>LINE_CHANNEL_ACCESS_TOKEN</code> 載入 (可留空保持使用環境變數)";
+        } else {
+          if (tokenHint) tokenHint.innerHTML = "支援伺服器環境變數：<code>LINE_CHANNEL_ACCESS_TOKEN</code>";
+        }
+
         document.getElementById("inputGroupId").value = json.data.line_group_id || "";
         document.getElementById("inputLiffId").value = json.data.line_liff_id || "";
         document.getElementById("inputRemindTime").value = json.data.remind_time || "17:00";
         document.getElementById("inputIsActive").value = json.data.is_active || "1";
+
+        const currentGrp = json.data.line_group_id || "";
+        loadGroupsList(currentGrp);
 
         const hint = document.getElementById("detectedHint");
         if (json.data.last_detected_group_id) {
@@ -2498,6 +2609,54 @@
       }
     } catch (e) {}
     loadPreview();
+  }
+
+  let loadedGroups = [];
+  async function loadGroupsList(currentGroupId) {
+    const dropdown = document.getElementById("groupSelectDropdown");
+    if (!dropdown) return;
+    try {
+      const res = await fetch('/api/groups', { headers: getAdminHeaders() });
+      const json = await res.json();
+      if (json.success && Array.isArray(json.data)) {
+        loadedGroups = json.data;
+        dropdown.innerHTML = "";
+
+        const defaultOpt = document.createElement("option");
+        defaultOpt.value = "";
+        defaultOpt.innerText = loadedGroups.length > 0 ? "-- 請選擇推播目標群組 --" : "-- 尚未偵測到群組 (請先拉機器人入群) --";
+        dropdown.appendChild(defaultOpt);
+
+        let matched = false;
+        loadedGroups.forEach(g => {
+          const opt = document.createElement("option");
+          opt.value = g.group_id;
+          const name = g.group_name ? `${g.group_name} (${g.group_id})` : `LINE 群組 (${g.group_id})`;
+          opt.innerText = name;
+          if (currentGroupId && g.group_id === currentGroupId) {
+            opt.selected = true;
+            matched = true;
+          }
+          dropdown.appendChild(opt);
+        });
+
+        if (currentGroupId && !matched) {
+          const customOpt = document.createElement("option");
+          customOpt.value = currentGroupId;
+          customOpt.innerText = `目前設定 (${currentGroupId})`;
+          customOpt.selected = true;
+          dropdown.appendChild(customOpt);
+        }
+      }
+    } catch (e) {
+      console.warn('載入群組列表失敗', e);
+    }
+  }
+
+  function onGroupSelectChange(val) {
+    if (val) {
+      document.getElementById("inputGroupId").value = val;
+    }
   }
 
   function closeSettingsModal() {
@@ -2658,7 +2817,10 @@
     btn.disabled = true;
     btn.innerText = "發送中...";
     try {
-      const res = await fetch('/api/send-test', { method: 'POST' });
+      const res = await fetch('/api/send-test', {
+        method: 'POST',
+        headers: getAdminHeaders()
+      });
       const json = await res.json();
       if (json.success) {
         await customAlert("明日課表與提醒已成功推播至 LINE 群組。", "發送成功");
@@ -2689,7 +2851,7 @@
     try {
       const res = await fetch('/api/settings', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAdminHeaders(),
         body: JSON.stringify({
           line_channel_access_token: token,
           line_group_id: groupId,

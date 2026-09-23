@@ -15,6 +15,7 @@
   "type": "commonjs",
   "dependencies": {
     "@line/bot-sdk": "^11.2.0",
+    "@supabase/supabase-js": "^2.117.1",
     "better-sqlite3": "^13.0.3",
     "cors": "^2.8.6",
     "dotenv": "^18.0.3",

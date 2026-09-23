@@ -79,6 +79,54 @@ async function sendLinePushMessage(token, targetId, messages) {
   return await response.json().catch(() => ({ success: true }));
 }
 
+async function sendLineReplyMessage(token, replyToken, messages) {
+  if (!token) {
+    throw new Error('未設定 LINE Channel Access Token');
+  }
+  if (!replyToken) {
+    throw new Error('缺少 replyToken');
+  }
+
+  const payload = {
+    replyToken: replyToken,
+    messages: Array.isArray(messages) ? messages : [messages]
+  };
+
+  const response = await fetch('https://api.line.me/v2/bot/message/reply', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${token.trim()}`
+    },
+    body: JSON.stringify(payload)
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    console.error(`[LINE Reply] 回覆失敗 (${response.status}):`, errorText);
+  }
+
+  return await response.json().catch(() => ({ success: true }));
+}
+
+async function getGroupSummary(token, groupId) {
+  if (!token || !groupId) return null;
+  try {
+    const response = await fetch(`https://api.line.me/v2/bot/group/${encodeURIComponent(groupId)}/summary`, {
+      method: 'GET',
+      headers: {
+        'Authorization': `Bearer ${token.trim()}`
+      }
+    });
+    if (response.ok) {
+      return await response.json();
+    }
+  } catch (err) {
+    console.warn(`[LINE Group Summary] 取得群組資訊失敗 (${groupId}):`, err.message);
+  }
+  return null;
+}
+
 /**
  * 將行程資料格式化為文字與 Flex Message 格式 (無表情符號)
  */
@@ -194,11 +242,18 @@ function formatScheduleMessage(targetDateStr, dayName, schedules) {
     });
   }
 
+  const siteUrl = process.env.SITE_URL || 'https://smartreminder-cwaw.onrender.com';
+
   const flexMessage = {
     type: 'flex',
     altText: `明日提醒通知 (${targetDateStr})`,
     contents: {
       type: 'bubble',
+      action: {
+        type: 'uri',
+        label: '前往課表網站',
+        uri: siteUrl
+      },
       header: {
         type: 'box',
         layout: 'vertical',
@@ -225,6 +280,11 @@ function formatScheduleMessage(targetDateStr, dayName, schedules) {
         type: 'box',
         layout: 'vertical',
         paddingAll: 'lg',
+        action: {
+          type: 'uri',
+          label: '前往課表網站',
+          uri: siteUrl
+        },
         contents: contents
       },
       footer: {
@@ -233,11 +293,15 @@ function formatScheduleMessage(targetDateStr, dayName, schedules) {
         paddingAll: 'sm',
         contents: [
           {
-            type: 'text',
-            text: 'Smart Reminder 提醒系統',
-            size: 'xxs',
-            color: '#94A3B8',
-            align: 'center'
+            type: 'button',
+            action: {
+              type: 'uri',
+              label: '開啟課表與待辦事項',
+              uri: siteUrl
+            },
+            style: 'secondary',
+            color: '#0F172A',
+            height: 'sm'
           }
         ]
       }
@@ -247,9 +311,26 @@ function formatScheduleMessage(targetDateStr, dayName, schedules) {
   return { textMessage: { type: 'text', text }, flexMessage };
 }
 
+function validateSignature(rawBody, channelSecret, signature) {
+  if (!rawBody || !channelSecret || !signature) return false;
+  try {
+    const crypto = require('crypto');
+    const hash = crypto
+      .createHmac('sha256', channelSecret)
+      .update(rawBody)
+      .digest('base64');
+    return hash === signature;
+  } catch (e) {
+    return false;
+  }
+}
+
 module.exports = {
   CATEGORY_META,
   verifyLineIdToken,
   sendLinePushMessage,
+  sendLineReplyMessage,
+  getGroupSummary,
+  validateSignature,
   formatScheduleMessage
 };
