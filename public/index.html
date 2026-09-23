@@ -33,61 +33,70 @@
     position: relative;
   }
 
-  /* 右上角使用者身分與設定列 */
-  .user-auth-bar {
-    position: absolute;
-    top: 10px;
-    right: 10px;
+  /* 頂部資訊列：班級與使用者資訊 (Flex 佈局，自然對齊不重疊) */
+  .meta-header {
     display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+    padding: 0 2px;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .class-title {
+    font-size: clamp(14px, 3.8vw, 18px);
+    font-weight: bold;
+    white-space: nowrap;
+    letter-spacing: 1px;
+  }
+
+  .user-auth-bar {
+    display: inline-flex;
     align-items: center;
     gap: 6px;
-    z-index: 10;
   }
 
   .user-profile-chip {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     background: #ffffff;
-    border: 1px solid #cbd5e1;
-    padding: 2px 8px 2px 4px;
-    border-radius: 16px;
+    border: 1px solid #000;
+    padding: 1px 6px;
+    border-radius: 0;
     font-size: 12px;
-    color: #1e293b;
+    color: #000;
     cursor: pointer;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Microsoft JhengHei", sans-serif;
-    font-weight: 600;
-    transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease, border-color 140ms ease;
+    font-family: inherit;
     user-select: none;
   }
 
   .user-profile-chip:hover {
-    background: #f8fafc;
-    border-color: #94a3b8;
+    background: #f1f5f9;
   }
 
   .user-profile-chip:active {
-    transform: scale(0.96);
+    background: #e2e8f0;
   }
 
   .user-chip-avatar {
-    width: 20px;
-    height: 20px;
-    border-radius: 50%;
+    width: 18px;
+    height: 18px;
+    border-radius: 0;
     object-fit: cover;
     display: block;
-    background: #e2e8f0;
+    border: 1px solid #000;
   }
 
   .user-chip-fallback {
-    width: 20px;
-    height: 20px;
-    border-radius: 50%;
+    width: 18px;
+    height: 18px;
+    border-radius: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    background: #e2e8f0;
-    color: #475569;
+    color: #000;
   }
 
   .user-chip-name {
@@ -95,40 +104,41 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-size: 12px;
+    font-weight: bold;
   }
 
   .user-chip-tag {
-    font-size: 9.5px;
-    background: #dcfce7;
-    color: #166534;
+    font-size: 10px;
+    background: #000;
+    color: #fff;
     padding: 0 4px;
-    border-radius: 3px;
-    font-weight: 700;
+    border-radius: 0;
+    font-weight: normal;
   }
 
   /* 設定按鈕 */
   .small-settings-btn {
     background: #fff;
-    border: 1px solid #cbd5e1;
-    color: #475569;
+    border: 1px solid #000;
+    color: #000;
     font-size: 12px;
-    padding: 3px 8px;
+    padding: 1px 6px;
     cursor: pointer;
-    border-radius: 3px;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Microsoft JhengHei", sans-serif;
+    border-radius: 0;
+    font-family: inherit;
     line-height: 1.2;
     user-select: none;
-    transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease, border-color 140ms ease, color 140ms ease;
   }
 
   .small-settings-btn:hover {
-    border-color: #0f172a;
-    color: #0f172a;
-    background: #f8fafc;
+    border-color: #000;
+    color: #fff;
+    background: #000;
   }
 
   .small-settings-btn:active {
-    transform: scale(0.95);
+    background: #333;
   }
 
   /* 抬頭大標題 */
@@ -166,90 +176,44 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    background: #f8fafc;
-    border: 1px solid #cbd5e1;
-    padding: 5px 8px;
+    background: #fff;
+    border: 1px solid #000;
+    padding: 4px 6px;
     margin-bottom: 7px;
     font-size: 12px;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    border-radius: 2px;
+    font-family: inherit;
+    border-radius: 0;
     flex-wrap: wrap;
-    gap: 4px;
+    gap: 6px;
   }
 
   .date-guide-left {
     display: flex;
     align-items: center;
     gap: 6px;
-    color: #1e293b;
-  }
-
-  .date-guide-right {
-    display: flex;
-    align-items: center;
-    gap: 6px;
+    color: #000;
+    font-size: 12px;
   }
 
   .week-indicator-tag {
     font-size: 12px;
     font-weight: bold;
     padding: 1px 5px;
-    border-radius: 2px;
-  }
-
-  .tag-is-current-week {
-    background: #e0e7ff;
-    color: #3730a3;
-    border: 1px solid #c7d2fe;
-  }
-
-  .tag-is-next-week {
-    background: #fef3c7;
-    color: #92400e;
-    border: 1px solid #fde68a;
-  }
-
-  .tag-is-other-week {
-    background: #fee2e2;
-    color: #991b1b;
-    border: 1px solid #fecaca;
-  }
-
-  .quick-week-btn {
-    background: #fff;
     border: 1px solid #000;
-    font-size: 12px;
-    font-weight: bold;
-    padding: 1px 6px;
-    cursor: pointer;
-    border-radius: 2px;
-    transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease;
+    background: #fff;
+    color: #000;
+    border-radius: 0;
   }
 
-  .quick-week-btn:hover {
-    background: #000;
-    color: #fff;
+  .tag-is-current-week,
+  .tag-is-next-week,
+  .tag-is-other-week {
+    background: #fff;
+    color: #000;
+    border: 1px solid #000;
   }
 
-  .quick-week-btn:active {
-    transform: scale(0.95);
-  }
-
-  /* 頂部資訊列：班級與週次切換 */
-  .meta-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 5px;
-    padding: 0 2px;
-  }
-
-  .class-title {
-    font-size: clamp(13px, 3.5vw, 17px);
-    font-weight: bold;
-    white-space: nowrap;
-  }
-
+  /* 週次切換器 */
   .week-switcher {
     display: flex;
     align-items: center;
@@ -270,19 +234,19 @@
     font-size: 12px;
     font-weight: bold;
     user-select: none;
-    border-radius: 2px;
+    border-radius: 0;
     padding: 0;
     transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease;
   }
 
   .week-btn:hover:not(:disabled) {
-    background: #f1f5f9;
+    background: #000;
+    color: #fff;
   }
 
   .week-btn:active:not(:disabled) {
-    background: #000;
+    background: #333;
     color: #fff;
-    transform: scale(0.92);
   }
 
   .week-btn:disabled {
@@ -301,13 +265,13 @@
     color: #000;
     cursor: pointer;
     outline: none;
-    border-radius: 2px;
+    border-radius: 0;
     height: 22px;
   }
 
   .week-date-range {
     font-size: clamp(11px, 2.8vw, 13px);
-    color: #444;
+    color: #000;
     font-family: "Times New Roman", serif;
     font-weight: normal;
     white-space: nowrap;
@@ -1250,31 +1214,54 @@
 
   /* Form Input */
   .form-row {
-    margin-bottom: 9px;
+    margin-bottom: 10px;
   }
 
   .form-label {
     display: block;
     font-size: 12px;
-    font-weight: bold;
-    margin-bottom: 3px;
-    color: #333;
+    font-weight: 700;
+    margin-bottom: 4px;
+    color: #334155;
+    letter-spacing: 0.2px;
   }
 
   .form-control {
     width: 100%;
-    padding: 6px 8px;
+    height: 32px;
+    padding: 4px 6px;
     border: 1px solid #000;
+    background: #ffffff;
     font-size: 13px;
-    border-radius: 2px;
+    border-radius: 0;
+    color: #000;
+    font-family: inherit;
+    box-sizing: border-box;
+    outline: none;
+  }
+
+  .form-control:focus {
+    border-color: #000;
+  }
+
+  .settings-grid-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
   }
 
   @media (max-width: 600px) {
-    body { padding: 8px 3px 20px; }
-    .schedule-wrapper { padding: 12px 6px 10px; }
+    body { padding: 6px 4px 20px; }
+    .schedule-wrapper { padding: 10px 8px 12px; }
+    .meta-header { margin-bottom: 6px; }
+    .date-guide-bar { padding: 5px 6px; }
+    .settings-grid-row {
+      grid-template-columns: 1fr;
+      gap: 0;
+    }
     .modal-content {
       width: 100%;
-      border-radius: 10px 10px 0 0;
+      border-radius: 0;
       border-bottom: none;
       position: absolute;
       bottom: 0;
@@ -1285,35 +1272,28 @@
   @media print {
     body { padding: 0; background: none; }
     .schedule-wrapper { box-shadow: none; padding: 0; max-width: 100%; }
-    .small-settings-btn, .date-guide-bar, .week-switcher, .badge-container, .legend-bar { display: none; }
+    .small-settings-btn, .user-auth-bar, .meta-header, .date-guide-bar, .week-switcher, .badge-container, .legend-bar { display: none !important; }
   }
 </style>
 </head>
 <body>
 
 <div class="schedule-wrapper">
-  <!-- 右上角頂部資訊列：使用者身分與設定按鈕 -->
-  <div class="user-auth-bar">
-    <div class="user-profile-chip" id="userProfileChip" onclick="handleUserChipClick()"></div>
-    <button class="small-settings-btn" onclick="openSettingsModal()" title="LINE 推播與系統設定">設定</button>
+  <!-- 頂部資訊列：班級名稱與使用者登入身分、設定按鈕 -->
+  <div class="meta-header">
+    <span class="class-title">班級：高二10</span>
+    <div class="user-auth-bar">
+      <div class="user-profile-chip" id="userProfileChip" onclick="handleUserChipClick()"></div>
+      <button class="small-settings-btn" onclick="openSettingsModal()" title="LINE 推播與系統設定">設定</button>
+    </div>
   </div>
 
-  <!-- 日期與週次明確引導條 (讓使用者清楚知道今天是哪天、哪週、下週，防止放錯日期) -->
+  <!-- 日期與週次指引橫條 (防止放錯日期) -->
   <div class="date-guide-bar">
     <div class="date-guide-left">
       <strong id="todayDisplayStr">今天是：載入中...</strong>
       <span id="currentWeekStatusTag" class="week-indicator-tag tag-is-current-week">本週</span>
     </div>
-    <div class="date-guide-right">
-      <span id="viewingStatusStr" style="color:#555;">正在查看：第 4 週 (本週)</span>
-      <button class="quick-week-btn" id="btnBackToCurrentWeek" onclick="goToCurrentWeek()" style="display:none;">回到本週</button>
-      <button class="quick-week-btn" id="btnGoToNextWeek" onclick="goToNextWeek()">切換至下週</button>
-    </div>
-  </div>
-
-  <!-- 頂部資訊列：班級與週次切換 -->
-  <div class="meta-top">
-    <span class="class-title">班級：高二10</span>
     <div class="week-switcher">
       <button class="week-btn" id="prevWeekBtn" title="上一週">&lt;</button>
       <select class="week-select" id="weekSelect"></select>
@@ -1517,12 +1497,12 @@
         <div style="font-size:12px; color:#64748b; margin-top:2px;">於 LINE Developers 建立 LIFF App，填入後可啟用真實 LINE 免密/網頁登入。</div>
       </div>
 
-      <div style="display:flex; gap:8px;">
-        <div class="form-row" style="flex:1;">
+      <div class="settings-grid-row">
+        <div class="form-row">
           <label class="form-label">每日提醒時間</label>
           <input type="time" id="inputRemindTime" class="form-control" value="17:00" required />
         </div>
-        <div class="form-row" style="flex:1;">
+        <div class="form-row">
           <label class="form-label">自動推播狀態</label>
           <select id="inputIsActive" class="form-control">
             <option value="1">啟用自動推播</option>
@@ -1532,13 +1512,13 @@
       </div>
 
       <!-- 明日推播內容預覽區塊 (支援 LINE 卡片視覺與純文字) -->
-      <div style="margin-top:8px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+      <div style="margin-top:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
           <label class="form-label" style="margin-bottom:0;">明日推播訊息預覽</label>
-          <div style="display:flex; gap:4px;">
-            <button type="button" class="sec-btn" id="previewModeCardBtn" style="padding:2px 8px; font-size:12px; background:#0f172a; color:#fff;" onclick="switchPreviewMode('card')">LINE 卡片視覺</button>
-            <button type="button" class="sec-btn" id="previewModeTextBtn" style="padding:2px 8px; font-size:12px;" onclick="switchPreviewMode('text')">純文字</button>
-            <button type="button" class="sec-btn" style="padding:2px 6px; font-size:12px;" onclick="loadPreview()">重整</button>
+          <div style="display:flex; gap:5px;">
+            <button type="button" class="sec-btn" id="previewModeCardBtn" style="padding:3px 9px; font-size:12px; background:#0f172a; color:#fff;" onclick="switchPreviewMode('card')">LINE 卡片視覺</button>
+            <button type="button" class="sec-btn" id="previewModeTextBtn" style="padding:3px 9px; font-size:12px;" onclick="switchPreviewMode('text')">純文字</button>
+            <button type="button" class="sec-btn" style="padding:3px 8px; font-size:12px;" onclick="loadPreview()">重整</button>
           </div>
         </div>
 
@@ -2030,37 +2010,24 @@
     const now = new Date();
     const pad = n => String(n).padStart(2, '0');
     const todayStr = `${now.getFullYear()}年${pad(now.getMonth()+1)}月${pad(now.getDate())}日 ${dayNames[now.getDay() === 0 ? 7 : now.getDay()] || ''}`;
-    document.getElementById("todayDisplayStr").innerText = `今天是：${todayStr}`;
+    const todayEl = document.getElementById("todayDisplayStr");
+    if (todayEl) todayEl.innerText = `今天是：${todayStr}`;
 
     const tag = document.getElementById("currentWeekStatusTag");
-    const viewStr = document.getElementById("viewingStatusStr");
-    const backBtn = document.getElementById("btnBackToCurrentWeek");
-    const nextBtn = document.getElementById("btnGoToNextWeek");
-
-    if (currentWeek === ACTUAL_CURRENT_WEEK) {
-      tag.className = "week-indicator-tag tag-is-current-week";
-      tag.innerText = "本週 (第 " + currentWeek + " 週)";
-      viewStr.innerText = "正在查看：第 " + currentWeek + " 週 (本週)";
-      backBtn.style.display = "none";
-      nextBtn.style.display = "inline-block";
-    } else if (currentWeek === ACTUAL_CURRENT_WEEK + 1) {
-      tag.className = "week-indicator-tag tag-is-next-week";
-      tag.innerText = "下週 (第 " + currentWeek + " 週)";
-      viewStr.innerText = "正在查看：第 " + currentWeek + " 週 (下週)";
-      backBtn.style.display = "inline-block";
-      nextBtn.style.display = "none";
-    } else if (currentWeek < ACTUAL_CURRENT_WEEK) {
-      tag.className = "week-indicator-tag tag-is-other-week";
-      tag.innerText = "歷史週次";
-      viewStr.innerText = "正在查看：第 " + currentWeek + " 週 (過去週次)";
-      backBtn.style.display = "inline-block";
-      nextBtn.style.display = "inline-block";
-    } else {
-      tag.className = "week-indicator-tag tag-is-other-week";
-      tag.innerText = "未來第 " + currentWeek + " 週";
-      viewStr.innerText = "正在查看：第 " + currentWeek + " 週 (未來週次)";
-      backBtn.style.display = "inline-block";
-      nextBtn.style.display = "inline-block";
+    if (tag) {
+      if (currentWeek === ACTUAL_CURRENT_WEEK) {
+        tag.className = "week-indicator-tag tag-is-current-week";
+        tag.innerText = "本週 (第 " + currentWeek + " 週)";
+      } else if (currentWeek === ACTUAL_CURRENT_WEEK + 1) {
+        tag.className = "week-indicator-tag tag-is-next-week";
+        tag.innerText = "下週 (第 " + currentWeek + " 週)";
+      } else if (currentWeek < ACTUAL_CURRENT_WEEK) {
+        tag.className = "week-indicator-tag tag-is-other-week";
+        tag.innerText = "歷史週次";
+      } else {
+        tag.className = "week-indicator-tag tag-is-other-week";
+        tag.innerText = "未來第 " + currentWeek + " 週";
+      }
     }
 
     // 更新課表表頭今天與明天的高亮 (僅在查看本週時高亮今天與明天)
