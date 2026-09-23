@@ -1742,9 +1742,9 @@
 
   function getAdminHeaders() {
     const headers = { 'Content-Type': 'application/json' };
-    if (currentUser) {
-      headers['x-user-id'] = currentUser.userId || '';
-      headers['x-user-name'] = encodeURIComponent(currentUser.displayName || currentUser.name || '');
+    const sessionToken = sessionStorage.getItem("ckhs_session_token");
+    if (sessionToken) {
+      headers['Authorization'] = `Bearer ${sessionToken}`;
     }
     const adminKey = sessionStorage.getItem("ckhs_admin_key");
     if (adminKey) {
@@ -1889,6 +1889,12 @@
     const json = await res.json();
     if (!json.success || !json.data) {
       throw new Error(json.error || '伺服器驗證失敗');
+    }
+    if (json.sessionToken) {
+      sessionStorage.setItem("ckhs_session_token", json.sessionToken);
+    }
+    if (json.isAdmin) {
+      sessionStorage.setItem("ckhs_is_admin", "true");
     }
     const p = json.data;
     return {
@@ -2541,15 +2547,32 @@
         "管理員權限驗證"
       );
       if (ok) {
-        currentUser = {
-          name: "林祺倫",
-          displayName: "林祺倫",
-          pictureUrl: currentUser.pictureUrl || "",
-          userId: "林祺倫"
-        };
-        localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
-        sessionStorage.setItem("ckhs_is_admin", "true");
-        updateUserUI();
+        try {
+          const loginRes = await fetch('/api/auth/login-admin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ adminKey: 'REMOVED_ADMIN_KEY', customName: '林祺倫' })
+          });
+          const loginJson = await loginRes.json();
+          if (loginJson.success && loginJson.sessionToken) {
+            sessionStorage.setItem("ckhs_session_token", loginJson.sessionToken);
+            sessionStorage.setItem("ckhs_is_admin", "true");
+            currentUser = {
+              name: "林祺倫",
+              displayName: "林祺倫",
+              pictureUrl: currentUser.pictureUrl || "",
+              userId: "林祺倫"
+            };
+            localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
+            updateUserUI();
+          } else {
+            await customAlert("無法獲得管理員授權：" + (loginJson.error || "密鑰錯誤"), "驗證失敗");
+            return;
+          }
+        } catch (e) {
+          await customAlert("伺服器連線失敗。", "連線錯誤");
+          return;
+        }
       } else {
         return;
       }

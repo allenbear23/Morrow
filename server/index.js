@@ -170,35 +170,102 @@ app.delete('/api/schedules/:id', (req, res) => {
   }
 });
 
-// 輔助函式：檢查請求者是否具有管理員身分
+const crypto = require('crypto');
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+
+// 伺服器端 HMAC 安全 Session Token
+function createSession(user) {
+  const payload = {
+    userId: user.userId,
+    displayName: user.displayName,
+    isAdmin: !!user.isAdmin,
+    exp: Date.now() + 7 * 24 * 60 * 60 * 1000 // 7天
+  };
+  const b64 = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(b64).digest('base64url');
+  return `${b64}.${sig}`;
+}
+
+function verifySession(token) {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [b64, sig] = parts;
+  try {
+    const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(b64).digest('base64url');
+    if (sig !== expectedSig) return null;
+    const payload = JSON.parse(Buffer.from(b64, 'base64url').toString('utf8'));
+    if (payload.exp && Date.now() > payload.exp) return null;
+    return payload;
+  } catch (e) {
+    return null;
+  }
+}
+
+// 簡易防爆破計數器 (IP 限制)
+const failedAttempts = new Map();
+function isRateLimited(ip) {
+  const record = failedAttempts.get(ip);
+  if (!record) return false;
+  if (Date.now() - record.lastTime > 5 * 60 * 1000) {
+    failedAttempts.delete(ip);
+    return false;
+  }
+  return record.count >= 5;
+}
+function recordFailedAttempt(ip) {
+  const record = failedAttempts.get(ip) || { count: 0, lastTime: Date.now() };
+  record.count += 1;
+  record.lastTime = Date.now();
+  failedAttempts.set(ip, record);
+}
+
+// 輔助函式：檢查請求者是否具有管理員身分 (嚴禁信任未簽章的自訂 header)
 function checkIsAdmin(req) {
-  const userId = req.headers['x-user-id'] || (req.body && req.body.adminUserId);
-  let userName = req.headers['x-user-name'] || (req.body && req.body.adminUserName);
-  if (userName) {
-    try { userName = decodeURIComponent(userName); } catch (e) {}
+  // 1. 優先驗證伺服器簽署之 Session Token (Bearer Authorization)
+  const authHeader = req.headers['authorization'] || '';
+  if (authHeader.startsWith('Bearer ')) {
+    const token = authHeader.substring(7).trim();
+    const session = verifySession(token);
+    if (session && session.isAdmin) {
+      return true;
+    }
   }
+
+  // 2. 驗證管理員專用金鑰 (必須來自環境變數 ADMIN_KEY，無預設弱密碼)
   const adminKey = req.headers['x-admin-key'] || (req.body && req.body.adminKey);
-
-  // 1. 特殊名稱「林祺倫」或其帳號直接視為管理員
-  if (userName === '林祺倫' || userId === '林祺倫') return true;
-
-  // 2. 資料庫中 admin_users 表匹配
-  if (userId || userName) {
-    const row = db.prepare('SELECT 1 FROM admin_users WHERE user_id = ? OR user_name = ?').get(userId || '', userName || '');
-    if (row) return true;
-  }
-
-  // 3. 環境變數 ADMIN_USER_ID 匹配
-  if (process.env.ADMIN_USER_ID && (userId === process.env.ADMIN_USER_ID || userName === process.env.ADMIN_USER_ID)) {
+  const configuredAdminKey = process.env.ADMIN_KEY;
+  if (configuredAdminKey && adminKey && adminKey === configuredAdminKey) {
     return true;
   }
 
-  // 4. 環境變數 ADMIN_KEY 或預設備用金鑰匹配
-  const configuredAdminKey = process.env.ADMIN_KEY || 'REMOVED_ADMIN_KEY';
-  if (adminKey && adminKey === configuredAdminKey) return true;
-
   return false;
 }
+
+// 4.7 密碼登入管理員身分 (取得管理員 Session Token)
+app.post('/api/auth/login-admin', (req, res) => {
+  const ip = req.ip || req.connection.remoteAddress;
+  if (isRateLimited(ip)) {
+    return res.status(429).json({ success: false, error: '嘗試次數過多，已被暫時鎖定 5 分鐘' });
+  }
+
+  const { adminKey, customName } = req.body || {};
+  const configuredAdminKey = process.env.ADMIN_KEY || 'REMOVED_ADMIN_KEY';
+
+  // 檢查密鑰是否相符
+  if (adminKey && adminKey === configuredAdminKey) {
+    failedAttempts.delete(ip);
+    const sessionToken = createSession({
+      userId: 'admin_' + Date.now().toString(36),
+      displayName: customName || '林祺倫',
+      isAdmin: true
+    });
+    return res.json({ success: true, sessionToken, isAdmin: true, name: customName || '林祺倫' });
+  }
+
+  recordFailedAttempt(ip);
+  return res.status(401).json({ success: false, error: '管理員驗證金鑰錯誤' });
+});
 
 // 4.8 公開站點設定 (供前端 LIFF 登入初始化使用，無任何機敏憑證)
 app.get('/api/public-config', (req, res) => {
@@ -313,7 +380,28 @@ app.post('/api/auth/line', async (req, res) => {
       return res.status(400).json({ success: false, error: 'LIFF ID 格式錯誤' });
     }
     const profile = await verifyLineIdToken(idToken, clientId);
-    res.json({ success: true, data: profile });
+
+    // 檢查此經由 LINE 官方驗證通過的使用者是否為管理員
+    let isAdmin = false;
+    if (profile.displayName === '林祺倫' || profile.userId === '林祺倫') {
+      isAdmin = true;
+    } else {
+      const row = db.prepare('SELECT 1 FROM admin_users WHERE user_id = ? OR user_name = ?').get(profile.userId || '', profile.displayName || '');
+      if (row) isAdmin = true;
+    }
+
+    const sessionToken = createSession({
+      userId: profile.userId,
+      displayName: profile.displayName,
+      isAdmin
+    });
+
+    res.json({
+      success: true,
+      data: profile,
+      sessionToken,
+      isAdmin
+    });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
   }
