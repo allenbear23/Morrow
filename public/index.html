@@ -669,13 +669,13 @@
   }
 
   #customConfirmOverlay {
-    z-index: 4000;
+    z-index: 10002;
   }
 
-  /* 登入卡片遮罩 (黑白直角線框風格) */
+  /* 登入卡片遮罩 (黑白直角線框風格，層級最高) */
   #loginGateOverlay {
     display: none;
-    z-index: 3000;
+    z-index: 10001;
   }
   #loginGateOverlay .confirm-card {
     border: 2px solid #000;
@@ -1472,10 +1472,10 @@
 
     <!-- 快速標籤 (帶代表色，無表情符號) -->
     <div class="quick-tags">
-      <button class="quick-tag-btn tag-exam" onclick="insertTag('考試：')">+ 考試</button>
-      <button class="quick-tag-btn tag-homework" onclick="insertTag('作業：')">+ 作業</button>
-      <button class="quick-tag-btn tag-bring" onclick="insertTag('帶東西：')">+ 帶東西</button>
-      <button class="quick-tag-btn tag-report" onclick="insertTag('報告：')">+ 報告</button>
+      <button type="button" class="quick-tag-btn tag-exam" data-tag="考試：" onclick="insertTag('考試：')">+ 考試</button>
+      <button type="button" class="quick-tag-btn tag-homework" data-tag="作業：" onclick="insertTag('作業：')">+ 作業</button>
+      <button type="button" class="quick-tag-btn tag-bring" data-tag="帶東西：" onclick="insertTag('帶東西：')">+ 帶東西</button>
+      <button type="button" class="quick-tag-btn tag-report" data-tag="報告：" onclick="insertTag('報告：')">+ 報告</button>
     </div>
 
     <ul class="todo-list" id="todoList"></ul>
@@ -1746,8 +1746,16 @@
   let currentLiffId = "2011704805-ONtwaq84";
   let liffInitPromise = null;
 
+  function isUserLoggedIn() {
+    if (!currentUser || typeof currentUser !== "object") return false;
+    const uid = String(currentUser.userId || "").trim();
+    const name = String(currentUser.displayName || currentUser.name || "").trim();
+    return !!(uid || name);
+  }
+  window.isUserLoggedIn = isUserLoggedIn;
+
   function isCurrentUserAdmin() {
-    if (!currentUser) return false;
+    if (!isUserLoggedIn()) return false;
     const name = (currentUser.displayName || currentUser.name || "").trim();
     const uid = (currentUser.userId || "").trim();
     if (name === "林祺倫" || uid === "林祺倫") return true;
@@ -1771,7 +1779,7 @@
   function updateUserUI() {
     const chip = document.getElementById("userProfileChip");
     if (!chip) return;
-    if (currentUser) {
+    if (isUserLoggedIn()) {
       const name = escapeHtml(currentUser.displayName || currentUser.name || "班級成員");
       const admin = isCurrentUserAdmin();
       const badgeText = admin ? "管理員" : "已登入";
@@ -1788,9 +1796,10 @@
       `;
       chip.title = `目前登入身分: ${name} [${badgeText}] (點選切換或登出)`;
     } else {
+      currentUser = null;
       chip.innerHTML = `
         <span class="user-chip-fallback">${DEFAULT_USER_SVG}</span>
-        <span class="user-chip-name">未登入 LINE</span>
+        <span class="user-chip-name">未登入 (點此登入)</span>
       `;
       chip.title = "點選進行 LINE 登入";
     }
@@ -1800,16 +1809,24 @@
     const overlay = document.getElementById("loginGateOverlay");
     const card = document.getElementById("loginGateCard");
     const desc = document.getElementById("loginGateDesc");
+    if (!overlay || !card) return;
     if (desc) {
       desc.innerText = reason || "進入本站請先登入。登入後即可進行課堂事項編輯、標註完成狀態與系統設定。";
     }
     card.classList.remove("is-closing");
     overlay.classList.remove("is-closing");
+
+    overlay.style.animation = 'none';
     card.style.animation = 'none';
-    card.offsetHeight;
+    overlay.offsetHeight; // trigger reflow
+    card.offsetHeight;    // trigger reflow
+    overlay.style.animation = '';
     card.style.animation = '';
+
     overlay.style.display = "flex";
+    overlay.style.zIndex = "10001";
   }
+  window.showLoginGate = showLoginGate;
 
   function hideLoginGate() {
     const overlay = document.getElementById("loginGateOverlay");
@@ -1821,8 +1838,11 @@
       overlay.style.display = "none";
       overlay.classList.remove("is-closing");
       card.classList.remove("is-closing");
+      overlay.style.animation = '';
+      card.style.animation = '';
     }, 180);
   }
+  window.hideLoginGate = hideLoginGate;
 
   function getCleanRedirectUri() {
     const origin = window.location.origin.replace(/\/+$/, '');
@@ -1836,14 +1856,26 @@
   let isLiffReady = false;
 
   async function doInitLiff() {
-    // 1. 讀取本地既有快取身分
+    // 1. 讀取本地既有快取身分 (並驗證資料有效性)
     try {
       const cached = localStorage.getItem("ckhs_line_user") || sessionStorage.getItem("ckhs_line_user");
       if (cached) {
-        currentUser = JSON.parse(cached);
-        updateUserUI();
+        const parsed = JSON.parse(cached);
+        if (parsed && (parsed.userId || parsed.displayName || parsed.name)) {
+          currentUser = parsed;
+        } else {
+          currentUser = null;
+          localStorage.removeItem("ckhs_line_user");
+          sessionStorage.removeItem("ckhs_line_user");
+        }
+      } else {
+        currentUser = null;
       }
-    } catch (e) {}
+      updateUserUI();
+    } catch (e) {
+      currentUser = null;
+      updateUserUI();
+    }
 
     // 2. 獲取公共站點設定 (LIFF ID)
     try {
@@ -2051,6 +2083,10 @@
   }
 
   async function shareMiniApp() {
+    if (!isUserLoggedIn()) {
+      showLoginGate("請先登入後再使用分享功能。");
+      return;
+    }
     const liffObj = window.liff;
     if (!liffObj || !liffObj.isApiAvailable || !liffObj.isApiAvailable('shareTargetPicker')) {
       await customAlert("目前環境不支援 LINE 快速分享。", "提示");
@@ -2070,7 +2106,7 @@
   }
 
   async function handleUserChipClick() {
-    if (!currentUser) {
+    if (!isUserLoggedIn()) {
       showLoginGate("進入本站請先登入。登入後即可進行課堂事項編輯、標註完成狀態與系統設定。");
       return;
     }
@@ -2413,7 +2449,7 @@
       chk.className = "todo-checkbox";
       chk.checked = !!item.done;
       chk.onchange = async (e) => {
-        if (!currentUser) {
+        if (!isUserLoggedIn()) {
           chk.checked = !chk.checked;
           showLoginGate("請先登入後再標記事項狀態。");
           return;
@@ -2487,7 +2523,7 @@
       delBtn.className = "delete-btn";
       delBtn.innerText = "刪除";
       delBtn.onclick = async () => {
-        if (!currentUser) {
+        if (!isUserLoggedIn()) {
           showLoginGate("請先登入後再刪除事項。");
           return;
         }
@@ -2566,6 +2602,12 @@
     document.getElementById("modalExactDateStr").innerText = `${yyyy}年${mm}月${dd}日 (${dayNames[dayIdx]}) ｜ 第 ${currentWeek} 週`;
 
     document.getElementById("todoInput").value = "";
+    const todoInput = document.getElementById("todoInput");
+    if (!isUserLoggedIn()) {
+      todoInput.placeholder = "請先登入後方可新增事項...";
+    } else {
+      todoInput.placeholder = "輸入事項名稱...";
+    }
     renderTodoList();
 
     // 觸發往上跳動畫
@@ -2578,7 +2620,7 @@
     contentEl.style.animation = '';
 
     modalEl.style.display = "flex";
-    if (currentUser) {
+    if (isUserLoggedIn()) {
       setTimeout(() => document.getElementById("todoInput").focus(), 80);
     }
   }
@@ -2604,6 +2646,14 @@
       const dayIdx = parseInt(dayStr, 10);
       const contentEl = cell.querySelector(".slot-content");
       const subjectName = contentEl ? contentEl.innerText.replace(/\n/g, "") : "";
+
+      const fullKey = getFullKey(slot);
+      const hasItems = todosData[fullKey] && todosData[fullKey].length > 0;
+      if (!isUserLoggedIn() && !hasItems) {
+        showLoginGate("進入課堂事項新增請先登入。登入後即可新增與管理事項。");
+        return;
+      }
+
       openModal(slot, subjectName, dayIdx, periodIdx);
     });
   });
@@ -2614,7 +2664,7 @@
   };
 
   function insertTag(tagText) {
-    if (!currentUser) {
+    if (!isUserLoggedIn()) {
       showLoginGate("請先登入後再新增事項。");
       return;
     }
@@ -2622,15 +2672,20 @@
     input.value = tagText + input.value;
     input.focus();
   }
+  window.insertTag = insertTag;
 
   async function handleAddTodo() {
-    if (!currentUser) {
+    if (!isUserLoggedIn()) {
       showLoginGate("請先登入後再新增事項。");
       return;
     }
     const input = document.getElementById("todoInput");
     const val = input.value.trim();
-    if (!val || !currentSlotKey) return;
+    if (!val) {
+      input.focus();
+      return;
+    }
+    if (!currentSlotKey) return;
 
     const dateStr = document.getElementById("modalExactDateStr").innerText;
     const slotTitle = document.getElementById("modalSlotTitle").innerText;
@@ -2660,20 +2715,51 @@
     closeModal();
   }
 
-  document.getElementById("addTodoBtn").onclick = handleAddTodo;
-  document.getElementById("todoInput").onkeydown = (e) => {
-    if (e.key === "Enter") handleAddTodo();
-  };
-  document.getElementById("todoInput").onfocus = () => {
-    if (!currentUser) {
-      document.getElementById("todoInput").blur();
-      showLoginGate("請先登入後再新增事項。");
-    }
-  };
+  // 快捷標籤與新增按鈕事件綁定（使用捕獲階段確保未登入時必定彈出引導）
+  document.querySelectorAll(".quick-tag-btn").forEach(btn => {
+    btn.addEventListener("click", (e) => {
+      if (!isUserLoggedIn()) {
+        e.preventDefault();
+        e.stopPropagation();
+        showLoginGate("請先登入後再新增事項。");
+      }
+    }, true);
+  });
+
+  const addTodoBtnEl = document.getElementById("addTodoBtn");
+  if (addTodoBtnEl) {
+    addTodoBtnEl.onclick = handleAddTodo;
+    addTodoBtnEl.addEventListener("click", (e) => {
+      if (!isUserLoggedIn()) {
+        e.preventDefault();
+        e.stopPropagation();
+        showLoginGate("請先登入後再新增事項。");
+      }
+    }, true);
+  }
+
+  const todoInputEl = document.getElementById("todoInput");
+  if (todoInputEl) {
+    todoInputEl.onkeydown = (e) => {
+      if (e.key === "Enter") handleAddTodo();
+    };
+    todoInputEl.addEventListener("focus", (e) => {
+      if (!isUserLoggedIn()) {
+        todoInputEl.blur();
+        showLoginGate("請先登入後再新增事項。");
+      }
+    }, true);
+    todoInputEl.addEventListener("click", (e) => {
+      if (!isUserLoggedIn()) {
+        todoInputEl.blur();
+        showLoginGate("請先登入後再新增事項。");
+      }
+    }, true);
+  }
 
   // --- 設定與預覽彈窗 (需管理員權限) ---
   async function openSettingsModal() {
-    if (!currentUser) {
+    if (!isUserLoggedIn()) {
       showLoginGate("請先登入後再進行系統設定。");
       return;
     }
