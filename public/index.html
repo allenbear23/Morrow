@@ -2,8 +2,11 @@
 <html lang="zh-TW">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>班級課表提醒系統</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta property="og:type" content="website">
+<meta property="og:title" content="建中班級課表提醒系統">
+<meta property="og:description" content="高二10班課表與待辦事項 LINE MINI App">
+<title>班級課表提醒系統 - LINE MINI App</title>
 <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <style>
   * {
@@ -21,7 +24,10 @@
     justify-content: center;
     align-items: flex-start;
     min-height: 100vh;
-    padding: 12px 4px 40px;
+    padding-top: max(12px, env(safe-area-inset-top));
+    padding-bottom: max(40px, env(safe-area-inset-bottom));
+    padding-left: max(4px, env(safe-area-inset-left));
+    padding-right: max(4px, env(safe-area-inset-right));
   }
 
   .schedule-wrapper {
@@ -1296,6 +1302,7 @@
     <span class="class-title">班級：高二10</span>
     <div class="user-auth-bar">
       <div class="user-profile-chip" id="userProfileChip" onclick="handleUserChipClick()"></div>
+      <button class="small-settings-btn" id="shareMiniAppBtn" onclick="shareMiniApp()" style="display:none;" title="分享課表至 LINE 好友或群組">分享</button>
       <button class="small-settings-btn" onclick="openSettingsModal()" title="LINE 推播與系統設定">設定</button>
     </div>
   </div>
@@ -1831,14 +1838,22 @@
 
     const noticeEl = document.getElementById("liffStatusNotice");
     if (noticeEl && currentLiffId) {
-      noticeEl.innerText = `已啟用 LIFF 官方驗證 (ID: ${currentLiffId.substring(0, 8)}...)`;
+      noticeEl.innerText = `LINE MINI App 運作中 (ID: ${currentLiffId.substring(0, 8)}...)`;
     }
 
     const liffObj = window.liff;
     if (currentLiffId && liffObj) {
       try {
         await liffObj.init({ liffId: currentLiffId });
-        if (liffObj.isLoggedIn && liffObj.isLoggedIn()) {
+
+        // LINE MINI App 特性：在 LINE 內部瀏覽器運行且未登入時，自動進行靜默/原生授權登入
+        if (!liffObj.isLoggedIn()) {
+          if (liffObj.isInClient && liffObj.isInClient()) {
+            liffObj.login();
+            return;
+          }
+        } else {
+          // 已完成 LINE 授權
           let profile = null;
           try {
             const idToken = liffObj.getIDToken();
@@ -1846,7 +1861,7 @@
               profile = await verifyWithServer(idToken);
             }
           } catch (e) {
-            console.warn("伺服器驗證失敗，改用 getProfile:", e);
+            console.warn("伺服器 Token 驗證跳過，改用本機 Profile:", e);
           }
           if (!profile) {
             try {
@@ -1884,8 +1899,16 @@
           updateUserUI();
           hideLoginGate();
         }
+
+        // 檢查是否可使用 LINE 原生分享卡片
+        try {
+          if (liffObj.isApiAvailable && liffObj.isApiAvailable('shareTargetPicker')) {
+            const shareBtn = document.getElementById("shareMiniAppBtn");
+            if (shareBtn) shareBtn.style.display = "inline-block";
+          }
+        } catch (e) {}
       } catch (err) {
-        console.warn("LIFF 初始化異常:", err);
+        console.warn("LINE MINI App LIFF 初始化異常:", err);
       }
     }
 
@@ -2007,6 +2030,25 @@
         btn.style.opacity = "1";
         btn.innerHTML = originalContent;
       }
+    }
+  }
+
+  async function shareMiniApp() {
+    const liffObj = window.liff;
+    if (!liffObj || !liffObj.isApiAvailable || !liffObj.isApiAvailable('shareTargetPicker')) {
+      await customAlert("目前環境不支援 LINE 快速分享。", "提示");
+      return;
+    }
+    try {
+      const shareUrl = `https://liff.line.me/${currentLiffId}`;
+      await liffObj.shareTargetPicker([
+        {
+          type: "text",
+          text: `高二10班課表與事項通知系統（LINE MINI App）：\n${shareUrl}`
+        }
+      ]);
+    } catch (e) {
+      console.warn("分享取消或失敗:", e);
     }
   }
 
