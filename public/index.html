@@ -7,7 +7,7 @@
 <meta property="og:title" content="建中班級課表提醒系統">
 <meta property="og:description" content="高二10班課表與待辦事項 LINE MINI App">
 <title>班級課表提醒系統 - LINE MINI App</title>
-<script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js" async></script>
 <style>
   * {
     box-sizing: border-box;
@@ -674,7 +674,7 @@
 
   /* 登入卡片遮罩 (黑白直角線框風格，層級最高) */
   #loginGateOverlay {
-    display: none;
+    display: flex;
     z-index: 10001;
   }
   #loginGateOverlay .confirm-card {
@@ -1324,7 +1324,7 @@
   <div class="meta-header">
     <span class="class-title">班級：高二10</span>
     <div class="user-auth-bar">
-      <div class="user-profile-chip" id="userProfileChip" onclick="handleUserChipClick()"></div>
+      <div class="user-profile-chip" id="userProfileChip" onclick="if(typeof handleUserChipClick==='function'){handleUserChipClick()}else{var o=document.getElementById('loginGateOverlay');if(o){o.style.display='flex';o.style.zIndex='10005'}}">未登入 (點此登入)</div>
       <button class="small-settings-btn" id="shareMiniAppBtn" onclick="shareMiniApp()" style="display:none;" title="分享課表至 LINE 好友或群組">分享</button>
       <button class="small-settings-btn" onclick="openSettingsModal()" title="LINE 推播與系統設定">設定</button>
     </div>
@@ -1621,14 +1621,13 @@
     </div>
   </div>
 <!-- 請先登入卡片遮罩 -->
-<div class="confirm-card-overlay" id="loginGateOverlay" onclick="if(event.target.id==='loginGateOverlay') hideLoginGate();">
+<div class="confirm-card-overlay" id="loginGateOverlay">
   <div class="confirm-card" id="loginGateCard" style="max-width:400px; text-align:left; position:relative;">
     <div class="confirm-card-header" style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
       <div style="display:flex; align-items:center; gap:8px;">
         <span class="confirm-card-badge" style="background:#000; color:#fff; border-color:#000;">身分驗證</span>
         <div class="confirm-card-title" id="loginGateTitle" style="font-size:16px; font-weight:800; color:#000;">請先登入</div>
       </div>
-      <button type="button" class="close-btn" style="font-size:22px; cursor:pointer; line-height:1; border:none; background:none;" onclick="hideLoginGate()" title="關閉">&times;</button>
     </div>
 
     <div class="confirm-card-body" id="loginGateDesc" style="font-size:13.5px; color:#111; line-height:1.6; margin-bottom:14px; font-weight:500;">
@@ -1691,7 +1690,7 @@
     </div>
 
     <div class="confirm-card-actions">
-      <button type="button" class="sec-btn" style="padding:6px 16px; width:100%;" onclick="hideLoginGate()">取消</button>
+      <div style="padding:6px 16px; width:100%; text-align:center; background:#f1f5f9; border:1px solid #cbd5e1; color:#475569; font-size:12.5px; font-weight:600; border-radius:4px;">登入後即可使用</div>
     </div>
   </div>
 </div>
@@ -2089,6 +2088,7 @@
         const parsed = JSON.parse(cached);
         if (parsed && (parsed.userId || parsed.displayName || parsed.name)) {
           currentUser = parsed;
+          hideLoginGate();
         } else {
           currentUser = null;
           localStorage.removeItem("ckhs_line_user");
@@ -2123,6 +2123,19 @@
       miniAppBtn.href = `https://liff.line.me/${currentLiffId}`;
     }
 
+    // 等待 LIFF SDK 非同步載入完成 (最多 8 秒)
+    if (!window.liff) {
+      await new Promise((resolve) => {
+        let waited = 0;
+        const iv = setInterval(() => {
+          waited += 200;
+          if (window.liff || waited >= 8000) {
+            clearInterval(iv);
+            resolve();
+          }
+        }, 200);
+      });
+    }
     const liffObj = window.liff;
     if (currentLiffId && liffObj) {
       try {
@@ -2149,9 +2162,12 @@
           sessionStorage.removeItem("ckhs_pending_liff_login");
         }
 
-        // 初始化 LIFF SDK (僅傳入 liffId)
+        // 初始化 LIFF SDK。withLoginOnExternalBrowser=true：
+        // 外部瀏覽器 init 完成後 SDK 會自動執行 liff.login()，立即導向 LINE 授權，
+        // 完成後回跳本站並完成登入（無法跳過登入）。
         await liffObj.init({
-          liffId: currentLiffId
+          liffId: currentLiffId,
+          withLoginOnExternalBrowser: true
         });
         isLiffReady = true;
 
@@ -2168,7 +2184,7 @@
           // 登出後確認登入重整回來的狀況：立即跳轉官方登入
           if (needPendingLogin) {
             try {
-              liffObj.login({ redirectUri: redirectUri });
+              liffObj.login({ redirectUri, usePopup: false });
             } catch (e) {
               liffObj.login();
             }
@@ -2182,6 +2198,10 @@
             } catch (e) {}
             return;
           }
+
+          // 一般瀏覽器：不自動跳轉，待使用者操作需要登入的功能時，
+          // 由 showLoginGate 彈出登入卡片引導其選擇登入方式
+          console.log("LIFF 未登入，等待使用者操作時引導登入。");
         } else {
           // 已登入
           localStorage.removeItem("ckhs_logged_out");
@@ -2328,7 +2348,7 @@
 
       // 未在此頁面登出過，直接呼叫官方 liff.login 攜帶合規 redirectUri
       try {
-        liffObj.login({ redirectUri: redirectUri });
+        liffObj.login({ redirectUri, usePopup: false });
       } catch (loginErr) {
         console.warn("直接 liff.login 失敗，重整進行乾淨跳轉:", loginErr);
         sessionStorage.setItem("ckhs_pending_liff_login", "1");
@@ -2427,10 +2447,12 @@
 
     updateUserUI();
 
-    // 先顯示請先登入引導視窗，不直接跳轉頁面
-    setTimeout(() => {
-      showLoginGate("已成功登出。如需新增課堂事項、標記狀態或進行設定，請點選下方登入。");
-    }, 40);
+    // 登出後立即同步顯示登入引導卡片，並寫入 sessionStorage 標記，
+    // 確保即使頁面被重整/回到舊畫面，也能再次兜底顯示
+    try {
+      sessionStorage.setItem("ckhs_show_login_gate", "已成功登出。如需新增課堂事項、標記狀態或進行設定，請點選下方登入。");
+    } catch (e) {}
+    showLoginGate("已成功登出。如需新增課堂事項、標記狀態或進行設定，請點選下方登入。");
   }
 
   function getAuthHeaders(extra = {}) {
@@ -2957,9 +2979,8 @@
       const subjectName = contentEl ? contentEl.innerText.replace(/\n/g, "") : "";
 
       const fullKey = getFullKey(slot);
-      const hasItems = todosData[fullKey] && todosData[fullKey].length > 0;
-      if (!isUserLoggedIn() && !hasItems) {
-        showLoginGate("進入課堂事項新增請先登入。登入後即可新增與管理事項。");
+      if (!isUserLoggedIn()) {
+        showLoginGate("請先登入後方可檢視與管理課堂事項。");
         return;
       }
 
