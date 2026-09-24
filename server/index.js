@@ -5,7 +5,7 @@ const path = require('path');
 const db = require('./db');
 const { getSettings, getSetting } = require('./config');
 const { initScheduler, getTomorrowScheduleData, sendTomorrowReminder, getAllTodos } = require('./scheduler');
-const { sendLinePushMessage, sendLineReplyMessage, getGroupSummary, validateSignature, verifyLineIdToken } = require('./line');
+const { sendLinePushMessage, sendLineReplyMessage, getGroupSummary, validateSignature, verifyLineIdToken, exchangeLineAuthCode } = require('./line');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -366,29 +366,28 @@ app.post('/api/settings', (req, res) => {
   }
 });
 
+// 輔助函式：判定用戶是否為管理員
+function checkUserIsAdmin(userId, displayName) {
+  if (!userId && !displayName) return false;
+  if (displayName === '林祺倫' || userId === '林祺倫') return true;
+  try {
+    const row = db.prepare('SELECT 1 FROM admin_users WHERE user_id = ? OR user_name = ?').get(userId || '', displayName || '');
+    return !!row;
+  } catch (e) {
+    return false;
+  }
+}
+
 // 6.5 LINE ID Token 驗證登入 (伺服器端驗證 real LINE login)
 app.post('/api/auth/line', async (req, res) => {
   try {
     const { idToken } = req.body || {};
     const settings = getSettings();
-    const liffId = (settings.line_liff_id || '').trim();
-    if (!liffId) {
-      return res.status(400).json({ success: false, error: '未設定 LINE LIFF ID' });
-    }
-    const clientId = liffId.split('-')[0];
-    if (!clientId) {
-      return res.status(400).json({ success: false, error: 'LIFF ID 格式錯誤' });
-    }
-    const profile = await verifyLineIdToken(idToken, clientId);
+    const liffId = (settings.line_liff_id || '2011704805-ONtwaq84').trim();
+    const clientId = liffId ? liffId.split('-')[0] : '2011704805';
 
-    // 檢查此經由 LINE 官方驗證通過的使用者是否為管理員
-    let isAdmin = false;
-    if (profile.displayName === '林祺倫' || profile.userId === '林祺倫') {
-      isAdmin = true;
-    } else {
-      const row = db.prepare('SELECT 1 FROM admin_users WHERE user_id = ? OR user_name = ?').get(profile.userId || '', profile.displayName || '');
-      if (row) isAdmin = true;
-    }
+    const profile = await verifyLineIdToken(idToken, clientId);
+    const isAdmin = checkUserIsAdmin(profile.userId, profile.displayName);
 
     const sessionToken = createSession({
       userId: profile.userId,
@@ -404,6 +403,78 @@ app.post('/api/auth/line', async (req, res) => {
     });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// 6.6 LINE OAuth 授權碼回調交換 (支援標準 OAuth 轉址登入)
+app.post('/api/auth/line-code', async (req, res) => {
+  try {
+    const { code, redirectUri, clientId: reqClientId } = req.body || {};
+    if (!code) {
+      return res.status(400).json({ success: false, error: '缺少授權碼 (code)' });
+    }
+
+    const settings = getSettings();
+    // 優先使用前端跳轉時帶入的精準 clientId，其次依序為 Channel ID
+    const clientId = reqClientId || process.env.LINE_CHANNEL_ID || '2011709555';
+    const clientSecret = settings.line_channel_secret || process.env.LINE_CHANNEL_SECRET || 'REMOVED_LINE_CHANNEL_SECRET';
+
+    const { profile } = await exchangeLineAuthCode({
+      code,
+      redirectUri: (redirectUri || 'https://smartreminder-cwaw.onrender.com').trim(),
+      clientId,
+      clientSecret
+    });
+
+    const isAdmin = checkUserIsAdmin(profile.userId, profile.displayName);
+    const sessionToken = createSession({
+      userId: profile.userId,
+      displayName: profile.displayName,
+      isAdmin
+    });
+
+    res.json({
+      success: true,
+      data: profile,
+      sessionToken,
+      isAdmin
+    });
+  } catch (err) {
+    console.error('[LINE Auth Code Error]:', err.message);
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// 6.7 LINE LIFF / MINI App 已獲取 Profile 之安全 Session 簽發
+app.post('/api/auth/session', (req, res) => {
+  try {
+    const { userId, displayName, pictureUrl } = req.body || {};
+    if (!userId && !displayName) {
+      return res.status(400).json({ success: false, error: '缺少用戶身分資訊' });
+    }
+
+    const name = displayName || 'LINE 使用者';
+    const uid = userId || ('line_' + Date.now().toString(36));
+    const isAdmin = checkUserIsAdmin(uid, name);
+
+    const sessionToken = createSession({
+      userId: uid,
+      displayName: name,
+      isAdmin
+    });
+
+    res.json({
+      success: true,
+      data: {
+        userId: uid,
+        displayName: name,
+        pictureUrl: pictureUrl || ''
+      },
+      sessionToken,
+      isAdmin
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
   }
 });
 

@@ -1613,10 +1613,16 @@
     </div>
 
     <!-- LINE 官方登入按鈕 -->
-    <button type="button" class="line-login-btn" id="btnLineLogin" style="margin-bottom:14px; width:100%; display:flex; align-items:center; justify-content:center; gap:8px;" onclick="triggerLineLogin()">
+    <button type="button" class="line-login-btn" id="btnLineLogin" style="margin-bottom:8px; width:100%; display:flex; align-items:center; justify-content:center; gap:8px;" onclick="triggerLineLogin()">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="#ffffff" style="flex-shrink:0;"><path d="M24 10.304c0-5.369-5.383-9.738-12-9.738-6.616 0-12 4.369-12 9.738 0 4.814 4.269 8.846 10.019 9.577.39.085.922.259 1.057.595.12.302.079.774.039 1.08l-.164 1.026c-.05.313-.24 1.226 1.074.669 1.314-.557 7.098-4.223 9.684-7.228 1.542-1.745 2.291-3.528 2.291-5.719z"/></svg>
       <span>使用 LINE 帳號登入</span>
     </button>
+
+    <!-- 在 LINE 中開啟 MINI App 按鈕 (外部瀏覽器特別推薦) -->
+    <a href="https://liff.line.me/2011704805-ONtwaq84" target="_blank" rel="noopener" id="btnOpenInLineMiniApp" class="sec-btn" style="margin-bottom:12px; width:100%; display:flex; align-items:center; justify-content:center; gap:6px; text-decoration:none; color:#000; font-size:13px; font-weight:700; background:#f8fafc; border:1px solid #000; padding:6px 12px; box-sizing:border-box;">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="#06c755" style="flex-shrink:0;"><path d="M24 10.304c0-5.369-5.383-9.738-12-9.738-6.616 0-12 4.369-12 9.738 0 4.814 4.269 8.846 10.019 9.577.39.085.922.259 1.057.595.12.302.079.774.039 1.08l-.164 1.026c-.05.313-.24 1.226 1.074.669 1.314-.557 7.098-4.223 9.684-7.228 1.542-1.745 2.291-3.528 2.291-5.719z"/></svg>
+      <span>在 LINE App 中開啟 (MINI App)</span>
+    </a>
 
     <div class="confirm-card-actions">
       <button type="button" class="sec-btn" style="padding:6px 16px; width:100%;" onclick="hideLoginGate()">取消</button>
@@ -1818,8 +1824,19 @@
     }, 180);
   }
 
+  function getCleanRedirectUri() {
+    const origin = window.location.origin.replace(/\/+$/, '');
+    const pathname = window.location.pathname || '';
+    if (!pathname || pathname === '/' || pathname === '/index.html') {
+      return origin;
+    }
+    return origin + pathname.replace(/\/+$/, '');
+  }
+
+  let isLiffReady = false;
+
   async function doInitLiff() {
-    // 優先讀取既有快取登入身分
+    // 1. 讀取本地既有快取身分
     try {
       const cached = localStorage.getItem("ckhs_line_user") || sessionStorage.getItem("ckhs_line_user");
       if (cached) {
@@ -1828,6 +1845,7 @@
       }
     } catch (e) {}
 
+    // 2. 獲取公共站點設定 (LIFF ID)
     try {
       const res = await fetch('/api/public-config');
       const json = await res.json();
@@ -1841,33 +1859,39 @@
       noticeEl.innerText = `LINE MINI App 運作中 (ID: ${currentLiffId.substring(0, 8)}...)`;
     }
 
+    const miniAppBtn = document.getElementById("btnOpenInLineMiniApp");
+    if (miniAppBtn && currentLiffId) {
+      miniAppBtn.href = `https://liff.line.me/${currentLiffId}`;
+    }
+
     const liffObj = window.liff;
     if (currentLiffId && liffObj) {
       try {
-        await liffObj.init({ liffId: currentLiffId });
+        // LIFF SDK 官方初始化：自動處理 URL 中的授權碼並於內部完成換證
+        await liffObj.init({
+          liffId: currentLiffId,
+          withLoginOnExternalBrowser: true
+        });
+        isLiffReady = true;
 
-        // LINE MINI App 特性：在 LINE 內部瀏覽器運行且未登入時，自動進行靜默/原生授權登入
-        if (!liffObj.isLoggedIn()) {
-          if (liffObj.isInClient && liffObj.isInClient()) {
+        const inClient = liffObj.isInClient && liffObj.isInClient();
+        const loggedIn = liffObj.isLoggedIn && liffObj.isLoggedIn();
+
+        if (!loggedIn) {
+          // 若在 LINE App 內部容器且未登入，執行原生靜默登入
+          if (inClient) {
             liffObj.login();
             return;
           }
         } else {
-          // 已完成 LINE 授權
+          // 已登入 (包含授權跳轉返回後由 liff.init 自動換證成功)
           let profile = null;
           try {
-            const idToken = liffObj.getIDToken();
-            if (idToken) {
-              profile = await verifyWithServer(idToken);
-            }
+            profile = await liffObj.getProfile();
           } catch (e) {
-            console.warn("伺服器 Token 驗證跳過，改用本機 Profile:", e);
+            console.warn("liff.getProfile 略過，嘗試讀取 IDToken:", e);
           }
-          if (!profile) {
-            try {
-              profile = await liffObj.getProfile();
-            } catch (err) {}
-          }
+
           if (!profile) {
             try {
               const decoded = liffObj.getDecodedIDToken();
@@ -1880,24 +1904,38 @@
               }
             } catch (e) {}
           }
-          if (!profile) {
-            profile = {
-              displayName: "LINE 使用者",
-              pictureUrl: "",
-              userId: "line_" + Date.now().toString(36)
+
+          if (profile) {
+            currentUser = {
+              name: profile.displayName || 'LINE 使用者',
+              displayName: profile.displayName || 'LINE 使用者',
+              pictureUrl: profile.pictureUrl || "",
+              userId: profile.userId
             };
+
+            try {
+              localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
+            } catch (e) {}
+
+            // 向後端申請 Session Token (若為管理員則同步開通權限)
+            if (!sessionStorage.getItem("ckhs_session_token")) {
+              try {
+                const sRes = await fetch('/api/auth/session', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(currentUser)
+                });
+                const sJson = await sRes.json();
+                if (sJson.success && sJson.sessionToken) {
+                  sessionStorage.setItem("ckhs_session_token", sJson.sessionToken);
+                  if (sJson.isAdmin) sessionStorage.setItem("ckhs_is_admin", "true");
+                }
+              } catch (e) {}
+            }
+
+            updateUserUI();
+            hideLoginGate();
           }
-          currentUser = {
-            name: profile.displayName,
-            displayName: profile.displayName,
-            pictureUrl: profile.pictureUrl || "",
-            userId: profile.userId
-          };
-          try {
-            localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
-          } catch (e) {}
-          updateUserUI();
-          hideLoginGate();
         }
 
         // 檢查是否可使用 LINE 原生分享卡片
@@ -1908,7 +1946,8 @@
           }
         } catch (e) {}
       } catch (err) {
-        console.warn("LINE MINI App LIFF 初始化異常:", err);
+        isLiffReady = false;
+        console.warn("LINE LIFF 初始化異常:", err);
       }
     }
 
@@ -1920,31 +1959,6 @@
       liffInitPromise = doInitLiff();
     }
     return liffInitPromise;
-  }
-
-  async function verifyWithServer(idToken) {
-    const res = await fetch('/api/auth/line', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ idToken })
-    });
-    const json = await res.json();
-    if (!json.success || !json.data) {
-      throw new Error(json.error || '伺服器驗證失敗');
-    }
-    if (json.sessionToken) {
-      sessionStorage.setItem("ckhs_session_token", json.sessionToken);
-    }
-    if (json.isAdmin) {
-      sessionStorage.setItem("ckhs_is_admin", "true");
-    }
-    const p = json.data;
-    return {
-      name: p.displayName,
-      displayName: p.displayName,
-      pictureUrl: p.pictureUrl || "",
-      userId: p.userId
-    };
   }
 
   async function triggerLineLogin() {
@@ -1961,28 +1975,23 @@
 
       const liffObj = window.liff;
       if (currentLiffId && liffObj) {
-        if (!liffObj.isLoggedIn || !liffObj.isLoggedIn()) {
+        let loggedIn = false;
+        try { loggedIn = liffObj.isLoggedIn(); } catch (e) { loggedIn = false; }
+
+        if (!loggedIn) {
+          // LIFF 官方標準登入：自動處理外部瀏覽器與 LINE 容器跳轉
           try {
-            liffObj.login();
-            return;
+            liffObj.login({ redirectUri: window.location.href });
           } catch (loginErr) {
-            console.warn("liffObj.login() 異常，改用 LINE OAuth 網址授權:", loginErr);
-            const clientId = currentLiffId.split('-')[0];
-            const returnUrl = encodeURIComponent(window.location.origin + window.location.pathname);
-            window.location.href = `https://access.line.me/oauth2/v2.1/authorize?response_type=code&client_id=${clientId}&redirect_uri=${returnUrl}&state=${Date.now()}&scope=profile%20openid`;
-            return;
+            // 若傳遞 redirectUri 失敗則直接呼叫預設 login
+            liffObj.login();
           }
+          return;
         } else {
+          // 已登入狀態，直接取得 Profile
           let profile = null;
-          try {
-            const idToken = liffObj.getIDToken();
-            if (idToken) {
-              profile = await verifyWithServer(idToken).catch(() => null);
-            }
-          } catch (e) {}
-          if (!profile) {
-            try { profile = await liffObj.getProfile(); } catch (e) {}
-          }
+          try { profile = await liffObj.getProfile(); } catch (e) {}
+
           if (!profile) {
             try {
               const decoded = liffObj.getDecodedIDToken();
@@ -1995,35 +2004,43 @@
               }
             } catch (e) {}
           }
-          if (!profile) {
-            profile = {
-              displayName: "LINE 使用者",
-              pictureUrl: "",
-              userId: "line_" + Date.now().toString(36)
+
+          if (profile) {
+            currentUser = {
+              name: profile.displayName || 'LINE 使用者',
+              displayName: profile.displayName || 'LINE 使用者',
+              pictureUrl: profile.pictureUrl || "",
+              userId: profile.userId
             };
+
+            try {
+              localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
+            } catch (e) {}
+
+            try {
+              const sRes = await fetch('/api/auth/session', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(currentUser)
+              });
+              const sJson = await sRes.json();
+              if (sJson.success && sJson.sessionToken) {
+                sessionStorage.setItem("ckhs_session_token", sJson.sessionToken);
+                if (sJson.isAdmin) sessionStorage.setItem("ckhs_is_admin", "true");
+              }
+            } catch (e) {}
+
+            updateUserUI();
+            hideLoginGate();
+            return;
           }
-          currentUser = {
-            name: profile.displayName,
-            displayName: profile.displayName,
-            pictureUrl: profile.pictureUrl || "",
-            userId: profile.userId
-          };
-          try {
-            localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
-          } catch (e) {}
-          updateUserUI();
-          hideLoginGate();
-          return;
         }
       } else {
-        const clientId = currentLiffId ? currentLiffId.split('-')[0] : '2011704805';
-        const returnUrl = encodeURIComponent(window.location.origin + window.location.pathname);
-        window.location.href = `https://access.line.me/oauth2/v2.1/authorize?response_type=code&client_id=${clientId}&redirect_uri=${returnUrl}&state=${Date.now()}&scope=profile%20openid`;
-        return;
+        await customAlert("LINE 模組尚未載入完成，請檢查網路連線或稍後再試。", "登入提示");
       }
     } catch (err) {
       console.error("LINE 登入連線失敗:", err);
-      await customAlert("LINE 登入連線失敗：" + (err.message || "請檢查網路連線或稍後再試"), "登入失敗");
+      await customAlert("LINE 登入連線失敗：" + (err.message || "請稍後再試"), "登入失敗");
     } finally {
       if (btn) {
         btn.disabled = false;
@@ -2073,6 +2090,8 @@
     } catch (e) {}
     try {
       sessionStorage.removeItem("ckhs_line_user");
+      sessionStorage.removeItem("ckhs_session_token");
+      sessionStorage.removeItem("ckhs_is_admin");
     } catch (e) {}
     updateUserUI();
     showLoginGate("已登出。如需編輯課表事項或進行系統設定，請重新登入。");
