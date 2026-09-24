@@ -267,14 +267,15 @@ app.post('/api/auth/login-admin', (req, res) => {
   return res.status(401).json({ success: false, error: '管理員驗證金鑰錯誤' });
 });
 
-// 4.8 公開站點設定 (供前端 LIFF 登入初始化使用，無任何機敏憑證)
+// 4.8 公開站點設定 (供前端登入初始化使用，無任何機敏憑證)
 app.get('/api/public-config', (req, res) => {
   try {
     const settings = getSettings();
     res.json({
       success: true,
       data: {
-        line_liff_id: (settings.line_liff_id || '').trim(),
+        line_liff_id: (settings.line_liff_id || '2011704805-ONtwaq84').trim(),
+        line_channel_id: (settings.line_channel_id || process.env.LINE_CHANNEL_ID || '2011709555').trim(),
         site_url: getSetting('site_url')
       }
     });

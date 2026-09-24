@@ -1744,6 +1744,7 @@
   // --- LINE 身分登入與管理 ---
   let currentUser = null;
   let currentLiffId = "2011704805-ONtwaq84";
+  let currentLineChannelId = "2011709555";
   let liffInitPromise = null;
 
   function isUserLoggedIn() {
@@ -1805,7 +1806,13 @@
     }
   }
 
+  let loginGateTimer = null;
+
   function showLoginGate(reason) {
+    if (loginGateTimer) {
+      clearTimeout(loginGateTimer);
+      loginGateTimer = null;
+    }
     const overlay = document.getElementById("loginGateOverlay");
     const card = document.getElementById("loginGateCard");
     const desc = document.getElementById("loginGateDesc");
@@ -1824,22 +1831,27 @@
     card.style.animation = '';
 
     overlay.style.display = "flex";
-    overlay.style.zIndex = "10001";
+    overlay.style.zIndex = "10005";
   }
   window.showLoginGate = showLoginGate;
 
   function hideLoginGate() {
+    if (loginGateTimer) {
+      clearTimeout(loginGateTimer);
+      loginGateTimer = null;
+    }
     const overlay = document.getElementById("loginGateOverlay");
     const card = document.getElementById("loginGateCard");
     if (!overlay || !card) return;
     overlay.classList.add("is-closing");
     card.classList.add("is-closing");
-    setTimeout(() => {
+    loginGateTimer = setTimeout(() => {
       overlay.style.display = "none";
       overlay.classList.remove("is-closing");
       card.classList.remove("is-closing");
       overlay.style.animation = '';
       card.style.animation = '';
+      loginGateTimer = null;
     }, 180);
   }
   window.hideLoginGate = hideLoginGate;
@@ -1851,6 +1863,13 @@
       return origin;
     }
     return origin + pathname.replace(/\/+$/, '');
+  }
+
+  function getLiffRedirectUri() {
+    if (window.location.origin.includes('localhost') || window.location.origin.includes('127.0.0.1')) {
+      return 'https://smartreminder-cwaw.onrender.com';
+    }
+    return window.location.origin;
   }
 
   let isLiffReady = false;
@@ -1877,12 +1896,13 @@
       updateUserUI();
     }
 
-    // 2. 獲取公共站點設定 (LIFF ID)
+    // 2. 獲取公共站點設定 (LIFF ID 與 Channel ID)
     try {
       const res = await fetch('/api/public-config');
       const json = await res.json();
-      if (json.success && json.data && json.data.line_liff_id) {
-        currentLiffId = json.data.line_liff_id.trim();
+      if (json.success && json.data) {
+        if (json.data.line_liff_id) currentLiffId = json.data.line_liff_id.trim();
+        if (json.data.line_channel_id) currentLineChannelId = json.data.line_channel_id.trim();
       }
     } catch (e) {}
 
@@ -1899,24 +1919,52 @@
     const liffObj = window.liff;
     if (currentLiffId && liffObj) {
       try {
-        // LIFF SDK 官方初始化：自動處理 URL 中的授權碼並於內部完成換證
+        const hasLoggedOut = localStorage.getItem("ckhs_logged_out") === "1";
+        const needPendingLogin = sessionStorage.getItem("ckhs_pending_liff_login") === "1";
+        if (needPendingLogin) {
+          sessionStorage.removeItem("ckhs_pending_liff_login");
+        }
+
+        // 永遠不使用 withLoginOnExternalBrowser: true 避免 LINE 伺服器回傳 UNSUPPORTED_RESPONSE_TYPE
         await liffObj.init({
-          liffId: currentLiffId,
-          withLoginOnExternalBrowser: true
+          liffId: currentLiffId
         });
         isLiffReady = true;
 
         const inClient = liffObj.isInClient && liffObj.isInClient();
         const loggedIn = liffObj.isLoggedIn && liffObj.isLoggedIn();
+        const redirectUri = getLiffRedirectUri();
 
         if (!loggedIn) {
-          // 若在 LINE App 內部容器且未登入，執行原生靜默登入
-          if (inClient) {
-            liffObj.login();
+          // 登出後確認登入重整回來的狀況：立即跳轉官方登入
+          if (needPendingLogin) {
+            try {
+              liffObj.login({ redirectUri: redirectUri });
+            } catch (e) {
+              liffObj.login();
+            }
             return;
           }
+
+          // LINE App 內部容器：自動靜默登入
+          if (inClient) {
+            try {
+              liffObj.login();
+            } catch (e) {}
+            return;
+          }
+
+          // 外部瀏覽器第一次進站：若未曾手動登出過且未曾自動跳轉過，則直接跳轉登入
+          if (!hasLoggedOut && !sessionStorage.getItem("ckhs_first_visit_redirected")) {
+            sessionStorage.setItem("ckhs_first_visit_redirected", "1");
+            try {
+              liffObj.login({ redirectUri: redirectUri });
+              return;
+            } catch (e) {}
+          }
         } else {
-          // 已登入 (包含授權跳轉返回後由 liff.init 自動換證成功)
+          // 已登入
+          localStorage.removeItem("ckhs_logged_out");
           let profile = null;
           try {
             profile = await liffObj.getProfile();
@@ -1984,6 +2032,15 @@
     }
 
     updateUserUI();
+
+    // 檢查是否有登出後待彈出的登入引導
+    try {
+      const pendingGateMsg = sessionStorage.getItem("ckhs_show_login_gate");
+      if (pendingGateMsg) {
+        sessionStorage.removeItem("ckhs_show_login_gate");
+        setTimeout(() => showLoginGate(pendingGateMsg), 80);
+      }
+    } catch (e) {}
   }
 
   function initLiff() {
@@ -1999,80 +2056,49 @@
     if (btn) {
       btn.disabled = true;
       btn.style.opacity = "0.7";
-      btn.innerHTML = `<span>連線 LINE 中...</span>`;
+      btn.innerHTML = `<span>跳轉 LINE 登入中...</span>`;
     }
 
     try {
+      localStorage.removeItem("ckhs_logged_out");
       await initLiff();
 
       const liffObj = window.liff;
-      if (currentLiffId && liffObj) {
-        let loggedIn = false;
-        try { loggedIn = liffObj.isLoggedIn(); } catch (e) { loggedIn = false; }
+      if (!liffObj || !currentLiffId) {
+        await customAlert("LINE 登入模組載入中，請稍候重試。", "提示");
+        return;
+      }
 
-        if (!loggedIn) {
-          // LIFF 官方標準登入：自動處理外部瀏覽器與 LINE 容器跳轉
-          try {
-            liffObj.login({ redirectUri: window.location.href });
-          } catch (loginErr) {
-            // 若傳遞 redirectUri 失敗則直接呼叫預設 login
-            liffObj.login();
-          }
+      const inClient = liffObj.isInClient && liffObj.isInClient();
+      if (inClient) {
+        try {
+          liffObj.login();
           return;
-        } else {
-          // 已登入狀態，直接取得 Profile
-          let profile = null;
-          try { profile = await liffObj.getProfile(); } catch (e) {}
+        } catch (e) {}
+      }
 
-          if (!profile) {
-            try {
-              const decoded = liffObj.getDecodedIDToken();
-              if (decoded) {
-                profile = {
-                  displayName: decoded.name || 'LINE 使用者',
-                  pictureUrl: decoded.picture || '',
-                  userId: decoded.sub || 'line_user'
-                };
-              }
-            } catch (e) {}
-          }
+      const redirectUri = getLiffRedirectUri();
 
-          if (profile) {
-            currentUser = {
-              name: profile.displayName || 'LINE 使用者',
-              displayName: profile.displayName || 'LINE 使用者',
-              pictureUrl: profile.pictureUrl || "",
-              userId: profile.userId
-            };
+      // 若在當前頁面曾呼叫過 liff.logout()，LIFF SDK 記憶體實例狀態可能被鎖定，
+      // 故設定 pending flag 並重新載入以乾淨環境直接執行 login
+      if (window.__hasLoggedOutOnThisPage) {
+        sessionStorage.setItem("ckhs_pending_liff_login", "1");
+        window.location.reload();
+        return;
+      }
 
-            try {
-              localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
-            } catch (e) {}
-
-            try {
-              const sRes = await fetch('/api/auth/session', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(currentUser)
-              });
-              const sJson = await sRes.json();
-              if (sJson.success && sJson.sessionToken) {
-                sessionStorage.setItem("ckhs_session_token", sJson.sessionToken);
-                if (sJson.isAdmin) sessionStorage.setItem("ckhs_is_admin", "true");
-              }
-            } catch (e) {}
-
-            updateUserUI();
-            hideLoginGate();
-            return;
-          }
-        }
-      } else {
-        await customAlert("LINE 模組尚未載入完成，請檢查網路連線或稍後再試。", "登入提示");
+      // 未在此頁面登出過，直接呼叫官方 liff.login 攜帶合規 redirectUri
+      try {
+        liffObj.login({ redirectUri: redirectUri });
+      } catch (loginErr) {
+        console.warn("直接 liff.login 失敗，重整進行乾淨跳轉:", loginErr);
+        sessionStorage.setItem("ckhs_pending_liff_login", "1");
+        window.location.reload();
       }
     } catch (err) {
-      console.error("LINE 登入連線失敗:", err);
-      await customAlert("LINE 登入連線失敗：" + (err.message || "請稍後再試"), "登入失敗");
+      console.error("LINE 登入跳轉失敗:", err);
+      sessionStorage.setItem("ckhs_pending_liff_login", "1");
+      window.location.reload();
     } finally {
       if (btn) {
         btn.disabled = false;
@@ -2110,9 +2136,22 @@
       showLoginGate("進入本站請先登入。登入後即可進行課堂事項編輯、標註完成狀態與系統設定。");
       return;
     }
-    const currentName = currentUser.displayName || currentUser.name;
+    const currentName = currentUser.displayName || currentUser.name || "使用者";
     const ok = await customConfirm(`目前登入身分：${currentName}\n\n是否要切換帳號或登出？`, "身分管理");
     if (!ok) return;
+
+    // 即時關閉確認視窗遮罩，避免遮擋後續的登入引導視窗
+    const confirmOverlay = document.getElementById("customConfirmOverlay");
+    if (confirmOverlay) {
+      confirmOverlay.style.display = "none";
+      confirmOverlay.classList.remove("is-closing");
+    }
+
+    // 標記手動登出，防止重新載入時被自動導向登入頁
+    window.__hasLoggedOutOnThisPage = true;
+    try {
+      localStorage.setItem("ckhs_logged_out", "1");
+    } catch (e) {}
 
     const liffObj = window.liff;
     if (currentLiffId && liffObj && liffObj.isLoggedIn && liffObj.isLoggedIn()) {
@@ -2129,8 +2168,19 @@
       sessionStorage.removeItem("ckhs_session_token");
       sessionStorage.removeItem("ckhs_is_admin");
     } catch (e) {}
+
+    // 清除網址列可能殘留的 code 與 state 避免授權重複問題
+    if (window.history && window.history.replaceState) {
+      const cleanUrl = window.location.origin + window.location.pathname;
+      window.history.replaceState({}, document.title, cleanUrl);
+    }
+
     updateUserUI();
-    showLoginGate("已登出。如需編輯課表事項或進行系統設定，請重新登入。");
+
+    // 先顯示請先登入引導視窗，不直接跳轉頁面
+    setTimeout(() => {
+      showLoginGate("已成功登出。如需新增課堂事項、標記狀態或進行設定，請點選下方登入。");
+    }, 40);
   }
 
   const STORAGE_KEY = "ckhs_class_schedule_todos_v2";
