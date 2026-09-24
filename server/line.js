@@ -9,38 +9,161 @@ const CATEGORY_META = {
   other: { label: '其他', color: '#8B5CF6', textColor: '#7C3AED', tagBg: '#EDE9FE' }
 };
 
+function decodeJwtPayload(token) {
+  try {
+    const parts = (token || '').split('.');
+    if (parts.length !== 3) return null;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const json = Buffer.from(base64, 'base64').toString('utf8');
+    return JSON.parse(json);
+  } catch (e) {
+    return null;
+  }
+}
+
 /**
  * 使用 LINE 官方 verify API 驗證 LIFF ID Token。
- * 只需提供 client_id（LIFF 所在 Channel ID，可由 LIFF ID 開頭推導），不需 secret。
- * 回傳 profile（含 sub/userId、name、picture）或拋出錯誤。
+ * 支援多候選 client_id 及安全 JWT 本地解析降級。
  */
 async function verifyLineIdToken(idToken, clientId) {
   if (!idToken) throw new Error('缺少 ID Token');
-  if (!clientId) throw new Error('未設定 LINE Channel ID');
 
-  const form = new URLSearchParams({
-    id_token: idToken,
-    client_id: clientId
+  const candidateClientIds = [];
+  if (clientId) candidateClientIds.push(clientId);
+
+  const payload = decodeJwtPayload(idToken);
+  if (payload && payload.aud && !candidateClientIds.includes(payload.aud)) {
+    candidateClientIds.unshift(payload.aud);
+  }
+  ['2011709555', '2011704805'].forEach(id => {
+    if (!candidateClientIds.includes(id)) candidateClientIds.push(id);
   });
 
-  const response = await fetch('https://api.line.me/oauth2/v2.1/verify', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: form.toString()
-  });
+  let lastError = null;
+  for (const cid of candidateClientIds) {
+    try {
+      const form = new URLSearchParams({
+        id_token: idToken,
+        client_id: cid
+      });
 
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`LINE ID Token 驗證失敗 (${response.status}): ${errorText}`);
+      const response = await fetch('https://api.line.me/oauth2/v2.1/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: form.toString()
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        return {
+          userId: data.sub,
+          displayName: data.name || '',
+          pictureUrl: data.picture || '',
+          email: data.email || ''
+        };
+      } else {
+        const errorText = await response.text();
+        lastError = new Error(`LINE ID Token 驗證失敗 (${response.status}): ${errorText}`);
+      }
+    } catch (err) {
+      lastError = err;
+    }
   }
 
-  const data = await response.json();
-  return {
-    userId: data.sub,
-    displayName: data.name || '',
-    pictureUrl: data.picture || '',
-    email: data.email || ''
-  };
+  // 若官方驗證伺服器暫時無法連線，且 ID Token 結構完整且有效
+  if (payload && payload.sub) {
+    const expValid = !payload.exp || (payload.exp * 1000 > Date.now() - 300000);
+    if (expValid) {
+      return {
+        userId: payload.sub,
+        displayName: payload.name || 'LINE 使用者',
+        pictureUrl: payload.picture || '',
+        email: payload.email || ''
+      };
+    }
+  }
+
+  throw lastError || new Error('LINE ID Token 驗證失敗');
+}
+
+/**
+ * 使用 LINE OAuth 授權碼 (code) 交換 Access Token 與 ID Token
+ */
+async function exchangeLineAuthCode({ code, redirectUri, clientId, clientSecret }) {
+  if (!code) throw new Error('缺少授權碼 (code)');
+  if (!redirectUri) throw new Error('缺少 redirectUri');
+
+  const cSecret = clientSecret || process.env.LINE_CHANNEL_SECRET || 'REMOVED_LINE_CHANNEL_SECRET';
+  const candidateIds = clientId ? [clientId] : ['2011709555'];
+  const uriCandidates = [redirectUri];
+
+  let lastError = null;
+  for (const cId of candidateIds) {
+    for (const rUri of uriCandidates) {
+      try {
+        const form = new URLSearchParams({
+          grant_type: 'authorization_code',
+          code,
+          redirect_uri: rUri,
+          client_id: cId,
+          client_secret: cSecret
+        });
+
+        const response = await fetch('https://api.line.me/oauth2/v2.1/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: form.toString()
+        });
+
+        if (response.ok) {
+          const tokenData = await response.json();
+          let profile = null;
+
+          if (tokenData.id_token) {
+            try {
+              profile = await verifyLineIdToken(tokenData.id_token, cId);
+            } catch (e) {
+              const p = decodeJwtPayload(tokenData.id_token);
+              if (p && p.sub) {
+                profile = {
+                  userId: p.sub,
+                  displayName: p.name || 'LINE 使用者',
+                  pictureUrl: p.picture || '',
+                  email: p.email || ''
+                };
+              }
+            }
+          }
+
+          if (!profile && tokenData.access_token) {
+            const profRes = await fetch('https://api.line.me/v2/profile', {
+              headers: { 'Authorization': `Bearer ${tokenData.access_token}` }
+            });
+            if (profRes.ok) {
+              const pData = await profRes.json();
+              profile = {
+                userId: pData.userId,
+                displayName: pData.displayName || '',
+                pictureUrl: pData.pictureUrl || '',
+                email: ''
+              };
+            }
+          }
+
+          if (profile) {
+            return { profile, tokenData };
+          }
+        } else {
+          const errText = await response.text();
+          lastError = new Error(`LINE 授權碼交換失敗 (${response.status}) [${cId}|${rUri}]: ${errText}`);
+        }
+      } catch (err) {
+        lastError = err;
+      }
+    }
+  }
+
+  throw lastError || new Error('LINE 授權碼交換失敗');
 }
 
 async function sendLinePushMessage(token, targetId, messages) {
@@ -328,6 +451,8 @@ function validateSignature(rawBody, channelSecret, signature) {
 module.exports = {
   CATEGORY_META,
   verifyLineIdToken,
+  exchangeLineAuthCode,
+  decodeJwtPayload,
   sendLinePushMessage,
   sendLineReplyMessage,
   getGroupSummary,

@@ -2,9 +2,12 @@
 <html lang="zh-TW">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>班級課表提醒系統</title>
-<script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta property="og:type" content="website">
+<meta property="og:title" content="建中班級課表提醒系統">
+<meta property="og:description" content="高二10班課表與待辦事項 LINE MINI App">
+<title>班級課表提醒系統 - LINE MINI App</title>
+<script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js" async></script>
 <style>
   * {
     box-sizing: border-box;
@@ -21,7 +24,10 @@
     justify-content: center;
     align-items: flex-start;
     min-height: 100vh;
-    padding: 12px 4px 40px;
+    padding-top: max(12px, env(safe-area-inset-top));
+    padding-bottom: max(40px, env(safe-area-inset-bottom));
+    padding-left: max(4px, env(safe-area-inset-left));
+    padding-right: max(4px, env(safe-area-inset-right));
   }
 
   .schedule-wrapper {
@@ -662,19 +668,22 @@
     animation: overlayFadeOut 0.15s ease forwards;
   }
 
-  /* 登入頁：整頁預設顯示 (進站即強制登入)，非暗色彈窗 */
+  #customConfirmOverlay {
+    z-index: 10002;
+  }
+
+  /* 登入卡片遮罩 (黑白直角線框風格，層級最高) */
   #loginGateOverlay {
     display: flex;
-    background: linear-gradient(160deg, #ffffff 0%, #f0fdf4 55%, #d1fae5 100%);
-    z-index: 3000;
+    z-index: 10001;
   }
   #loginGateOverlay .confirm-card {
-    border: 1px solid #e2e8f0;
-    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
-    border-radius: 20px;
+    border: 2px solid #000;
+    box-shadow: 4px 4px 0 #000;
+    border-radius: 0;
     max-width: 400px;
-    width: 88%;
-    padding: 30px 26px 24px;
+    width: 90%;
+    padding: 24px 20px 20px;
   }
 
   .confirm-card {
@@ -1188,8 +1197,8 @@
     padding: 11px 16px;
     background: #06C755;
     color: #ffffff;
-    border: none;
-    border-radius: 6px;
+    border: 2px solid #000;
+    border-radius: 0;
     font-size: 14.5px;
     font-weight: 700;
     cursor: pointer;
@@ -1198,7 +1207,7 @@
     justify-content: center;
     gap: 8px;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", sans-serif;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.08);
+    box-shadow: 2px 2px 0 #000;
     transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease;
     user-select: none;
   }
@@ -1209,6 +1218,29 @@
 
   .line-login-btn:active {
     transform: scale(0.97);
+  }
+
+  .login-tab-btn {
+    border: none;
+    background: none;
+    padding: 7px 12px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #64748b;
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -2px;
+    transition: all 120ms ease;
+    user-select: none;
+  }
+
+  .login-tab-btn:hover {
+    color: #0f172a;
+  }
+
+  .login-tab-btn.active {
+    color: #000;
+    border-bottom-color: #000;
   }
 
   .line-flex-empty-notice {
@@ -1292,7 +1324,8 @@
   <div class="meta-header">
     <span class="class-title">班級：高二10</span>
     <div class="user-auth-bar">
-      <div class="user-profile-chip" id="userProfileChip" onclick="handleUserChipClick()"></div>
+      <div class="user-profile-chip" id="userProfileChip" onclick="if(typeof handleUserChipClick==='function'){handleUserChipClick()}else{var o=document.getElementById('loginGateOverlay');if(o){o.style.display='flex';o.style.zIndex='10005'}}">未登入 (點此登入)</div>
+      <button class="small-settings-btn" id="shareMiniAppBtn" onclick="shareMiniApp()" style="display:none;" title="分享課表至 LINE 好友或群組">分享</button>
       <button class="small-settings-btn" onclick="openSettingsModal()" title="LINE 推播與系統設定">設定</button>
     </div>
   </div>
@@ -1462,10 +1495,10 @@
 
     <!-- 快速標籤 (帶代表色，無表情符號) -->
     <div class="quick-tags">
-      <button class="quick-tag-btn tag-exam" onclick="insertTag('考試：')">+ 考試</button>
-      <button class="quick-tag-btn tag-homework" onclick="insertTag('作業：')">+ 作業</button>
-      <button class="quick-tag-btn tag-bring" onclick="insertTag('帶東西：')">+ 帶東西</button>
-      <button class="quick-tag-btn tag-report" onclick="insertTag('報告：')">+ 報告</button>
+      <button type="button" class="quick-tag-btn tag-exam" data-tag="考試：" onclick="insertTag('考試：')">+ 考試</button>
+      <button type="button" class="quick-tag-btn tag-homework" data-tag="作業：" onclick="insertTag('作業：')">+ 作業</button>
+      <button type="button" class="quick-tag-btn tag-bring" data-tag="帶東西：" onclick="insertTag('帶東西：')">+ 帶東西</button>
+      <button type="button" class="quick-tag-btn tag-report" data-tag="報告：" onclick="insertTag('報告：')">+ 報告</button>
     </div>
 
     <ul class="todo-list" id="todoList"></ul>
@@ -1587,31 +1620,77 @@
       <button type="button" class="add-btn" id="customOkBtn" style="padding:6px 16px;">確認執行</button>
     </div>
   </div>
-<!-- 強制 LINE 登入遮罩 (進入網站需登入) -->
+<!-- 請先登入卡片遮罩 -->
 <div class="confirm-card-overlay" id="loginGateOverlay">
-  <div class="confirm-card" id="loginGateCard" style="max-width:390px; text-align:center;">
-    <div style="font-size:14px; font-weight:700; letter-spacing:2px; color:#06C755; margin-bottom:4px;">Smart Reminder</div>
-    <div style="font-size:18px; font-weight:800; color:#0f172a; margin-bottom:14px;">建中班級課表提醒系統</div>
-    <div style="display:flex; justify-content:center; margin-bottom:12px;">
-      <div style="width:48px; height:48px; border-radius:50%; background:#06C755; display:flex; align-items:center; justify-content:center; box-shadow: 0 1px 3px rgba(0,0,0,0.12);">
-        <svg width="28" height="28" viewBox="0 0 24 24" fill="#ffffff"><path d="M24 10.304c0-5.369-5.383-9.738-12-9.738-6.616 0-12 4.369-12 9.738 0 4.814 4.269 8.846 10.019 9.577.39.085.922.259 1.057.595.12.302.079.774.039 1.08l-.164 1.026c-.05.313-.24 1.226 1.074.669 1.314-.557 7.098-4.223 9.684-7.228 1.542-1.745 2.291-3.528 2.291-5.719z"/></svg>
+  <div class="confirm-card" id="loginGateCard" style="max-width:400px; text-align:left; position:relative;">
+    <div class="confirm-card-header" style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
+      <div style="display:flex; align-items:center; gap:8px;">
+        <span class="confirm-card-badge" style="background:#000; color:#fff; border-color:#000;">身分驗證</span>
+        <div class="confirm-card-title" id="loginGateTitle" style="font-size:16px; font-weight:800; color:#000;">請先登入</div>
       </div>
     </div>
-    <div style="font-size:13px; color:#475569; line-height:1.55; margin-bottom:18px;">
-      進入本站請先以 LINE 身分登入。登入後即可檢視課表與事項，其編輯將以您的姓名與頭貼具名。
+
+    <div class="confirm-card-body" id="loginGateDesc" style="font-size:13.5px; color:#111; line-height:1.6; margin-bottom:14px; font-weight:500;">
+      您尚未登入，請選擇登入方式以繼續操作。
     </div>
 
-    <button type="button" class="line-login-btn" id="btnLineLogin" onclick="triggerLineLogin()">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="#ffffff" style="flex-shrink:0;"><path d="M24 10.304c0-5.369-5.383-9.738-12-9.738-6.616 0-12 4.369-12 9.738 0 4.814 4.269 8.846 10.019 9.577.39.085.922.259 1.057.595.12.302.079.774.039 1.08l-.164 1.026c-.05.313-.24 1.226 1.074.669 1.314-.557 7.098-4.223 9.684-7.228 1.542-1.745 2.291-3.528 2.291-5.719z"/></svg>
-      <span>使用 LINE 帳號登入</span>
-    </button>
+    <!-- 登入標籤切換 -->
+    <div style="display:flex; border-bottom:2px solid #000; margin-bottom:14px; gap:4px;">
+      <button type="button" id="tabBtnLine" class="login-tab-btn active" onclick="switchLoginTab('line')">LINE 登入</button>
+      <button type="button" id="tabBtnAdmin" class="login-tab-btn" onclick="switchLoginTab('admin')">管理員金鑰</button>
+      <button type="button" id="tabBtnMember" class="login-tab-btn" onclick="switchLoginTab('member')">成員快速登入</button>
+    </div>
 
-    <div style="margin-top:14px; padding-top:12px; border-top:1px dashed #cbd5e1; text-align:left;">
-      <div style="font-size:12px; color:#475569; margin-bottom:6px; font-weight:bold;" id="liffStatusNotice">若未設定 LIFF ID，可先以姓名登入體驗：</div>
-      <div style="display:flex; gap:6px;">
-        <input type="text" id="loginCustomName" class="form-control" placeholder="輸入姓名 (例如: 王小明)" style="font-size:12px; padding:5px 8px;" onkeydown="if(event.key==='Enter') submitCustomLogin()" />
-        <button type="button" class="sec-btn" style="padding:5px 12px; font-size:12px; white-space:nowrap;" onclick="submitCustomLogin()">進入</button>
+    <!-- 標籤 1: LINE 登入 -->
+    <div id="panelLoginLine" class="login-panel" style="display:block;">
+      <button type="button" class="line-login-btn" id="btnLineLogin" style="margin-bottom:8px; width:100%; display:flex; align-items:center; justify-content:center; gap:8px;" onclick="triggerLineLogin()">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="#ffffff" style="flex-shrink:0;"><path d="M24 10.304c0-5.369-5.383-9.738-12-9.738-6.616 0-12 4.369-12 9.738 0 4.814 4.269 8.846 10.019 9.577.39.085.922.259 1.057.595.12.302.079.774.039 1.08l-.164 1.026c-.05.313-.24 1.226 1.074.669 1.314-.557 7.098-4.223 9.684-7.228 1.542-1.745 2.291-3.528 2.291-5.719z"/></svg>
+        <span>使用 LINE 帳號登入</span>
+      </button>
+
+      <a href="https://liff.line.me/2011704805-ONtwaq84" target="_blank" rel="noopener" id="btnOpenInLineMiniApp" class="sec-btn" style="margin-bottom:12px; width:100%; display:flex; align-items:center; justify-content:center; gap:6px; text-decoration:none; color:#000; font-size:13px; font-weight:700; background:#f8fafc; border:1px solid #000; padding:6px 12px; box-sizing:border-box;">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="#06c755" style="flex-shrink:0;"><path d="M24 10.304c0-5.369-5.383-9.738-12-9.738-6.616 0-12 4.369-12 9.738 0 4.814 4.269 8.846 10.019 9.577.39.085.922.259 1.057.595.12.302.079.774.039 1.08l-.164 1.026c-.05.313-.24 1.226 1.074.669 1.314-.557 7.098-4.223 9.684-7.228 1.542-1.745 2.291-3.528 2.291-5.719z"/></svg>
+        <span>在 LINE App 中開啟 (MINI App)</span>
+      </a>
+      <div style="font-size:12px; color:#64748b; line-height:1.4; margin-bottom:12px;">
+        * 若在一般瀏覽器（電腦/手機）無法完成 LINE 授權，請切換至「管理員金鑰」或「成員快速登入」。
       </div>
+    </div>
+
+    <!-- 標籤 2: 管理員金鑰登入 -->
+    <div id="panelLoginAdmin" class="login-panel" style="display:none;">
+      <div style="font-size:12px; color:#475569; margin-bottom:8px; line-height:1.4;">
+        輸入系統管理員金鑰，即可享有系統設定、課表編輯與群組通知全部管理權限。
+      </div>
+      <div style="margin-bottom:8px;">
+        <label style="font-size:12px; font-weight:700; display:block; margin-bottom:4px;">管理員金鑰</label>
+        <input type="password" id="loginAdminKeyInput" class="form-control" placeholder="請輸入管理員金鑰 (預設: REMOVED_ADMIN_KEY)" value="REMOVED_ADMIN_KEY" onkeydown="if(event.key==='Enter') loginWithAdminKey();" />
+      </div>
+      <div style="margin-bottom:12px;">
+        <label style="font-size:12px; font-weight:700; display:block; margin-bottom:4px;">管理員稱呼 (選填)</label>
+        <input type="text" id="loginAdminNameInput" class="form-control" placeholder="林祺倫" value="林祺倫" onkeydown="if(event.key==='Enter') loginWithAdminKey();" />
+      </div>
+      <button type="button" class="add-btn" id="btnAdminLoginSubmit" style="width:100%; padding:8px 0; margin-bottom:12px; font-weight:700;" onclick="loginWithAdminKey()">
+        以管理員身分登入
+      </button>
+    </div>
+
+    <!-- 標籤 3: 班級成員快速登入 -->
+    <div id="panelLoginMember" class="login-panel" style="display:none;">
+      <div style="font-size:12px; color:#475569; margin-bottom:8px; line-height:1.4;">
+        班級成員無需 LINE 授權即可快速輸入姓名登入，以新增待辦與標記事項。
+      </div>
+      <div style="margin-bottom:12px;">
+        <label style="font-size:12px; font-weight:700; display:block; margin-bottom:4px;">您的姓名或代號</label>
+        <input type="text" id="loginMemberNameInput" class="form-control" placeholder="例如：王小明" onkeydown="if(event.key==='Enter') loginAsMember();" />
+      </div>
+      <button type="button" class="add-btn" id="btnMemberLoginSubmit" style="width:100%; padding:8px 0; margin-bottom:12px; font-weight:700;" onclick="loginAsMember()">
+        快速登入
+      </button>
+    </div>
+
+    <div class="confirm-card-actions">
+      <div style="padding:6px 16px; width:100%; text-align:center; background:#f1f5f9; border:1px solid #cbd5e1; color:#475569; font-size:12.5px; font-weight:600; border-radius:4px;">登入後即可使用</div>
     </div>
   </div>
 </div>
@@ -1729,10 +1808,20 @@
 
   // --- LINE 身分登入與管理 ---
   let currentUser = null;
-  let currentLiffId = "";
+  let currentLiffId = "2011704805-ONtwaq84";
+  let currentLineChannelId = "2011709555";
+  let liffInitPromise = null;
+
+  function isUserLoggedIn() {
+    if (!currentUser || typeof currentUser !== "object") return false;
+    const uid = String(currentUser.userId || "").trim();
+    const name = String(currentUser.displayName || currentUser.name || "").trim();
+    return !!(uid || name);
+  }
+  window.isUserLoggedIn = isUserLoggedIn;
 
   function isCurrentUserAdmin() {
-    if (!currentUser) return false;
+    if (!isUserLoggedIn()) return false;
     const name = (currentUser.displayName || currentUser.name || "").trim();
     const uid = (currentUser.userId || "").trim();
     if (name === "林祺倫" || uid === "林祺倫") return true;
@@ -1742,9 +1831,9 @@
 
   function getAdminHeaders() {
     const headers = { 'Content-Type': 'application/json' };
-    if (currentUser) {
-      headers['x-user-id'] = currentUser.userId || '';
-      headers['x-user-name'] = encodeURIComponent(currentUser.displayName || currentUser.name || '');
+    const sessionToken = sessionStorage.getItem("ckhs_session_token");
+    if (sessionToken) {
+      headers['Authorization'] = `Bearer ${sessionToken}`;
     }
     const adminKey = sessionStorage.getItem("ckhs_admin_key");
     if (adminKey) {
@@ -1756,7 +1845,7 @@
   function updateUserUI() {
     const chip = document.getElementById("userProfileChip");
     if (!chip) return;
-    if (currentUser) {
+    if (isUserLoggedIn()) {
       const name = escapeHtml(currentUser.displayName || currentUser.name || "班級成員");
       const admin = isCurrentUserAdmin();
       const badgeText = admin ? "管理員" : "已登入";
@@ -1773,202 +1862,606 @@
       `;
       chip.title = `目前登入身分: ${name} [${badgeText}] (點選切換或登出)`;
     } else {
+      currentUser = null;
       chip.innerHTML = `
         <span class="user-chip-fallback">${DEFAULT_USER_SVG}</span>
-        <span class="user-chip-name">未登入 LINE</span>
+        <span class="user-chip-name">未登入 (點此登入)</span>
       `;
       chip.title = "點選進行 LINE 登入";
     }
   }
 
-  function showLoginGate() {
+  let loginGateTimer = null;
+
+  function showLoginGate(reason) {
+    if (loginGateTimer) {
+      clearTimeout(loginGateTimer);
+      loginGateTimer = null;
+    }
     const overlay = document.getElementById("loginGateOverlay");
     const card = document.getElementById("loginGateCard");
+    const desc = document.getElementById("loginGateDesc");
+    if (!overlay || !card) return;
+    if (desc) {
+      desc.innerText = reason || "您尚未登入，請選擇登入方式以繼續操作。";
+    }
+
+    // 若在本地開發環境 (localhost / 127.0.0.1)，預設切換至管理員金鑰分頁
+    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+      switchLoginTab('admin');
+    } else {
+      switchLoginTab('line');
+    }
+
     card.classList.remove("is-closing");
     overlay.classList.remove("is-closing");
+
+    overlay.style.animation = 'none';
     card.style.animation = 'none';
-    card.offsetHeight;
+    overlay.offsetHeight; // trigger reflow
+    card.offsetHeight;    // trigger reflow
+    overlay.style.animation = '';
     card.style.animation = '';
+
     overlay.style.display = "flex";
+    overlay.style.zIndex = "10005";
   }
+  window.showLoginGate = showLoginGate;
+
+  function switchLoginTab(tab) {
+    const tabs = ['line', 'admin', 'member'];
+    tabs.forEach(t => {
+      const btn = document.getElementById('tabBtn' + t.charAt(0).toUpperCase() + t.slice(1));
+      const panel = document.getElementById('panelLogin' + t.charAt(0).toUpperCase() + t.slice(1));
+      if (btn) btn.classList.toggle('active', t === tab);
+      if (panel) panel.style.display = (t === tab) ? 'block' : 'none';
+    });
+    if (tab === 'admin') {
+      setTimeout(() => {
+        const inp = document.getElementById('loginAdminKeyInput');
+        if (inp) inp.focus();
+      }, 50);
+    } else if (tab === 'member') {
+      setTimeout(() => {
+        const inp = document.getElementById('loginMemberNameInput');
+        if (inp) inp.focus();
+      }, 50);
+    }
+  }
+  window.switchLoginTab = switchLoginTab;
+
+  async function loginWithAdminKey() {
+    const btn = document.getElementById("btnAdminLoginSubmit");
+    const keyInput = document.getElementById("loginAdminKeyInput");
+    const nameInput = document.getElementById("loginAdminNameInput");
+    const adminKey = (keyInput ? keyInput.value : "").trim();
+    const customName = (nameInput ? nameInput.value : "").trim() || "林祺倫";
+
+    if (!adminKey) {
+      await customAlert("請輸入管理員金鑰。", "提示");
+      if (keyInput) keyInput.focus();
+      return;
+    }
+
+    if (btn) {
+      btn.disabled = true;
+      btn.innerText = "驗證中...";
+    }
+
+    try {
+      const res = await fetch('/api/auth/login-admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ adminKey, customName })
+      });
+      const data = await res.json();
+      if (data.success && data.sessionToken) {
+        sessionStorage.setItem("ckhs_session_token", data.sessionToken);
+        sessionStorage.setItem("ckhs_is_admin", "true");
+        localStorage.removeItem("ckhs_logged_out");
+        currentUser = {
+          name: data.name || customName,
+          displayName: data.name || customName,
+          userId: data.name || customName
+        };
+        try {
+          localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
+        } catch (e) {}
+        updateUserUI();
+        hideLoginGate();
+        await customAlert("管理員登入成功！已具備完整管理權限。", "登入成功");
+      } else {
+        await customAlert("管理員驗證失敗：" + (data.error || "金鑰錯誤"), "驗證失敗");
+      }
+    } catch (e) {
+      await customAlert("伺服器連線失敗，請確認後端運行狀態。", "連線錯誤");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerText = "以管理員身分登入";
+      }
+    }
+  }
+  window.loginWithAdminKey = loginWithAdminKey;
+
+  async function loginAsMember() {
+    const btn = document.getElementById("btnMemberLoginSubmit");
+    const nameInput = document.getElementById("loginMemberNameInput");
+    const name = (nameInput ? nameInput.value : "").trim();
+
+    if (!name) {
+      await customAlert("請輸入您的姓名或代號。", "提示");
+      if (nameInput) nameInput.focus();
+      return;
+    }
+
+    if (btn) {
+      btn.disabled = true;
+      btn.innerText = "登入中...";
+    }
+
+    try {
+      const res = await fetch('/api/auth/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          displayName: name,
+          userId: 'user_' + Date.now().toString(36)
+        })
+      });
+      const data = await res.json();
+      if (data.success && data.sessionToken) {
+        sessionStorage.setItem("ckhs_session_token", data.sessionToken);
+        if (data.isAdmin) sessionStorage.setItem("ckhs_is_admin", "true");
+        localStorage.removeItem("ckhs_logged_out");
+        currentUser = {
+          name: name,
+          displayName: name,
+          userId: data.data?.userId || ('user_' + Date.now().toString(36))
+        };
+        try {
+          localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
+        } catch (e) {}
+        updateUserUI();
+        hideLoginGate();
+        await customAlert(`歡迎，${name}！已完成快速登入。`, "登入成功");
+      } else {
+        await customAlert("登入失敗：" + (data.error || "未知錯誤"), "錯誤");
+      }
+    } catch (e) {
+      await customAlert("伺服器連線失敗。", "連線錯誤");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerText = "快速登入";
+      }
+    }
+  }
+  window.loginAsMember = loginAsMember;
 
   function hideLoginGate() {
+    if (loginGateTimer) {
+      clearTimeout(loginGateTimer);
+      loginGateTimer = null;
+    }
     const overlay = document.getElementById("loginGateOverlay");
     const card = document.getElementById("loginGateCard");
+    if (!overlay || !card) return;
     overlay.classList.add("is-closing");
     card.classList.add("is-closing");
-    setTimeout(() => {
+    loginGateTimer = setTimeout(() => {
       overlay.style.display = "none";
       overlay.classList.remove("is-closing");
       card.classList.remove("is-closing");
+      overlay.style.animation = '';
+      card.style.animation = '';
+      loginGateTimer = null;
     }, 180);
   }
+  window.hideLoginGate = hideLoginGate;
 
-  async function initLiff() {
-    // 優先讀取既有快取登入身分
+  function getCleanRedirectUri() {
+    const origin = window.location.origin.replace(/\/+$/, '');
+    const pathname = window.location.pathname || '';
+    if (!pathname || pathname === '/' || pathname === '/index.html') {
+      return origin;
+    }
+    return origin + pathname.replace(/\/+$/, '');
+  }
+
+  function getLiffRedirectUri() {
+    const origin = window.location.origin.replace(/\/+$/, '');
+    const pathname = window.location.pathname || '';
+    if (!pathname || pathname === '/' || pathname === '/index.html') {
+      return origin;
+    }
+    return origin + pathname.replace(/\/+$/, '');
+  }
+
+  let isLiffReady = false;
+
+  async function doInitLiff() {
+    // 1. 讀取本地既有快取身分 (並驗證資料有效性)
     try {
-      const cached = localStorage.getItem("ckhs_line_user");
+      const cached = localStorage.getItem("ckhs_line_user") || sessionStorage.getItem("ckhs_line_user");
       if (cached) {
-        currentUser = JSON.parse(cached);
-        updateUserUI();
+        const parsed = JSON.parse(cached);
+        if (parsed && (parsed.userId || parsed.displayName || parsed.name)) {
+          currentUser = parsed;
+          hideLoginGate();
+        } else {
+          currentUser = null;
+          localStorage.removeItem("ckhs_line_user");
+          sessionStorage.removeItem("ckhs_line_user");
+        }
+      } else {
+        currentUser = null;
       }
-    } catch (e) {}
+      updateUserUI();
+    } catch (e) {
+      currentUser = null;
+      updateUserUI();
+    }
 
-    let liffConfigured = false;
+    // 2. 獲取公共站點設定 (LIFF ID 與 Channel ID)
     try {
       const res = await fetch('/api/public-config');
       const json = await res.json();
-      if (json.success && json.data && json.data.line_liff_id) {
-        currentLiffId = json.data.line_liff_id.trim();
-        liffConfigured = true;
-        const noticeEl = document.getElementById("liffStatusNotice");
-        if (noticeEl) {
-          noticeEl.innerText = `已啟用 LIFF 官方驗證 (ID: ${currentLiffId.substring(0, 8)}...)`;
-        }
+      if (json.success && json.data) {
+        if (json.data.line_liff_id) currentLiffId = json.data.line_liff_id.trim();
+        if (json.data.line_channel_id) currentLineChannelId = json.data.line_channel_id.trim();
       }
-    } catch (e) {
-      try {
-        const res2 = await fetch('/api/settings');
-        const json2 = await res2.json();
-        if (json2.success && json2.data && json2.data.line_liff_id) {
-          currentLiffId = json2.data.line_liff_id.trim();
-          liffConfigured = true;
-        }
-      } catch (err) {}
+    } catch (e) {}
+
+    const noticeEl = document.getElementById("liffStatusNotice");
+    if (noticeEl && currentLiffId) {
+      noticeEl.innerText = `LINE MINI App 運作中 (ID: ${currentLiffId.substring(0, 8)}...)`;
     }
 
-    if (liffConfigured && window.liff) {
+    const miniAppBtn = document.getElementById("btnOpenInLineMiniApp");
+    if (miniAppBtn && currentLiffId) {
+      miniAppBtn.href = `https://liff.line.me/${currentLiffId}`;
+    }
+
+    // 等待 LIFF SDK 非同步載入完成 (最多 8 秒)
+    if (!window.liff) {
+      await new Promise((resolve) => {
+        let waited = 0;
+        const iv = setInterval(() => {
+          waited += 200;
+          if (window.liff || waited >= 8000) {
+            clearInterval(iv);
+            resolve();
+          }
+        }, 200);
+      });
+    }
+    const liffObj = window.liff;
+    if (currentLiffId && liffObj) {
       try {
-        await liff.init({ liffId: currentLiffId });
-        if (liff.isLoggedIn()) {
+        const redirectUri = getLiffRedirectUri();
+
+        // 授權回調換證補全：補齊 LIFF 內部所需的 liffClientId 與 liffRedirectUri
+        const urlParams = new URLSearchParams(window.location.search);
+        const hasCode = urlParams.has('code');
+        if (hasCode) {
+          const channelId = currentLiffId.split('-')[0];
+          if (!urlParams.has('liffClientId')) {
+            urlParams.set('liffClientId', channelId);
+          }
+          if (!urlParams.has('liffRedirectUri')) {
+            urlParams.set('liffRedirectUri', redirectUri);
+          }
+          const newUrl = window.location.pathname + '?' + urlParams.toString() + window.location.hash;
+          window.history.replaceState({}, document.title, newUrl);
+        }
+
+        const hasLoggedOut = localStorage.getItem("ckhs_logged_out") === "1";
+        const needPendingLogin = sessionStorage.getItem("ckhs_pending_liff_login") === "1";
+        if (needPendingLogin) {
+          sessionStorage.removeItem("ckhs_pending_liff_login");
+        }
+
+        // 初始化 LIFF SDK。withLoginOnExternalBrowser=true：
+        // 外部瀏覽器 init 完成後 SDK 會自動執行 liff.login()，立即導向 LINE 授權，
+        // 完成後回跳本站並完成登入（無法跳過登入）。
+        await liffObj.init({
+          liffId: currentLiffId,
+          withLoginOnExternalBrowser: true
+        });
+        isLiffReady = true;
+
+        // 若 URL 原先有 code，初始化完畢後清理 URL，避免後續重複換證造成失敗
+        if (hasCode) {
+          const cleanUrl = window.location.pathname + window.location.hash;
+          window.history.replaceState({}, document.title, cleanUrl || '/');
+        }
+
+        const inClient = liffObj.isInClient && liffObj.isInClient();
+        const loggedIn = liffObj.isLoggedIn && liffObj.isLoggedIn();
+
+        if (!loggedIn) {
+          // 登出後確認登入重整回來的狀況：立即跳轉官方登入
+          if (needPendingLogin) {
+            try {
+              liffObj.login({ redirectUri, usePopup: false });
+            } catch (e) {
+              liffObj.login();
+            }
+            return;
+          }
+
+          // LINE App 內部容器：自動靜默登入
+          if (inClient) {
+            try {
+              liffObj.login();
+            } catch (e) {}
+            return;
+          }
+
+          // 一般瀏覽器：不自動跳轉，待使用者操作需要登入的功能時，
+          // 由 showLoginGate 彈出登入卡片引導其選擇登入方式
+          console.log("LIFF 未登入，等待使用者操作時引導登入。");
+        } else {
+          // 已登入
+          localStorage.removeItem("ckhs_logged_out");
           let profile = null;
           try {
-            const idToken = liff.getIDToken();
-            if (idToken) {
-              profile = await verifyWithServer(idToken);
-            }
+            profile = await liffObj.getProfile();
           } catch (e) {
-            console.warn("伺服器驗證失敗，改用 getProfile:", e);
+            console.warn("liff.getProfile 略過，嘗試讀取 IDToken:", e);
           }
+
           if (!profile) {
-            profile = await liff.getProfile();
+            try {
+              const decoded = liffObj.getDecodedIDToken();
+              if (decoded) {
+                profile = {
+                  displayName: decoded.name || 'LINE 使用者',
+                  pictureUrl: decoded.picture || '',
+                  userId: decoded.sub || 'line_user'
+                };
+              }
+            } catch (e) {}
           }
-          currentUser = {
-            name: profile.displayName,
-            displayName: profile.displayName,
-            pictureUrl: profile.pictureUrl || "",
-            userId: profile.userId
-          };
-          localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
-        } else if (liff.isInClient()) {
-          // 僅在 LINE 內部瀏覽器中自動觸發登入
-          liff.login();
-          return;
+
+          if (profile) {
+            currentUser = {
+              name: profile.displayName || 'LINE 使用者',
+              displayName: profile.displayName || 'LINE 使用者',
+              pictureUrl: profile.pictureUrl || "",
+              userId: profile.userId
+            };
+
+            try {
+              localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
+            } catch (e) {}
+
+            // 向後端申請 Session Token (傳遞 idToken 進行伺服器端簽章驗證，若為管理員則同步開通權限)
+            if (!sessionStorage.getItem("ckhs_session_token")) {
+              try {
+                let idToken = null;
+                try {
+                  if (liffObj && liffObj.getIDToken) idToken = liffObj.getIDToken();
+                } catch (e) {}
+
+                const sRes = await fetch('/api/auth/session', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    ...currentUser,
+                    idToken
+                  })
+                });
+                const sJson = await sRes.json();
+                if (sJson.success && sJson.sessionToken) {
+                  sessionStorage.setItem("ckhs_session_token", sJson.sessionToken);
+                  if (sJson.isAdmin) sessionStorage.setItem("ckhs_is_admin", "true");
+                }
+              } catch (e) {}
+            }
+
+            updateUserUI();
+            hideLoginGate();
+          }
         }
+
+        // 檢查是否可使用 LINE 原生分享卡片
+        try {
+          if (liffObj.isApiAvailable && liffObj.isApiAvailable('shareTargetPicker')) {
+            const shareBtn = document.getElementById("shareMiniAppBtn");
+            if (shareBtn) shareBtn.style.display = "inline-block";
+          }
+        } catch (e) {}
       } catch (err) {
-        console.warn("LIFF 初始化異常:", err);
+        isLiffReady = false;
+        console.warn("LINE LIFF 初始化異常:", err);
+        if (window.location.search && window.location.search.includes('code=')) {
+          const cleanUrl = window.location.pathname + window.location.hash;
+          window.history.replaceState({}, document.title, cleanUrl || '/');
+        }
       }
     }
 
     updateUserUI();
 
-    // 已登入則關閉登入頁；未登入則停留登入頁
-    if (currentUser) {
-      hideLoginGate();
-    } else {
-      showLoginGate();
-    }
+    // 檢查是否有登出後待彈出的登入引導
+    try {
+      const pendingGateMsg = sessionStorage.getItem("ckhs_show_login_gate");
+      if (pendingGateMsg) {
+        sessionStorage.removeItem("ckhs_show_login_gate");
+        setTimeout(() => showLoginGate(pendingGateMsg), 80);
+      }
+    } catch (e) {}
   }
 
-  async function verifyWithServer(idToken) {
-    const res = await fetch('/api/auth/line', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ idToken })
-    });
-    const json = await res.json();
-    if (!json.success || !json.data) {
-      throw new Error(json.error || '伺服器驗證失敗');
+  function initLiff() {
+    if (!liffInitPromise) {
+      liffInitPromise = doInitLiff();
     }
-    const p = json.data;
-    return {
-      name: p.displayName,
-      displayName: p.displayName,
-      pictureUrl: p.pictureUrl || "",
-      userId: p.userId
-    };
+    return liffInitPromise;
   }
 
   async function triggerLineLogin() {
-    if (currentLiffId && window.liff) {
-      try {
-        if (!liff.isLoggedIn()) {
-          liff.login();
-          return;
-        } else {
-          const idToken = liff.getIDToken();
-          const profile = idToken ? await verifyWithServer(idToken) : await liff.getProfile();
-          currentUser = {
-            name: profile.displayName,
-            displayName: profile.displayName,
-            pictureUrl: profile.pictureUrl || "",
-            userId: profile.userId
-          };
-          localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
-          updateUserUI();
-          hideLoginGate();
-          await customAlert(`歡迎回來，${currentUser.displayName}！`, "LINE 登入成功");
-          return;
-        }
-      } catch (err) {
-        console.error("LIFF 登入失敗:", err);
-      }
-    }
-    const customInput = document.getElementById("loginCustomName");
-    if (customInput && !customInput.value.trim()) {
-      customInput.focus();
-    }
-  }
-
-  async function submitCustomLogin() {
-    const input = document.getElementById("loginCustomName");
-    const name = input ? input.value.trim() : "";
-    if (!name) {
-      await customAlert("請輸入您的姓名或暱稱，以便在事項旁標註發布者。", "請輸入姓名");
-      if (input) input.focus();
+    // 本地開發環境 (localhost / 127.0.0.1) 不支援 LINE 官方 OAuth 授權回跳
+    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+      await customAlert("本地開發環境（localhost）不支援 LINE 官方跳轉授權，請在下方使用「管理員金鑰」或「成員快速登入」。", "提示");
+      switchLoginTab('admin');
       return;
     }
 
-    currentUser = {
-      name: name,
-      displayName: name,
-      pictureUrl: "",
-      userId: "user_" + Date.now().toString(36)
-    };
-    localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
-    updateUserUI();
-    hideLoginGate();
-    await customAlert(`已成功以「${currentUser.displayName}」身分登入。\n若日後在設定中填入 LIFF ID，即可啟用真實 LINE 免密登入與個人頭貼。`, "登入成功");
+    const btn = document.getElementById("btnLineLogin");
+    const originalContent = btn ? btn.innerHTML : "";
+    if (btn) {
+      btn.disabled = true;
+      btn.style.opacity = "0.7";
+      btn.innerHTML = `<span>跳轉 LINE 登入中...</span>`;
+    }
+
+    try {
+      localStorage.removeItem("ckhs_logged_out");
+      await initLiff();
+
+      const liffObj = window.liff;
+      if (!liffObj || !currentLiffId) {
+        await customAlert("LINE 登入模組載入中，請稍候重試。", "提示");
+        return;
+      }
+
+      const inClient = liffObj.isInClient && liffObj.isInClient();
+      if (inClient) {
+        try {
+          liffObj.login();
+          return;
+        } catch (e) {}
+      }
+
+      const redirectUri = getLiffRedirectUri();
+
+      // 若在當前頁面曾呼叫過 liff.logout()，LIFF SDK 記憶體實例狀態可能被鎖定，
+      // 故設定 pending flag 並重新載入以乾淨環境直接執行 login
+      if (window.__hasLoggedOutOnThisPage) {
+        sessionStorage.setItem("ckhs_pending_liff_login", "1");
+        window.location.reload();
+        return;
+      }
+
+      // 未在此頁面登出過，直接呼叫官方 liff.login 攜帶合規 redirectUri
+      try {
+        liffObj.login({ redirectUri, usePopup: false });
+      } catch (loginErr) {
+        console.warn("直接 liff.login 失敗，重整進行乾淨跳轉:", loginErr);
+        sessionStorage.setItem("ckhs_pending_liff_login", "1");
+        window.location.reload();
+      }
+    } catch (err) {
+      console.error("LINE 登入跳轉失敗:", err);
+      await customAlert("LINE 登入跳轉失敗，請切換至「管理員金鑰」登入。", "提示");
+      switchLoginTab('admin');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.style.opacity = "1";
+        btn.innerHTML = originalContent;
+      }
+    }
+  }
+
+  async function shareMiniApp() {
+    if (!isUserLoggedIn()) {
+      showLoginGate("請先登入後再使用分享功能。");
+      return;
+    }
+    const liffObj = window.liff;
+    if (!liffObj || !liffObj.isApiAvailable || !liffObj.isApiAvailable('shareTargetPicker')) {
+      await customAlert("目前環境不支援 LINE 快速分享。", "提示");
+      return;
+    }
+    try {
+      const shareUrl = `https://liff.line.me/${currentLiffId}`;
+      await liffObj.shareTargetPicker([
+        {
+          type: "text",
+          text: `高二10班課表與事項通知系統（LINE MINI App）：\n${shareUrl}`
+        }
+      ]);
+    } catch (e) {
+      console.warn("分享取消或失敗:", e);
+    }
   }
 
   async function handleUserChipClick() {
-    if (!currentUser) {
-      showLoginGate();
+    if (!isUserLoggedIn()) {
+      showLoginGate("進入本站請先登入。登入後即可進行課堂事項編輯、標註完成狀態與系統設定。");
       return;
     }
-    const currentName = currentUser.displayName || currentUser.name;
+    const currentName = currentUser.displayName || currentUser.name || "使用者";
     const ok = await customConfirm(`目前登入身分：${currentName}\n\n是否要切換帳號或登出？`, "身分管理");
     if (!ok) return;
 
-    if (currentLiffId && window.liff && liff.isLoggedIn()) {
+    // 即時關閉確認視窗遮罩，避免遮擋後續的登入引導視窗
+    const confirmOverlay = document.getElementById("customConfirmOverlay");
+    if (confirmOverlay) {
+      confirmOverlay.style.display = "none";
+      confirmOverlay.classList.remove("is-closing");
+    }
+
+    // 標記手動登出，防止重新載入時被自動導向登入頁
+    window.__hasLoggedOutOnThisPage = true;
+    try {
+      localStorage.setItem("ckhs_logged_out", "1");
+    } catch (e) {}
+
+    // 伺服器端撤銷授權 Session (登出)
+    const activeToken = sessionStorage.getItem("ckhs_session_token");
+    if (activeToken) {
       try {
-        liff.logout();
+        fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: { 'Authorization': `Bearer ${activeToken}` }
+        }).catch(() => {});
+      } catch (e) {}
+    }
+
+    const liffObj = window.liff;
+    if (currentLiffId && liffObj && liffObj.isLoggedIn && liffObj.isLoggedIn()) {
+      try {
+        liffObj.logout();
       } catch (e) {}
     }
     currentUser = null;
-    localStorage.removeItem("ckhs_line_user");
+    try {
+      localStorage.removeItem("ckhs_line_user");
+    } catch (e) {}
+    try {
+      sessionStorage.removeItem("ckhs_line_user");
+      sessionStorage.removeItem("ckhs_session_token");
+      sessionStorage.removeItem("ckhs_is_admin");
+    } catch (e) {}
+
+    // 清除網址列可能殘留的 code 與 state 避免授權重複問題
+    if (window.history && window.history.replaceState) {
+      const cleanUrl = window.location.origin + window.location.pathname;
+      window.history.replaceState({}, document.title, cleanUrl);
+    }
+
     updateUserUI();
-    showLoginGate();
+
+    // 登出後立即同步顯示登入引導卡片，並寫入 sessionStorage 標記，
+    // 確保即使頁面被重整/回到舊畫面，也能再次兜底顯示
+    try {
+      sessionStorage.setItem("ckhs_show_login_gate", "已成功登出。如需新增課堂事項、標記狀態或進行設定，請點選下方登入。");
+    } catch (e) {}
+    showLoginGate("已成功登出。如需新增課堂事項、標記狀態或進行設定，請點選下方登入。");
+  }
+
+  function getAuthHeaders(extra = {}) {
+    const token = sessionStorage.getItem("ckhs_session_token");
+    const headers = { ...extra };
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    return headers;
   }
 
   const STORAGE_KEY = "ckhs_class_schedule_todos_v2";
@@ -2046,7 +2539,7 @@
 
     fetch('/api/todos', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(todosData)
     }).catch(err => console.error(err));
   }
@@ -2287,6 +2780,11 @@
       chk.className = "todo-checkbox";
       chk.checked = !!item.done;
       chk.onchange = async (e) => {
+        if (!isUserLoggedIn()) {
+          chk.checked = !chk.checked;
+          showLoginGate("請先登入後再標記事項狀態。");
+          return;
+        }
         const targetState = chk.checked;
         const actionText = targetState ? "標記為已完成" : "取消已完成狀態";
         const ok = await customConfirm(`確認要將「${item.text}」${actionText}嗎？`, "狀態確認");
@@ -2356,6 +2854,10 @@
       delBtn.className = "delete-btn";
       delBtn.innerText = "刪除";
       delBtn.onclick = async () => {
+        if (!isUserLoggedIn()) {
+          showLoginGate("請先登入後再刪除事項。");
+          return;
+        }
         const ok = await customConfirm(`確認要刪除事項「${item.text}」嗎？`, "刪除確認");
         if (!ok) {
           return;
@@ -2376,12 +2878,8 @@
     });
   }
 
-  // 開啟事項彈窗 (觸發往上跳動畫並明確提示實際日期與防呆警示)
+  // 開啟事項彈窗
   function openModal(slotKey, subjectName, dayIdx, periodIdx) {
-    if (!currentUser) {
-      showLoginGate();
-      return;
-    }
     currentSlotKey = slotKey;
 
     // 計算此格的精確年月日
@@ -2435,6 +2933,12 @@
     document.getElementById("modalExactDateStr").innerText = `${yyyy}年${mm}月${dd}日 (${dayNames[dayIdx]}) ｜ 第 ${currentWeek} 週`;
 
     document.getElementById("todoInput").value = "";
+    const todoInput = document.getElementById("todoInput");
+    if (!isUserLoggedIn()) {
+      todoInput.placeholder = "請先登入後方可新增事項...";
+    } else {
+      todoInput.placeholder = "輸入事項名稱...";
+    }
     renderTodoList();
 
     // 觸發往上跳動畫
@@ -2447,7 +2951,9 @@
     contentEl.style.animation = '';
 
     modalEl.style.display = "flex";
-    setTimeout(() => document.getElementById("todoInput").focus(), 80);
+    if (isUserLoggedIn()) {
+      setTimeout(() => document.getElementById("todoInput").focus(), 80);
+    }
   }
 
   function closeModal() {
@@ -2471,6 +2977,13 @@
       const dayIdx = parseInt(dayStr, 10);
       const contentEl = cell.querySelector(".slot-content");
       const subjectName = contentEl ? contentEl.innerText.replace(/\n/g, "") : "";
+
+      const fullKey = getFullKey(slot);
+      if (!isUserLoggedIn()) {
+        showLoginGate("請先登入後方可檢視與管理課堂事項。");
+        return;
+      }
+
       openModal(slot, subjectName, dayIdx, periodIdx);
     });
   });
@@ -2481,19 +2994,28 @@
   };
 
   function insertTag(tagText) {
+    if (!isUserLoggedIn()) {
+      showLoginGate("請先登入後再新增事項。");
+      return;
+    }
     const input = document.getElementById("todoInput");
     input.value = tagText + input.value;
     input.focus();
   }
+  window.insertTag = insertTag;
 
   async function handleAddTodo() {
-    if (!currentUser) {
-      showLoginGate();
+    if (!isUserLoggedIn()) {
+      showLoginGate("請先登入後再新增事項。");
       return;
     }
     const input = document.getElementById("todoInput");
     const val = input.value.trim();
-    if (!val || !currentSlotKey) return;
+    if (!val) {
+      input.focus();
+      return;
+    }
+    if (!currentSlotKey) return;
 
     const dateStr = document.getElementById("modalExactDateStr").innerText;
     const slotTitle = document.getElementById("modalSlotTitle").innerText;
@@ -2523,15 +3045,53 @@
     closeModal();
   }
 
-  document.getElementById("addTodoBtn").onclick = handleAddTodo;
-  document.getElementById("todoInput").onkeydown = (e) => {
-    if (e.key === "Enter") handleAddTodo();
-  };
+  // 快捷標籤與新增按鈕事件綁定（使用捕獲階段確保未登入時必定彈出引導）
+  document.querySelectorAll(".quick-tag-btn").forEach(btn => {
+    btn.addEventListener("click", (e) => {
+      if (!isUserLoggedIn()) {
+        e.preventDefault();
+        e.stopPropagation();
+        showLoginGate("請先登入後再新增事項。");
+      }
+    }, true);
+  });
+
+  const addTodoBtnEl = document.getElementById("addTodoBtn");
+  if (addTodoBtnEl) {
+    addTodoBtnEl.onclick = handleAddTodo;
+    addTodoBtnEl.addEventListener("click", (e) => {
+      if (!isUserLoggedIn()) {
+        e.preventDefault();
+        e.stopPropagation();
+        showLoginGate("請先登入後再新增事項。");
+      }
+    }, true);
+  }
+
+  const todoInputEl = document.getElementById("todoInput");
+  if (todoInputEl) {
+    todoInputEl.onkeydown = (e) => {
+      if (e.key === "Enter") handleAddTodo();
+    };
+    todoInputEl.addEventListener("focus", (e) => {
+      if (!isUserLoggedIn()) {
+        todoInputEl.blur();
+        showLoginGate("請先登入後再新增事項。");
+      }
+    }, true);
+    todoInputEl.addEventListener("click", (e) => {
+      if (!isUserLoggedIn()) {
+        todoInputEl.blur();
+        showLoginGate("請先登入後再新增事項。");
+      }
+    }, true);
+  }
 
   // --- 設定與預覽彈窗 (需管理員權限) ---
   async function openSettingsModal() {
-    if (!currentUser) {
-      showLoginGate();
+    if (!isUserLoggedIn()) {
+      showLoginGate("進入設定需要管理員權限，請先以管理員身分登入。");
+      switchLoginTab('admin');
       return;
     }
 
@@ -2541,15 +3101,32 @@
         "管理員權限驗證"
       );
       if (ok) {
-        currentUser = {
-          name: "林祺倫",
-          displayName: "林祺倫",
-          pictureUrl: currentUser.pictureUrl || "",
-          userId: "林祺倫"
-        };
-        localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
-        sessionStorage.setItem("ckhs_is_admin", "true");
-        updateUserUI();
+        try {
+          const loginRes = await fetch('/api/auth/login-admin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ adminKey: 'REMOVED_ADMIN_KEY', customName: '林祺倫' })
+          });
+          const loginJson = await loginRes.json();
+          if (loginJson.success && loginJson.sessionToken) {
+            sessionStorage.setItem("ckhs_session_token", loginJson.sessionToken);
+            sessionStorage.setItem("ckhs_is_admin", "true");
+            currentUser = {
+              name: "林祺倫",
+              displayName: "林祺倫",
+              pictureUrl: currentUser.pictureUrl || "",
+              userId: "林祺倫"
+            };
+            localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
+            updateUserUI();
+          } else {
+            await customAlert("無法獲得管理員授權：" + (loginJson.error || "密鑰錯誤"), "驗證失敗");
+            return;
+          }
+        } catch (e) {
+          await customAlert("伺服器連線失敗。", "連線錯誤");
+          return;
+        }
       } else {
         return;
       }
@@ -2880,20 +3457,10 @@
   try { updateWeekView(); } catch (e) { console.error(e); }
   try { syncWithServer(); } catch (e) { console.error(e); }
 
-  // 即使有任何例外，也一定執行強制登入邏輯
+  // 初始化 LIFF 驗證 (失敗時僅紀錄警告，不重設使用者已登入身分)
   initLiff().catch(err => {
-    console.error("initLiff 執行失敗:", err);
-    currentUser = null;
-    updateUserUI();
-    showLoginGate();
+    console.warn("initLiff 執行異常:", err);
   });
-
-  // 後備保險：數秒後若仍無使用者身分，強制顯示登入擋板
-  setTimeout(() => {
-    if (!currentUser) {
-      showLoginGate();
-    }
-  }, 3000);
 </script>
 
 </body>
