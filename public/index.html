@@ -3427,6 +3427,8 @@
     }
   }
 
+  let animTimer1 = null;
+  let animTimer2 = null;
   let isWeekAnimating = false;
   function changeWeekWithAnimation(direction, targetWeek) {
     if (targetWeek < 1 || targetWeek > TOTAL_WEEKS) return;
@@ -3442,26 +3444,32 @@
       guideBar.classList.add("week-switch-flash");
     }
 
+    if (animTimer1) clearTimeout(animTimer1);
+    if (animTimer2) clearTimeout(animTimer2);
+
     if (!direction || !tableEl) {
+      if (tableEl) {
+        tableEl.style.transition = '';
+        tableEl.style.transform = '';
+        tableEl.style.opacity = '';
+      }
+      isWeekAnimating = false;
       currentWeek = targetWeek;
       updateWeekView();
       return;
     }
 
-    if (isWeekAnimating) return;
     isWeekAnimating = true;
 
-    // 第一階段：舊課表加速滑出 (150ms)
-    // left: 手指左撥/切換至下一週 -> 舊課表往左滑出 (-100%)
-    // right: 手指右撥/切換至上一週 -> 舊課表往右滑出 (+100%)
+    // 第一階段：舊課表加速滑出 (100ms)
     const exitX = (direction === 'left') ? '-100%' : '100%';
     const enterX = (direction === 'left') ? '100%' : '-100%';
 
-    tableEl.style.transition = 'transform 0.15s cubic-bezier(0.4, 0, 1, 1), opacity 0.15s ease-out';
+    tableEl.style.transition = 'transform 0.1s cubic-bezier(0.4, 0, 1, 1), opacity 0.1s ease-out';
     tableEl.style.transform = `translateX(${exitX})`;
-    tableEl.style.opacity = '0.15';
+    tableEl.style.opacity = '0.2';
 
-    setTimeout(() => {
+    animTimer1 = setTimeout(() => {
       // 切換週次資料並重新渲染格子與指引
       currentWeek = targetWeek;
       updateWeekView();
@@ -3469,21 +3477,23 @@
       // 第二階段：將新課表無過渡瞬移至入場位置
       tableEl.style.transition = 'none';
       tableEl.style.transform = `translateX(${enterX})`;
-      tableEl.style.opacity = '0.15';
+      tableEl.style.opacity = '0.2';
       void tableEl.offsetWidth; // 強制重繪
 
-      // 第三階段：超平滑彈性滑入目標位置 (340ms)
-      tableEl.style.transition = 'transform 0.34s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.28s ease-out';
+      // 第三階段：超平滑彈性滑入目標位置 (180ms)
+      tableEl.style.transition = 'transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.16s ease-out';
       tableEl.style.transform = 'translateX(0)';
       tableEl.style.opacity = '1';
 
-      setTimeout(() => {
+      animTimer2 = setTimeout(() => {
         tableEl.style.transition = '';
         tableEl.style.transform = '';
         tableEl.style.opacity = '';
         isWeekAnimating = false;
-      }, 350);
-    }, 150);
+        animTimer1 = null;
+        animTimer2 = null;
+      }, 190);
+    }, 100);
   }
 
   function updateWeekView() {
@@ -3496,13 +3506,13 @@
   }
 
   document.getElementById("prevWeekBtn").onclick = () => {
-    if (currentWeek > 1 && !isWeekAnimating) {
+    if (currentWeek > 1) {
       changeWeekWithAnimation('right', currentWeek - 1);
     }
   };
 
   document.getElementById("nextWeekBtn").onclick = () => {
-    if (currentWeek < TOTAL_WEEKS && !isWeekAnimating) {
+    if (currentWeek < TOTAL_WEEKS) {
       changeWeekWithAnimation('left', currentWeek + 1);
     }
   };
@@ -3799,6 +3809,7 @@
     let txt = '';
     if (typeof target === 'object') {
       if (target.category) return target.category;
+      if (target.type) return target.type;
       txt = target.text || '';
     } else {
       txt = String(target);
@@ -3918,9 +3929,9 @@
       const container = document.createElement("div");
       container.className = "badge-container";
 
-      const hasExam = list.some(i => !i.done && getItemCategory(i.text) === 'exam');
-      const hasHw = list.some(i => !i.done && getItemCategory(i.text) === 'homework');
-      const hasBring = list.some(i => !i.done && getItemCategory(i.text) === 'bring');
+      const hasExam = list.some(i => !i.done && getItemCategory(i) === 'exam');
+      const hasHw = list.some(i => !i.done && getItemCategory(i) === 'homework');
+      const hasBring = list.some(i => !i.done && getItemCategory(i) === 'bring');
 
       if (hasExam) {
         const b = document.createElement("div");
@@ -4479,13 +4490,6 @@
     }
     if (!currentSlotKey) return;
 
-    const dateStr = document.getElementById("modalExactDateStr").innerText;
-    const slotTitle = document.getElementById("modalSlotTitle").innerText;
-    const ok = await customConfirm(`確認要於「${dateStr} ${slotTitle}」新增此事項嗎？\n\n內容：${val}`, "新增事項確認");
-    if (!ok) {
-      return;
-    }
-
     const fullKey = getFullKey(currentSlotKey);
     if (!todosData[fullKey]) {
       todosData[fullKey] = [];
@@ -4495,17 +4499,24 @@
       pictureUrl: currentUser.pictureUrl || "",
       userId: currentUser.userId || ""
     };
-    todosData[fullKey].push({
+    const itemCat = getItemCategory(val);
+    const newItem = {
       text: val,
-      category: getItemCategory(val),
+      category: itemCat,
       done: false,
       author: authorObj,
       createdAt: new Date().toISOString()
-    });
+    };
+    todosData[fullKey].push(newItem);
     saveTodos();
     input.value = "";
+    renderTodoList();
+    updateSingleCellBadge(currentSlotKey);
     updateCellBadges();
-    closeModal();
+    showUndoToast(`已新增：「${cleanTaskText(val, itemCat) || val}」`);
+    if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+      input.focus();
+    }
   }
 
   // 快捷標籤與新增按鈕事件綁定（使用捕獲階段確保未登入時必定彈出引導）
