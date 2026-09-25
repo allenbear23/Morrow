@@ -19,6 +19,9 @@ const {
   revokeSession,
   checkUserIsAdmin,
   checkRequestIsAdmin,
+  recordUser,
+  setUserAdmin,
+  getUsersList,
   authenticate,
   requireAuth,
   requireAdmin,
@@ -310,6 +313,28 @@ app.post('/api/auth/claim-admin', requireAdmin, async (req, res) => {
   }
 });
 
+// 4.58 使用者管理清單 (需管理員權限)
+app.get('/api/users', requireAdmin, (req, res) => {
+  try {
+    res.json({ success: true, data: getUsersList() });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 4.59 調整使用者管理員權限 (需管理員權限)
+app.post('/api/users/:userId/admin', requireAdmin, (req, res) => {
+  try {
+    const result = setUserAdmin(req.params.userId, !!req.body.isAdmin);
+    if (!result.success) {
+      return res.status(result.envLocked ? 400 : 500).json({ success: false, error: result.error });
+    }
+    res.json({ success: true, data: getUsersList() });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // 4.6 公開站點設定 (僅提供前端登入初始化所需的必要公鑰與 ID，絕不洩漏機敏密鑰)
 app.get('/api/public-config', (req, res) => {
   try {
@@ -374,7 +399,8 @@ app.post('/api/auth/session', async (req, res) => {
     const sessionToken = createSession({
       userId: cleanUid,
       displayName: cleanName,
-      isAdmin
+      isAdmin,
+      pictureUrl: cleanPic
     });
 
     res.json({
@@ -423,6 +449,7 @@ app.get('/api/settings', (req, res) => {
     safeData.credentials_env_managed = true;
     delete safeData.line_channel_access_token;
     delete safeData.line_channel_secret;
+    delete safeData.line_liff_id;
     safeData.has_token = hasEnvToken;
     res.json({ success: true, data: safeData });
   } catch (err) {

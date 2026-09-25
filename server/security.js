@@ -7,12 +7,132 @@ const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toSt
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 天
 
 /**
+ * 記錄/更新使用者主檔 (每個登入過網站的 LINE 身分)
+ * admin 狀態：env 白名單優先，其次 DB admin_users / users.is_admin
+ */
+function recordUser({ userId, displayName, pictureUrl }) {
+  const uid = String(userId || '').trim();
+  if (!uid) return;
+  // 管理員金鑰登入的系統身分不列入「服務使用者」
+  if (uid.startsWith('admin_')) return;
+
+  const envAdmins = (process.env.ADMIN_USER_IDS || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  const isEnvAdmin = envAdmins.includes(uid) ? 1 : 0;
+
+  let dbAdmin = 0;
+  try {
+    const row = db.prepare('SELECT 1 FROM admin_users WHERE user_id = ?').get(uid);
+    dbAdmin = row ? 1 : 0;
+  } catch (e) {}
+
+  try {
+    db.prepare(`
+      INSERT INTO users (user_id, display_name, picture_url, is_admin, is_env_admin, last_seen)
+      VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+      ON CONFLICT(user_id) DO UPDATE SET
+        display_name = COALESCE(NULLIF(excluded.display_name, ''), users.display_name),
+        picture_url = COALESCE(NULLIF(excluded.picture_url, ''), users.picture_url),
+        is_admin = excluded.is_admin,
+        is_env_admin = excluded.is_env_admin,
+        last_seen = CURRENT_TIMESTAMP
+    `).run(uid, String(displayName || '').trim(), String(pictureUrl || '').trim(), dbAdmin, isEnvAdmin);
+  } catch (err) {
+    console.error('[Security] 記錄使用者失敗:', err.message);
+  }
+}
+
+/**
+ * 設定/取消使用者管理員權限 (僅限 DB 管理名單；env 白名單不可覆寫)
+ * 回傳 { success, envLocked }：envLocked=true 表示該使用者由環境變數管理、不可由後台變更
+ */
+function setUserAdmin(userId, isAdmin) {
+  const uid = String(userId || '').trim();
+  if (!uid) return { success: false, error: '缺少 userId' };
+
+  const envAdmins = (process.env.ADMIN_USER_IDS || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  if (envAdmins.includes(uid)) {
+    return { success: false, envLocked: true, error: '此帳號由 ADMIN_USER_IDS 環境變數管理，無法在後台變更' };
+  }
+
+  try {
+    if (isAdmin) {
+      db.prepare(`
+        INSERT INTO admin_users (user_id, user_name) VALUES (?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET user_name = excluded.user_name
+      `).run(uid, '');
+      db.prepare(`UPDATE users SET is_admin = 1 WHERE user_id = ?`).run(uid);
+    } else {
+      db.prepare(`DELETE FROM admin_users WHERE user_id = ?`).run(uid);
+      db.prepare(`UPDATE users SET is_admin = 0 WHERE user_id = ?`).run(uid);
+    }
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * 取得使用者清單 (管理員後台用)
+ * 去重且保留 session 中最後見到的顯示名稱
+ */
+function getUsersList() {
+  try {
+    const rows = db.prepare(`
+      SELECT user_id, display_name, picture_url, is_admin, is_env_admin,
+             last_seen, created_at
+      FROM users
+      ORDER BY is_admin DESC, is_env_admin DESC, last_seen DESC
+    `).all();
+
+    const envAdmins = (process.env.ADMIN_USER_IDS || '')
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean);
+
+    // 補上 env 白名單中尚未實際登入過的人 (僅存在於 env)
+    const known = new Set(rows.map(r => r.user_id));
+    for (const id of envAdmins) {
+      if (!known.has(id)) {
+        rows.push({
+          user_id: id,
+          display_name: '管理員 (環境變數)',
+          picture_url: null,
+          is_admin: 1,
+          is_env_admin: 1,
+          last_seen: null,
+          created_at: null
+        });
+      }
+    }
+
+    rows.sort((a, b) => {
+      const rank = (r) => (r.is_admin || r.is_env_admin ? 0 : 1);
+      if (rank(a) !== rank(b)) return rank(a) - rank(b);
+      return String(b.last_seen || '').localeCompare(String(a.last_seen || ''));
+    });
+
+    return rows;
+  } catch (err) {
+    console.error('[Security] 取得使用者清單失敗:', err.message);
+    return [];
+  }
+}
+
+/**
  * 建立持久化 Session 並存入 SQLite
  */
-function createSession({ userId, displayName, isAdmin = false }) {
+function createSession({ userId, displayName, isAdmin = false, pictureUrl }) {
   const cleanUid = String(userId || '').trim() || ('line_' + Date.now().toString(36));
   const cleanName = String(displayName || '').trim() || '使用者';
   const expiresAt = Date.now() + SESSION_TTL_MS;
+
+  recordUser({ userId: cleanUid, displayName: cleanName, pictureUrl });
 
   const payload = {
     userId: cleanUid,
@@ -277,6 +397,9 @@ module.exports = {
   revokeSession,
   checkUserIsAdmin,
   checkRequestIsAdmin,
+  recordUser,
+  setUserAdmin,
+  getUsersList,
   authenticate,
   requireAuth,
   requireAdmin,

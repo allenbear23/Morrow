@@ -66,6 +66,16 @@ db.exec(`
     expires_at INTEGER NOT NULL,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
   );
+
+  CREATE TABLE IF NOT EXISTS users (
+    user_id TEXT PRIMARY KEY,
+    display_name TEXT,
+    picture_url TEXT,
+    is_admin INTEGER DEFAULT 0,
+    is_env_admin INTEGER DEFAULT 0,
+    last_seen DATETIME DEFAULT CURRENT_TIMESTAMP,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
 `);
 
 // 自動遷移 category 欄位 (若先前建立之資料表尚未包含)

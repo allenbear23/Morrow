@@ -1541,6 +1541,16 @@
         </div>
       </div>
 
+      <div class="form-row">
+        <label class="form-label">已註冊使用者 <span id="userListCount" style="color:#94a3b8; font-weight:400;"></span></label>
+        <div id="userListContainer" style="max-height:180px; overflow-y:auto; border:1px solid #E2E8F0; border-radius:6px; padding:6px;">
+          <div style="font-size:12px; color:#94a3b8; padding:10px; text-align:center;">載入中...</div>
+        </div>
+        <div style="font-size:11.5px; color:#555; margin-top:3px; line-height:1.4;">
+          所有曾以 LINE 登入本服務的使用者。可快速授予或移除其管理員權限；「環境變數管理」帳號需在 Render 環境變數中調整。
+        </div>
+      </div>
+
       <div class="settings-grid-row">
         <div class="form-row">
           <label class="form-label">每日提醒時間</label>
@@ -1826,10 +1836,7 @@
     if (sessionToken) {
       headers['Authorization'] = `Bearer ${sessionToken}`;
     }
-    const adminKey = sessionStorage.getItem("ckhs_admin_key");
-    if (adminKey) {
-      headers['x-admin-key'] = adminKey;
-    }
+    
     return headers;
   }
 
@@ -3118,8 +3125,7 @@
     try {
       const res = await fetch('/api/settings', { headers: getAdminHeaders() });
       if (res.status === 403) {
-        closeSettingsModal();
-        await customAlert("需要管理員權限才能查看設定。", "存取受限");
+        handleAdminAuthBlocked("管理員登入已失效，請重新登入後再進入設定。");
         return;
       }
       const json = await res.json();
@@ -3132,6 +3138,7 @@
       }
     } catch (e) {}
     loadPreview();
+    loadUserList();
 
     // 顯示管理員綁定狀態
     const bindStatus = document.getElementById("adminBindStatus");
@@ -3169,6 +3176,121 @@
     }
   }
   window.bindCurrentAdmin = bindCurrentAdmin;
+
+  let loadedUsers = [];
+  function handleAdminAuthBlocked(message) {
+     try {
+       sessionStorage.removeItem("ckhs_is_admin");
+     } catch (e) {}
+     closeSettingsModal();
+     customAlert(message || "管理員登入已失效，請重新登入。", "權限已失效").then(() => {
+       showLoginGate("請重新登入以繼續管理操作。");
+       switchLoginTab('admin');
+     });
+   }
+
+   async function loadUserList() {
+    const container = document.getElementById("userListContainer");
+    const countEl = document.getElementById("userListCount");
+    if (!container) return;
+    try {
+      const res = await fetch('/api/users', { headers: getAdminHeaders() });
+      const json = await res.json();
+      if (json.success && Array.isArray(json.data)) {
+        loadedUsers = json.data;
+        if (countEl) countEl.innerText = `(${loadedUsers.length})`;
+        if (loadedUsers.length === 0) {
+          container.innerHTML = '<div style="font-size:12px; color:#94a3b8; padding:10px; text-align:center;">尚無使用者（LINE 登入後自動記錄）</div>';
+          return;
+        }
+        container.innerHTML = "";
+        loadedUsers.forEach(u => {
+          const row = document.createElement("div");
+          row.style.cssText = "display:flex; align-items:center; gap:8px; padding:6px 4px; border-bottom:1px solid #F1F5F9;";
+          if (u.picture_url) {
+            const img = document.createElement("img");
+            img.src = u.picture_url;
+            img.style.cssText = "width:28px; height:28px; border-radius:50%; flex:none;";
+            img.onerror = () => { img.style.display = 'none'; };
+            row.appendChild(img);
+          }
+          const name = escapeHtml(u.display_name || u.user_id || '未知使用者');
+          const info = document.createElement("div");
+          info.style.cssText = "flex:1; min-width:0;";
+          info.innerHTML = `<div style="font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${name}
+            ${u.is_admin ? '<span style="color:#059669; font-size:11px; font-weight:400;">管理員</span>' : ''}
+            ${u.is_env_admin ? '<span style="color:#7C3AED; font-size:11px; font-weight:400;">環境變數</span>' : ''}</div>
+            <div style="font-size:11px; color:#94a3b8;">${escapeHtml(u.user_id)}${u.last_seen ? ' · ' + escapeHtml(String(u.last_seen).slice(0,10)) : ''}</div>`;
+          row.appendChild(info);
+
+          const btn = document.createElement("button");
+          btn.type = "button";
+          const isMgr = !!(u.is_admin || u.is_env_admin);
+          btn.className = isMgr ? "sec-btn" : "add-btn";
+          btn.style.cssText = "padding:4px 10px; font-size:12px; flex:none;";
+          if (u.is_env_admin) {
+            btn.innerText = "環境管理";
+            btn.disabled = true;
+            btn.style.opacity = "0.5";
+            btn.title = "此帳號由 ADMIN_USER_IDS 環境變數管理";
+          } else if (isMgr) {
+            btn.innerText = "取消管理員";
+            btn.onclick = () => toggleUserAdmin(u.user_id, false, btn);
+          } else {
+            btn.innerText = "設為管理員";
+            btn.onclick = () => toggleUserAdmin(u.user_id, true, btn);
+          }
+          row.appendChild(btn);
+          container.appendChild(row);
+        });
+      } else {
+        if (res.status === 403 || json.code === 'FORBIDDEN') {
+          handleAdminAuthBlocked(json.error || "需要管理員權限才能執行此操作");
+          return;
+        }
+        container.innerHTML = '<div style="font-size:12px; color:#DC2626; padding:10px; text-align:center;">載入失敗' + (json.error ? ': ' + escapeHtml(json.error) : '') + '</div>';
+      }
+    } catch (e) {
+      container.innerHTML = '<div style="font-size:12px; color:#DC2626; padding:10px; text-align:center;">無法載入使用者清單</div>';
+    }
+  }
+
+  async function toggleUserAdmin(userId, isAdmin, btnEl) {
+    const label = isAdmin ? "設為管理員" : "取消管理員";
+    const ok = await customConfirm(
+      `確定要${label}嗎？\n\n${label === "設為管理員" ? "該使用者下次 LINE 登入即取得管理權限。" : "該使用者下次 LINE 登入將不再具管理權限。"}`,
+      "權限變更確認"
+    );
+    if (!ok) return;
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.innerText = "處理中...";
+    }
+    try {
+      const res = await fetch(`/api/users/${encodeURIComponent(userId)}/admin`, {
+        method: 'POST',
+        headers: getAdminHeaders(),
+        body: JSON.stringify({ isAdmin })
+      });
+      const json = await res.json();
+      if (json.success) {
+        await loadUserList();
+        await customAlert(label + "成功。", "設定完成");
+      } else {
+        if (json.code === 'FORBIDDEN' || res.status === 403) {
+          handleAdminAuthBlocked(json.error || "需要管理員權限才能執行此操作");
+          return;
+        }
+        if (btnEl) { btnEl.disabled = false; btnEl.innerText = label; }
+        await customAlert("操作失敗：" + (json.error || "未知錯誤"), "操作失敗");
+      }
+    } catch (e) {
+      if (btnEl) { btnEl.disabled = false; btnEl.innerText = label; }
+      await customAlert("伺服器連線失敗。", "連線錯誤");
+    }
+  }
+  window.toggleUserAdmin = toggleUserAdmin;
+  window.loadUserList = loadUserList;
 
   let loadedGroups = [];
   async function loadGroupsList(currentGroupId) {
