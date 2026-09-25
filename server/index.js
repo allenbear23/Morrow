@@ -595,8 +595,8 @@ app.post('/api/ai/parse-tasks', requireAuth, asyncHandler(async (req, res) => {
   }
 }));
 
-// 7. 課表待辦事項持久化 (讀取與寫入皆需登入)
-app.get('/api/todos', requireAuth, asyncHandler(async (req, res) => {
+// 7. 課表待辦事項持久化 (公開讀取，寫入需登入)
+app.get('/api/todos', asyncHandler(async (req, res) => {
   try {
     const data = await getAllTodos();
     res.json({ success: true, data });
@@ -611,7 +611,23 @@ app.post('/api/todos', requireAuth, asyncHandler(async (req, res) => {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       return res.status(400).json({ success: false, error: '待辦事項資料格式錯誤' });
     }
-    const str = JSON.stringify(payload);
+
+    // 安全防護：避免客戶端尚未同步即上傳空物件沖掉全班歷史資料
+    const incomingKeys = Object.keys(payload);
+    const existing = await getAllTodos();
+    const existingKeys = Object.keys(existing || {});
+    if (incomingKeys.length === 0 && existingKeys.length > 0 && !req.query.forceClear) {
+      console.warn('[Todos] 收到空資料請求，已啟動安全防護略過清空覆蓋');
+      return res.json({ success: true, warning: '已啟動安全防護，保留現存事項' });
+    }
+
+    // 清理非陣列的髒 key，只保留有效的事項陣列
+    const sanitized = {};
+    for (const [k, v] of Object.entries(payload)) {
+      if (Array.isArray(v)) sanitized[k] = v;
+    }
+
+    const str = JSON.stringify(sanitized);
     if (str.length > 500000) {
       return res.status(400).json({ success: false, error: '資料大小超出上限' });
     }

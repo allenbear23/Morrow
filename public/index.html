@@ -2208,6 +2208,7 @@
           localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
           hideLoginGate();
           updateUserUI();
+          syncWithServer();
         }
       } catch (e) {}
     }
@@ -2378,6 +2379,7 @@
 
             updateUserUI();
             hideLoginGate();
+            syncWithServer();
           }
         }
 
@@ -2399,6 +2401,7 @@
     }
 
     updateUserUI();
+    syncWithServer();
 
     // 檢查是否有登出後待彈出的登入引導；若未登入則主動彈出請先登入卡片
     try {
@@ -2559,6 +2562,7 @@
     }
 
     updateUserUI();
+    syncWithServer();
 
     // 登出後立即同步顯示登入引導卡片，並寫入 sessionStorage 標記，
     // 確保即使頁面被重整/回到舊畫面，也能再次兜底顯示
@@ -2623,17 +2627,66 @@
     todosData = {};
   }
 
-  // 與伺服器同步
+  let isServerSynced = false;
+
+  // 與伺服器同步 (公開讀取，全班資料即時統一)
   async function syncWithServer() {
     try {
-      const res = await fetch('/api/todos', { headers: getAuthHeaders() });
+      const res = await fetch('/api/todos');
       const json = await res.json();
-      if (json.success && json.data && Object.keys(json.data).length > 0) {
-        todosData = { ...todosData, ...json.data };
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(todosData));
+      if (json && json.success && json.data) {
+        // 清理伺服器回傳中的非陣列髒 key
+        const serverData = {};
+        Object.keys(json.data).forEach(k => {
+          if (Array.isArray(json.data[k])) {
+            serverData[k] = json.data[k];
+          }
+        });
+
+        if (isServerSynced) {
+          // 已完成初次同步：伺服器為唯一事實來源，直接採用
+          todosData = serverData;
+        } else if (Object.keys(serverData).length > 0) {
+          // 首次同步：保護性合併，確保本地尚未推送的事項不被覆蓋
+          const merged = { ...serverData };
+          Object.keys(todosData).forEach(k => {
+            if (!Array.isArray(todosData[k])) return;
+            if (!merged[k]) {
+              merged[k] = todosData[k];
+            } else {
+              const existingTexts = new Set(merged[k].map(item => `${item.text}_${item.createdAt || ''}`));
+              todosData[k].forEach(localItem => {
+                const itemKey = `${localItem.text}_${localItem.createdAt || ''}`;
+                if (!existingTexts.has(itemKey)) {
+                  merged[k].push(localItem);
+                  existingTexts.add(itemKey);
+                }
+              });
+            }
+          });
+          todosData = merged;
+        } else if (Object.keys(todosData).length > 0) {
+          // 伺服器為空但本地有事項（首次同步），保留本地
+        } else {
+          todosData = {};
+        }
+
+        isServerSynced = true;
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(todosData));
+        } catch (e) {}
+
         updateCellBadges();
+
+        // 若當前正開啟事項彈窗，即時重繪
+        if (currentSlotKey) {
+          const currentFullKey = getFullKey(currentSlotKey);
+          renderSlotModalList(currentFullKey);
+        }
       }
-    } catch (e) {}
+    } catch (e) {
+      console.warn('同步待辦事項失敗:', e);
+    }
 
     try {
       const res = await fetch('/api/settings');
@@ -2645,16 +2698,41 @@
   }
 
   function saveTodos() {
+    // 寫入前清理非陣列的髒 key
+    Object.keys(todosData).forEach(k => {
+      if (!Array.isArray(todosData[k])) delete todosData[k];
+    });
+
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(todosData));
     } catch (e) {}
+
+    // 防護機制：尚未完成伺服器同步前，若本地為空絕不覆蓋後端資料庫
+    if (!isServerSynced && Object.keys(todosData).length === 0) {
+      console.warn('[Todos] 尚未完成初次同步且資料為空，略過儲存');
+      return;
+    }
 
     fetch('/api/todos', {
       method: 'POST',
       headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(todosData)
+    }).then(r => r.json()).then(resJson => {
+      if (resJson && resJson.success) {
+        isServerSynced = true;
+        // POST 成功後立即拉取最新資料，確保多裝置即時同步
+        setTimeout(() => syncWithServer(), 500);
+      }
     }).catch(err => console.error(err));
   }
+
+  // 頁面重回前景焦點或定時自動同步最新全班事項
+  window.addEventListener('focus', () => {
+    syncWithServer();
+  });
+  setInterval(() => {
+    syncWithServer();
+  }, 10000);
 
   // 初始化週次下拉選單 (附帶標註本週、下週，避免放錯)
   const weekSelectEl = document.getElementById("weekSelect");
