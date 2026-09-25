@@ -1372,7 +1372,6 @@
   <div class="date-guide-bar">
     <div class="date-guide-left">
       <strong id="todayDisplayStr">今天是：載入中...</strong>
-      <span id="currentWeekStatusTag" class="week-indicator-tag tag-is-current-week">本週</span>
     </div>
     <div class="week-switcher">
       <button class="week-btn" id="prevWeekBtn" title="上一週">&lt;</button>
@@ -2526,23 +2525,6 @@
     const todayStr = `${now.getFullYear()}年${pad(now.getMonth()+1)}月${pad(now.getDate())}日 ${dayNames[now.getDay() === 0 ? 7 : now.getDay()] || ''}`;
     const todayEl = document.getElementById("todayDisplayStr");
     if (todayEl) todayEl.innerText = `今天是：${todayStr}`;
-
-    const tag = document.getElementById("currentWeekStatusTag");
-    if (tag) {
-      if (currentWeek === ACTUAL_CURRENT_WEEK) {
-        tag.className = "week-indicator-tag tag-is-current-week";
-        tag.innerText = "本週 (第 " + currentWeek + " 週)";
-      } else if (currentWeek === ACTUAL_CURRENT_WEEK + 1) {
-        tag.className = "week-indicator-tag tag-is-next-week";
-        tag.innerText = "下週 (第 " + currentWeek + " 週)";
-      } else if (currentWeek < ACTUAL_CURRENT_WEEK) {
-        tag.className = "week-indicator-tag tag-is-other-week";
-        tag.innerText = "歷史週次";
-      } else {
-        tag.className = "week-indicator-tag tag-is-other-week";
-        tag.innerText = "未來第 " + currentWeek + " 週";
-      }
-    }
 
     // 更新課表表頭今天與明天的高亮 (僅在查看本週時高亮今天與明天)
     const todayJs = now.getDay();
