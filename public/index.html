@@ -2,7 +2,7 @@
 <html lang="zh-TW">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 <meta property="og:type" content="website">
 <meta property="og:title" content="建中班級課表提醒系統">
 <meta property="og:description" content="高二10班課表與待辦事項 LINE MINI App">
@@ -10,11 +10,24 @@
 <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js" async></script>
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 <style>
+  :root {
+    --vvh: 100dvh;
+  }
+
   * {
     box-sizing: border-box;
     margin: 0;
     padding: 0;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    height: 100dvh;
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: pan-x;
   }
 
   body {
@@ -24,9 +37,8 @@
     display: flex;
     justify-content: center;
     align-items: flex-start;
-    min-height: 100vh;
-    padding-top: max(12px, env(safe-area-inset-top));
-    padding-bottom: max(40px, env(safe-area-inset-bottom));
+    padding-top: max(4px, env(safe-area-inset-top));
+    padding-bottom: max(4px, env(safe-area-inset-bottom));
     padding-left: max(4px, env(safe-area-inset-left));
     padding-right: max(4px, env(safe-area-inset-right));
   }
@@ -35,9 +47,12 @@
     background: #fff;
     width: 100%;
     max-width: 820px;
-    padding: 16px 12px 14px;
+    padding: 10px 10px 10px;
     box-shadow: 0 4px 16px rgba(0,0,0,0.06);
     position: relative;
+    touch-action: pan-x;
+    overscroll-behavior: none;
+    overflow: hidden;
   }
 
   /* 頂部資訊列：班級與使用者資訊 (Flex 佈局，自然對齊不重疊) */
@@ -590,6 +605,28 @@
     }
   }
 
+  /* 課表外層視口 (橫向滑動剪裁、硬體加速與定位浮動提示) */
+  .schedule-viewport {
+    position: relative;
+    overflow: hidden;
+    width: 100%;
+    touch-action: pan-x;
+    overscroll-behavior: none;
+  }
+
+  .schedule-table {
+    will-change: transform, opacity;
+  }
+
+  /* 日期指引列切換週次瞬間高亮提示 */
+  .date-guide-bar.week-switch-flash {
+    animation: dateBarFlash 0.4s ease-out;
+  }
+  @keyframes dateBarFlash {
+    0% { background-color: #fef08a; }
+    100% { background-color: #fff; }
+  }
+
   /* 標籤/預覽內容切換動畫 */
   @keyframes tabContentFadeIn {
     0% {
@@ -619,8 +656,12 @@
     position: fixed;
     top: 0;
     left: 0;
-    width: 100vw;
-    height: 100vh;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    height: 100%;
+    height: 100dvh;
+    height: var(--vvh, 100dvh);
     background: rgba(0, 0, 0, 0.5);
     display: none;
     align-items: center;
@@ -631,6 +672,8 @@
     box-sizing: border-box;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     animation: overlayFadeIn 0.22s ease forwards;
+    touch-action: pan-y;
+    overscroll-behavior: contain;
   }
 
   .modal-overlay.is-closing {
@@ -644,7 +687,7 @@
     max-width: 480px;
     padding: 16px 14px;
     box-shadow: none;
-    max-height: 88vh;
+    max-height: calc(var(--vvh, 100dvh) - 30px);
     display: flex;
     flex-direction: column;
     border-radius: 0;
@@ -652,6 +695,8 @@
     -webkit-overflow-scrolling: touch;
     box-sizing: border-box;
     animation: modalSlideUp 0.24s cubic-bezier(0.18, 0.9, 0.32, 1.1) forwards;
+    touch-action: pan-y;
+    overscroll-behavior: contain;
   }
 
   .modal-content.is-closing {
@@ -732,6 +777,75 @@
 
   #customConfirmOverlay {
     z-index: 10010;
+  }
+
+  /* LINE 登入中全螢幕轉圈圈畫面 (高質感毛玻璃、乾淨旋轉反饋) */
+  .auth-loading-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    height: 100dvh;
+    background: rgba(255, 255, 255, 0.94);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 10030;
+    opacity: 1;
+    transition: opacity 0.25s ease, visibility 0.25s ease;
+    touch-action: none;
+    overscroll-behavior: none;
+  }
+
+  .auth-loading-overlay.fade-out {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .auth-spinner-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    padding: 24px 32px;
+    background: #ffffff;
+    border: 2px solid #000;
+    box-shadow: 4px 4px 0 #000;
+  }
+
+  .auth-spinner-ring {
+    width: 40px;
+    height: 40px;
+    border: 3.5px solid #e2e8f0;
+    border-top-color: #06c755; /* LINE 標誌綠 */
+    border-right-color: #000000;
+    border-radius: 50%;
+    animation: authSpin 0.75s linear infinite;
+  }
+
+  @keyframes authSpin {
+    0% { transform: rotate(0deg); }
+    100% { transform: rotate(360deg); }
+  }
+
+  .auth-loading-text {
+    font-size: 14.5px;
+    font-weight: 700;
+    color: #000;
+    letter-spacing: 0.5px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+
+  .auth-loading-subtext {
+    font-size: 11.5px;
+    color: #64748b;
+    margin-top: -4px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   }
 
   /* 登入卡片遮罩 (黑白直角線框風格，層級最高) */
@@ -933,7 +1047,6 @@
     padding: 6px 4px;
     border-bottom: 1px dashed #cbd5e1;
     font-size: 13.5px;
-    animation: itemSlideIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
     transition: background 0.15s ease, opacity 0.15s ease;
     gap: 8px;
   }
@@ -1019,21 +1132,31 @@
 
   .type-badge {
     font-size: 12px;
-    padding: 1px 5px;
+    padding: 2px 6px;
     border-radius: 3px;
     font-weight: bold;
     white-space: nowrap;
+    user-select: none;
+    transition: transform 0.1s ease, filter 0.1s ease;
+  }
+
+  .type-badge:hover {
+    filter: brightness(0.95);
+  }
+
+  .type-badge:active {
+    transform: scale(0.94);
   }
 
   .delete-btn {
     background: none;
-    border: 1px solid #bbb;
-    color: #666;
+    border: 1.5px solid #cbd5e1;
+    color: #64748b;
     font-size: 12px;
-    padding: 1px 5px;
+    padding: 2px 6px;
     cursor: pointer;
     border-radius: 2px;
-    transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    transition: transform 120ms ease, background-color 120ms ease, border-color 120ms ease, color 120ms ease;
   }
 
   .delete-btn:hover {
@@ -1044,6 +1167,203 @@
 
   .delete-btn:active {
     transform: scale(0.92);
+  }
+
+  .edit-btn {
+    background: none;
+    border: 1.5px solid #cbd5e1;
+    color: #64748b;
+    font-size: 12px;
+    padding: 2px 6px;
+    cursor: pointer;
+    border-radius: 2px;
+    transition: transform 120ms ease, background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+
+  .edit-btn:hover {
+    border-color: #3b82f6;
+    color: #3b82f6;
+    background-color: #eff6ff;
+  }
+
+  .edit-btn:active {
+    transform: scale(0.92);
+  }
+
+  .todo-edit-wrapper {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 10px;
+    background: #f8fafc;
+    border: 2px solid #000;
+    box-shadow: 2px 2px 0 #000;
+    border-radius: 2px;
+    box-sizing: border-box;
+  }
+
+  .todo-edit-cat-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .todo-edit-cat-label {
+    font-size: 12px;
+    font-weight: 800;
+    color: #0f172a;
+    margin-right: 2px;
+  }
+
+  .todo-cat-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    font-size: 12px;
+    font-weight: 700;
+    border: 1.5px solid #cbd5e1;
+    background: #fff;
+    cursor: pointer;
+    border-radius: 2px;
+    transition: all 0.1s ease;
+    user-select: none;
+    color: #475569;
+  }
+
+  .todo-cat-chip:hover {
+    border-color: #000;
+    color: #000;
+  }
+
+  .todo-cat-chip.active {
+    border: 2px solid #000 !important;
+    box-shadow: 2px 2px 0 #000;
+    font-weight: 800;
+  }
+
+  .todo-cat-chip.active.cat-exam {
+    background: #fee2e2;
+    color: #b91c1c;
+  }
+
+  .todo-cat-chip.active.cat-homework {
+    background: #fef3c7;
+    color: #b45309;
+  }
+
+  .todo-cat-chip.active.cat-bring {
+    background: #d1fae5;
+    color: #047857;
+  }
+
+  .todo-cat-chip.active.cat-other {
+    background: #f1f5f9;
+    color: #1e293b;
+  }
+
+  .todo-edit-input-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+  }
+
+  .todo-edit-input {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 10px;
+    font-size: 13.5px;
+    border: 1.5px solid #000;
+    border-radius: 2px;
+    box-sizing: border-box;
+    font-family: inherit;
+    outline: none;
+    background: #fff;
+    color: #000;
+  }
+
+  .todo-edit-input:focus {
+    border-color: #000;
+    box-shadow: 2px 2px 0 #000;
+  }
+
+  .todo-edit-btns {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .todo-edit-save-btn {
+    padding: 5px 12px !important;
+    font-size: 12px !important;
+    font-weight: 800 !important;
+  }
+
+  .todo-edit-cancel-btn {
+    padding: 5px 10px !important;
+    font-size: 12px !important;
+  }
+
+  #undoToastContainer {
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 100000;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    pointer-events: none;
+  }
+
+  .undo-toast {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    background: #000;
+    color: #fff;
+    padding: 8px 14px;
+    border: 2px solid #000;
+    box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.35);
+    font-size: 13px;
+    font-weight: 600;
+    pointer-events: auto;
+    animation: toastPopIn 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+    border-radius: 2px;
+    max-width: 90vw;
+  }
+
+  @keyframes toastPopIn {
+    from {
+      opacity: 0;
+      transform: translateY(12px) scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  .undo-toast-btn {
+    background: #fff;
+    color: #000;
+    border: 1.5px solid #000;
+    padding: 3px 8px;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+    border-radius: 2px;
+    box-shadow: 1.5px 1.5px 0 #000;
+    transition: transform 0.1s ease;
+  }
+
+  .undo-toast-btn:active {
+    transform: translate(1.5px, 1.5px);
+    box-shadow: none;
   }
 
   .empty-msg {
@@ -1150,8 +1470,8 @@
 
   .line-flex-header-clean {
     border-bottom: 2px solid #0f172a;
-    padding-bottom: 8px;
-    margin-bottom: 12px;
+    padding-bottom: 12px;
+    margin-bottom: 16px;
   }
 
   .line-flex-large-date {
@@ -1159,42 +1479,30 @@
     font-weight: 800;
     color: #0f172a;
     letter-spacing: -0.5px;
-    line-height: 1.2;
-  }
-
-  .line-flex-sub-info {
-    font-size: 12px;
-    color: #64748b;
-    margin-top: 3px;
+    line-height: 1.25;
   }
 
   .line-flex-body-clean {
-    max-height: 250px;
+    max-height: 320px;
     overflow-y: auto;
   }
 
   .line-flex-period-block {
-    margin-bottom: 14px;
-  }
-
-  .line-flex-period-block:last-child {
     margin-bottom: 0;
   }
 
   .line-flex-period-title {
-    font-size: 15px;
-    font-weight: bold;
+    font-size: 17px;
+    font-weight: 800;
     color: #0f172a;
-    margin-bottom: 5px;
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
+    margin-bottom: 8px;
+    display: block;
   }
 
-  .line-flex-period-time {
-    font-size: 12px;
-    font-weight: normal;
-    color: #64748b;
+  .line-flex-separator {
+    height: 1px;
+    background: #e2e8f0;
+    margin: 16px 0;
   }
 
   .line-flex-todo-row {
@@ -1208,10 +1516,14 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 22px;
+    width: 54px;
     height: 22px;
     border-radius: 4px;
     flex-shrink: 0;
+    font-size: 11px;
+    font-weight: 700;
+    text-align: center;
+    letter-spacing: 0.5px;
   }
 
   .line-flex-todo-text {
@@ -1337,16 +1649,171 @@
       grid-template-columns: 1fr;
       gap: 0;
     }
+    .modal-overlay {
+      padding: 0 !important;
+      align-items: flex-end !important; /* 手機端以 Bottom Sheet 貼底顯示，鍵盤彈出時自動貼緊鍵盤頂部 */
+      justify-content: center !important;
+    }
+
     .modal-content {
-      width: 95%;
-      border-radius: 0;
-      border: 1px solid #000;
-      position: relative;
-      bottom: auto;
-      max-height: 90vh;
-      overflow-y: auto;
-      -webkit-overflow-scrolling: touch;
-      padding: 16px 14px 20px;
+      width: 100% !important;
+      max-width: 100% !important;
+      border-radius: 14px 14px 0 0 !important;
+      border: 2px solid #000 !important;
+      border-bottom: none !important;
+      box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.35) !important;
+      position: relative !important;
+      bottom: 0 !important;
+      margin: 0 !important;
+      max-height: calc(var(--vvh, 100dvh) - 12px) !important;
+      overflow-y: auto !important;
+      overscroll-behavior: contain !important;
+      -webkit-overflow-scrolling: touch !important;
+      padding: 14px 14px calc(14px + env(safe-area-inset-bottom, 8px)) !important;
+      background: #fff !important;
+      display: flex !important;
+      flex-direction: column !important;
+    }
+
+    .modal-header, .modal-warning-bar, .quick-tags {
+      flex-shrink: 0;
+    }
+
+    .todo-list {
+      flex: 1 1 auto !important;
+      min-height: 50px !important; /* 關鍵：隨鍵盤彈出自動彈性縮小，絕不推擠遮擋輸入框 */
+      max-height: none !important;
+      overflow-y: auto !important;
+      -webkit-overflow-scrolling: touch !important;
+      margin-bottom: 8px !important;
+    }
+
+    .input-group {
+      flex-shrink: 0 !important;
+      margin-top: auto;
+      padding-top: 8px;
+      border-top: 1px dashed #cbd5e1;
+      background: #fff;
+      position: sticky;
+      bottom: 0;
+      z-index: 5;
+    }
+
+    /* 手機輸入框禁止縮放：字級固定至少 16px */
+    input, select, textarea, .todo-edit-input, #todoInput {
+      font-size: 16px !important;
+    }
+
+    /* 手機待辦事項項目加大點擊熱區 */
+    .todo-item {
+      padding: 8px 4px;
+      gap: 6px;
+    }
+
+    .todo-checkbox {
+      width: 22px;
+      height: 22px;
+      min-width: 22px;
+      min-height: 22px;
+    }
+
+    .type-badge {
+      padding: 4px 8px;
+      font-size: 13px;
+      min-height: 28px;
+      display: inline-flex;
+      align-items: center;
+      touch-action: manipulation;
+    }
+
+    .todo-item-text {
+      font-size: 14px;
+      line-height: 1.4;
+    }
+
+    .todo-author-name {
+      display: none; /* 手機小螢幕隱藏作者文字，僅保留頭像以騰出閱讀寬度 */
+    }
+
+    .delete-btn, .edit-btn {
+      padding: 6px 12px;
+      font-size: 13px;
+      min-height: 36px;
+      min-width: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      touch-action: manipulation;
+    }
+
+    /* 手機編輯框佈局優化：上下堆疊、滿版輸入與大按鈕 */
+    .todo-edit-wrapper {
+      padding: 10px;
+      gap: 10px;
+    }
+
+    .todo-edit-cat-row {
+      gap: 6px;
+    }
+
+    .todo-cat-chip {
+      padding: 6px 12px;
+      font-size: 13px;
+      min-height: 36px;
+      touch-action: manipulation;
+    }
+
+    .todo-edit-input-row {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+    }
+
+    .todo-edit-input {
+      width: 100%;
+      min-height: 40px;
+      box-sizing: border-box;
+    }
+
+    .todo-edit-btns {
+      display: flex;
+      gap: 8px;
+      width: 100%;
+    }
+
+    .todo-edit-save-btn {
+      flex: 1;
+      min-height: 40px;
+      font-size: 14px !important;
+      padding: 8px !important;
+      touch-action: manipulation;
+    }
+
+    .todo-edit-cancel-btn {
+      flex: 1;
+      min-height: 40px;
+      font-size: 14px !important;
+      padding: 8px !important;
+      touch-action: manipulation;
+    }
+
+    /* 手機新增欄位尺寸加強 */
+    #todoInput {
+      min-height: 42px;
+    }
+
+    #addTodoBtn {
+      min-height: 42px;
+      font-size: 14px;
+      padding: 0 16px;
+      touch-action: manipulation;
+    }
+
+    .quick-tag-btn {
+      min-height: 34px;
+      font-size: 13px;
+      padding: 6px 10px;
+      touch-action: manipulation;
     }
   }
 
@@ -1354,13 +1821,227 @@
     body { padding: 0; background: none; }
     .schedule-wrapper { box-shadow: none; padding: 0; max-width: 100%; }
     .small-settings-btn, .user-auth-bar, .meta-header, .date-guide-bar, .week-switcher, .badge-container, .legend-bar { display: none !important; }
+  }
+
   @keyframes spin {
     from { transform: rotate(0deg); }
     to { transform: rotate(360deg); }
   }
+
+  /* 首次進入功能介紹引導 */
+  .onboarding-overlay {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100vw; height: 100vh; height: 100dvh;
+    background: rgba(0, 0, 0, 0.7);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 20000;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    animation: overlayFadeIn 0.18s ease forwards;
+    touch-action: none;
+  }
+
+  .onboarding-card {
+    background: #fff;
+    border: 2px solid #000;
+    box-shadow: 4px 4px 0 #000;
+    width: 92%;
+    max-width: 380px;
+    padding: 0;
+    animation: modalSlideUp 0.25s cubic-bezier(0.18, 0.9, 0.32, 1.1) forwards;
+    overflow: hidden;
+  }
+
+  .onboarding-header {
+    background: #000;
+    color: #fff;
+    padding: 14px 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .onboarding-header-title {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+  }
+
+  .onboarding-step-indicator {
+    font-size: 12px;
+    color: #aaa;
+    font-weight: 500;
+  }
+
+  .onboarding-body {
+    padding: 20px 18px 16px;
+  }
+
+  .onboarding-icon {
+    width: 48px;
+    height: 48px;
+    border: 2px solid #000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 14px;
+    background: #f8fafc;
+  }
+
+  .onboarding-icon svg {
+    width: 26px;
+    height: 26px;
+  }
+
+  .onboarding-title {
+    font-size: 17px;
+    font-weight: 700;
+    color: #000;
+    margin-bottom: 8px;
+    letter-spacing: 0.3px;
+  }
+
+  .onboarding-desc {
+    font-size: 13.5px;
+    line-height: 1.65;
+    color: #334155;
+    margin-bottom: 0;
+  }
+
+  .onboarding-footer {
+    padding: 0 18px 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .onboarding-dots {
+    display: flex;
+    gap: 6px;
+  }
+
+  .onboarding-dot {
+    width: 8px;
+    height: 8px;
+    border: 1.5px solid #000;
+    background: #fff;
+    transition: background 0.2s;
+  }
+
+  .onboarding-dot.active {
+    background: #000;
+  }
+
+  .onboarding-actions {
+    display: flex;
+    gap: 8px;
+  }
+
+  .onboarding-btn {
+    font-size: 13px;
+    font-weight: 600;
+    padding: 7px 16px;
+    border: 2px solid #000;
+    cursor: pointer;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    transition: background 0.15s, color 0.15s;
+  }
+
+  .onboarding-btn-skip {
+    background: #fff;
+    color: #000;
+  }
+
+  .onboarding-btn-skip:hover {
+    background: #f1f5f9;
+  }
+
+  .onboarding-btn-next {
+    background: #000;
+    color: #fff;
+  }
+
+  .onboarding-btn-next:hover {
+    background: #1e293b;
+  }
+
+  /* 法律聲明與頁尾樣式 */
+  .app-footer {
+    margin-top: 28px;
+    padding-top: 20px;
+    padding-bottom: 24px;
+    border-top: 1px solid #e2e8f0;
+    text-align: center;
+    color: #64748b;
+    font-size: 12.5px;
+    line-height: 1.6;
+  }
+  .app-footer a {
+    color: #475569;
+    text-decoration: none;
+    font-weight: 600;
+    transition: color 0.15s;
+  }
+  .app-footer a:hover {
+    color: #0284c7;
+    text-decoration: underline;
+  }
+  .footer-links {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 6px;
+    flex-wrap: wrap;
+  }
+  .footer-sep {
+    color: #cbd5e1;
+  }
+  .footer-copy {
+    font-size: 11.5px;
+    color: #94a3b8;
+  }
+  .login-gate-legal {
+    font-size: 11.5px;
+    color: #64748b;
+    line-height: 1.5;
+    margin-top: 10px;
+    text-align: center;
+  }
+  .login-gate-legal a {
+    color: #0284c7;
+    text-decoration: underline;
+  }
 </style>
 </head>
 <body>
+<!-- LINE 登入中全螢幕轉圈圈畫面 -->
+<div class="auth-loading-overlay" id="authLoadingOverlay">
+  <div class="auth-spinner-card">
+    <div class="auth-spinner-ring"></div>
+    <div class="auth-loading-text" id="authLoadingText">LINE 登入驗證中...</div>
+    <div class="auth-loading-subtext">正在取得帳號身分與課表設定</div>
+  </div>
+</div>
+<script>
+  // 在 LINE App 內或剛授權跳轉時，第一時間開啟轉圈圈避免白屏或未登入閃爍
+  (function() {
+    try {
+      var ua = navigator.userAgent || '';
+      var isLine = /Line/i.test(ua) || /LIFF/i.test(ua);
+      var qs = window.location.search || '';
+      var hasCode = qs.indexOf('code=') !== -1 || qs.indexOf('liff') !== -1;
+      var el = document.getElementById('authLoadingOverlay');
+      if (el && (isLine || hasCode)) {
+        el.style.display = 'flex';
+      }
+      window.__isLineEnvInitial = (isLine || hasCode);
+    } catch(e) {}
+  })();
+</script>
 
 <div class="schedule-wrapper">
   <!-- 頂部資訊列：班級名稱與使用者登入身分、設定按鈕 -->
@@ -1390,96 +2071,98 @@
     </div>
   </div>
 
-  <!-- 課表核心表格 -->
-  <table class="schedule-table">
-    <colgroup>
-      <col style="width: 10%;">
-      <col style="width: 18%;">
-      <col style="width: 18%;">
-      <col style="width: 18%;">
-      <col style="width: 18%;">
-      <col style="width: 18%;">
-    </colgroup>
-    <thead>
-      <tr>
-        <th class="period-header">節次</th>
-        <th class="day-header" id="thDay1">一</th>
-        <th class="day-header" id="thDay2">二</th>
-        <th class="day-header" id="thDay3">三</th>
-        <th class="day-header" id="thDay4">四</th>
-        <th class="day-header" id="thDay5">五</th>
-      </tr>
-    </thead>
-    <tbody>
-      <!-- 第一節至第七節 -->
-      <tr>
-        <td class="cell-period">第<br>一<br>節</td>
-        <td class="slot-cell" data-slot="1-1"><div class="slot-content">選修化學<br>-物質與能</div></td>
-        <td class="slot-cell" data-slot="1-2"><div class="slot-content">選修物理<br>-力學一</div></td>
-        <td class="slot-cell" data-slot="1-3"><div class="slot-content">音樂</div></td>
-        <td class="slot-cell" data-slot="1-4"><div class="slot-content">物理</div></td>
-        <td class="slot-cell" data-slot="1-5"><div class="slot-content">美術</div></td>
-      </tr>
-      <tr>
-        <td class="cell-period">第<br>二<br>節</td>
-        <td class="slot-cell" data-slot="2-1"><div class="slot-content">選修化學<br>-物質與能</div></td>
-        <td class="slot-cell" data-slot="2-2"><div class="slot-content">選修物理<br>-力學一</div></td>
-        <td class="slot-cell" data-slot="2-3"><div class="slot-content">英語文</div></td>
-        <td class="slot-cell" data-slot="2-4"><div class="slot-content">物理(雙)<br>)/化學(單</div></td>
-        <td class="slot-cell" data-slot="2-5"><div class="slot-content">美術</div></td>
-      </tr>
-      <tr>
-        <td class="cell-period">第<br>三<br>節</td>
-        <td class="slot-cell" data-slot="3-1"><div class="slot-content">體育</div></td>
-        <td class="slot-cell" data-slot="3-2"><div class="slot-content">英語文</div></td>
-        <td class="slot-cell" data-slot="3-3"><div class="slot-content">體育</div></td>
-        <td class="slot-cell" data-slot="3-4"><div class="slot-content">化學</div></td>
-        <td class="slot-cell" data-slot="3-5"><div class="slot-content">彈性學習</div></td>
-      </tr>
-      <tr>
-        <td class="cell-period">第<br>四<br>節</td>
-        <td class="slot-cell" data-slot="4-1"><div class="slot-content">國語文</div></td>
-        <td class="slot-cell" data-slot="4-2"><div class="slot-content">英語文</div></td>
-        <td class="slot-cell" data-slot="4-3"><div class="slot-content">新媒體藝<br>術</div></td>
-        <td class="slot-cell" data-slot="4-4"><div class="slot-content">英語文</div></td>
-        <td class="slot-cell" data-slot="4-5"><div class="slot-content">彈性學習</div></td>
-      </tr>
-      <tr>
-        <td class="cell-period">第<br>五<br>節</td>
-        <td class="slot-cell" data-slot="5-1"><div class="slot-content">數學</div></td>
-        <td class="slot-cell" data-slot="5-2"><div class="slot-content">國語文</div></td>
-        <td class="slot-cell" data-slot="5-3"><div class="slot-content">國語文</div></td>
-        <td class="slot-cell" data-slot="5-4"><div class="slot-content">音樂</div></td>
-        <td class="slot-cell" data-slot="5-5"><div class="slot-content">綜合活動</div></td>
-      </tr>
-      <tr>
-        <td class="cell-period">第<br>六<br>節</td>
-        <td class="slot-cell" data-slot="6-1"><div class="slot-content">數學</div></td>
-        <td class="slot-cell" data-slot="6-2"><div class="slot-content">數學</div></td>
-        <td class="slot-cell" data-slot="6-3"><div class="slot-content">國語文</div></td>
-        <td class="slot-cell" data-slot="6-4"><div class="slot-content">地理</div></td>
-        <td class="slot-cell" data-slot="6-5"><div class="slot-content">資料科學</div></td>
-      </tr>
-      <tr>
-        <td class="cell-period">第<br>七<br>節</td>
-        <td class="slot-cell" data-slot="7-1"><div class="slot-content">基本設計</div></td>
-        <td class="slot-cell" data-slot="7-2"><div class="slot-content">數學</div></td>
-        <td class="slot-cell" data-slot="7-3"><div class="slot-content">班會</div></td>
-        <td class="slot-cell" data-slot="7-4"><div class="slot-content">地理</div></td>
-        <td class="slot-cell" data-slot="7-5"><div class="slot-content">資料科學</div></td>
-      </tr>
+  <!-- 課表核心表格視口 (支援左右大滑動切換) -->
+  <div class="schedule-viewport" id="scheduleViewport">
+    <table class="schedule-table">
+      <colgroup>
+        <col style="width: 10%;">
+        <col style="width: 18%;">
+        <col style="width: 18%;">
+        <col style="width: 18%;">
+        <col style="width: 18%;">
+        <col style="width: 18%;">
+      </colgroup>
+      <thead>
+        <tr>
+          <th class="period-header">節次</th>
+          <th class="day-header" id="thDay1">一</th>
+          <th class="day-header" id="thDay2">二</th>
+          <th class="day-header" id="thDay3">三</th>
+          <th class="day-header" id="thDay4">四</th>
+          <th class="day-header" id="thDay5">五</th>
+        </tr>
+      </thead>
+      <tbody>
+        <!-- 第一節至第七節 -->
+        <tr>
+          <td class="cell-period">第<br>一<br>節</td>
+          <td class="slot-cell" data-slot="1-1"><div class="slot-content">選修化學<br>-物質與能</div></td>
+          <td class="slot-cell" data-slot="1-2"><div class="slot-content">選修物理<br>-力學一</div></td>
+          <td class="slot-cell" data-slot="1-3"><div class="slot-content">音樂</div></td>
+          <td class="slot-cell" data-slot="1-4"><div class="slot-content">物理</div></td>
+          <td class="slot-cell" data-slot="1-5"><div class="slot-content">美術</div></td>
+        </tr>
+        <tr>
+          <td class="cell-period">第<br>二<br>節</td>
+          <td class="slot-cell" data-slot="2-1"><div class="slot-content">選修化學<br>-物質與能</div></td>
+          <td class="slot-cell" data-slot="2-2"><div class="slot-content">選修物理<br>-力學一</div></td>
+          <td class="slot-cell" data-slot="2-3"><div class="slot-content">英語文</div></td>
+          <td class="slot-cell" data-slot="2-4"><div class="slot-content">物理(雙)<br>)/化學(單</div></td>
+          <td class="slot-cell" data-slot="2-5"><div class="slot-content">美術</div></td>
+        </tr>
+        <tr>
+          <td class="cell-period">第<br>三<br>節</td>
+          <td class="slot-cell" data-slot="3-1"><div class="slot-content">體育</div></td>
+          <td class="slot-cell" data-slot="3-2"><div class="slot-content">英語文</div></td>
+          <td class="slot-cell" data-slot="3-3"><div class="slot-content">體育</div></td>
+          <td class="slot-cell" data-slot="3-4"><div class="slot-content">化學</div></td>
+          <td class="slot-cell" data-slot="3-5"><div class="slot-content">彈性學習</div></td>
+        </tr>
+        <tr>
+          <td class="cell-period">第<br>四<br>節</td>
+          <td class="slot-cell" data-slot="4-1"><div class="slot-content">國語文</div></td>
+          <td class="slot-cell" data-slot="4-2"><div class="slot-content">英語文</div></td>
+          <td class="slot-cell" data-slot="4-3"><div class="slot-content">新媒體藝<br>術</div></td>
+          <td class="slot-cell" data-slot="4-4"><div class="slot-content">英語文</div></td>
+          <td class="slot-cell" data-slot="4-5"><div class="slot-content">彈性學習</div></td>
+        </tr>
+        <tr>
+          <td class="cell-period">第<br>五<br>節</td>
+          <td class="slot-cell" data-slot="5-1"><div class="slot-content">數學</div></td>
+          <td class="slot-cell" data-slot="5-2"><div class="slot-content">國語文</div></td>
+          <td class="slot-cell" data-slot="5-3"><div class="slot-content">國語文</div></td>
+          <td class="slot-cell" data-slot="5-4"><div class="slot-content">音樂</div></td>
+          <td class="slot-cell" data-slot="5-5"><div class="slot-content">綜合活動</div></td>
+        </tr>
+        <tr>
+          <td class="cell-period">第<br>六<br>節</td>
+          <td class="slot-cell" data-slot="6-1"><div class="slot-content">數學</div></td>
+          <td class="slot-cell" data-slot="6-2"><div class="slot-content">數學</div></td>
+          <td class="slot-cell" data-slot="6-3"><div class="slot-content">國語文</div></td>
+          <td class="slot-cell" data-slot="6-4"><div class="slot-content">地理</div></td>
+          <td class="slot-cell" data-slot="6-5"><div class="slot-content">資料科學</div></td>
+        </tr>
+        <tr>
+          <td class="cell-period">第<br>七<br>節</td>
+          <td class="slot-cell" data-slot="7-1"><div class="slot-content">基本設計</div></td>
+          <td class="slot-cell" data-slot="7-2"><div class="slot-content">數學</div></td>
+          <td class="slot-cell" data-slot="7-3"><div class="slot-content">班會</div></td>
+          <td class="slot-cell" data-slot="7-4"><div class="slot-content">地理</div></td>
+          <td class="slot-cell" data-slot="7-5"><div class="slot-content">資料科學</div></td>
+        </tr>
 
-      <!-- 其他事項 -->
-      <tr>
-        <td class="cell-period" style="font-size:clamp(10px, 2.5vw, 12px); line-height:1.2; padding:4px 1px !important;">其<br>他<br>事<br>項</td>
-        <td class="slot-cell" data-slot="9-1"><div class="slot-content">其他事項</div></td>
-        <td class="slot-cell" data-slot="9-2"><div class="slot-content">其他事項</div></td>
-        <td class="slot-cell" data-slot="9-3"><div class="slot-content">其他事項</div></td>
-        <td class="slot-cell" data-slot="9-4"><div class="slot-content">其他事項</div></td>
-        <td class="slot-cell" data-slot="9-5"><div class="slot-content">其他事項</div></td>
-      </tr>
-    </tbody>
-  </table>
+        <!-- 其他事項 -->
+        <tr>
+          <td class="cell-period" style="font-size:clamp(10px, 2.5vw, 12px); line-height:1.2; padding:4px 1px !important;">其<br>他<br>事<br>項</td>
+          <td class="slot-cell" data-slot="9-1"><div class="slot-content">其他事項</div></td>
+          <td class="slot-cell" data-slot="9-2"><div class="slot-content">其他事項</div></td>
+          <td class="slot-cell" data-slot="9-3"><div class="slot-content">其他事項</div></td>
+          <td class="slot-cell" data-slot="9-4"><div class="slot-content">其他事項</div></td>
+          <td class="slot-cell" data-slot="9-5"><div class="slot-content">其他事項</div></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
 
   <!-- 代表色圖例 -->
   <div class="legend-bar">
@@ -1487,6 +2170,38 @@
     <span class="legend-item"><span class="legend-dot" style="background:#ef4444;"></span> 考試</span>
     <span class="legend-item"><span class="legend-dot" style="background:#f59e0b;"></span> 作業/報告</span>
     <span class="legend-item"><span class="legend-dot" style="background:#10b981;"></span> 帶東西</span>
+  </div>
+
+  <!-- 法律宣告與系統頁尾 -->
+  <footer class="app-footer">
+    <div class="footer-links">
+      <a href="/terms" target="_blank" rel="noopener noreferrer">服務條款</a>
+      <span class="footer-sep">·</span>
+      <a href="/privacy" target="_blank" rel="noopener noreferrer">隱私權政策</a>
+      <span class="footer-sep">·</span>
+      <a href="/privacy#rights" target="_blank" rel="noopener noreferrer">個資保護聲明</a>
+    </div>
+    <div class="footer-copy">
+      © 2026 班級智慧提醒系統 ｜ 依中華民國《個人資料保護法》及 LINE Developers 規範合規建置
+    </div>
+  </footer>
+</div>
+
+<!-- 首次進入功能介紹引導 -->
+<div class="onboarding-overlay" id="onboardingOverlay">
+  <div class="onboarding-card">
+    <div class="onboarding-header">
+      <span class="onboarding-header-title">功能導覽</span>
+      <span class="onboarding-step-indicator" id="onboardingStepText">1 / 4</span>
+    </div>
+    <div class="onboarding-body" id="onboardingBody"></div>
+    <div class="onboarding-footer">
+      <div class="onboarding-dots" id="onboardingDots"></div>
+      <div class="onboarding-actions">
+        <button class="onboarding-btn onboarding-btn-skip" id="onboardingSkipBtn">跳過</button>
+        <button class="onboarding-btn onboarding-btn-next" id="onboardingNextBtn">下一步</button>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -1596,14 +2311,13 @@
           <div class="line-flex-card">
             <div class="line-flex-header-clean">
               <div class="line-flex-large-date" id="flexCardLargeDate">載入中...</div>
-              <div class="line-flex-sub-info" id="flexCardSubInfo">載入中...</div>
             </div>
             <div class="line-flex-body-clean" id="flexCardBody">
               載入中...
             </div>
-            <!-- 卡片跳轉提示/按鈕 -->
-            <div style="padding:10px 14px 12px; background:#fff; border-top:1px solid #e2e8f0; text-align:center;">
-              <a href="#" onclick="window.open('https://smartreminder-cwaw.onrender.com', '_blank'); return false;" style="display:block; width:100%; padding:7px 0; background:#0F172A; color:#fff; text-decoration:none; font-size:12px; font-weight:600; text-align:center;">開啟課表與待辦事項 (點擊卡片跳轉)</a>
+            <!-- 卡片按鈕 (與真實 LINE 卡片 Footer 100% 一致) -->
+            <div style="padding:12px 0 0; background:#fff; text-align:center;">
+              <a href="#" onclick="window.open('https://smartreminder-cwaw.onrender.com', '_blank'); return false;" style="display:block; width:100%; height:38px; line-height:38px; background:#0F172A; color:#fff; text-decoration:none; font-size:14px; font-weight:bold; border-radius:4px; text-align:center;">開啟課表與待辦事項</a>
             </div>
           </div>
         </div>
@@ -1620,6 +2334,9 @@
           <button type="button" class="sec-btn" onclick="closeSettingsModal()">關閉</button>
           <button type="submit" class="add-btn">儲存設定</button>
         </div>
+      </div>
+      <div style="font-size:11.5px; color:#64748b; text-align:center; margin-top:8px;">
+        本系統遵守個資法及 LINE 開發者規範 ｜ <a href="/terms" target="_blank" style="color:#0284c7; text-decoration:none;">服務條款</a> · <a href="/privacy" target="_blank" style="color:#0284c7; text-decoration:none;">隱私權政策</a>
       </div>
     </form>
   </div>
@@ -1704,6 +2421,22 @@
   </div>
 </div>
 
+<!-- 自訂輸入對話框 (取代系統 prompt) -->
+<div class="confirm-card-overlay" id="customPromptOverlay" style="z-index:10011;">
+  <div class="confirm-card" id="customPromptCard">
+    <div class="confirm-card-header">
+      <span class="confirm-card-badge" id="customPromptBadge">編輯</span>
+      <div class="confirm-card-title" id="customPromptTitle">編輯事項</div>
+    </div>
+    <div class="confirm-card-body" id="customPromptBody" style="margin-bottom:10px;"></div>
+    <input type="text" id="customPromptInput" class="todo-input" style="width:100%; margin-bottom:14px; font-size:14px;" />
+    <div class="confirm-card-actions">
+      <button type="button" class="sec-btn" id="customPromptCancelBtn" style="padding:6px 14px;">取消</button>
+      <button type="button" class="add-btn" id="customPromptOkBtn" style="padding:6px 16px;">確認</button>
+    </div>
+  </div>
+</div>
+
 <!-- 請先登入卡片遮罩 (獨立頂層視窗) -->
 <div class="confirm-card-overlay" id="loginGateOverlay" style="display:none; z-index:10005;">
   <div class="confirm-card" id="loginGateCard" style="max-width:400px; text-align:left; position:relative;">
@@ -1727,6 +2460,11 @@
 
       <div style="font-size:12px; color:#64748b; line-height:1.5;">
         * 點擊登入後將前往 LINE 官方授權頁面，確認後自動跳轉返回本系統。
+      </div>
+
+      <div class="login-gate-legal">
+        登入即代表您已閱讀並同意本系統之<br>
+        <a href="/terms" target="_blank" rel="noopener noreferrer">《服務條款》</a>與<a href="/privacy" target="_blank" rel="noopener noreferrer">《隱私權政策》</a>
       </div>
     </div>
 
@@ -1835,6 +2573,57 @@
     });
   }
 
+  function customPrompt(message, defaultValue = "", title = "編輯事項") {
+    return new Promise((resolve) => {
+      const overlay = document.getElementById("customPromptOverlay");
+      const card = document.getElementById("customPromptCard");
+      const titleEl = document.getElementById("customPromptTitle");
+      const bodyEl = document.getElementById("customPromptBody");
+      const inputEl = document.getElementById("customPromptInput");
+      const cancelBtn = document.getElementById("customPromptCancelBtn");
+      const okBtn = document.getElementById("customPromptOkBtn");
+
+      titleEl.innerText = title;
+      bodyEl.innerText = message;
+      inputEl.value = defaultValue;
+
+      card.classList.remove("is-closing");
+      overlay.classList.remove("is-closing");
+      card.style.animation = 'none';
+      card.offsetHeight;
+      card.style.animation = '';
+
+      overlay.style.display = "flex";
+      setTimeout(() => { inputEl.focus(); inputEl.select(); }, 50);
+
+      const cleanup = () => {
+        overlay.classList.add("is-closing");
+        card.classList.add("is-closing");
+        setTimeout(() => {
+          overlay.style.display = "none";
+          overlay.classList.remove("is-closing");
+          card.classList.remove("is-closing");
+        }, 160);
+        okBtn.onclick = null;
+        cancelBtn.onclick = null;
+        inputEl.onkeydown = null;
+      };
+
+      const doConfirm = () => {
+        const val = inputEl.value;
+        cleanup();
+        resolve(val);
+      };
+
+      okBtn.onclick = doConfirm;
+      cancelBtn.onclick = () => { cleanup(); resolve(null); };
+      inputEl.onkeydown = (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); doConfirm(); }
+        if (e.key === 'Escape') { e.preventDefault(); cleanup(); resolve(null); }
+      };
+    });
+  }
+
   const DEFAULT_USER_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:block;"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>';
 
   function escapeHtml(str) {
@@ -1903,6 +2692,12 @@
         <span class="user-chip-tag" style="${admin ? 'background:#000; color:#fff; border:1px solid #000;' : ''}">${badgeText}</span>
       `;
       chip.title = `目前登入身分: ${name} [${badgeText}] (點選切換或登出)`;
+    } else if (document.getElementById("authLoadingOverlay") && document.getElementById("authLoadingOverlay").style.display !== "none") {
+      chip.innerHTML = `
+        <span class="user-chip-fallback">${DEFAULT_USER_SVG}</span>
+        <span class="user-chip-name">LINE 驗證中...</span>
+      `;
+      chip.title = "正在取得 LINE 身分中";
     } else {
       currentUser = null;
       chip.innerHTML = `
@@ -1983,12 +2778,52 @@
   }
 
   let isLiffReady = false;
+  let authLoadingTimer = null;
+
+  function showAuthLoading(text = "LINE 登入驗證中...") {
+    const overlay = document.getElementById("authLoadingOverlay");
+    const txtEl = document.getElementById("authLoadingText");
+    if (!overlay) return;
+    if (txtEl) txtEl.textContent = text;
+    overlay.classList.remove("fade-out");
+    overlay.style.display = "flex";
+
+    if (authLoadingTimer) clearTimeout(authLoadingTimer);
+    // 8 秒超時兜底自動關閉，避免網路異常時無限轉圈
+    authLoadingTimer = setTimeout(() => {
+      hideAuthLoading();
+    }, 8000);
+  }
+
+  function hideAuthLoading() {
+    if (authLoadingTimer) {
+      clearTimeout(authLoadingTimer);
+      authLoadingTimer = null;
+    }
+    const overlay = document.getElementById("authLoadingOverlay");
+    if (!overlay) return;
+    overlay.classList.add("fade-out");
+    setTimeout(() => {
+      overlay.style.display = "none";
+      overlay.classList.remove("fade-out");
+    }, 260);
+  }
 
   async function doInitLiff() {
-    // 1. 讀取本地既有快取身分 (並驗證資料有效性)
-    //    僅當後端 session token 仍存在於本頁時才信任快取，
-    //    避免資料庫遷移或 session 過期後殘留舊身分偽裝成已登入。
-    const hasValidToken = !!sessionStorage.getItem("ckhs_session_token");
+    const isLine = /Line/i.test(navigator.userAgent || '') || /LIFF/i.test(navigator.userAgent || '');
+    const urlParams = new URLSearchParams(window.location.search);
+    const hasCodeOrLiff = urlParams.has('code') || urlParams.has('liff.state');
+
+    // 在 LINE App 內或授權回跳換證時，展示轉圈圈畫面
+    if (isLine || hasCodeOrLiff) {
+      showAuthLoading("LINE 登入驗證中...");
+    }
+
+    try {
+      // 1. 讀取本地既有快取身分 (並驗證資料有效性)
+      //    僅當後端 session token 仍存在於本頁時才信任快取，
+      //    避免資料庫遷移或 session 過期後殘留舊身分偽裝成已登入。
+      const hasValidToken = !!sessionStorage.getItem("ckhs_session_token");
     try {
       const cached = hasValidToken
         ? (localStorage.getItem("ckhs_line_user") || sessionStorage.getItem("ckhs_line_user"))
@@ -2039,6 +2874,7 @@
           localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
           hideLoginGate();
           updateUserUI();
+          syncWithServer();
         }
       } catch (e) {}
     }
@@ -2209,6 +3045,7 @@
 
             updateUserUI();
             hideLoginGate();
+            syncWithServer();
           }
         }
 
@@ -2230,6 +3067,7 @@
     }
 
     updateUserUI();
+    syncWithServer();
 
     // 檢查是否有登出後待彈出的登入引導；若未登入則主動彈出請先登入卡片
     try {
@@ -2242,9 +3080,12 @@
           if (!isUserLoggedIn()) {
             showLoginGate("進入本站請先登入。登入後即可進行課堂事項編輯、標註完成狀態與系統設定。");
           }
-        }, 100);
+        }, 120);
       }
     } catch (e) {}
+    } finally {
+      hideAuthLoading();
+    }
   }
 
   function initLiff() {
@@ -2260,6 +3101,8 @@
       await customAlert("本地開發環境（localhost）不支援 LINE 官方跳轉授權，請使用正式站點測試 LINE 登入。", "提示");
       return;
     }
+
+    showAuthLoading("正在前往 LINE 登入授權...");
 
     const btn = document.getElementById("btnLineLogin");
     const originalContent = btn ? btn.innerHTML : "";
@@ -2385,6 +3228,7 @@
     }
 
     updateUserUI();
+    syncWithServer();
 
     // 登出後立即同步顯示登入引導卡片，並寫入 sessionStorage 標記，
     // 確保即使頁面被重整/回到舊畫面，也能再次兜底顯示
@@ -2449,17 +3293,82 @@
     todosData = {};
   }
 
-  // 與伺服器同步
+  let isServerSynced = false;
+  let lastLocalSaveTime = 0;
+
+  // 與伺服器同步 (公開讀取，全班資料即時統一)
   async function syncWithServer() {
     try {
-      const res = await fetch('/api/todos', { headers: getAuthHeaders() });
+      const res = await fetch('/api/todos');
       const json = await res.json();
-      if (json.success && json.data && Object.keys(json.data).length > 0) {
-        todosData = { ...todosData, ...json.data };
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(todosData));
+      if (json && json.success && json.data) {
+        // 若本地剛在 2.5 秒內儲存過，保留本地為事實來源，避免競態重繪
+        if (Date.now() - lastLocalSaveTime < 2500) {
+          return;
+        }
+
+        // 清理伺服器回傳中的非陣列髒 key
+        const serverData = {};
+        Object.keys(json.data).forEach(k => {
+          if (Array.isArray(json.data[k])) {
+            serverData[k] = json.data[k];
+          }
+        });
+
+        // 伺服器與本地資料完全一致時，直接返回，不引發 DOM 任何重繪
+        const serverDataStr = JSON.stringify(serverData);
+        const localDataStr = JSON.stringify(todosData);
+        if (serverDataStr === localDataStr) {
+          isServerSynced = true;
+          return;
+        }
+
+        if (isServerSynced) {
+          // 已完成初次同步：伺服器為唯一事實來源，直接採用
+          todosData = serverData;
+        } else if (Object.keys(serverData).length > 0) {
+          // 首次同步：保護性合併，確保本地尚未推送的事項不被覆蓋
+          const merged = { ...serverData };
+          Object.keys(todosData).forEach(k => {
+            if (!Array.isArray(todosData[k])) return;
+            if (!merged[k]) {
+              merged[k] = todosData[k];
+            } else {
+              const existingTexts = new Set(merged[k].map(item => `${item.text}_${item.createdAt || ''}`));
+              todosData[k].forEach(localItem => {
+                const itemKey = `${localItem.text}_${localItem.createdAt || ''}`;
+                if (!existingTexts.has(itemKey)) {
+                  merged[k].push(localItem);
+                  existingTexts.add(itemKey);
+                }
+              });
+            }
+          });
+          todosData = merged;
+        } else if (Object.keys(todosData).length > 0) {
+          // 伺服器為空但本地有事項（首次同步），保留本地
+        } else {
+          todosData = {};
+        }
+
+        isServerSynced = true;
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(todosData));
+        } catch (e) {}
+
         updateCellBadges();
+
+        // 若當前正開啟事項彈窗且使用者非正在編輯中，才重繪
+        if (currentSlotKey) {
+          const listEl = document.getElementById("todoList");
+          if (listEl && !listEl.querySelector(".is-editing")) {
+            renderTodoList();
+          }
+        }
       }
-    } catch (e) {}
+    } catch (e) {
+      console.warn('同步待辦事項失敗:', e);
+    }
 
     try {
       const res = await fetch('/api/settings');
@@ -2470,17 +3379,45 @@
     } catch (e) {}
   }
 
+  let saveTodosTimer = null;
   function saveTodos() {
+    lastLocalSaveTime = Date.now();
+    // 寫入前清理非陣列的髒 key
+    Object.keys(todosData).forEach(k => {
+      if (!Array.isArray(todosData[k])) delete todosData[k];
+    });
+
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(todosData));
     } catch (e) {}
 
-    fetch('/api/todos', {
-      method: 'POST',
-      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(todosData)
-    }).catch(err => console.error(err));
+    // 防護機制：尚未完成伺服器同步前，若本地為空絕不覆蓋後端資料庫
+    if (!isServerSynced && Object.keys(todosData).length === 0) {
+      console.warn('[Todos] 尚未完成初次同步且資料為空，略過儲存');
+      return;
+    }
+
+    if (saveTodosTimer) clearTimeout(saveTodosTimer);
+    saveTodosTimer = setTimeout(() => {
+      fetch('/api/todos', {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(todosData)
+      }).then(r => r.json()).then(resJson => {
+        if (resJson && resJson.success) {
+          isServerSynced = true;
+        }
+      }).catch(err => console.error(err));
+    }, 200);
   }
+
+  // 頁面重回前景焦點或定時自動同步最新全班事項
+  window.addEventListener('focus', () => {
+    syncWithServer();
+  });
+  setInterval(() => {
+    syncWithServer();
+  }, 10000);
 
   // 初始化週次下拉選單 (附帶標註本週、下週，避免放錯)
   const weekSelectEl = document.getElementById("weekSelect");
@@ -2548,15 +3485,85 @@
   }
 
   function goToCurrentWeek() {
-    currentWeek = ACTUAL_CURRENT_WEEK;
-    updateWeekView();
+    const dir = ACTUAL_CURRENT_WEEK > currentWeek ? 'left' : (ACTUAL_CURRENT_WEEK < currentWeek ? 'right' : null);
+    changeWeekWithAnimation(dir, ACTUAL_CURRENT_WEEK);
   }
 
   function goToNextWeek() {
-    if (currentWeek < TOTAL_WEEKS) {
-      currentWeek = ACTUAL_CURRENT_WEEK + 1;
-      updateWeekView();
+    const target = ACTUAL_CURRENT_WEEK + 1;
+    if (target <= TOTAL_WEEKS) {
+      const dir = target > currentWeek ? 'left' : (target < currentWeek ? 'right' : null);
+      changeWeekWithAnimation(dir, target);
     }
+  }
+
+  let animTimer1 = null;
+  let animTimer2 = null;
+  let isWeekAnimating = false;
+  function changeWeekWithAnimation(direction, targetWeek) {
+    if (targetWeek < 1 || targetWeek > TOTAL_WEEKS) return;
+    if (targetWeek === currentWeek && direction) return;
+
+    const tableEl = document.querySelector(".schedule-table");
+    const guideBar = document.querySelector(".date-guide-bar");
+
+    // 日期指引列高亮閃爍提示
+    if (guideBar) {
+      guideBar.classList.remove("week-switch-flash");
+      void guideBar.offsetWidth;
+      guideBar.classList.add("week-switch-flash");
+    }
+
+    if (animTimer1) clearTimeout(animTimer1);
+    if (animTimer2) clearTimeout(animTimer2);
+
+    if (!direction || !tableEl) {
+      if (tableEl) {
+        tableEl.style.transition = '';
+        tableEl.style.transform = '';
+        tableEl.style.opacity = '';
+      }
+      isWeekAnimating = false;
+      currentWeek = targetWeek;
+      updateWeekView();
+      return;
+    }
+
+    isWeekAnimating = true;
+
+    // 第一階段：舊課表加速滑出 (100ms)
+    const exitX = (direction === 'left') ? '-100%' : '100%';
+    const enterX = (direction === 'left') ? '100%' : '-100%';
+
+    tableEl.style.transition = 'transform 0.1s cubic-bezier(0.4, 0, 1, 1), opacity 0.1s ease-out';
+    tableEl.style.transform = `translateX(${exitX})`;
+    tableEl.style.opacity = '0.2';
+
+    animTimer1 = setTimeout(() => {
+      // 切換週次資料並重新渲染格子與指引
+      currentWeek = targetWeek;
+      updateWeekView();
+
+      // 第二階段：將新課表無過渡瞬移至入場位置
+      tableEl.style.transition = 'none';
+      tableEl.style.transform = `translateX(${enterX})`;
+      tableEl.style.opacity = '0.2';
+      void tableEl.offsetWidth; // 強制重繪
+
+      // 第三階段：超平滑彈性滑入目標位置 (180ms)
+      tableEl.style.transition = 'transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.16s ease-out';
+      tableEl.style.transform = 'translateX(0)';
+      tableEl.style.opacity = '1';
+
+      animTimer2 = setTimeout(() => {
+        tableEl.style.transition = '';
+        tableEl.style.transform = '';
+        tableEl.style.opacity = '';
+        isWeekAnimating = false;
+        animTimer1 = null;
+        animTimer2 = null;
+      }, 190);
+    }, 100);
   }
 
   function updateWeekView() {
@@ -2566,43 +3573,337 @@
     document.getElementById("nextWeekBtn").disabled = (currentWeek >= TOTAL_WEEKS);
     updateDateOrientation();
     updateCellBadges();
-
-    const tableEl = document.querySelector(".schedule-table");
-    if (tableEl) {
-      tableEl.classList.remove("table-animate");
-      void tableEl.offsetWidth;
-      tableEl.classList.add("table-animate");
-    }
   }
 
   document.getElementById("prevWeekBtn").onclick = () => {
     if (currentWeek > 1) {
-      currentWeek--;
-      updateWeekView();
+      changeWeekWithAnimation('right', currentWeek - 1);
     }
   };
 
   document.getElementById("nextWeekBtn").onclick = () => {
     if (currentWeek < TOTAL_WEEKS) {
-      currentWeek++;
-      updateWeekView();
+      changeWeekWithAnimation('left', currentWeek + 1);
     }
   };
 
   weekSelectEl.onchange = (e) => {
-    currentWeek = parseInt(e.target.value, 10);
-    updateWeekView();
+    const selected = parseInt(e.target.value, 10);
+    const dir = selected > currentWeek ? 'left' : (selected < currentWeek ? 'right' : null);
+    changeWeekWithAnimation(dir, selected);
   };
+
+  // --- 左右滑動切換週次 (即時跟手、阻尼反饋與大幅滑動動畫) ---
+  (function initSwipeWeekNavigation() {
+    const viewport = document.getElementById("scheduleViewport") || document.querySelector(".schedule-wrapper") || document.body;
+    const tableEl = document.querySelector(".schedule-table");
+    let startX = 0;
+    let startY = 0;
+    let currentDeltaX = 0;
+    let startTime = 0;
+    let isTracking = false;
+    let isHorizontalGesture = false;
+
+    function isAnyModalOpen() {
+      const modalIds = ["todoModal", "settingsModal", "aiImportModal", "loginGateOverlay", "customConfirmOverlay"];
+      return modalIds.some(id => {
+        const el = document.getElementById(id);
+        return el && el.style.display && el.style.display !== "none";
+      });
+    }
+
+    function resetTablePosition() {
+      if (!tableEl) return;
+      tableEl.style.transition = 'transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.25s ease';
+      tableEl.style.transform = 'translateX(0)';
+      tableEl.style.opacity = '1';
+      setTimeout(() => {
+        if (!isTracking && !isWeekAnimating) {
+          tableEl.style.transition = '';
+          tableEl.style.transform = '';
+          tableEl.style.opacity = '';
+        }
+      }, 290);
+    }
+
+    // Touch 事件 (行動裝置觸控與即時跟手位移，嚴格禁止頁面上下滾動)
+    viewport.addEventListener("touchstart", (e) => {
+      if (isAnyModalOpen() || isWeekAnimating) return;
+      if (e.touches.length !== 1) return;
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      currentDeltaX = 0;
+      startTime = Date.now();
+      isTracking = true;
+      isHorizontalGesture = false;
+    }, { passive: true });
+
+    viewport.addEventListener("touchmove", (e) => {
+      if (!isTracking || !tableEl || isWeekAnimating) return;
+      if (e.cancelable) e.preventDefault();
+
+      const curX = e.touches[0].clientX;
+      const deltaX = curX - startX;
+
+      currentDeltaX = deltaX;
+      window.__justSwiped = true;
+      isHorizontalGesture = true;
+
+      // 計算阻尼與跟手位移
+      let dampedX = deltaX * 0.72;
+      if ((deltaX > 0 && currentWeek <= 1) || (deltaX < 0 && currentWeek >= TOTAL_WEEKS)) {
+        dampedX = deltaX * 0.25; // 邊界阻尼感
+      }
+
+      tableEl.style.transition = 'none';
+      tableEl.style.transform = `translateX(${dampedX}px)`;
+      const opacityRatio = Math.max(0.4, 1 - Math.abs(deltaX) / 380);
+      tableEl.style.opacity = opacityRatio.toFixed(2);
+    }, { passive: false });
+
+    viewport.addEventListener("touchend", (e) => {
+      if (!isTracking) return;
+      isTracking = false;
+
+      if (!isHorizontalGesture || !tableEl || isWeekAnimating) {
+        resetTablePosition();
+        return;
+      }
+
+      const duration = Date.now() - startTime;
+      const deltaX = currentDeltaX;
+      const speed = Math.abs(deltaX) / Math.max(duration, 1);
+
+      window.__justSwiped = true;
+      setTimeout(() => { window.__justSwiped = false; }, 300);
+
+      const isFlick = speed > 0.35 && Math.abs(deltaX) > 28;
+      const isDrag = Math.abs(deltaX) > 52;
+
+      if (isFlick || isDrag) {
+        if (deltaX < 0) {
+          // 向左撥動：切換至下一週
+          if (currentWeek < TOTAL_WEEKS) {
+            changeWeekWithAnimation('left', currentWeek + 1);
+          } else {
+            resetTablePosition();
+          }
+        } else {
+          // 向右撥動：切換至上一週
+          if (currentWeek > 1) {
+            changeWeekWithAnimation('right', currentWeek - 1);
+          } else {
+            resetTablePosition();
+          }
+        }
+      } else {
+        // 位移或速度不足，彈性復位
+        resetTablePosition();
+      }
+    }, { passive: true });
+
+    viewport.addEventListener("touchcancel", () => {
+      if (isTracking) {
+        isTracking = false;
+        resetTablePosition();
+      }
+    }, { passive: true });
+
+    // 滑鼠按住水平拖曳支援 (桌面端瀏覽體驗)
+    let isMouseDown = false;
+    viewport.addEventListener("mousedown", (e) => {
+      if (isAnyModalOpen() || isWeekAnimating) return;
+      if (e.target.closest("button, select, input, textarea, a, .user-profile-chip")) return;
+      isMouseDown = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      currentDeltaX = 0;
+      startTime = Date.now();
+      isHorizontalGesture = false;
+    });
+
+    window.addEventListener("mousemove", (e) => {
+      if (!isMouseDown || !tableEl || isWeekAnimating) return;
+      const deltaX = e.clientX - startX;
+      const deltaY = e.clientY - startY;
+
+      if (!isHorizontalGesture) {
+        if (Math.abs(deltaX) > 8 && Math.abs(deltaX) >= Math.abs(deltaY)) {
+          isHorizontalGesture = true;
+          window.__justSwiped = true;
+        }
+      }
+
+      if (isHorizontalGesture) {
+        currentDeltaX = deltaX;
+        window.__justSwiped = true;
+        let dampedX = deltaX * 0.72;
+        if ((deltaX > 0 && currentWeek <= 1) || (deltaX < 0 && currentWeek >= TOTAL_WEEKS)) {
+          dampedX = deltaX * 0.25;
+        }
+        tableEl.style.transition = 'none';
+        tableEl.style.transform = `translateX(${dampedX}px)`;
+        const opacityRatio = Math.max(0.4, 1 - Math.abs(deltaX) / 380);
+        tableEl.style.opacity = opacityRatio.toFixed(2);
+      }
+    });
+
+    window.addEventListener("mouseup", (e) => {
+      if (!isMouseDown) return;
+      isMouseDown = false;
+
+      if (!isHorizontalGesture || !tableEl || isWeekAnimating) {
+        resetTablePosition();
+        return;
+      }
+
+      const duration = Date.now() - startTime;
+      const deltaX = currentDeltaX;
+      const speed = Math.abs(deltaX) / Math.max(duration, 1);
+
+      window.__justSwiped = true;
+      setTimeout(() => { window.__justSwiped = false; }, 300);
+
+      const isFlick = speed > 0.35 && Math.abs(deltaX) > 30;
+      const isDrag = Math.abs(deltaX) > 55;
+
+      if (isFlick || isDrag) {
+        if (deltaX < 0) {
+          if (currentWeek < TOTAL_WEEKS) {
+            changeWeekWithAnimation('left', currentWeek + 1);
+          } else {
+            resetTablePosition();
+          }
+        } else {
+          if (currentWeek > 1) {
+            changeWeekWithAnimation('right', currentWeek - 1);
+          } else {
+            resetTablePosition();
+          }
+        }
+      } else {
+        resetTablePosition();
+      }
+    });
+
+    // 鍵盤左右方向鍵支援
+    window.addEventListener("keydown", (e) => {
+      if (isAnyModalOpen() || isWeekAnimating) return;
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+      if (e.key === "ArrowLeft") {
+        if (currentWeek > 1) {
+          changeWeekWithAnimation('right', currentWeek - 1);
+        }
+      } else if (e.key === "ArrowRight") {
+        if (currentWeek < TOTAL_WEEKS) {
+          changeWeekWithAnimation('left', currentWeek + 1);
+        }
+      }
+    });
+  })();
+
+  // 針對手機鍵盤彈出動態追蹤與自適應 (Visual Viewport)
+  (function initKeyboardAdaptiveModal() {
+    function updateVvh() {
+      const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+      document.documentElement.style.setProperty('--vvh', `${h}px`);
+
+      // 若是在手機端開啟彈窗，確保彈窗覆蓋層即時對齊 visualViewport，不讓底層課表外露
+      const isMobile = window.innerWidth <= 600;
+      if (isMobile) {
+        document.querySelectorAll('.modal-overlay').forEach(overlay => {
+          if (overlay.style.display === 'flex' || getComputedStyle(overlay).display === 'flex') {
+            if (window.visualViewport) {
+              overlay.style.height = `${window.visualViewport.height}px`;
+              overlay.style.top = `${window.visualViewport.offsetTop}px`;
+            }
+          }
+        });
+      }
+    }
+
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', updateVvh);
+      window.visualViewport.addEventListener('scroll', updateVvh);
+    }
+    window.addEventListener('resize', updateVvh);
+    window.addEventListener('orientationchange', () => setTimeout(updateVvh, 100));
+    updateVvh();
+
+    // 鍵盤收起時強制重設所有捲動偏移，確保整個排版絕不走位
+    window.addEventListener('focusout', (e) => {
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target?.tagName)) {
+        setTimeout(() => {
+          updateVvh();
+          window.scrollTo(0, 0);
+          document.body.scrollTop = 0;
+          document.documentElement.scrollTop = 0;
+          document.querySelectorAll('.modal-overlay').forEach(overlay => {
+            overlay.style.height = '';
+            overlay.style.top = '';
+          });
+        }, 80);
+      }
+    });
+
+    // 鍵盤彈出時自動確保輸入框處於可視範圍
+    window.addEventListener('focusin', (e) => {
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target?.tagName)) {
+        setTimeout(() => {
+          updateVvh();
+          if (e.target.scrollIntoViewIfNeeded) {
+            e.target.scrollIntoViewIfNeeded();
+          }
+        }, 120);
+      }
+    });
+  })();
+
+  // 全域鎖定主頁面上下滑動與橡皮筋回彈 (彈窗內部保留垂直滾動能力)
+  document.addEventListener("touchmove", (e) => {
+    if (e.target.closest(".modal-content, textarea, select, #userListContainer")) {
+      return;
+    }
+    if (e.cancelable) {
+      e.preventDefault();
+    }
+  }, { passive: false });
 
   function getFullKey(slotKey) {
     return `w${currentWeek}_${slotKey}`;
   }
 
-  // 判斷事項類型 (無表情符號)
-  function getItemCategory(txt) {
-    if (txt.includes('考') || txt.includes('測驗') || txt.includes('小考') || txt.includes('段考') || txt.includes('模考')) return 'exam';
-    if (txt.includes('作業') || txt.includes('報告') || txt.includes('功課') || txt.includes('習作') || txt.includes('學習單') || txt.includes('練習') || txt.includes('卷')) return 'homework';
-    if (txt.includes('帶') || txt.includes('準備') || txt.includes('講義') || txt.includes('器材') || txt.includes('用具') || txt.includes('課本')) return 'bring';
+  // 判斷事項類型 (支援物件、明確標籤與中英文關鍵字)
+  function getItemCategory(target) {
+    if (!target) return 'other';
+    let txt = '';
+    if (typeof target === 'object') {
+      if (target.category) return target.category;
+      if (target.type) return target.type;
+      txt = target.text || '';
+    } else {
+      txt = String(target);
+    }
+    if (!txt) return 'other';
+
+    if (/^(\[考試\]|【考試】|\[考\]|【考】)/i.test(txt)) return 'exam';
+    if (/^(\[作業\]|【作業】|\[作\]|【作】)/i.test(txt)) return 'homework';
+    if (/^(\[帶東西\]|【帶東西】|\[帶\]|【帶】)/i.test(txt)) return 'bring';
+    if (/^(\[事項\]|【事項】|\[待辦\]|【待辦】|\[事\]|【事】)/i.test(txt)) return 'other';
+
+    const lower = txt.toLowerCase();
+    if (
+      txt.includes('考') || txt.includes('測驗') || txt.includes('小考') || txt.includes('段考') || txt.includes('模考') || txt.includes('聽寫') || txt.includes('默寫') ||
+      lower.includes('test') || lower.includes('exam') || lower.includes('quiz')
+    ) return 'exam';
+    if (
+      txt.includes('作業') || txt.includes('報告') || txt.includes('功課') || txt.includes('習作') || txt.includes('學習單') || txt.includes('練習') || txt.includes('卷') || txt.includes('講義') ||
+      lower.includes('hw') || lower.includes('homework') || lower.includes('report') || lower.includes('assignment')
+    ) return 'homework';
+    if (
+      txt.includes('帶') || txt.includes('準備') || txt.includes('講義') || txt.includes('器材') || txt.includes('用具') || txt.includes('課本') || txt.includes('球拍') || txt.includes('泳衣') ||
+      lower.includes('bring') || lower.includes('prepare') || lower.includes('take')
+    ) return 'bring';
     return 'other';
   }
 
@@ -2689,56 +3990,258 @@
     return cleaned.trim() || text;
   }
 
+  function renderCellBadgeDom(cell, list) {
+    const oldContainer = cell.querySelector(".badge-container");
+    if (oldContainer) oldContainer.remove();
+
+    if (list.length > 0) {
+      cell.classList.add("has-items");
+      const container = document.createElement("div");
+      container.className = "badge-container";
+
+      const hasExam = list.some(i => !i.done && getItemCategory(i) === 'exam');
+      const hasHw = list.some(i => !i.done && getItemCategory(i) === 'homework');
+      const hasBring = list.some(i => !i.done && getItemCategory(i) === 'bring');
+
+      if (hasExam) {
+        const b = document.createElement("div");
+        b.className = "item-badge badge-exam";
+        b.innerText = "考";
+        container.appendChild(b);
+      }
+      if (hasHw) {
+        const b = document.createElement("div");
+        b.className = "item-badge badge-homework";
+        b.innerText = "作";
+        container.appendChild(b);
+      }
+      if (hasBring) {
+        const b = document.createElement("div");
+        b.className = "item-badge badge-bring";
+        b.innerText = "帶";
+        container.appendChild(b);
+      }
+
+      const totalBadge = document.createElement("div");
+      totalBadge.className = "item-badge";
+      totalBadge.innerText = list.length;
+      container.appendChild(totalBadge);
+
+      cell.appendChild(container);
+    } else {
+      cell.classList.remove("has-items");
+    }
+  }
+
+  function updateSingleCellBadge(slotKey) {
+    if (!slotKey) return;
+    const cell = document.querySelector(`.slot-cell[data-slot="${slotKey}"]`);
+    if (!cell) return;
+    const fullKey = getFullKey(slotKey);
+    const list = todosData[fullKey] || [];
+    renderCellBadgeDom(cell, list);
+  }
+
   function updateCellBadges() {
     document.querySelectorAll(".slot-cell").forEach(cell => {
       const slot = cell.getAttribute("data-slot");
       const fullKey = getFullKey(slot);
       const list = todosData[fullKey] || [];
-      const oldContainer = cell.querySelector(".badge-container");
-      if (oldContainer) oldContainer.remove();
-
-      if (list.length > 0) {
-        cell.classList.add("has-items");
-        const container = document.createElement("div");
-        container.className = "badge-container";
-
-        const hasExam = list.some(i => !i.done && getItemCategory(i.text) === 'exam');
-        const hasHw = list.some(i => !i.done && getItemCategory(i.text) === 'homework');
-        const hasBring = list.some(i => !i.done && getItemCategory(i.text) === 'bring');
-
-        if (hasExam) {
-          const b = document.createElement("div");
-          b.className = "item-badge badge-exam";
-          b.innerText = "考";
-          container.appendChild(b);
-        }
-        if (hasHw) {
-          const b = document.createElement("div");
-          b.className = "item-badge badge-homework";
-          b.innerText = "作";
-          container.appendChild(b);
-        }
-        if (hasBring) {
-          const b = document.createElement("div");
-          b.className = "item-badge badge-bring";
-          b.innerText = "帶";
-          container.appendChild(b);
-        }
-
-        const totalBadge = document.createElement("div");
-        totalBadge.className = "item-badge";
-        totalBadge.innerText = list.length;
-        container.appendChild(totalBadge);
-
-        cell.appendChild(container);
-      } else {
-        cell.classList.remove("has-items");
-      }
+      renderCellBadgeDom(cell, list);
     });
+  }
+
+  let undoToastTimer = null;
+  function showUndoToast(msg, onUndo) {
+    let container = document.getElementById("undoToastContainer");
+    if (!container) {
+      container = document.createElement("div");
+      container.id = "undoToastContainer";
+      document.body.appendChild(container);
+    }
+    container.innerHTML = "";
+
+    const toast = document.createElement("div");
+    toast.className = "undo-toast";
+
+    const textSpan = document.createElement("span");
+    textSpan.innerText = msg;
+    toast.appendChild(textSpan);
+
+    if (typeof onUndo === "function") {
+      const undoBtn = document.createElement("button");
+      undoBtn.type = "button";
+      undoBtn.className = "undo-toast-btn";
+      undoBtn.innerText = "復原";
+      undoBtn.onclick = (e) => {
+        e.stopPropagation();
+        if (undoToastTimer) clearTimeout(undoToastTimer);
+        toast.remove();
+        onUndo();
+      };
+      toast.appendChild(undoBtn);
+    }
+
+    container.appendChild(toast);
+
+    if (undoToastTimer) clearTimeout(undoToastTimer);
+    undoToastTimer = setTimeout(() => {
+      toast.style.transition = "opacity 0.2s ease, transform 0.2s ease";
+      toast.style.opacity = "0";
+      toast.style.transform = "translateY(8px)";
+      setTimeout(() => toast.remove(), 200);
+    }, 4500);
+  }
+
+  function startEditingItem(li, item, left, right) {
+    if (li.classList.contains("is-editing")) return;
+    li.classList.add("is-editing");
+
+    left.style.display = "none";
+    right.style.display = "none";
+
+    const editWrapper = document.createElement("div");
+    editWrapper.className = "todo-edit-wrapper";
+
+    let selectedCat = getItemCategory(item);
+    const pureText = cleanTaskText(item.text, selectedCat);
+
+    // 1. 類別選擇列
+    const catRow = document.createElement("div");
+    catRow.className = "todo-edit-cat-row";
+
+    const catLabel = document.createElement("span");
+    catLabel.className = "todo-edit-cat-label";
+    catLabel.innerText = "類別：";
+    catRow.appendChild(catLabel);
+
+    const categories = [
+      { key: 'exam', label: '考試', cls: 'cat-exam', icon: CATEGORY_ICONS.exam },
+      { key: 'homework', label: '作業', cls: 'cat-homework', icon: CATEGORY_ICONS.homework },
+      { key: 'bring', label: '帶東西', cls: 'cat-bring', icon: CATEGORY_ICONS.bring },
+      { key: 'other', label: '事項', cls: 'cat-other', icon: CATEGORY_ICONS.other }
+    ];
+
+    const chipEls = [];
+    categories.forEach(c => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = `todo-cat-chip ${c.cls}` + (selectedCat === c.key ? " active" : "");
+      chip.innerHTML = `${c.icon}<span>${c.label}</span>`;
+      chip.onclick = (e) => {
+        e.stopPropagation();
+        selectedCat = c.key;
+        chipEls.forEach(el => el.classList.remove("active"));
+        chip.classList.add("active");
+        input.focus();
+      };
+      chipEls.push(chip);
+      catRow.appendChild(chip);
+    });
+
+    // 2. 文字輸入與按鈕列
+    const inputRow = document.createElement("div");
+    inputRow.className = "todo-edit-input-row";
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "todo-edit-input";
+    input.value = pureText;
+
+    const btnGroup = document.createElement("div");
+    btnGroup.className = "todo-edit-btns";
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "add-btn todo-edit-save-btn";
+    saveBtn.innerText = "儲存";
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "sec-btn todo-edit-cancel-btn";
+    cancelBtn.innerText = "取消";
+
+    btnGroup.appendChild(saveBtn);
+    btnGroup.appendChild(cancelBtn);
+
+    inputRow.appendChild(input);
+    inputRow.appendChild(btnGroup);
+
+    editWrapper.appendChild(catRow);
+    editWrapper.appendChild(inputRow);
+
+    const closeEdit = () => {
+      editWrapper.remove();
+      left.style.display = "flex";
+      right.style.display = "flex";
+      li.classList.remove("is-editing");
+    };
+
+    const doSave = () => {
+      const val = input.value.trim();
+      if (!val) {
+        input.focus();
+        return;
+      }
+      const prefixes = {
+        exam: '[考試] ',
+        homework: '[作業] ',
+        bring: '[帶東西] ',
+        other: '[事項] '
+      };
+      const cleanedVal = cleanTaskText(val, selectedCat);
+      item.category = selectedCat;
+      item.text = (prefixes[selectedCat] || '') + cleanedVal;
+      saveTodos();
+      closeEdit();
+      renderTodoList();
+      updateSingleCellBadge(currentSlotKey);
+    };
+
+    saveBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      doSave();
+    });
+    saveBtn.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      doSave();
+    };
+
+    cancelBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closeEdit();
+    });
+    cancelBtn.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closeEdit();
+    };
+
+    input.onkeydown = (e) => {
+      if (e.key === "Enter" && !e.isComposing) {
+        e.preventDefault();
+        doSave();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        closeEdit();
+      }
+    };
+
+    li.appendChild(editWrapper);
+
+    setTimeout(() => {
+      input.focus();
+      input.select();
+    }, 40);
   }
 
   function renderTodoList() {
     const listEl = document.getElementById("todoList");
+    if (!listEl) return;
+    if (listEl.querySelector(".is-editing")) return;
     listEl.innerHTML = "";
     const fullKey = getFullKey(currentSlotKey);
     const items = todosData[fullKey] || [];
@@ -2748,7 +4251,7 @@
       return;
     }
 
-    items.forEach((item, idx) => {
+    items.forEach((item) => {
       const li = document.createElement("li");
       li.className = "todo-item" + (item.done ? " done" : "");
 
@@ -2759,40 +4262,63 @@
       chk.type = "checkbox";
       chk.className = "todo-checkbox";
       chk.checked = !!item.done;
-      chk.onchange = async (e) => {
+      chk.onchange = () => {
         if (!isUserLoggedIn()) {
           chk.checked = !chk.checked;
           showLoginGate("請先登入後再標記事項狀態。");
           return;
         }
-        const targetState = chk.checked;
-        const actionText = targetState ? "標記為已完成" : "取消已完成狀態";
-        const ok = await customConfirm(`確認要將「${item.text}」${actionText}嗎？`, "狀態確認");
-        if (!ok) {
-          chk.checked = !targetState;
-          return;
-        }
-        item.done = targetState;
+        item.done = chk.checked;
         saveTodos();
-        renderTodoList();
-        updateCellBadges();
+        li.classList.toggle("done", item.done);
+        updateSingleCellBadge(currentSlotKey);
       };
 
-      const cat = getItemCategory(item.text);
+      const cat = getItemCategory(item);
       const displayText = cleanTaskText(item.text, cat);
       let catBadge = document.createElement("span");
       catBadge.className = "type-badge " + (cat === 'exam' ? 'tag-exam' : cat === 'homework' ? 'tag-homework' : cat === 'bring' ? 'tag-bring' : 'tag-report');
       catBadge.style.display = "inline-flex";
       catBadge.style.alignItems = "center";
       catBadge.style.gap = "4px";
+      catBadge.style.cursor = "pointer";
+      catBadge.title = "點擊可切換類別 (考試/作業/帶東西/事項)";
       const iconSvg = CATEGORY_ICONS[cat] || CATEGORY_ICONS.other;
       const label = cat === 'exam' ? '考試' : cat === 'homework' ? '作業' : cat === 'bring' ? '帶東西' : '事項';
       catBadge.innerHTML = `${iconSvg}<span>${label}</span>`;
 
+      // 點擊類別標籤直接循環切換類別
+      catBadge.onclick = (e) => {
+        e.stopPropagation();
+        if (!isUserLoggedIn()) {
+          showLoginGate("請先登入後再修改類別。");
+          return;
+        }
+        const cats = ['exam', 'homework', 'bring', 'other'];
+        const curCat = getItemCategory(item);
+        const nextIdx = (cats.indexOf(curCat) + 1) % cats.length;
+        const newCat = cats[nextIdx];
+        const pure = cleanTaskText(item.text, curCat);
+        const prefixes = { exam: '[考試] ', homework: '[作業] ', bring: '[帶東西] ', other: '[事項] ' };
+        item.category = newCat;
+        item.text = (prefixes[newCat] || '') + pure;
+        saveTodos();
+        renderTodoList();
+        updateSingleCellBadge(currentSlotKey);
+      };
+
       const txt = document.createElement("span");
       txt.className = "todo-item-text";
       txt.innerText = displayText;
-      txt.title = displayText;
+      txt.title = "點擊可編輯內容與類別";
+      txt.style.cursor = "pointer";
+      txt.onclick = () => {
+        if (!isUserLoggedIn()) {
+          showLoginGate("請先登入後再編輯事項。");
+          return;
+        }
+        startEditingItem(li, item, left, right);
+      };
 
       left.appendChild(chk);
       left.appendChild(catBadge);
@@ -2834,23 +4360,51 @@
       const delBtn = document.createElement("button");
       delBtn.className = "delete-btn";
       delBtn.innerText = "刪除";
-      delBtn.onclick = async () => {
+      delBtn.onclick = async (e) => {
+        e.stopPropagation();
         if (!isUserLoggedIn()) {
           showLoginGate("請先登入後再刪除事項。");
           return;
         }
-        const ok = await customConfirm(`確認要刪除事項「${item.text}」嗎？`, "刪除確認");
-        if (!ok) {
-          return;
+
+        const ok = await customConfirm(`確認要刪除事項「${displayText || item.text}」嗎？`, "刪除事項確認");
+        if (!ok) return;
+
+        const itemIdx = items.indexOf(item);
+        if (itemIdx !== -1) {
+          items.splice(itemIdx, 1);
         }
-        items.splice(idx, 1);
         if (items.length === 0) delete todosData[fullKey];
         saveTodos();
-        renderTodoList();
-        updateCellBadges();
+        updateSingleCellBadge(currentSlotKey);
+
+        li.remove();
+        if (items.length === 0) {
+          listEl.innerHTML = '<li class="empty-msg">本週此堂課尚無事項</li>';
+        }
+
+        showUndoToast(`已刪除「${displayText || item.text}」`, () => {
+          if (!todosData[fullKey]) todosData[fullKey] = [];
+          todosData[fullKey].splice(itemIdx, 0, item);
+          saveTodos();
+          renderTodoList();
+          updateSingleCellBadge(currentSlotKey);
+        });
+      };
+
+      const editBtn = document.createElement("button");
+      editBtn.className = "edit-btn";
+      editBtn.innerText = "編輯";
+      editBtn.onclick = () => {
+        if (!isUserLoggedIn()) {
+          showLoginGate("請先登入後再編輯事項。");
+          return;
+        }
+        startEditingItem(li, item, left, right);
       };
 
       right.appendChild(authorBadge);
+      right.appendChild(editBtn);
       right.appendChild(delBtn);
 
       li.appendChild(left);
@@ -2932,7 +4486,8 @@
     contentEl.style.animation = '';
 
     modalEl.style.display = "flex";
-    if (isUserLoggedIn()) {
+    // 僅在桌機滑鼠環境才自動 focus 輸入框，手機觸控環境絕不主動彈出鍵盤破壞版面
+    if (isUserLoggedIn() && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
       setTimeout(() => document.getElementById("todoInput").focus(), 80);
     }
   }
@@ -2942,16 +4497,23 @@
     const contentEl = document.getElementById("todoModalContent");
     modalEl.classList.add("is-closing");
     contentEl.classList.add("is-closing");
+    if (document.activeElement && document.activeElement.blur) {
+      document.activeElement.blur();
+    }
     setTimeout(() => {
       modalEl.style.display = "none";
+      modalEl.style.height = '';
+      modalEl.style.top = '';
       modalEl.classList.remove("is-closing");
       contentEl.classList.remove("is-closing");
       currentSlotKey = null;
+      window.scrollTo(0, 0);
     }, 180);
   }
 
   document.querySelectorAll(".slot-cell").forEach(cell => {
     cell.addEventListener("click", () => {
+      if (window.__justSwiped) return;
       const slot = cell.getAttribute("data-slot");
       const [periodStr, dayStr] = slot.split("-");
       const periodIdx = parseInt(periodStr, 10);
@@ -2998,13 +4560,6 @@
     }
     if (!currentSlotKey) return;
 
-    const dateStr = document.getElementById("modalExactDateStr").innerText;
-    const slotTitle = document.getElementById("modalSlotTitle").innerText;
-    const ok = await customConfirm(`確認要於「${dateStr} ${slotTitle}」新增此事項嗎？\n\n內容：${val}`, "新增事項確認");
-    if (!ok) {
-      return;
-    }
-
     const fullKey = getFullKey(currentSlotKey);
     if (!todosData[fullKey]) {
       todosData[fullKey] = [];
@@ -3014,16 +4569,24 @@
       pictureUrl: currentUser.pictureUrl || "",
       userId: currentUser.userId || ""
     };
-    todosData[fullKey].push({
+    const itemCat = getItemCategory(val);
+    const newItem = {
       text: val,
+      category: itemCat,
       done: false,
       author: authorObj,
       createdAt: new Date().toISOString()
-    });
+    };
+    todosData[fullKey].push(newItem);
     saveTodos();
     input.value = "";
+    renderTodoList();
+    updateSingleCellBadge(currentSlotKey);
     updateCellBadges();
-    closeModal();
+    showUndoToast(`已新增：「${cleanTaskText(val, itemCat) || val}」`);
+    if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+      input.focus();
+    }
   }
 
   // 快捷標籤與新增按鈕事件綁定（使用捕獲階段確保未登入時必定彈出引導）
@@ -3358,7 +4921,6 @@
   async function loadPreview() {
     document.getElementById("previewTextContent").innerText = "載入明日預覽中...";
     document.getElementById("flexCardLargeDate").innerText = "載入中...";
-    document.getElementById("flexCardSubInfo").innerText = "載入中...";
     document.getElementById("flexCardBody").innerHTML = '<div style="color:#64748b; font-size:12px; text-align:center; padding:16px 0;">載入明日資料中...</div>';
 
     try {
@@ -3367,23 +4929,25 @@
       if (data.success) {
         document.getElementById("previewTextContent").innerText = data.previewText;
 
-        // 大字日期與星期幾 (例如：9月24日 星期四)
-        const parts = data.targetDate.split("-");
-        const m = parseInt(parts[1], 10);
-        const d = parseInt(parts[2], 10);
-        const fullDay = data.dayName.replace("週", "星期");
-        document.getElementById("flexCardLargeDate").innerText = `${m}月${d}日 ${fullDay}`;
-        document.getElementById("flexCardSubInfo").innerText = `高二10 ｜ 第 ${data.weekNum} 週`;
+        // 大字日期與星期幾 (例如：9月28日 星期一，與實際卡片完全一致)
+        const dateTitle = data.displayDateTitle || (() => {
+          const parts = data.targetDate.split("-");
+          const m = parseInt(parts[1], 10);
+          const d = parseInt(parts[2], 10);
+          const fullDay = data.dayName.replace("週", "星期");
+          return `${m}月${d}日 ${fullDay}`;
+        })();
+        document.getElementById("flexCardLargeDate").innerText = dateTitle;
 
         let bodyHtml = "";
         if (data.classes && data.classes.length > 0) {
-          data.classes.forEach(c => {
-            const startTime = c.time.split('~')[0];
+          data.classes.forEach((c, idx) => {
+            const classTitle = c.period === 9 ? '其他事項' : `${c.periodName} ${c.subject}`;
             let todosHtml = "";
             (c.todos || []).forEach(t => {
               const cat = getItemCategory(t.text);
               const displayText = cleanTaskText(t.text, cat);
-              let badgeColor = "#475569";
+              let badgeColor = "#334155";
               let badgeBg = "#F1F5F9";
               let badgeLabel = "事項";
               if (cat === 'exam') {
@@ -3400,15 +4964,12 @@
                 badgeLabel = "帶東西";
               }
 
-              const iconSvg = CATEGORY_ICONS[cat] || CATEGORY_ICONS.other;
               let authorChipHtml = "";
               if (t.author && (t.author.displayName || t.author.name)) {
                 const aName = escapeHtml(t.author.displayName || t.author.name);
                 let aAvatar = "";
                 if (t.author.pictureUrl) {
-                  aAvatar = `<img src="${escapeHtml(t.author.pictureUrl)}" class="line-flex-author-avatar" alt="${aName}" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline-flex';" /><span class="line-flex-author-fallback" style="display:none;">${DEFAULT_USER_SVG}</span>`;
-                } else {
-                  aAvatar = `<span class="line-flex-author-fallback">${DEFAULT_USER_SVG}</span>`;
+                  aAvatar = `<img src="${escapeHtml(t.author.pictureUrl)}" class="line-flex-author-avatar" alt="${aName}" onerror="this.style.display='none';" />`;
                 }
                 authorChipHtml = `
                   <span class="line-flex-author-chip" title="發布者: ${aName}">
@@ -3420,21 +4981,21 @@
 
               todosHtml += `
                 <div class="line-flex-todo-row">
-                  <span class="line-flex-todo-badge" style="background:${badgeBg}; color:${badgeColor};" title="${badgeLabel}">${iconSvg}</span>
-                  <span class="line-flex-todo-text">${displayText}</span>
+                  <span class="line-flex-todo-badge" style="background:${badgeBg}; color:${badgeColor};">${badgeLabel}</span>
+                  <span class="line-flex-todo-text">${escapeHtml(displayText)}</span>
                   ${authorChipHtml}
                 </div>
               `;
             });
 
+            const separatorHtml = idx < data.classes.length - 1 ? '<div class="line-flex-separator"></div>' : '';
+
             bodyHtml += `
               <div class="line-flex-period-block">
-                <div class="line-flex-period-title">
-                  <span>${c.periodName} ${c.subject}</span>
-                  <span class="line-flex-period-time">${startTime}</span>
-                </div>
+                <div class="line-flex-period-title">${escapeHtml(classTitle)}</div>
                 ${todosHtml}
               </div>
+              ${separatorHtml}
             `;
           });
         } else {
@@ -4011,6 +5572,79 @@
 
   try { updateWeekView(); } catch (e) { console.error(e); }
   try { syncWithServer(); } catch (e) { console.error(e); }
+
+  // ── 首次進入功能介紹引導 ──
+  (function initOnboarding() {
+    const ONBOARDING_KEY = 'ckhs_onboarding_done_v1';
+    if (localStorage.getItem(ONBOARDING_KEY)) return;
+
+    const steps = [
+      {
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>',
+        title: '查看全班課表',
+        desc: '左右滑動或點選上方「<  >」切換週次，點擊課表格子即可查看該節課的待辦事項與考試提醒。'
+      },
+      {
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
+        title: '新增待辦事項',
+        desc: '點擊任意課表格子，在彈出視窗中輸入事項內容（考試、作業、帶東西等），全班同學皆可即時看到。需先登入 LINE 帳號。'
+      },
+      {
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+        title: 'LINE 自動提醒',
+        desc: '系統每天下午自動將明日課表與事項推播至 LINE 群組，以 Flex Message 卡片呈現，考試、作業、帶東西分色標示。'
+      },
+      {
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
+        title: 'AI 貼上快速匯入',
+        desc: '點右上角「AI 貼上」按鈕，直接貼上班級群組訊息，AI 自動解析考試、作業、帶東西等事項並批次加入課表。'
+      }
+    ];
+
+    let currentStep = 0;
+    const overlay = document.getElementById('onboardingOverlay');
+    const body = document.getElementById('onboardingBody');
+    const stepText = document.getElementById('onboardingStepText');
+    const dotsEl = document.getElementById('onboardingDots');
+    const nextBtn = document.getElementById('onboardingNextBtn');
+    const skipBtn = document.getElementById('onboardingSkipBtn');
+
+    function renderStep() {
+      const s = steps[currentStep];
+      body.innerHTML = `
+        <div class="onboarding-icon">${s.icon}</div>
+        <div class="onboarding-title">${s.title}</div>
+        <div class="onboarding-desc">${s.desc}</div>
+      `;
+      stepText.textContent = `${currentStep + 1} / ${steps.length}`;
+      dotsEl.innerHTML = steps.map((_, i) =>
+        `<div class="onboarding-dot${i === currentStep ? ' active' : ''}"></div>`
+      ).join('');
+      nextBtn.textContent = currentStep === steps.length - 1 ? '開始使用' : '下一步';
+    }
+
+    function closeOnboarding() {
+      localStorage.setItem(ONBOARDING_KEY, '1');
+      overlay.style.display = 'none';
+    }
+
+    nextBtn.addEventListener('click', () => {
+      if (currentStep < steps.length - 1) {
+        currentStep++;
+        renderStep();
+      } else {
+        closeOnboarding();
+      }
+    });
+
+    skipBtn.addEventListener('click', closeOnboarding);
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) closeOnboarding();
+    });
+
+    renderStep();
+    overlay.style.display = 'flex';
+  })();
 
   // 初始化 LIFF 驗證 (失敗時僅紀錄警告，不重設使用者已登入身分)
   initLiff().catch(err => {
