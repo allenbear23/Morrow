@@ -206,7 +206,10 @@ async function sendLinePushMessage(token, targetId, messages) {
     } catch {
       parsed = { message: errorText };
     }
-    throw new Error(`LINE API 錯誤 (${response.status}): ${parsed.message || errorText}`);
+    const detailsStr = parsed.details && parsed.details.length > 0
+      ? ` -> ${parsed.details.map(d => `${d.property || ''}: ${d.message || ''}`).join(', ')}`
+      : '';
+    throw new Error(`LINE API 錯誤 (${response.status}): ${parsed.message || errorText}${detailsStr}`);
   }
 
   return await response.json().catch(() => ({ success: true }));
@@ -461,6 +464,240 @@ function validateSignature(rawBody, channelSecret, signature) {
   }
 }
 
+function createGroupWelcomeCard(groupId, remindTime, siteUrl = 'https://smartreminder-cwaw.onrender.com') {
+  return {
+    type: 'flex',
+    altText: '【建中高二10 課表提醒系統】已成功加入群組',
+    contents: {
+      type: 'bubble',
+      size: 'mega',
+      action: { type: 'uri', uri: siteUrl },
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: 'xl',
+        action: { type: 'uri', uri: siteUrl },
+        contents: [
+          {
+            type: 'text',
+            text: '建中高二10 課表提醒系統',
+            weight: 'bold',
+            size: 'xl',
+            color: '#0F172A'
+          },
+          {
+            type: 'text',
+            text: '已成功加入群組並設定為推播目標',
+            size: 'xs',
+            color: '#64748B',
+            margin: 'xs'
+          },
+          {
+            type: 'separator',
+            margin: 'md',
+            color: '#0F172A'
+          },
+          {
+            type: 'box',
+            layout: 'vertical',
+            margin: 'lg',
+            spacing: 'sm',
+            contents: [
+              {
+                type: 'text',
+                text: `推播時間：每日 ${remindTime || '20:30'} 自動提醒`,
+                size: 'sm',
+                color: '#334155'
+              },
+              {
+                type: 'text',
+                text: '查詢指令：在群組輸入「課表」即可隨時取得',
+                size: 'sm',
+                color: '#334155'
+              },
+              {
+                type: 'text',
+                text: `群組識別碼：${groupId}`,
+                size: 'xxs',
+                color: '#94A3B8',
+                wrap: true
+              }
+            ]
+          }
+        ]
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: 'md',
+        contents: [
+          {
+            type: 'button',
+            action: {
+              type: 'uri',
+              label: '開啟課表與待辦事項',
+              uri: siteUrl
+            },
+            style: 'primary',
+            color: '#0F172A',
+            height: 'sm'
+          }
+        ]
+      }
+    }
+  };
+}
+
+function createGroupBindCard(groupId, siteUrl = 'https://smartreminder-cwaw.onrender.com') {
+  return {
+    type: 'flex',
+    altText: '群組綁定成功',
+    contents: {
+      type: 'bubble',
+      size: 'mega',
+      action: { type: 'uri', uri: siteUrl },
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: 'xl',
+        action: { type: 'uri', uri: siteUrl },
+        contents: [
+          {
+            type: 'text',
+            text: '群組綁定成功',
+            weight: 'bold',
+            size: 'xl',
+            color: '#0F172A'
+          },
+          {
+            type: 'text',
+            text: '本群組已設為每日提醒推播目標',
+            size: 'xs',
+            color: '#64748B',
+            margin: 'xs'
+          },
+          {
+            type: 'separator',
+            margin: 'md',
+            color: '#0F172A'
+          },
+          {
+            type: 'box',
+            layout: 'vertical',
+            margin: 'lg',
+            spacing: 'sm',
+            contents: [
+              {
+                type: 'text',
+                text: '每日提醒將準時推播至本群組',
+                size: 'sm',
+                color: '#334155'
+              },
+              {
+                type: 'text',
+                text: `群組識別碼：${groupId}`,
+                size: 'xxs',
+                color: '#94A3B8',
+                wrap: true
+              }
+            ]
+          }
+        ]
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: 'md',
+        contents: [
+          {
+            type: 'button',
+            action: {
+              type: 'uri',
+              label: '開啟課表與待辦事項',
+              uri: siteUrl
+            },
+            style: 'primary',
+            color: '#0F172A',
+            height: 'sm'
+          }
+        ]
+      }
+    }
+  };
+}
+
+function createUserProfileCard(userId, siteUrl = 'https://smartreminder-cwaw.onrender.com') {
+  return {
+    type: 'flex',
+    altText: '使用者識別碼',
+    contents: {
+      type: 'bubble',
+      size: 'mega',
+      action: { type: 'uri', uri: siteUrl },
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: 'xl',
+        action: { type: 'uri', uri: siteUrl },
+        contents: [
+          {
+            type: 'text',
+            text: '使用者識別資訊',
+            weight: 'bold',
+            size: 'xl',
+            color: '#0F172A'
+          },
+          {
+            type: 'separator',
+            margin: 'md',
+            color: '#0F172A'
+          },
+          {
+            type: 'box',
+            layout: 'vertical',
+            margin: 'lg',
+            spacing: 'sm',
+            contents: [
+              {
+                type: 'text',
+                text: '個人 User ID：',
+                size: 'sm',
+                color: '#334155',
+                weight: 'bold'
+              },
+              {
+                type: 'text',
+                text: userId || '未知',
+                size: 'xs',
+                color: '#64748B',
+                wrap: true
+              }
+            ]
+          }
+        ]
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: 'md',
+        contents: [
+          {
+            type: 'button',
+            action: {
+              type: 'uri',
+              label: '開啟課表與待辦事項',
+              uri: siteUrl
+            },
+            style: 'primary',
+            color: '#0F172A',
+            height: 'sm'
+          }
+        ]
+      }
+    }
+  };
+}
+
 module.exports = {
   CATEGORY_META,
   verifyLineIdToken,
@@ -471,5 +708,8 @@ module.exports = {
   sendLineReplyMessage,
   getGroupSummary,
   validateSignature,
-  formatScheduleMessage
+  formatScheduleMessage,
+  createGroupWelcomeCard,
+  createGroupBindCard,
+  createUserProfileCard
 };
