@@ -74,6 +74,33 @@ async function verifyLineIdToken(idToken, clientId) {
 }
 
 /**
+ * 使用 LINE 官方 API 以 Access Token 驗證使用者身分。
+ * 僅接受官方 API 的回覆；任何失敗一律拋錯。
+ * 適用於外部瀏覽器登入時 LIFF 無法提供 idToken 的情況。
+ */
+async function verifyLineAccessToken(accessToken) {
+  if (!accessToken) throw new Error('缺少 Access Token');
+
+  const response = await fetch('https://api.line.me/v2/profile', {
+    method: 'GET',
+    headers: { 'Authorization': `Bearer ${accessToken.trim()}` }
+  });
+
+  if (response.ok) {
+    const data = await response.json();
+    return {
+      userId: data.userId,
+      displayName: data.displayName || '',
+      pictureUrl: data.pictureUrl || '',
+      email: ''
+    };
+  }
+
+  const errorText = await response.text();
+  throw new Error(`LINE 身分驗證失敗 (${response.status}): ${errorText}`);
+}
+
+/**
  * 使用 LINE OAuth 授權碼 (code) 交換 Access Token 與 ID Token
  */
 async function exchangeLineAuthCode({ code, redirectUri, clientId, clientSecret }) {
@@ -437,6 +464,7 @@ function validateSignature(rawBody, channelSecret, signature) {
 module.exports = {
   CATEGORY_META,
   verifyLineIdToken,
+  verifyLineAccessToken,
   exchangeLineAuthCode,
   decodeJwtPayload,
   sendLinePushMessage,

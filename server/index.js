@@ -11,6 +11,7 @@ const {
   getGroupSummary,
   validateSignature,
   verifyLineIdToken,
+  verifyLineAccessToken,
   exchangeLineAuthCode
 } = require('./line');
 const {
@@ -364,7 +365,26 @@ app.all('/api/auth/check-admin', asyncHandler(async (req, res) => {
 // 4.8 安全 Session 簽發端點 (支援 LINE ID Token 官方驗證與 Session 持久化)
 app.post('/api/auth/session', async (req, res) => {
   try {
-    const { idToken, userId, displayName, pictureUrl } = req.body || {};
+    const { idToken, accessToken, userId, displayName, pictureUrl, refreshOnly } = req.body || {};
+
+    // 0. refreshOnly：僅用現有 Bearer Token 回傳目前身分與管理員狀態，
+    //    供前端在頁面重整後恢復登入狀態（不重新核發新 token）。
+    if (refreshOnly) {
+      const session = req.user;
+      if (!session || !req.sessionToken) {
+        return res.status(401).json({ success: false, error: '登入狀態已失效，請重新登入' });
+      }
+      return res.json({
+        success: true,
+        data: {
+          userId: session.userId,
+          displayName: session.displayName
+        },
+        sessionToken: req.sessionToken,
+        isAdmin: session.isAdmin
+      });
+    }
+
     let cleanUid = userId ? String(userId).trim() : '';
     let cleanName = displayName ? String(displayName).trim() : '';
     let cleanPic = pictureUrl ? String(pictureUrl).trim() : '';
@@ -385,6 +405,22 @@ app.post('/api/auth/session', async (req, res) => {
         }
       } catch (verifyErr) {
         console.warn('[Auth] ID Token 驗證失敗，拒絕建立受信任 Session:', verifyErr.message);
+      }
+    }
+
+    // 1.5 外部瀏覽器登入時 LIFF 通常無法提供 idToken，
+    //     改用 LINE 官方 /v2/profile 以 Access Token 驗證身分。
+    if (!isLineVerified && accessToken) {
+      try {
+        const verified = await verifyLineAccessToken(accessToken);
+        if (verified && verified.userId) {
+          cleanUid = verified.userId;
+          cleanName = verified.displayName || cleanName;
+          cleanPic = verified.pictureUrl || cleanPic;
+          isLineVerified = true;
+        }
+      } catch (profileErr) {
+        console.warn('[Auth] Access Token 驗證失敗:', profileErr.message);
       }
     }
 
