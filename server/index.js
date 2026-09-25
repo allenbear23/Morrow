@@ -105,10 +105,17 @@ const clientDist = path.resolve(__dirname, '../client/dist');
 app.use(express.static(publicDir));
 app.use(express.static(clientDist));
 
+// 統一的 async 路由包裝器 (Express 4 不自動捕捉 async rejection)
+function asyncHandler(fn) {
+  return (req, res, next) => {
+    Promise.resolve(fn(req, res, next)).catch(next);
+  };
+}
+
 // --- API 路由 ---
 
 // 1. 取得所有行程 (公開讀取，支援可選參數 ?day_of_week=X)
-app.get('/api/schedules', (req, res) => {
+app.get('/api/schedules', asyncHandler(async (req, res) => {
   try {
     const { day_of_week } = req.query;
     let query = 'SELECT * FROM schedules';
@@ -123,15 +130,15 @@ app.get('/api/schedules', (req, res) => {
     }
     query += ' ORDER BY day_of_week ASC, start_time ASC';
 
-    const schedules = db.prepare(query).all(...params);
+    const schedules = await db.all(query, params);
     res.json({ success: true, data: schedules });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
-});
+}));
 
 // 2. 新增行程 (需登入)
-app.post('/api/schedules', requireAuth, (req, res) => {
+app.post('/api/schedules', requireAuth, asyncHandler(async (req, res) => {
   try {
     const {
       title,
@@ -159,13 +166,11 @@ app.post('/api/schedules', requireAuth, (req, res) => {
     const cleanColor = String(color || '#4F46E5').slice(0, 20);
     const cleanNote = String(note || '').slice(0, 500);
 
-    const stmt = db.prepare(`
+    const result = await db.run(`
       INSERT INTO schedules (
         title, category, day_of_week, start_time, end_time, location, instructor, color, note, is_recurring, specific_date
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    const result = stmt.run(
+    `, [
       cleanTitle,
       cleanCategory,
       day_of_week ? parseInt(day_of_week, 10) : null,
@@ -177,16 +182,16 @@ app.post('/api/schedules', requireAuth, (req, res) => {
       cleanNote,
       is_recurring ? 1 : 0,
       specific_date ? String(specific_date).trim() : null
-    );
+    ]);
 
-    res.json({ success: true, id: result.lastInsertRowid });
+    res.json({ success: true, id: result.lastId });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
-});
+}));
 
 // 3. 更新行程 (需登入)
-app.put('/api/schedules/:id', requireAuth, (req, res) => {
+app.put('/api/schedules/:id', requireAuth, asyncHandler(async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
     if (isNaN(id)) {
@@ -214,7 +219,7 @@ app.put('/api/schedules/:id', requireAuth, (req, res) => {
     const cleanColor = String(color || '#4F46E5').slice(0, 20);
     const cleanNote = String(note || '').slice(0, 500);
 
-    const stmt = db.prepare(`
+    await db.run(`
       UPDATE schedules SET
         title = ?,
         category = ?,
@@ -228,9 +233,7 @@ app.put('/api/schedules/:id', requireAuth, (req, res) => {
         is_recurring = ?,
         specific_date = ?
       WHERE id = ?
-    `);
-
-    stmt.run(
+    `, [
       cleanTitle,
       cleanCategory,
       day_of_week ? parseInt(day_of_week, 10) : null,
@@ -243,30 +246,30 @@ app.put('/api/schedules/:id', requireAuth, (req, res) => {
       is_recurring ? 1 : 0,
       specific_date ? String(specific_date).trim() : null,
       id
-    );
+    ]);
 
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
-});
+}));
 
 // 4. 刪除行程 (需登入)
-app.delete('/api/schedules/:id', requireAuth, (req, res) => {
+app.delete('/api/schedules/:id', requireAuth, asyncHandler(async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
     if (isNaN(id)) {
       return res.status(400).json({ success: false, error: '無效的行程 ID' });
     }
-    db.prepare('DELETE FROM schedules WHERE id = ?').run(id);
+    await db.run('DELETE FROM schedules WHERE id = ?', [id]);
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
-});
+}));
 
 // 4.5 管理員密鑰直接登入 (具備 IP 防暴力破解防護)
-app.post('/api/auth/login-admin', (req, res) => {
+app.post('/api/auth/login-admin', asyncHandler(async (req, res) => {
   const { adminKey, customName } = req.body || {};
   const configuredAdminKey = process.env.ADMIN_KEY;
 
@@ -280,7 +283,7 @@ app.post('/api/auth/login-admin', (req, res) => {
 
   if (adminKey && safeEqual(adminKey, configuredAdminKey)) {
     const displayName = (customName || '').trim().slice(0, 50) || '系統管理員';
-    const sessionToken = createSession({
+    const sessionToken = await createSession({
       userId: 'admin_' + Date.now().toString(36),
       displayName,
       isAdmin: true
@@ -289,74 +292,74 @@ app.post('/api/auth/login-admin', (req, res) => {
   }
 
   return res.status(401).json({ success: false, error: '管理員驗證金鑰錯誤' });
-});
+}));
 
 // 4.55 管理員綁定指定 LINE 帳號為管理員 (需管理員 Session 授權)
-app.post('/api/auth/claim-admin', requireAdmin, async (req, res) => {
+app.post('/api/auth/claim-admin', requireAdmin, asyncHandler(async (req, res) => {
   try {
     const { targetUserId } = req.body || {};
     const cleanUid = String(targetUserId || '').trim();
     if (!cleanUid || !/^U[0-9a-fA-F-]{4,}$/.test(cleanUid)) {
       return res.status(400).json({ success: false, error: '請提供有效的 LINE userId (U 開頭)' });
     }
-    const row = db.prepare('SELECT 1 FROM admin_users WHERE user_id = ?').get(cleanUid);
+    const row = await db.get('SELECT 1 AS found FROM admin_users WHERE user_id = ?', [cleanUid]);
     if (row) {
       return res.json({ success: true, alreadyAdmin: true });
     }
-    db.prepare(`
+    await db.run(`
       INSERT INTO admin_users (user_id, user_name) VALUES (?, ?)
       ON CONFLICT(user_id) DO UPDATE SET user_name = excluded.user_name
-    `).run(cleanUid, '');
+    `, [cleanUid, '']);
     return res.json({ success: true, alreadyAdmin: false });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
-});
+}));
 
 // 4.58 使用者管理清單 (需管理員權限)
-app.get('/api/users', requireAdmin, (req, res) => {
+app.get('/api/users', requireAdmin, asyncHandler(async (req, res) => {
   try {
-    res.json({ success: true, data: getUsersList() });
+    res.json({ success: true, data: await getUsersList() });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
-});
+}));
 
 // 4.59 調整使用者管理員權限 (需管理員權限)
-app.post('/api/users/:userId/admin', requireAdmin, (req, res) => {
+app.post('/api/users/:userId/admin', requireAdmin, asyncHandler(async (req, res) => {
   try {
-    const result = setUserAdmin(req.params.userId, !!req.body.isAdmin);
+    const result = await setUserAdmin(req.params.userId, !!req.body.isAdmin);
     if (!result.success) {
       return res.status(result.envLocked ? 400 : 500).json({ success: false, error: result.error });
     }
-    res.json({ success: true, data: getUsersList() });
+    res.json({ success: true, data: await getUsersList() });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
-});
+}));
 
 // 4.6 公開站點設定 (僅提供前端登入初始化所需的必要公鑰與 ID，絕不洩漏機敏密鑰)
-app.get('/api/public-config', (req, res) => {
+app.get('/api/public-config', asyncHandler(async (req, res) => {
   try {
-    const settings = getSettings();
+    const settings = await getSettings();
     res.json({
       success: true,
       data: {
         line_liff_id: (settings.line_liff_id || '2011704805-ONtwaq84').trim(),
         line_channel_id: (settings.line_channel_id || process.env.LINE_CHANNEL_ID || '2011709555').trim(),
-        site_url: getSetting('site_url')
+        site_url: await getSetting('site_url')
       }
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
-});
+}));
 
 // 4.7 檢查當前管理員身分狀態
-app.all('/api/auth/check-admin', (req, res) => {
-  const isAdmin = checkRequestIsAdmin(req);
+app.all('/api/auth/check-admin', asyncHandler(async (req, res) => {
+  const isAdmin = await checkRequestIsAdmin(req);
   res.json({ success: true, isAdmin });
-});
+}));
 
 // 4.8 安全 Session 簽發端點 (支援 LINE ID Token 官方驗證與 Session 持久化)
 app.post('/api/auth/session', async (req, res) => {
@@ -394,9 +397,9 @@ app.post('/api/auth/session', async (req, res) => {
 
     // 管理員判定：僅當通過 LINE 官方驗證且 userId 在管理員名單中才算管理員，
     // 完全不信任前端可偽造的 displayName。
-    const isAdmin = checkUserIsAdmin(cleanUid, cleanName, isLineVerified);
+    const isAdmin = await checkUserIsAdmin(cleanUid, cleanName, isLineVerified);
 
-    const sessionToken = createSession({
+    const sessionToken = await createSession({
       userId: cleanUid,
       displayName: cleanName,
       isAdmin,
@@ -420,25 +423,25 @@ app.post('/api/auth/session', async (req, res) => {
 });
 
 // 4.9 伺服器端主動撤銷 Session (登出)
-app.post('/api/auth/logout', (req, res) => {
+app.post('/api/auth/logout', asyncHandler(async (req, res) => {
   if (req.sessionToken) {
-    revokeSession(req.sessionToken);
+    await revokeSession(req.sessionToken);
   }
   res.json({ success: true, message: '已安全登出並撤銷授權' });
-});
+}));
 
 // 5. 取得系統設定 (對機敏 Token 進行脫敏遮罩；非管理員僅回傳公開欄位)
-app.get('/api/settings', (req, res) => {
+app.get('/api/settings', asyncHandler(async (req, res) => {
   try {
-    const raw = getSettings();
-    const isAdmin = checkRequestIsAdmin(req);
+    const raw = await getSettings();
+    const isAdmin = await checkRequestIsAdmin(req);
 
     if (!isAdmin) {
       return res.json({
         success: true,
         data: {
           line_liff_id: (raw.line_liff_id || '').trim(),
-          site_url: getSetting('site_url'),
+          site_url: await getSetting('site_url'),
           requires_admin: true
         }
       });
@@ -455,47 +458,45 @@ app.get('/api/settings', (req, res) => {
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
-});
+}));
 
 // 6. 更新系統設定 (嚴格限制需管理員權限)
-app.post('/api/settings', requireAdmin, (req, res) => {
+app.post('/api/settings', requireAdmin, asyncHandler(async (req, res) => {
   try {
     const updates = req.body || {};
-    const stmt = db.prepare(`
-      INSERT INTO settings (key, value) VALUES (?, ?)
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value
-    `);
 
-    const updateTx = db.transaction((data) => {
-      for (const [key, value] of Object.entries(data)) {
+    await db.transaction(async (tx) => {
+      for (const [key, value] of Object.entries(updates)) {
         if (value === undefined || value === null) continue;
         // 機敏憑證一律由環境變數管理，網頁不得寫入
         if (key === 'line_channel_access_token' || key === 'line_channel_secret' || key === 'line_liff_id') continue;
         const strVal = String(value).trim();
-        stmt.run(key, strVal);
+        await tx.run(`
+          INSERT INTO settings (key, value) VALUES (?, ?)
+          ON CONFLICT(key) DO UPDATE SET value = excluded.value
+        `, [key, strVal]);
       }
     });
 
-    updateTx(updates);
-    initScheduler();
+    await initScheduler();
 
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
-});
+}));
 
 // 7. 課表待辦事項持久化 (讀取與寫入皆需登入)
-app.get('/api/todos', requireAuth, (req, res) => {
+app.get('/api/todos', requireAuth, asyncHandler(async (req, res) => {
   try {
-    const data = getAllTodos();
+    const data = await getAllTodos();
     res.json({ success: true, data });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
-});
+}));
 
-app.post('/api/todos', requireAuth, (req, res) => {
+app.post('/api/todos', requireAuth, asyncHandler(async (req, res) => {
   try {
     const payload = req.body;
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
@@ -505,20 +506,20 @@ app.post('/api/todos', requireAuth, (req, res) => {
     if (str.length > 500000) {
       return res.status(400).json({ success: false, error: '資料大小超出上限' });
     }
-    db.prepare(`
+    await db.run(`
       INSERT INTO todos (key, data, updated_at) VALUES ('all', ?, CURRENT_TIMESTAMP)
       ON CONFLICT(key) DO UPDATE SET data = excluded.data, updated_at = CURRENT_TIMESTAMP
-    `).run(str);
+    `, [str]);
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
-});
+}));
 
 // 8. 預覽明日課表推播內容 (需管理員權限)
-app.get('/api/preview-tomorrow', requireAdmin, (req, res) => {
+app.get('/api/preview-tomorrow', requireAdmin, asyncHandler(async (req, res) => {
   try {
-    const data = getTomorrowScheduleData();
+    const data = await getTomorrowScheduleData();
     res.json({
       success: true,
       targetDate: data.targetDateStr,
@@ -532,17 +533,17 @@ app.get('/api/preview-tomorrow', requireAdmin, (req, res) => {
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
-});
+}));
 
 // 9. 手動發送測試訊息到 LINE (需管理員權限)
-app.post('/api/send-test', requireAdmin, async (req, res) => {
+app.post('/api/send-test', requireAdmin, asyncHandler(async (req, res) => {
   try {
     const result = await sendTomorrowReminder();
     res.json({ success: true, message: '明日課表已成功推播至 LINE！', result });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
   }
-});
+}));
 
 // 輔助函式：記錄或更新已加入的 LINE 群組資訊
 async function recordLineGroup(token, groupId) {
@@ -560,23 +561,23 @@ async function recordLineGroup(token, groupId) {
   }
 
   try {
-    db.prepare(`
+    await db.run(`
       INSERT INTO line_groups (group_id, group_name, picture_url, updated_at)
       VALUES (?, ?, ?, CURRENT_TIMESTAMP)
       ON CONFLICT(group_id) DO UPDATE SET
         group_name = COALESCE(excluded.group_name, line_groups.group_name),
         picture_url = COALESCE(excluded.picture_url, line_groups.picture_url),
         updated_at = CURRENT_TIMESTAMP
-    `).run(groupId, groupName, pictureUrl);
+    `, [groupId, groupName, pictureUrl]);
   } catch (err) {
     console.warn('[LINE Groups DB] 記錄群組失敗:', err.message);
   }
 }
 
 // 9.5 取得已綁定/已偵測到的所有 LINE 群組列表 (需管理員權限)
-app.get('/api/groups', requireAdmin, async (req, res) => {
+app.get('/api/groups', requireAdmin, asyncHandler(async (req, res) => {
   try {
-    const settings = getSettings();
+    const settings = await getSettings();
     const token = (settings.line_channel_access_token || '').trim();
     const currentGroupId = (settings.line_group_id || '').trim();
 
@@ -587,7 +588,7 @@ app.get('/api/groups', requireAdmin, async (req, res) => {
       await recordLineGroup(token, settings.last_detected_group_id);
     }
 
-    const groups = db.prepare('SELECT * FROM line_groups ORDER BY updated_at DESC').all();
+    const groups = await db.all('SELECT * FROM line_groups ORDER BY updated_at DESC');
 
     for (const g of groups) {
       if (!g.group_name && token) {
@@ -595,8 +596,8 @@ app.get('/api/groups', requireAdmin, async (req, res) => {
         if (summary && summary.groupName) {
           g.group_name = summary.groupName;
           g.picture_url = summary.pictureUrl || null;
-          db.prepare('UPDATE line_groups SET group_name = ?, picture_url = ? WHERE group_id = ?')
-            .run(g.group_name, g.picture_url, g.group_id);
+          await db.run('UPDATE line_groups SET group_name = ?, picture_url = ? WHERE group_id = ?',
+            [g.group_name, g.picture_url, g.group_id]);
         }
       }
     }
@@ -609,30 +610,30 @@ app.get('/api/groups', requireAdmin, async (req, res) => {
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
-});
+}));
 
 // 9.6 選擇推播目標群組 (需管理員權限)
-app.post('/api/groups/select', requireAdmin, (req, res) => {
+app.post('/api/groups/select', requireAdmin, asyncHandler(async (req, res) => {
   try {
     const { groupId } = req.body || {};
     if (!groupId) {
       return res.status(400).json({ success: false, error: '未提供 groupId' });
     }
 
-    db.prepare(`
+    await db.run(`
       INSERT INTO settings (key, value) VALUES ('line_group_id', ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value
-    `).run(groupId);
+    `, [groupId]);
 
     res.json({ success: true, line_group_id: groupId });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
-});
+}));
 
 // 10. LINE Webhook (接收並記錄 Group ID、進群自動綁定、支援群組查詢指令)
-app.post('/api/webhook', async (req, res) => {
-  const settings = getSettings();
+app.post('/api/webhook', asyncHandler(async (req, res) => {
+  const settings = await getSettings();
   const channelSecret = (settings.line_channel_secret || process.env.LINE_CHANNEL_SECRET || '').trim();
   const signature = req.headers['x-line-signature'];
 
@@ -652,6 +653,10 @@ app.post('/api/webhook', async (req, res) => {
   try {
     const events = req.body.events || [];
     const token = (settings.line_channel_access_token || '').trim();
+    const upsertSetting = (key, value) => db.run(`
+      INSERT INTO settings (key, value) VALUES (?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `, [key, value]);
 
     for (const evt of events) {
       const source = evt.source || {};
@@ -659,28 +664,19 @@ app.post('/api/webhook', async (req, res) => {
 
       if (groupId) {
         console.log(`[LINE Webhook] 偵測到群組 ID: ${groupId}`);
-        db.prepare(`
-          INSERT INTO settings (key, value) VALUES ('last_detected_group_id', ?)
-          ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        `).run(groupId);
+        await upsertSetting('last_detected_group_id', groupId);
 
         recordLineGroup(token, groupId).catch(() => {});
 
         if (!settings.line_group_id) {
-          db.prepare(`
-            INSERT INTO settings (key, value) VALUES ('line_group_id', ?)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value
-          `).run(groupId);
+          await upsertSetting('line_group_id', groupId);
           console.log(`[LINE Webhook] 系統尚未綁定群組，已自動將此群組設為推播目標: ${groupId}`);
         }
       }
 
       if (evt.type === 'join' && groupId && evt.replyToken && token) {
         try {
-          db.prepare(`
-            INSERT INTO settings (key, value) VALUES ('line_group_id', ?)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value
-          `).run(groupId);
+          await upsertSetting('line_group_id', groupId);
 
           const welcomeMsg = {
             type: 'text',
@@ -697,7 +693,7 @@ app.post('/api/webhook', async (req, res) => {
 
         if (text === '課表' || text === '明日課表' || text === '明天課表') {
           try {
-            const data = getTomorrowScheduleData();
+            const data = await getTomorrowScheduleData();
             let msgToSend = data.flexMessage;
             try {
               await sendLineReplyMessage(token, evt.replyToken, msgToSend);
@@ -710,10 +706,7 @@ app.post('/api/webhook', async (req, res) => {
         } else if (text === '群組ID' || text === '群組id' || text === '綁定' || text === '綁定群組') {
           try {
             if (groupId) {
-              db.prepare(`
-                INSERT INTO settings (key, value) VALUES ('line_group_id', ?)
-                ON CONFLICT(key) DO UPDATE SET value = excluded.value
-              `).run(groupId);
+              await upsertSetting('line_group_id', groupId);
 
               const bindMsg = {
                 type: 'text',
@@ -736,7 +729,7 @@ app.post('/api/webhook', async (req, res) => {
   } catch (err) {
     console.error('[LINE Webhook] 處理例外:', err.message);
   }
-});
+}));
 
 // SPA fallback 路由
 app.get(/^(?!\/api).*/, (req, res) => {
@@ -750,7 +743,7 @@ app.get(/^(?!\/api).*/, (req, res) => {
   });
 });
 
-app.listen(PORT, () => {
+app.listen(PORT, async () => {
   console.log(`[Server] 安全強化後端服務已啟動於 http://localhost:${PORT}`);
-  initScheduler();
+  await initScheduler();
 });

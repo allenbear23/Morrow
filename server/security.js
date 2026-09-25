@@ -10,7 +10,7 @@ const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 天
  * 記錄/更新使用者主檔 (每個登入過網站的 LINE 身分)
  * admin 狀態：env 白名單優先，其次 DB admin_users / users.is_admin
  */
-function recordUser({ userId, displayName, pictureUrl }) {
+async function recordUser({ userId, displayName, pictureUrl }) {
   const uid = String(userId || '').trim();
   if (!uid) return;
   // 管理員金鑰登入的系統身分不列入「服務使用者」
@@ -24,12 +24,12 @@ function recordUser({ userId, displayName, pictureUrl }) {
 
   let dbAdmin = 0;
   try {
-    const row = db.prepare('SELECT 1 FROM admin_users WHERE user_id = ?').get(uid);
+    const row = await db.get('SELECT 1 AS found FROM admin_users WHERE user_id = ?', [uid]);
     dbAdmin = row ? 1 : 0;
   } catch (e) {}
 
   try {
-    db.prepare(`
+    await db.run(`
       INSERT INTO users (user_id, display_name, picture_url, is_admin, is_env_admin, last_seen)
       VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
       ON CONFLICT(user_id) DO UPDATE SET
@@ -38,7 +38,7 @@ function recordUser({ userId, displayName, pictureUrl }) {
         is_admin = excluded.is_admin,
         is_env_admin = excluded.is_env_admin,
         last_seen = CURRENT_TIMESTAMP
-    `).run(uid, String(displayName || '').trim(), String(pictureUrl || '').trim(), dbAdmin, isEnvAdmin);
+    `, [uid, String(displayName || '').trim(), String(pictureUrl || '').trim(), dbAdmin, isEnvAdmin]);
   } catch (err) {
     console.error('[Security] 記錄使用者失敗:', err.message);
   }
@@ -48,7 +48,7 @@ function recordUser({ userId, displayName, pictureUrl }) {
  * 設定/取消使用者管理員權限 (僅限 DB 管理名單；env 白名單不可覆寫)
  * 回傳 { success, envLocked }：envLocked=true 表示該使用者由環境變數管理、不可由後台變更
  */
-function setUserAdmin(userId, isAdmin) {
+async function setUserAdmin(userId, isAdmin) {
   const uid = String(userId || '').trim();
   if (!uid) return { success: false, error: '缺少 userId' };
 
@@ -62,14 +62,14 @@ function setUserAdmin(userId, isAdmin) {
 
   try {
     if (isAdmin) {
-      db.prepare(`
+      await db.run(`
         INSERT INTO admin_users (user_id, user_name) VALUES (?, ?)
         ON CONFLICT(user_id) DO UPDATE SET user_name = excluded.user_name
-      `).run(uid, '');
-      db.prepare(`UPDATE users SET is_admin = 1 WHERE user_id = ?`).run(uid);
+      `, [uid, '']);
+      await db.run(`UPDATE users SET is_admin = 1 WHERE user_id = ?`, [uid]);
     } else {
-      db.prepare(`DELETE FROM admin_users WHERE user_id = ?`).run(uid);
-      db.prepare(`UPDATE users SET is_admin = 0 WHERE user_id = ?`).run(uid);
+      await db.run(`DELETE FROM admin_users WHERE user_id = ?`, [uid]);
+      await db.run(`UPDATE users SET is_admin = 0 WHERE user_id = ?`, [uid]);
     }
     return { success: true };
   } catch (err) {
@@ -81,14 +81,14 @@ function setUserAdmin(userId, isAdmin) {
  * 取得使用者清單 (管理員後台用)
  * 去重且保留 session 中最後見到的顯示名稱
  */
-function getUsersList() {
+async function getUsersList() {
   try {
-    const rows = db.prepare(`
+    const rows = await db.all(`
       SELECT user_id, display_name, picture_url, is_admin, is_env_admin,
              last_seen, created_at
       FROM users
       ORDER BY is_admin DESC, is_env_admin DESC, last_seen DESC
-    `).all();
+    `);
 
     const envAdmins = (process.env.ADMIN_USER_IDS || '')
       .split(',')
@@ -125,14 +125,14 @@ function getUsersList() {
 }
 
 /**
- * 建立持久化 Session 並存入 SQLite
+ * 建立持久化 Session 並存入資料庫
  */
-function createSession({ userId, displayName, isAdmin = false, pictureUrl }) {
+async function createSession({ userId, displayName, isAdmin = false, pictureUrl }) {
   const cleanUid = String(userId || '').trim() || ('line_' + Date.now().toString(36));
   const cleanName = String(displayName || '').trim() || '使用者';
   const expiresAt = Date.now() + SESSION_TTL_MS;
 
-  recordUser({ userId: cleanUid, displayName: cleanName, pictureUrl });
+  await recordUser({ userId: cleanUid, displayName: cleanName, pictureUrl });
 
   const payload = {
     userId: cleanUid,
@@ -147,13 +147,13 @@ function createSession({ userId, displayName, isAdmin = false, pictureUrl }) {
   const token = `${b64}.${sig}`;
 
   try {
-    db.prepare(`
+    await db.run(`
       INSERT INTO sessions (token, user_id, display_name, is_admin, expires_at)
       VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(token) DO UPDATE SET
         expires_at = excluded.expires_at,
         is_admin = excluded.is_admin
-    `).run(token, cleanUid, cleanName, isAdmin ? 1 : 0, expiresAt);
+    `, [token, cleanUid, cleanName, isAdmin ? 1 : 0, expiresAt]);
   } catch (err) {
     console.error('[Security] 儲存 Session 失敗:', err.message);
   }
@@ -162,9 +162,9 @@ function createSession({ userId, displayName, isAdmin = false, pictureUrl }) {
 }
 
 /**
- * 驗證 Session Token (雙重驗證：HMAC 密碼學簽名 + SQLite 資料庫有效性)
+ * 驗證 Session Token (雙重驗證：HMAC 密碼學簽名 + 資料庫有效性)
  */
-function verifySession(token) {
+async function verifySession(token) {
   if (!token || typeof token !== 'string') return null;
   const parts = token.split('.');
   if (parts.length !== 2) return null;
@@ -184,25 +184,25 @@ function verifySession(token) {
 
     const payload = JSON.parse(Buffer.from(b64, 'base64url').toString('utf8'));
     if (!payload || !payload.exp || Date.now() > payload.exp) {
-      revokeSession(token);
+      await revokeSession(token);
       return null;
     }
 
     // 從資料庫核實 session 是否仍然存在且未被撤銷
-    const row = db.prepare('SELECT user_id, display_name, is_admin, expires_at FROM sessions WHERE token = ?').get(token);
+    const row = await db.get('SELECT user_id, display_name, is_admin, expires_at FROM sessions WHERE token = ?', [token]);
     if (!row) {
       return null;
     }
 
-    if (Date.now() > row.expires_at) {
-      revokeSession(token);
+    if (Date.now() > Number(row.expires_at)) {
+      await revokeSession(token);
       return null;
     }
 
     return {
       userId: row.user_id,
       displayName: row.display_name,
-      isAdmin: row.is_admin === 1
+      isAdmin: Number(row.is_admin) === 1
     };
   } catch (e) {
     return null;
@@ -212,20 +212,20 @@ function verifySession(token) {
 /**
  * 撤銷特定 Session (登出時使用)
  */
-function revokeSession(token) {
+async function revokeSession(token) {
   if (!token) return;
   try {
-    db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+    await db.run('DELETE FROM sessions WHERE token = ?', [token]);
   } catch (e) {}
 }
 
 /**
  * 清理所有已過期的 Session
  */
-function cleanupExpiredSessions() {
+async function cleanupExpiredSessions() {
   try {
     const now = Date.now();
-    db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(now);
+    await db.run('DELETE FROM sessions WHERE expires_at < ?', [now]);
   } catch (e) {}
 }
 // 定期每小時清理一次過期 Session
@@ -236,7 +236,7 @@ setInterval(cleanupExpiredSessions, 60 * 60 * 1000);
  * 從不依賴前端可任意偽造的 displayName）。
  * lineVerified: 是否已通過 LINE oauth2.1 verify
  */
-function checkUserIsAdmin(userId, displayName, lineVerified) {
+async function checkUserIsAdmin(userId, displayName, lineVerified) {
   if (!lineVerified) return false;
   const cleanUid = String(userId || '').trim();
   if (!cleanUid) return false;
@@ -249,7 +249,7 @@ function checkUserIsAdmin(userId, displayName, lineVerified) {
   if (envAdmins.includes(cleanUid)) return true;
 
   try {
-    const row = db.prepare('SELECT 1 FROM admin_users WHERE user_id = ?').get(cleanUid);
+    const row = await db.get('SELECT 1 AS found FROM admin_users WHERE user_id = ?', [cleanUid]);
     return !!row;
   } catch (e) {
     return false;
@@ -259,7 +259,7 @@ function checkUserIsAdmin(userId, displayName, lineVerified) {
 /**
  * 檢查請求是否具有管理員身分
  */
-function checkRequestIsAdmin(req) {
+async function checkRequestIsAdmin(req) {
   // 1. 優先驗證已認證之 Session
   if (req.user && req.user.isAdmin) {
     return true;
@@ -269,7 +269,7 @@ function checkRequestIsAdmin(req) {
   const authHeader = req.headers['authorization'] || '';
   if (authHeader.startsWith('Bearer ')) {
     const token = authHeader.substring(7).trim();
-    const session = verifySession(token);
+    const session = await verifySession(token);
     if (session && session.isAdmin) {
       req.user = session;
       return true;
@@ -282,11 +282,11 @@ function checkRequestIsAdmin(req) {
 /**
  * 認證中間件 (解析 Bearer Token，掛載 req.user)
  */
-function authenticate(req, res, next) {
+async function authenticate(req, res, next) {
   const authHeader = req.headers['authorization'] || '';
   if (authHeader.startsWith('Bearer ')) {
     const token = authHeader.substring(7).trim();
-    const session = verifySession(token);
+    const session = await verifySession(token);
     if (session) {
       req.user = session;
       req.sessionToken = token;
@@ -312,8 +312,9 @@ function requireAuth(req, res, next) {
 /**
  * 強制管理員中間件 (403 Forbidden)
  */
-function requireAdmin(req, res, next) {
-  if (!checkRequestIsAdmin(req)) {
+async function requireAdmin(req, res, next) {
+  const ok = await checkRequestIsAdmin(req);
+  if (!ok) {
     return res.status(403).json({
       success: false,
       error: '需要管理員權限才能執行此操作',
