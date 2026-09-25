@@ -29,6 +29,7 @@ const {
   createRateLimiter,
   safeEqual
 } = require('./security');
+const { parseTasksWithGemini } = require('./aiParser');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -485,11 +486,21 @@ app.get('/api/settings', asyncHandler(async (req, res) => {
 
     const safeData = { ...raw };
     const hasEnvToken = !!(process.env.LINE_CHANNEL_ACCESS_TOKEN || raw.line_channel_access_token);
+    const hasGeminiKey = !!(process.env.GEMINI_API_KEY || raw.gemini_api_key);
     safeData.credentials_env_managed = true;
     delete safeData.line_channel_access_token;
     delete safeData.line_channel_secret;
     delete safeData.line_liff_id;
     safeData.has_token = hasEnvToken;
+    safeData.has_gemini_key = hasGeminiKey;
+    if (raw.gemini_api_key) {
+      const k = raw.gemini_api_key.trim();
+      safeData.gemini_api_key_masked = k.length > 8 ? k.substring(0, 6) + '...' + k.slice(-4) : '******';
+    } else if (process.env.GEMINI_API_KEY) {
+      safeData.gemini_api_key_masked = '已自伺服器環境變數載入 (GEMINI_API_KEY)';
+    } else {
+      safeData.gemini_api_key_masked = '';
+    }
     res.json({ success: true, data: safeData });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -519,6 +530,21 @@ app.post('/api/settings', requireAdmin, asyncHandler(async (req, res) => {
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
+  }
+}));
+
+// 6.5 AI 課堂事項智慧解析 (需登入)
+app.post('/api/ai/parse-tasks', requireAuth, asyncHandler(async (req, res) => {
+  try {
+    const rawMsg = (req.body?.message || req.body?.text || '').trim();
+    const apiKey = req.body?.apiKey || req.body?.geminiApiKey;
+    if (!rawMsg) {
+      return res.status(400).json({ success: false, error: '請提供欲解析的課堂通知訊息文字' });
+    }
+    const result = await parseTasksWithGemini(rawMsg, apiKey);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message, code: err.message.includes('API Key') ? 'MISSING_API_KEY' : undefined });
   }
 }));
 
