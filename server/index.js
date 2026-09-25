@@ -29,6 +29,7 @@ const {
   createRateLimiter,
   safeEqual
 } = require('./security');
+const { parseTasksWithGemini } = require('./aiParser');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -339,6 +340,43 @@ app.post('/api/users/:userId/admin', requireAdmin, asyncHandler(async (req, res)
   }
 }));
 
+// Cloudflare Turnstile 人機驗證驗證器
+async function verifyTurnstileToken(token, remoteIp) {
+  const secretKey = (process.env.CLOUDFLARE_TURNSTILE_SECRET_KEY || process.env.TURNSTILE_SECRET_KEY || '1x00000000000000000000000000000000AA').trim();
+  if (!token) {
+    return { success: false, error: '請先完成 Cloudflare 人機驗證' };
+  }
+  try {
+    const formData = new URLSearchParams();
+    formData.append('secret', secretKey);
+    formData.append('response', token);
+    if (remoteIp) {
+      formData.append('remoteip', remoteIp);
+    }
+
+    const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      body: formData,
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded'
+      }
+    });
+
+    const data = await response.json();
+    if (data.success) {
+      return { success: true };
+    }
+    return {
+      success: false,
+      error: 'Cloudflare 驗證失敗，請重新完成驗證',
+      details: data['error-codes'] || []
+    };
+  } catch (err) {
+    console.error('Turnstile verification error:', err);
+    return { success: false, error: '人機驗證服務連線異常，請稍後再試' };
+  }
+}
+
 // 4.6 公開站點設定 (僅提供前端登入初始化所需的必要公鑰與 ID，絕不洩漏機敏密鑰)
 app.get('/api/public-config', asyncHandler(async (req, res) => {
   try {
@@ -348,6 +386,7 @@ app.get('/api/public-config', asyncHandler(async (req, res) => {
       data: {
         line_liff_id: (settings.line_liff_id || '2011704805-ONtwaq84').trim(),
         line_channel_id: (settings.line_channel_id || process.env.LINE_CHANNEL_ID || '2011709555').trim(),
+        turnstile_site_key: (process.env.CLOUDFLARE_TURNSTILE_SITE_KEY || process.env.TURNSTILE_SITE_KEY || '1x00000000000000000000AA').trim(),
         site_url: await getSetting('site_url')
       }
     });
@@ -485,11 +524,14 @@ app.get('/api/settings', asyncHandler(async (req, res) => {
 
     const safeData = { ...raw };
     const hasEnvToken = !!(process.env.LINE_CHANNEL_ACCESS_TOKEN || raw.line_channel_access_token);
+    const hasGeminiKey = !!(process.env.GEMINI_API_KEY || raw.gemini_api_key);
     safeData.credentials_env_managed = true;
     delete safeData.line_channel_access_token;
     delete safeData.line_channel_secret;
     delete safeData.line_liff_id;
+    delete safeData.gemini_api_key;
     safeData.has_token = hasEnvToken;
+    safeData.has_gemini_key = hasGeminiKey;
     res.json({ success: true, data: safeData });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -505,7 +547,7 @@ app.post('/api/settings', requireAdmin, asyncHandler(async (req, res) => {
       for (const [key, value] of Object.entries(updates)) {
         if (value === undefined || value === null) continue;
         // 機敏憑證一律由環境變數管理，網頁不得寫入
-        if (key === 'line_channel_access_token' || key === 'line_channel_secret' || key === 'line_liff_id') continue;
+        if (key === 'line_channel_access_token' || key === 'line_channel_secret' || key === 'line_liff_id' || key === 'gemini_api_key') continue;
         const strVal = String(value).trim();
         await tx.run(`
           INSERT INTO settings (key, value) VALUES (?, ?)
@@ -519,6 +561,34 @@ app.post('/api/settings', requireAdmin, asyncHandler(async (req, res) => {
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
+  }
+}));
+
+// 6.5 AI 課堂事項智慧解析 (需登入與 Cloudflare Turnstile 驗證)
+app.post('/api/ai/parse-tasks', requireAuth, asyncHandler(async (req, res) => {
+  try {
+    const turnstileToken = req.body?.turnstileToken || req.body?.['cf-turnstile-response'];
+    const clientIp = req.headers['cf-connecting-ip'] || (req.headers['x-forwarded-for'] ? String(req.headers['x-forwarded-for']).split(',')[0].trim() : req.ip);
+    const verification = await verifyTurnstileToken(turnstileToken, clientIp);
+    if (!verification.success) {
+      return res.status(403).json({
+        success: false,
+        error: verification.error || '人機驗證未通過，請重新驗證'
+      });
+    }
+
+    let rawMsg = (req.body?.message || req.body?.text || '').trim();
+    if (rawMsg.length > 500) {
+      rawMsg = rawMsg.substring(0, 500);
+    }
+    const apiKey = req.body?.apiKey || req.body?.geminiApiKey;
+    if (!rawMsg) {
+      return res.status(400).json({ success: false, error: '請提供欲解析的通知訊息文字' });
+    }
+    const result = await parseTasksWithGemini(rawMsg, apiKey);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message, code: err.message.includes('API Key') ? 'MISSING_API_KEY' : undefined });
   }
 }));
 

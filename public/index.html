@@ -8,6 +8,7 @@
 <meta property="og:description" content="高二10班課表與待辦事項 LINE MINI App">
 <title>班級課表提醒系統 - LINE MINI App</title>
 <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js" async></script>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 <style>
   * {
     box-sizing: border-box;
@@ -304,7 +305,16 @@
     user-select: none;
   }
 
-  /* 斜線表頭 */
+  /* 節次表頭 */
+  .period-header {
+    font-size: clamp(13px, 3.2vw, 16px);
+    font-weight: bold;
+    height: clamp(30px, 7vw, 38px);
+    background: #fff;
+    letter-spacing: 1px;
+  }
+
+  /* 斜線表頭 (保留相容) */
   .diagonal-header {
     position: relative;
     padding: 0 !important;
@@ -648,6 +658,58 @@
     animation: modalSlideDown 0.18s cubic-bezier(0.4, 0, 0.2, 1) forwards;
   }
 
+  /* AI 智慧匯入相關樣式 */
+  .ai-magic-btn {
+    background: #000;
+    color: #fff !important;
+    border: 1px solid #000;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-weight: 700;
+  }
+  .ai-magic-btn:hover {
+    background: #222;
+    color: #fff !important;
+  }
+  .ai-task-card {
+    background: #fff;
+    border: 1px solid #000;
+    margin-bottom: 8px;
+    padding: 10px;
+    transition: all 0.15s ease;
+  }
+  .ai-task-card:last-child {
+    margin-bottom: 0;
+  }
+  .ai-task-card.is-unchecked {
+    opacity: 0.45;
+    background: #f8fafc;
+  }
+  .ai-task-top-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+    flex-wrap: wrap;
+  }
+  .ai-date-badge {
+    font-size: 11.5px;
+    font-weight: 700;
+    background: #000;
+    color: #fff;
+    padding: 2px 7px;
+  }
+  .ai-slot-selector {
+    font-size: 12px;
+    padding: 3px 6px;
+    border: 1px solid #000;
+    font-family: inherit;
+    font-weight: 600;
+    background: #fff;
+  }
+
   /* 自訂確認與通知卡片 (取代系統原生彈窗) */
   .confirm-card-overlay {
     position: fixed;
@@ -669,7 +731,7 @@
   }
 
   #customConfirmOverlay {
-    z-index: 10002;
+    z-index: 10010;
   }
 
   /* 登入卡片遮罩 (黑白直角線框風格，層級最高) */
@@ -890,10 +952,9 @@
   }
 
   .todo-item-text {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    word-break: break-all;
+    word-break: break-word;
+    white-space: normal;
+    line-height: 1.4;
   }
 
   .todo-item-right {
@@ -1293,6 +1354,9 @@
     body { padding: 0; background: none; }
     .schedule-wrapper { box-shadow: none; padding: 0; max-width: 100%; }
     .small-settings-btn, .user-auth-bar, .meta-header, .date-guide-bar, .week-switcher, .badge-container, .legend-bar { display: none !important; }
+  @keyframes spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
   }
 </style>
 </head>
@@ -1304,6 +1368,10 @@
     <span class="class-title">班級：高二10</span>
     <div class="user-auth-bar">
       <div class="user-profile-chip" id="userProfileChip" onclick="if(typeof handleUserChipClick==='function'){handleUserChipClick()}else{var o=document.getElementById('loginGateOverlay');if(o){o.style.display='flex';o.style.zIndex='10005'}}">未登入 (點此登入)</div>
+      <button class="small-settings-btn ai-magic-btn" id="openAiImportBtn" onclick="openAiImportModal()" title="AI 貼上訊息自動解析加入課表與待辦">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:-1px; margin-right:2px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+        <span>AI 貼上</span>
+      </button>
       <button class="small-settings-btn" id="shareMiniAppBtn" onclick="shareMiniApp()" style="display:none;" title="分享課表至 LINE 好友或群組">分享</button>
       <button class="small-settings-btn" onclick="openSettingsModal()" title="LINE 推播與系統設定">設定</button>
     </div>
@@ -1313,7 +1381,6 @@
   <div class="date-guide-bar">
     <div class="date-guide-left">
       <strong id="todayDisplayStr">今天是：載入中...</strong>
-      <span id="currentWeekStatusTag" class="week-indicator-tag tag-is-current-week">本週</span>
     </div>
     <div class="week-switcher">
       <button class="week-btn" id="prevWeekBtn" title="上一週">&lt;</button>
@@ -1326,27 +1393,16 @@
   <!-- 課表核心表格 -->
   <table class="schedule-table">
     <colgroup>
-      <col style="width: 4.8%;">
-      <col style="width: 5.9%;">
-      <col style="width: 10.8%;">
-      <col style="width: 15.7%;">
-      <col style="width: 15.7%;">
-      <col style="width: 15.7%;">
-      <col style="width: 15.7%;">
-      <col style="width: 15.7%;">
+      <col style="width: 10%;">
+      <col style="width: 18%;">
+      <col style="width: 18%;">
+      <col style="width: 18%;">
+      <col style="width: 18%;">
+      <col style="width: 18%;">
     </colgroup>
     <thead>
       <tr>
-        <th colspan="3" class="diagonal-header">
-          <svg viewBox="0 0 100 50" preserveAspectRatio="none">
-            <line x1="0" y1="0" x2="100" y2="50" stroke="#000" stroke-width="1.2" />
-            <line x1="0" y1="0" x2="48" y2="50" stroke="#000" stroke-width="1.0" />
-          </svg>
-          <span class="diag-text diag-subj">科目</span>
-          <span class="diag-text diag-time">時間</span>
-          <span class="diag-text diag-class">班級</span>
-          <span class="diag-text diag-week">星期</span>
-        </th>
+        <th class="period-header">節次</th>
         <th class="day-header" id="thDay1">一</th>
         <th class="day-header" id="thDay2">二</th>
         <th class="day-header" id="thDay3">三</th>
@@ -1355,21 +1411,9 @@
       </tr>
     </thead>
     <tbody>
-      <!-- 早自習 -->
+      <!-- 第一節至第七節 -->
       <tr>
-        <td colspan="3" style="font-weight:bold; letter-spacing: 2px; height: 28px; font-size: clamp(11px, 2.8vw, 14px);">早 自 習</td>
-        <td class="slot-cell" data-slot="0-1"><div class="slot-content"></div></td>
-        <td class="slot-cell" data-slot="0-2"><div class="slot-content"></div></td>
-        <td class="slot-cell" data-slot="0-3"><div class="slot-content"></div></td>
-        <td class="slot-cell" data-slot="0-4"><div class="slot-content"></div></td>
-        <td class="slot-cell" data-slot="0-5"><div class="slot-content"></div></td>
-      </tr>
-
-      <!-- 上午 -->
-      <tr>
-        <td rowspan="4" class="cell-ampm">上<br><br>午</td>
         <td class="cell-period">第<br>一<br>節</td>
-        <td class="cell-time">08:10<span class="time-tilde">~</span>09:00</td>
         <td class="slot-cell" data-slot="1-1"><div class="slot-content">選修化學<br>-物質與能</div></td>
         <td class="slot-cell" data-slot="1-2"><div class="slot-content">選修物理<br>-力學一</div></td>
         <td class="slot-cell" data-slot="1-3"><div class="slot-content">音樂</div></td>
@@ -1378,7 +1422,6 @@
       </tr>
       <tr>
         <td class="cell-period">第<br>二<br>節</td>
-        <td class="cell-time">09:10<span class="time-tilde">~</span>10:00</td>
         <td class="slot-cell" data-slot="2-1"><div class="slot-content">選修化學<br>-物質與能</div></td>
         <td class="slot-cell" data-slot="2-2"><div class="slot-content">選修物理<br>-力學一</div></td>
         <td class="slot-cell" data-slot="2-3"><div class="slot-content">英語文</div></td>
@@ -1387,7 +1430,6 @@
       </tr>
       <tr>
         <td class="cell-period">第<br>三<br>節</td>
-        <td class="cell-time">10:10<span class="time-tilde">~</span>11:00</td>
         <td class="slot-cell" data-slot="3-1"><div class="slot-content">體育</div></td>
         <td class="slot-cell" data-slot="3-2"><div class="slot-content">英語文</div></td>
         <td class="slot-cell" data-slot="3-3"><div class="slot-content">體育</div></td>
@@ -1396,19 +1438,14 @@
       </tr>
       <tr>
         <td class="cell-period">第<br>四<br>節</td>
-        <td class="cell-time">11:10<span class="time-tilde">~</span>12:00</td>
         <td class="slot-cell" data-slot="4-1"><div class="slot-content">國語文</div></td>
         <td class="slot-cell" data-slot="4-2"><div class="slot-content">英語文</div></td>
         <td class="slot-cell" data-slot="4-3"><div class="slot-content">新媒體藝<br>術</div></td>
         <td class="slot-cell" data-slot="4-4"><div class="slot-content">英語文</div></td>
         <td class="slot-cell" data-slot="4-5"><div class="slot-content">彈性學習</div></td>
       </tr>
-
-      <!-- 下午 -->
       <tr>
-        <td rowspan="4" class="cell-ampm">下<br><br>午</td>
         <td class="cell-period">第<br>五<br>節</td>
-        <td class="cell-time">13:00<span class="time-tilde">~</span>13:50</td>
         <td class="slot-cell" data-slot="5-1"><div class="slot-content">數學</div></td>
         <td class="slot-cell" data-slot="5-2"><div class="slot-content">國語文</div></td>
         <td class="slot-cell" data-slot="5-3"><div class="slot-content">國語文</div></td>
@@ -1417,7 +1454,6 @@
       </tr>
       <tr>
         <td class="cell-period">第<br>六<br>節</td>
-        <td class="cell-time">14:00<span class="time-tilde">~</span>14:50</td>
         <td class="slot-cell" data-slot="6-1"><div class="slot-content">數學</div></td>
         <td class="slot-cell" data-slot="6-2"><div class="slot-content">數學</div></td>
         <td class="slot-cell" data-slot="6-3"><div class="slot-content">國語文</div></td>
@@ -1426,21 +1462,21 @@
       </tr>
       <tr>
         <td class="cell-period">第<br>七<br>節</td>
-        <td class="cell-time">15:10<span class="time-tilde">~</span>16:00</td>
         <td class="slot-cell" data-slot="7-1"><div class="slot-content">基本設計</div></td>
         <td class="slot-cell" data-slot="7-2"><div class="slot-content">數學</div></td>
         <td class="slot-cell" data-slot="7-3"><div class="slot-content">班會</div></td>
         <td class="slot-cell" data-slot="7-4"><div class="slot-content">地理</div></td>
         <td class="slot-cell" data-slot="7-5"><div class="slot-content">資料科學</div></td>
       </tr>
+
+      <!-- 其他事項 -->
       <tr>
-        <td class="cell-period">第<br>八<br>節</td>
-        <td class="cell-time">16:10<span class="time-tilde">~</span>17:00</td>
-        <td class="slot-cell" data-slot="8-1"><div class="slot-content"></div></td>
-        <td class="slot-cell" data-slot="8-2"><div class="slot-content"></div></td>
-        <td class="slot-cell" data-slot="8-3"><div class="slot-content"></div></td>
-        <td class="slot-cell" data-slot="8-4"><div class="slot-content"></div></td>
-        <td class="slot-cell" data-slot="8-5"><div class="slot-content"></div></td>
+        <td class="cell-period" style="font-size:clamp(10px, 2.5vw, 12px); line-height:1.2; padding:4px 1px !important;">其<br>他<br>事<br>項</td>
+        <td class="slot-cell" data-slot="9-1"><div class="slot-content">其他事項</div></td>
+        <td class="slot-cell" data-slot="9-2"><div class="slot-content">其他事項</div></td>
+        <td class="slot-cell" data-slot="9-3"><div class="slot-content">其他事項</div></td>
+        <td class="slot-cell" data-slot="9-4"><div class="slot-content">其他事項</div></td>
+        <td class="slot-cell" data-slot="9-5"><div class="slot-content">其他事項</div></td>
       </tr>
     </tbody>
   </table>
@@ -1589,6 +1625,70 @@
   </div>
 </div>
 
+<!-- AI 課堂事項智慧辨識與確認彈窗 -->
+<div class="modal-overlay" id="aiImportModal" style="display:none; z-index:10003;">
+  <div class="modal-content" id="aiImportModalContent" style="max-width:540px; text-align:left;">
+    <div class="modal-header">
+      <div style="display:flex; align-items:center; gap:8px;">
+        <span class="confirm-card-badge" style="background:#000; color:#fff; border-color:#000;">Gemini AI</span>
+        <div>
+          <div class="modal-title" style="font-size:16px;">AI 待辦事項智慧解析</div>
+          <div class="modal-week-indicator">自動解析群組通知訊息並歸納至對應課堂或待辦事項</div>
+        </div>
+      </div>
+      <button class="close-btn" onclick="closeAiImportModal()">&times;</button>
+    </div>
+
+    <!-- 階段 1: 輸入原始訊息 -->
+    <div id="aiStepInput" style="display:block;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <span style="font-size:13px; color:#334155; line-height:1.5;">貼上群組或聯絡簿訊息（AI 自動辨識日期、時段與待辦）：</span>
+        <span id="aiCharCounter" style="font-size:12px; color:#64748b; font-weight:600;">0 / 500 字</span>
+      </div>
+      <textarea id="aiRawMessageInput" maxlength="500" class="form-control" rows="10" style="width:100%; min-height:220px; font-family:inherit; font-size:13.5px; line-height:1.6; padding:12px; resize:vertical; margin-bottom:10px; box-sizing:border-box;" placeholder="在此貼上通知或聯絡簿訊息文字 (限制 500 字以內)..." oninput="updateAiCharCounter()"></textarea>
+
+      <!-- Cloudflare Turnstile 人機驗證 -->
+      <div style="margin-bottom:12px;">
+        <div style="font-size:12px; font-weight:700; color:#475569; margin-bottom:6px;">安全驗證</div>
+        <div id="aiTurnstileContainer" style="min-height:65px; display:flex; align-items:center;"></div>
+      </div>
+
+      <div style="display:flex; justify-content:flex-end; align-items:center; gap:8px; margin-top:4px;">
+        <button type="button" class="sec-btn" onclick="closeAiImportModal()">取消</button>
+        <button type="button" class="add-btn" id="btnStartAiParse" onclick="startAiParse()" style="padding:7px 20px; font-weight:700;">
+          <span>開始解析</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 階段 2: 解析結果確認 (加入前使用者確認) -->
+    <div id="aiStepConfirm" style="display:none;">
+      <div id="aiParseSummary" style="font-size:13px; font-weight:700; color:#0f172a; margin-bottom:8px; padding:7px 10px; background:#f1f5f9; border-left:3px solid #000;">
+        解析完成
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px; color:#64748b; margin-bottom:8px;">
+        <span>請確認或微調下方事項與安排項目，確認無誤後點擊「確認加入」：</span>
+        <button type="button" class="sec-btn" onclick="toggleSelectAllAiTasks()" style="font-size:11px; padding:2px 6px;">全選/全取消</button>
+      </div>
+
+      <div id="aiTasksListContainer" style="max-height:340px; overflow-y:auto; border:1px solid #000; padding:8px; margin-bottom:12px; background:#fafafa;">
+        <!-- 動態渲染待確認事項列表 -->
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; border-top:1px solid #e2e8f0; padding-top:10px;">
+        <button type="button" class="sec-btn" onclick="backToAiInput()" style="font-size:12px; padding:6px 12px;">返回修改文字</button>
+        <div style="display:flex; gap:8px;">
+          <button type="button" class="sec-btn" onclick="closeAiImportModal()">放棄</button>
+          <button type="button" class="add-btn" id="btnConfirmAiAdd" onclick="confirmAiTasksAdd()" style="padding:6px 18px; font-weight:700;">
+            確認加入課表
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- 自訂確認與通知卡片 (取代系統原生彈窗) -->
 <div class="confirm-card-overlay" id="customConfirmOverlay">
   <div class="confirm-card" id="customConfirmCard">
@@ -1625,10 +1725,6 @@
         <span>使用 LINE 帳號登入</span>
       </button>
 
-      <a href="https://liff.line.me/2011704805-ONtwaq84" target="_blank" rel="noopener" id="btnOpenInLineMiniApp" class="sec-btn" style="margin-bottom:10px; width:100%; display:flex; align-items:center; justify-content:center; gap:6px; text-decoration:none; color:#000; font-size:13px; font-weight:700; background:#f8fafc; border:1px solid #000; padding:8px 12px; box-sizing:border-box;">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="#06c755" style="flex-shrink:0;"><path d="M24 10.304c0-5.369-5.383-9.738-12-9.738-6.616 0-12 4.369-12 9.738 0 4.814 4.269 8.846 10.019 9.577.39.085.922.259 1.057.595.12.302.079.774.039 1.08l-.164 1.026c-.05.313-.24 1.226 1.074.669 1.314-.557 7.098-4.223 9.684-7.228 1.542-1.745 2.291-3.528 2.291-5.719z"/></svg>
-        <span>在 LINE App 中開啟 (MINI App)</span>
-      </a>
       <div style="font-size:12px; color:#64748b; line-height:1.5;">
         * 點擊登入後將前往 LINE 官方授權頁面，確認後自動跳轉返回本系統。
       </div>
@@ -1755,6 +1851,9 @@
   let currentUser = null;
   let currentLiffId = "2011704805-ONtwaq84";
   let currentLineChannelId = "2011709555";
+  let currentTurnstileSiteKey = "1x00000000000000000000AA";
+  let turnstileWidgetId = null;
+  let currentTurnstileToken = "";
   let liffInitPromise = null;
 
   function isUserLoggedIn() {
@@ -1951,17 +2050,13 @@
       if (json.success && json.data) {
         if (json.data.line_liff_id) currentLiffId = json.data.line_liff_id.trim();
         if (json.data.line_channel_id) currentLineChannelId = json.data.line_channel_id.trim();
+        if (json.data.turnstile_site_key) currentTurnstileSiteKey = json.data.turnstile_site_key.trim();
       }
     } catch (e) {}
 
     const noticeEl = document.getElementById("liffStatusNotice");
     if (noticeEl && currentLiffId) {
       noticeEl.innerText = `LINE MINI App 運作中 (ID: ${currentLiffId.substring(0, 8)}...)`;
-    }
-
-    const miniAppBtn = document.getElementById("btnOpenInLineMiniApp");
-    if (miniAppBtn && currentLiffId) {
-      miniAppBtn.href = `https://liff.line.me/${currentLiffId}`;
     }
 
     // 等待 LIFF SDK 非同步載入完成 (最多 8 秒)
@@ -2310,17 +2405,16 @@
 
   const STORAGE_KEY = "ckhs_class_schedule_todos_v2";
   const dayNames = ["", "星期一", "星期二", "星期三", "星期四", "星期五"];
-  const periodNames = [
-    "早自習",
-    "第一節 (08:10~09:00)",
-    "第二節 (09:10~10:00)",
-    "第三節 (10:10~11:00)",
-    "第四節 (11:10~12:00)",
-    "第五節 (13:00~13:50)",
-    "第六節 (14:00~14:50)",
-    "第七節 (15:10~16:00)",
-    "第八節 (16:10~17:00)"
-  ];
+  const periodNames = {
+    1: "第一節",
+    2: "第二節",
+    3: "第三節",
+    4: "第四節",
+    5: "第五節",
+    6: "第六節",
+    7: "第七節",
+    9: "其他事項"
+  };
 
   const SEMESTER_START = new Date(2026, 7, 31); // 2026-08-31 Monday = Week 1
   const TOTAL_WEEKS = 21;
@@ -2410,23 +2504,6 @@
     const todayStr = `${now.getFullYear()}年${pad(now.getMonth()+1)}月${pad(now.getDate())}日 ${dayNames[now.getDay() === 0 ? 7 : now.getDay()] || ''}`;
     const todayEl = document.getElementById("todayDisplayStr");
     if (todayEl) todayEl.innerText = `今天是：${todayStr}`;
-
-    const tag = document.getElementById("currentWeekStatusTag");
-    if (tag) {
-      if (currentWeek === ACTUAL_CURRENT_WEEK) {
-        tag.className = "week-indicator-tag tag-is-current-week";
-        tag.innerText = "本週 (第 " + currentWeek + " 週)";
-      } else if (currentWeek === ACTUAL_CURRENT_WEEK + 1) {
-        tag.className = "week-indicator-tag tag-is-next-week";
-        tag.innerText = "下週 (第 " + currentWeek + " 週)";
-      } else if (currentWeek < ACTUAL_CURRENT_WEEK) {
-        tag.className = "week-indicator-tag tag-is-other-week";
-        tag.innerText = "歷史週次";
-      } else {
-        tag.className = "week-indicator-tag tag-is-other-week";
-        tag.innerText = "未來第 " + currentWeek + " 週";
-      }
-    }
 
     // 更新課表表頭今天與明天的高亮 (僅在查看本週時高亮今天與明天)
     const todayJs = now.getDay();
@@ -2537,20 +2614,79 @@
     other: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>'
   };
 
-  // 清理重複的類別文字前綴 (避免「[考試] 考試：2」重複書寫兩次)
+  // 繁體中文數字轉阿拉伯數字
+  function convertChineseNum(str) {
+    const chMap = { '一': '1', '二': '2', '三': '3', '四': '4', '五': '5', '六': '6', '七': '7', '八': '8', '九': '9', '十': '10' };
+    return str.replace(/[一二三四五六七八九十]/g, m => chMap[m] || m);
+  }
+
+  // 正規化事項文字以利判斷重複 (忽略標籤、課次寫法差異、空格與標點)
+  function normalizeTaskText(str) {
+    if (!str || typeof str !== 'string') return "";
+    let s = str.trim().toLowerCase();
+    s = s.replace(/^\[[^\]]+\]\s*/g, '');
+    s = s.replace(/^【[^】]+】\s*/g, '');
+    s = s.replace(/^(考試|小考|測驗|段考|作業|習作|報告|帶東西|帶來|記得帶|事項|待辦)[:：\s]*/g, '');
+    s = s.replace(/^考[:：\s]*/g, '');
+
+    // 中文課次轉換：第三課 / 第3課 / Unit 3 / U3 -> l3
+    s = s.replace(/第([一二三四五六七八九十\d]+)[課單元章節]/g, (match, p1) => `l${convertChineseNum(p1)}`);
+    s = s.replace(/unit\s*(\d+)/g, 'l$1');
+    s = s.replace(/u(\d+)/g, 'l$1');
+    s = s.replace(/lesson\s*(\d+)/g, 'l$1');
+
+    // 移除所有標點與空白
+    s = s.replace(/[\s\-_,:：；;。，、!！?？~～()（）]/g, '');
+    return s;
+  }
+
+  // 判斷兩事項是否重複 (包含全等、課次等價與主幹字串涵蓋)
+  function isTaskDuplicate(newText, existingList) {
+    if (!newText || !Array.isArray(existingList) || existingList.length === 0) {
+      return { isDuplicate: false };
+    }
+    const normNew = normalizeTaskText(newText);
+    if (!normNew) return { isDuplicate: false };
+
+    for (const item of existingList) {
+      const existText = item.text || "";
+      const normExist = normalizeTaskText(existText);
+      if (!normExist) continue;
+
+      if (normNew === normExist) {
+        return { isDuplicate: true, matchedItem: item };
+      }
+
+      if (normNew.length >= 3 && normExist.length >= 3) {
+        if (normNew.includes(normExist) || normExist.includes(normNew)) {
+          const minLen = Math.min(normNew.length, normExist.length);
+          const maxLen = Math.max(normNew.length, normExist.length);
+          if (minLen / maxLen >= 0.6) {
+            return { isDuplicate: true, matchedItem: item };
+          }
+        }
+      }
+    }
+    return { isDuplicate: false };
+  }
+
+  // 清理重複的類別文字前綴 (徹底清除 [考]、[考試] 等，讓標籤與內文不再重複)
   function cleanTaskText(text, cat) {
     if (!text) return "";
     let cleaned = text.trim();
+    cleaned = cleaned.replace(/^(\[考\]|【考】|\[考試\]|【考試】|考試[:：\s]*)/i, '');
+    cleaned = cleaned.replace(/^(\[作\]|【作】|\[作業\]|【作業】|作業[:：\s]*)/i, '');
+    cleaned = cleaned.replace(/^(\[帶\]|【帶】|\[帶東西\]|【帶東西】|帶東西[:：\s]*|帶來[:：\s]*)/i, '');
+    cleaned = cleaned.replace(/^(\[事\]|【事】|\[事項\]|【事項】|\[待辦\]|【待辦】|待辦[:：\s]*|事項[:：\s]*)/i, '');
+    cleaned = cleaned.trim();
     if (cat === 'exam') {
-      cleaned = cleaned.replace(/^(\[考試\]|【考試】|考試[:：\s]*)/i, '').trim();
+      cleaned = cleaned.replace(/^考[:：\s]*/i, '');
     } else if (cat === 'homework') {
-      cleaned = cleaned.replace(/^(\[作業\]|【作業】|作業[:：\s]*)/i, '').trim();
+      cleaned = cleaned.replace(/^作業[:：\s]*/i, '');
     } else if (cat === 'bring') {
-      cleaned = cleaned.replace(/^(\[帶東西\]|【帶東西】|帶東西[:：\s]*|\[帶\]|【帶】|帶[:：\s]*)/i, '').trim();
-    } else {
-      cleaned = cleaned.replace(/^(\[事項\]|【事項】|事項[:：\s]*|\[待辦\]|【待辦】|待辦[:：\s]*)/i, '').trim();
+      cleaned = cleaned.replace(/^(帶東西|帶來|記得帶來|記得帶|帶)[:：\s]*/i, '');
     }
-    return cleaned || text;
+    return cleaned.trim() || text;
   }
 
   function updateCellBadges() {
@@ -2656,6 +2792,7 @@
       const txt = document.createElement("span");
       txt.className = "todo-item-text";
       txt.innerText = displayText;
+      txt.title = displayText;
 
       left.appendChild(chk);
       left.appendChild(catBadge);
@@ -2739,7 +2876,7 @@
     const diffDays = Math.round((slotZero - todayZero) / 86400000);
 
     const titleEl = document.getElementById("modalSlotTitle");
-    titleEl.innerText = `${dayNames[dayIdx]} ${periodNames[periodIdx]}`;
+    titleEl.innerText = periodIdx === 9 ? `${dayNames[dayIdx]} 其他事項` : `${dayNames[dayIdx]} ${periodNames[periodIdx] || `第${periodIdx}節`}`;
 
     const relTag = document.getElementById("modalRelativeTag");
     const warnBar = document.getElementById("modalWarningBar");
@@ -2773,7 +2910,7 @@
       warnBar.innerText = `注意：此為未來「第 ${currentWeek} 週 (${mm}/${dd})」之預先排程。`;
     }
 
-    document.getElementById("modalSlotSubject").innerText = subjectName || "(無排定課程)";
+    document.getElementById("modalSlotSubject").innerText = periodIdx === 9 ? "非課堂事項 / 當日其他待辦" : (subjectName || "(無排定課程)");
     document.getElementById("modalExactDateStr").innerText = `${yyyy}年${mm}月${dd}日 (${dayNames[dayIdx]}) ｜ 第 ${currentWeek} 週`;
 
     document.getElementById("todoInput").value = "";
@@ -3379,6 +3516,498 @@
       await customAlert("儲存失敗，請檢查後端連線。", "連線錯誤");
     }
   }
+
+  // --- AI 智慧解析課堂事項 ---
+  let aiParsedTasks = [];
+
+  function initOrResetAiTurnstile() {
+    currentTurnstileToken = "";
+    const container = document.getElementById("aiTurnstileContainer");
+    if (!container) return;
+
+    if (window.turnstile) {
+      try {
+        if (turnstileWidgetId !== null) {
+          window.turnstile.reset(turnstileWidgetId);
+        } else {
+          turnstileWidgetId = window.turnstile.render("#aiTurnstileContainer", {
+            sitekey: currentTurnstileSiteKey || "1x00000000000000000000AA",
+            theme: "light",
+            callback: function(token) {
+              currentTurnstileToken = token;
+            },
+            "expired-callback": function() {
+              currentTurnstileToken = "";
+            },
+            "error-callback": function() {
+              currentTurnstileToken = "";
+            }
+          });
+        }
+      } catch (err) {
+        console.error("Turnstile 初始化異常:", err);
+      }
+    } else {
+      let attempts = 0;
+      const interval = setInterval(() => {
+        attempts++;
+        if (window.turnstile) {
+          clearInterval(interval);
+          initOrResetAiTurnstile();
+        } else if (attempts > 30) {
+          clearInterval(interval);
+        }
+      }, 200);
+    }
+  }
+
+  function openAiImportModal() {
+    if (!isUserLoggedIn()) {
+      showLoginGate("請先使用 LINE 登入後再使用 AI 解析加入功能。");
+      return;
+    }
+    const modalEl = document.getElementById("aiImportModal");
+    const contentEl = document.getElementById("aiImportModalContent");
+    modalEl.classList.remove("is-closing");
+    contentEl.classList.remove("is-closing");
+    contentEl.style.animation = 'none';
+    contentEl.offsetHeight; // trigger reflow
+    contentEl.style.animation = '';
+    modalEl.style.display = "flex";
+
+    backToAiInput();
+    setTimeout(initOrResetAiTurnstile, 50);
+  }
+  window.openAiImportModal = openAiImportModal;
+
+  function closeAiImportModal() {
+    const modalEl = document.getElementById("aiImportModal");
+    const contentEl = document.getElementById("aiImportModalContent");
+    modalEl.classList.add("is-closing");
+    contentEl.classList.add("is-closing");
+    setTimeout(() => {
+      modalEl.style.display = "none";
+      modalEl.classList.remove("is-closing");
+      contentEl.classList.remove("is-closing");
+    }, 180);
+  }
+  window.closeAiImportModal = closeAiImportModal;
+
+  document.getElementById("aiImportModal").onclick = (e) => {
+    if (e.target.id === "aiImportModal") closeAiImportModal();
+  };
+
+  function backToAiInput() {
+    const stepInput = document.getElementById("aiStepInput");
+    const stepConfirm = document.getElementById("aiStepConfirm");
+    if (stepInput) stepInput.style.display = "block";
+    if (stepConfirm) stepConfirm.style.display = "none";
+    initOrResetAiTurnstile();
+  }
+  function updateAiCharCounter() {
+    const el = document.getElementById("aiRawMessageInput");
+    const counter = document.getElementById("aiCharCounter");
+    if (!el || !counter) return;
+    const len = el.value.length;
+    counter.innerText = `${len} / 500 字`;
+    if (len >= 500) {
+      counter.style.color = '#ef4444';
+    } else if (len >= 450) {
+      counter.style.color = '#f59e0b';
+    } else {
+      counter.style.color = '#64748b';
+    }
+  }
+  window.updateAiCharCounter = updateAiCharCounter;
+
+  async function startAiParse() {
+    if (!isUserLoggedIn()) {
+      showLoginGate("請先使用 LINE 登入後再進行 AI 解析。");
+      return;
+    }
+    const inputEl = document.getElementById("aiRawMessageInput") || document.getElementById("aiRawTextInput");
+    const text = (inputEl ? inputEl.value : "").trim();
+    if (!text) {
+      await customAlert("請輸入或貼上要解析的通知或聯絡事項文字！", "提示");
+      return;
+    }
+    if (text.length > 500) {
+      await customAlert("文字長度超過 500 字限制，請縮減內容後再試。", "超過字數限制");
+      return;
+    }
+
+    // 檢查 Cloudflare Turnstile 人機驗證
+    let token = currentTurnstileToken;
+    if (!token && window.turnstile && turnstileWidgetId !== null) {
+      token = window.turnstile.getResponse(turnstileWidgetId);
+    }
+    if (!token) {
+      await customAlert("請先完成 Cloudflare 人機驗證！", "驗證提示");
+      return;
+    }
+
+    const parseBtn = document.getElementById("btnStartAiParse") || document.getElementById("aiParseBtn");
+    let originalHtml = "";
+    if (parseBtn) {
+      originalHtml = parseBtn.innerHTML;
+      parseBtn.disabled = true;
+      parseBtn.innerHTML = `
+        <span style="display:inline-flex; align-items:center; gap:6px;">
+          <svg viewBox="0 0 50 50" style="width:14px;height:14px;display:inline-block;vertical-align:middle;animation:spin 1s linear infinite;">
+            <circle cx="25" cy="25" r="20" fill="none" stroke="#fff" stroke-width="5" stroke-dasharray="80" stroke-dashoffset="60"></circle>
+          </svg>
+          <span>AI 解析中...</span>
+        </span>
+      `;
+    }
+
+    try {
+      const res = await fetch('/api/ai/parse-tasks', {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ message: text, text: text, turnstileToken: token })
+      });
+
+      if (res.status === 401 || res.status === 403) {
+        const errJson = await res.json().catch(() => ({}));
+        if (errJson && errJson.error && errJson.error.includes("Cloudflare")) {
+          await customAlert(errJson.error, "驗證失敗");
+          if (window.turnstile && turnstileWidgetId !== null) {
+            window.turnstile.reset(turnstileWidgetId);
+            currentTurnstileToken = "";
+          }
+          return;
+        }
+        showLoginGate("登入已失效，請重新登入後再使用 AI 解析。");
+        return;
+      }
+
+      const json = await res.json();
+      if (!json.success) {
+        if (json.code === 'MISSING_API_KEY' || (json.error && json.error.includes('API Key'))) {
+          await customAlert("尚未設定 Google Gemini API Key。\n請於伺服器環境變數中設定 GEMINI_API_KEY。", "需要設定 API Key");
+        } else {
+          await customAlert("AI 解析失敗：" + (json.error || "未知錯誤"), "解析錯誤");
+        }
+        if (window.turnstile && turnstileWidgetId !== null) {
+          window.turnstile.reset(turnstileWidgetId);
+          currentTurnstileToken = "";
+        }
+        return;
+      }
+
+      const tasks = json.data?.tasks || json.tasks || [];
+      if (!tasks.length) {
+        await customAlert("AI 未在該段文字中解析出具體的課堂待辦事項，請檢查文字內容或補充資訊。", "未解析出事項");
+        if (window.turnstile && turnstileWidgetId !== null) {
+          window.turnstile.reset(turnstileWidgetId);
+          currentTurnstileToken = "";
+        }
+        return;
+      }
+
+      aiParsedTasks = tasks.map((t, idx) => ({
+        ...t,
+        _id: 'task_' + idx,
+        selected: true
+      }));
+
+      renderAiConfirmList(json.summary || json.data?.summary);
+      const stepInput = document.getElementById("aiStepInput");
+      const stepConfirm = document.getElementById("aiStepConfirm");
+      if (stepInput) stepInput.style.display = "none";
+      if (stepConfirm) stepConfirm.style.display = "block";
+    } catch (e) {
+      console.error("AI parse error:", e);
+      await customAlert("無法連線至伺服器或網路錯誤：" + (e.message || "請稍後再試"), "連線失敗");
+    } finally {
+      if (parseBtn) {
+        parseBtn.disabled = false;
+        parseBtn.innerHTML = originalHtml || "<span>開始解析</span>";
+      }
+      if (window.turnstile && turnstileWidgetId !== null) {
+        try {
+          window.turnstile.reset(turnstileWidgetId);
+        } catch (_) {}
+      }
+      currentTurnstileToken = "";
+    }
+  }
+  window.startAiParse = startAiParse;
+
+  function getAllScheduleSlots() {
+    const slots = [];
+    document.querySelectorAll(".slot-cell").forEach(cell => {
+      const slot = cell.getAttribute("data-slot");
+      if (!slot) return;
+      const [pStr, dStr] = slot.split("-");
+      const p = parseInt(pStr, 10);
+      const d = parseInt(dStr, 10);
+      const subj = cell.querySelector(".slot-content")?.innerText.replace(/\n/g, "") || (p === 9 ? "其他事項" : "課堂");
+      const pName = p === 9 ? "其他事項" : (periodNames[p] || `第${p}節`);
+      const dayName = ["", "週一", "週二", "週三", "週四", "週五"][d] || `週${d}`;
+      slots.push({ slot, p, d, subj, pName, dayName, label: p === 9 ? `${dayName} 其他事項 (非課堂)` : `${dayName} ${pName} (${subj})` });
+    });
+    const map = new Map();
+    slots.forEach(s => {
+      if (!map.has(s.slot)) map.set(s.slot, s);
+    });
+    return Array.from(map.values()).sort((a,b) => {
+      if (a.d !== b.d) return a.d - b.d;
+      return a.p - b.p;
+    });
+  }
+
+  function renderAiConfirmList(customSummary) {
+    const container = document.getElementById("aiTasksListContainer") || document.getElementById("aiTasksList");
+    const summaryEl = document.getElementById("aiParseSummary") || document.getElementById("aiConfirmStats");
+    const confirmBtn = document.getElementById("btnConfirmAiAdd") || document.getElementById("aiConfirmAddBtn");
+    if (!container) return;
+
+    container.innerHTML = "";
+    const allSlots = getAllScheduleSlots();
+
+    const catConfig = {
+      exam: { name: '考試', color: '#DC2626', bg: '#FEE2E2' },
+      homework: { name: '作業', color: '#D97706', bg: '#FEF3C7' },
+      bring: { name: '帶東西', color: '#059669', bg: '#D1FAE5' },
+      other: { name: '事項', color: '#475569', bg: '#F1F5F9' }
+    };
+
+    aiParsedTasks.forEach((item) => {
+      const fullKey = item.full_key || `w${item.week_num || item.week}_${item.slot_key}`;
+      const existingList = todosData[fullKey] || [];
+      const dupCheck = isTaskDuplicate(item.task_text || item.content || item.text, existingList);
+      const isDup = dupCheck.isDuplicate;
+
+      // 初次偵測到重複時自動取消勾選
+      if (item._userToggled !== true && isDup) {
+        item.selected = false;
+      }
+
+      const card = document.createElement("div");
+      card.className = "ai-task-card" + (item.selected ? " selected" : "");
+      card.id = `ai_card_${item._id}`;
+
+      const curCat = catConfig[item.category] || catConfig.other;
+
+      let slotOptionsHtml = "";
+      allSlots.forEach(s => {
+        const isSelected = (s.slot === item.slot_key);
+        slotOptionsHtml += `<option value="${s.slot}" data-day="${s.d}" data-period="${s.p}" data-subj="${escapeHtml(s.subj)}" ${isSelected ? 'selected' : ''}>${escapeHtml(s.label)}</option>`;
+      });
+
+      const dupWarningHtml = isDup ? `
+        <div style="background:#fffbeb; color:#b45309; border:1px solid #fde68a; padding:5px 9px; border-radius:4px; font-size:12px; font-weight:700; margin-bottom:8px; display:flex; align-items:center; gap:5px;">
+          <span>該項目/時段已存在類似事項：「${escapeHtml(dupCheck.matchedItem.text)}」(已自動取消勾選)</span>
+        </div>
+      ` : '';
+
+      // 清理預設填入文字，避免殘留 [考] 等標籤
+      const cleanContent = cleanTaskText(item.task_text || item.content || item.text || '', item.category);
+
+      card.innerHTML = `
+        <div style="display:flex; align-items:flex-start; gap:10px;">
+          <input type="checkbox" id="chk_${item._id}" ${item.selected ? 'checked' : ''} style="width:18px; height:18px; margin-top:3px; cursor:pointer;" onchange="toggleAiTaskSelect('${item._id}')" />
+          <div style="flex:1; min-width:0;">
+            ${dupWarningHtml}
+            <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; margin-bottom:8px;">
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <span class="ai-date-badge" style="background:#e0e7ff; color:#3730a3;">${escapeHtml(item.date || '')} (${escapeHtml(item.day_name || '')}) 第${item.week_num || item.week}週</span>
+                <span class="ai-date-badge" style="background:${curCat.bg}; color:${curCat.color}; font-weight:700;">${curCat.name}</span>
+              </div>
+              <div style="display:flex; align-items:center; gap:4px;">
+                <button type="button" class="sec-btn" style="padding:2px 8px; font-size:11px;" onclick="cycleAiTaskCategory('${item._id}')" title="點擊切換類別 (考/作/帶/一般)">切換類別</button>
+              </div>
+            </div>
+
+            <div style="margin-bottom:8px;">
+              <label style="font-size:12px; font-weight:600; color:#334155; display:block; margin-bottom:3px;">安排至課程或項目：</label>
+              <select class="ai-slot-selector" id="slot_${item._id}" onchange="updateAiTaskSlot('${item._id}', this)">
+                ${slotOptionsHtml}
+              </select>
+            </div>
+
+            <div>
+              <label style="font-size:12px; font-weight:600; color:#334155; display:block; margin-bottom:3px;">事項內容 (確認或編輯修正)：</label>
+              <input type="text" class="input-text" id="text_${item._id}" value="${escapeHtml(cleanContent)}" style="width:100%; box-sizing:border-box; padding:6px 10px; font-size:13px; font-weight:500;" oninput="updateAiTaskText('${item._id}', this.value)" />
+            </div>
+
+            ${item.original_text ? `<div style="font-size:11px; color:#64748b; margin-top:4px; font-style:italic;">原文擷取: "${escapeHtml(item.original_text)}"</div>` : ''}
+          </div>
+        </div>
+      `;
+      container.appendChild(card);
+    });
+
+    const selectedCount = aiParsedTasks.filter(t => t.selected).length;
+    if (summaryEl) {
+      summaryEl.innerText = customSummary || `已成功解析出 ${aiParsedTasks.length} 項事項 (已選取 ${selectedCount} 項)，請確認或微調後加入課表：`;
+    }
+    if (confirmBtn) {
+      confirmBtn.innerHTML = `確認加入課表 (${selectedCount} 項)`;
+      confirmBtn.disabled = selectedCount === 0;
+    }
+  }
+
+  function toggleAiTaskSelect(id) {
+    const item = aiParsedTasks.find(t => t._id === id);
+    if (!item) return;
+    item._userToggled = true;
+    item.selected = !item.selected;
+    const card = document.getElementById(`ai_card_${id}`);
+    if (card) {
+      if (item.selected) card.classList.add("selected");
+      else card.classList.remove("selected");
+    }
+    const chk = document.getElementById(`chk_${id}`);
+    if (chk) chk.checked = item.selected;
+
+    const selectedCount = aiParsedTasks.filter(t => t.selected).length;
+    const summaryEl = document.getElementById("aiParseSummary") || document.getElementById("aiConfirmStats");
+    const confirmBtn = document.getElementById("btnConfirmAiAdd") || document.getElementById("aiConfirmAddBtn");
+    if (summaryEl) {
+      summaryEl.innerText = `已解析出 ${aiParsedTasks.length} 項事項 (已選取 ${selectedCount} 項)，請確認或微調後加入課表：`;
+    }
+    if (confirmBtn) {
+      confirmBtn.innerHTML = `確認加入課表 (${selectedCount} 項)`;
+      confirmBtn.disabled = selectedCount === 0;
+    }
+  }
+  window.toggleAiTaskSelect = toggleAiTaskSelect;
+
+  function toggleSelectAllAiTasks() {
+    const allSelected = aiParsedTasks.every(t => t.selected);
+    aiParsedTasks.forEach(t => {
+      t._userToggled = true;
+      t.selected = !allSelected;
+    });
+    renderAiConfirmList();
+  }
+  window.toggleSelectAllAiTasks = toggleSelectAllAiTasks;
+
+  function cycleAiTaskCategory(id) {
+    const item = aiParsedTasks.find(t => t._id === id);
+    if (!item) return;
+    const cats = ['exam', 'homework', 'bring', 'other'];
+    const curIdx = cats.indexOf(item.category);
+    const nextIdx = (curIdx + 1) % cats.length;
+    item.category = cats[nextIdx];
+    renderAiConfirmList();
+  }
+  window.cycleAiTaskCategory = cycleAiTaskCategory;
+
+  function updateAiTaskSlot(id, selectEl) {
+    const item = aiParsedTasks.find(t => t._id === id);
+    if (!item) return;
+    const opt = selectEl.options[selectEl.selectedIndex];
+    item.slot_key = selectEl.value;
+    item.period_num = parseInt(opt.getAttribute("data-period"), 10);
+    item.subject = opt.getAttribute("data-subj") || item.subject;
+    item.full_key = `w${item.week_num || item.week}_${item.slot_key}`;
+    delete item._userToggled; // 切換時段/項目後重新判斷重複狀態
+    renderAiConfirmList();
+  }
+  window.updateAiTaskSlot = updateAiTaskSlot;
+
+  function updateAiTaskText(id, text) {
+    const item = aiParsedTasks.find(t => t._id === id);
+    if (item) {
+      item.task_text = text;
+      item.content = text;
+      item.text = text;
+    }
+  }
+  window.updateAiTaskText = updateAiTaskText;
+
+  async function confirmAiTasksAdd() {
+    if (!isUserLoggedIn()) {
+      showLoginGate("請先登入後再儲存事項。");
+      return;
+    }
+
+    const chosen = aiParsedTasks.filter(t => t.selected);
+    if (!chosen.length) {
+      await customAlert("請至少勾選一項要加入的事項！", "提示");
+      return;
+    }
+
+    const confirmBtn = document.getElementById("btnConfirmAiAdd") || document.getElementById("aiConfirmAddBtn");
+    if (confirmBtn) {
+      confirmBtn.disabled = true;
+      confirmBtn.innerText = "加入中...";
+    }
+
+    try {
+      const nowIso = new Date().toISOString();
+      const authorObj = {
+        name: currentUser.displayName || currentUser.name || "使用者",
+        userId: currentUser.userId || "",
+        pictureUrl: currentUser.pictureUrl || ""
+      };
+
+      // 正則過濾任何 Emoji 表情符號
+      const cleanNoEmoji = (str) => {
+        return (str || '').replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F700}-\u{1F77F}\u{1F780}-\u{1F7FF}\u{1F800}-\u{1F8FF}\u{1F900}-\u{1F9FF}\u{1FA00}-\u{1FA6F}\u{1FA70}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, '').trim();
+      };
+
+      let addedCount = 0;
+      let skippedCount = 0;
+
+      chosen.forEach(item => {
+        const fullKey = item.full_key || `w${item.week_num || item.week}_${item.slot_key}`;
+        if (!todosData[fullKey]) {
+          todosData[fullKey] = [];
+        }
+
+        let rawText = cleanNoEmoji(item.task_text || item.content || item.text || "");
+        rawText = cleanTaskText(rawText, item.category);
+
+        // 寫入前再次防呆檢查是否重複
+        const dupCheck = isTaskDuplicate(rawText, todosData[fullKey]);
+        if (dupCheck.isDuplicate) {
+          skippedCount++;
+          return;
+        }
+
+        let tagPrefix = "";
+        if (item.category === 'exam') tagPrefix = "[考試] ";
+        else if (item.category === 'homework') tagPrefix = "[作業] ";
+        else if (item.category === 'bring') tagPrefix = "[帶東西] ";
+
+        const finalTaskText = tagPrefix ? (tagPrefix + rawText) : rawText;
+
+        todosData[fullKey].push({
+          text: finalTaskText,
+          done: false,
+          author: authorObj,
+          createdAt: nowIso
+        });
+        addedCount++;
+      });
+
+      saveTodos();
+      updateWeekView();
+      closeAiImportModal();
+
+      if (addedCount > 0 && skippedCount > 0) {
+        await customAlert(`已成功加入 ${addedCount} 項事項（已自動略過 ${skippedCount} 項重複事項）。`, "加入完成");
+      } else if (addedCount > 0) {
+        await customAlert(`已成功將 ${addedCount} 項事項加入課表！`, "加入完成");
+      } else {
+        await customAlert(`所選事項在該時段/項目中皆已存在，未重複加入。`, "略過重複事項");
+      }
+    } catch (e) {
+      console.error("Add AI tasks error:", e);
+      await customAlert("加入事項時發生錯誤，請稍後再試。", "錯誤");
+    } finally {
+      if (confirmBtn) {
+        confirmBtn.disabled = false;
+        confirmBtn.innerText = `確認加入課表 (${chosen.length} 項)`;
+      }
+    }
+  }
+  window.confirmAiTasksAdd = confirmAiTasksAdd;
 
   try { updateWeekView(); } catch (e) { console.error(e); }
   try { syncWithServer(); } catch (e) { console.error(e); }
