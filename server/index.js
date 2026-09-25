@@ -22,14 +22,42 @@ const {
   authenticate,
   requireAuth,
   requireAdmin,
-  createRateLimiter
+  createRateLimiter,
+  safeEqual
 } = require('./security');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
 
-// 1. CORS 配置 (允許合法跨域呼叫)
-app.use(cors());
+// 1. CORS 配置 (僅允許已知前端來源，避免任意網站讀取 API)
+const SITE_URL = process.env.SITE_URL || 'https://smartreminder-cwaw.onrender.com';
+const allowedOrigins = {
+  [SITE_URL]: true,
+  'https://smartreminder-cwaw.onrender.com': true,
+  'http://localhost:3001': true,
+  'http://localhost:5173': true,
+  'http://127.0.0.1:3001': true
+};
+app.use(cors({
+  origin(origin, callback) {
+    // 同源請求 (無 Origin header) 直接放行
+    if (!origin) return callback(null, true);
+    if (allowedOrigins[origin]) return callback(null, true);
+    return callback(new Error('CORS 來源不被允許'));
+  },
+  credentials: false
+}));
+
+// 統一的錯誤處理 (將 CORS 錯誤等轉為 403 JSON)
+app.use((err, req, res, next) => {
+  if (err && err.message === 'CORS 來源不被允許') {
+    return res.status(403).json({ success: false, error: 'Cross-Origin 請求不被允許' });
+  }
+  if (err) {
+    return res.status(400).json({ success: false, error: err.message });
+  }
+  next();
+});
 
 // 2. 嚴格安全性 HTTP 標頭防護 (OWASP 安全基準)
 app.use((req, res, next) => {
@@ -39,6 +67,7 @@ app.use((req, res, next) => {
   res.setHeader('X-XSS-Protection', '1; mode=block');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   next();
 });
 
@@ -236,10 +265,18 @@ app.delete('/api/schedules/:id', requireAuth, (req, res) => {
 // 4.5 管理員密鑰直接登入 (具備 IP 防暴力破解防護)
 app.post('/api/auth/login-admin', (req, res) => {
   const { adminKey, customName } = req.body || {};
-  const configuredAdminKey = process.env.ADMIN_KEY || 'REMOVED_ADMIN_KEY';
+  const configuredAdminKey = process.env.ADMIN_KEY;
 
-  if (adminKey && adminKey === configuredAdminKey) {
-    const displayName = (customName || '林祺倫').trim().slice(0, 50);
+  // 未設定 ADMIN_KEY 環境變數時一律拒絕，無任何硬編碼 fallback
+  if (!configuredAdminKey) {
+    return res.status(503).json({
+      success: false,
+      error: '伺服器尚未設定 ADMIN_KEY 環境變數，管理員密鑰登入已停用'
+    });
+  }
+
+  if (adminKey && safeEqual(adminKey, configuredAdminKey)) {
+    const displayName = (customName || '').trim().slice(0, 50) || '系統管理員';
     const sessionToken = createSession({
       userId: 'admin_' + Date.now().toString(36),
       displayName,
@@ -249,6 +286,28 @@ app.post('/api/auth/login-admin', (req, res) => {
   }
 
   return res.status(401).json({ success: false, error: '管理員驗證金鑰錯誤' });
+});
+
+// 4.55 管理員綁定指定 LINE 帳號為管理員 (需管理員 Session 授權)
+app.post('/api/auth/claim-admin', requireAdmin, async (req, res) => {
+  try {
+    const { targetUserId } = req.body || {};
+    const cleanUid = String(targetUserId || '').trim();
+    if (!cleanUid || !/^U[0-9a-fA-F-]{4,}$/.test(cleanUid)) {
+      return res.status(400).json({ success: false, error: '請提供有效的 LINE userId (U 開頭)' });
+    }
+    const row = db.prepare('SELECT 1 FROM admin_users WHERE user_id = ?').get(cleanUid);
+    if (row) {
+      return res.json({ success: true, alreadyAdmin: true });
+    }
+    db.prepare(`
+      INSERT INTO admin_users (user_id, user_name) VALUES (?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET user_name = excluded.user_name
+    `).run(cleanUid, '');
+    return res.json({ success: true, alreadyAdmin: false });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
 });
 
 // 4.6 公開站點設定 (僅提供前端登入初始化所需的必要公鑰與 ID，絕不洩漏機敏密鑰)
@@ -297,7 +356,7 @@ app.post('/api/auth/session', async (req, res) => {
           isLineVerified = true;
         }
       } catch (verifyErr) {
-        console.warn('[Auth] ID Token 驗證略過:', verifyErr.message);
+        console.warn('[Auth] ID Token 驗證失敗，拒絕建立受信任 Session:', verifyErr.message);
       }
     }
 
@@ -308,8 +367,9 @@ app.post('/api/auth/session', async (req, res) => {
     cleanUid = cleanUid || ('line_' + Date.now().toString(36));
     cleanName = cleanName || 'LINE 使用者';
 
-    // 管理員判定：僅允許通過驗證之合法帳號或特定名單
-    const isAdmin = checkUserIsAdmin(cleanUid, cleanName);
+    // 管理員判定：僅當通過 LINE 官方驗證且 userId 在管理員名單中才算管理員，
+    // 完全不信任前端可偽造的 displayName。
+    const isAdmin = checkUserIsAdmin(cleanUid, cleanName, isLineVerified);
 
     const sessionToken = createSession({
       userId: cleanUid,
@@ -359,18 +419,11 @@ app.get('/api/settings', (req, res) => {
     }
 
     const safeData = { ...raw };
-    if (safeData.line_channel_access_token) {
-      const tok = safeData.line_channel_access_token.trim();
-      safeData.has_token = true;
-      safeData.line_channel_access_token_masked = tok.length > 10 ? tok.slice(0, 4) + '...' + tok.slice(-4) : '******';
-      safeData.line_channel_access_token = safeData.line_channel_access_token_masked;
-    } else {
-      safeData.has_token = false;
-      safeData.line_channel_access_token_masked = '';
-    }
-    if (safeData.line_channel_secret) {
-      safeData.line_channel_secret = safeData.line_channel_secret.slice(0, 4) + '...';
-    }
+    const hasEnvToken = !!(process.env.LINE_CHANNEL_ACCESS_TOKEN || raw.line_channel_access_token);
+    safeData.credentials_env_managed = true;
+    delete safeData.line_channel_access_token;
+    delete safeData.line_channel_secret;
+    safeData.has_token = hasEnvToken;
     res.json({ success: true, data: safeData });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -389,16 +442,9 @@ app.post('/api/settings', requireAdmin, (req, res) => {
     const updateTx = db.transaction((data) => {
       for (const [key, value] of Object.entries(data)) {
         if (value === undefined || value === null) continue;
+        // 機敏憑證一律由環境變數管理，網頁不得寫入
+        if (key === 'line_channel_access_token' || key === 'line_channel_secret' || key === 'line_liff_id') continue;
         const strVal = String(value).trim();
-        // 遮罩字串不覆寫原 Token
-        if (key === 'line_channel_access_token') {
-          if (strVal === '' && process.env.LINE_CHANNEL_ACCESS_TOKEN) continue;
-          if (strVal.includes('...') || strVal.includes('******')) continue;
-        }
-        if (key === 'line_channel_secret') {
-          if (strVal === '' && process.env.LINE_CHANNEL_SECRET) continue;
-          if (strVal.includes('...')) continue;
-        }
         stmt.run(key, strVal);
       }
     });
@@ -412,8 +458,8 @@ app.post('/api/settings', requireAdmin, (req, res) => {
   }
 });
 
-// 7. 課表待辦事項持久化 (公開讀取，寫入需登入)
-app.get('/api/todos', (req, res) => {
+// 7. 課表待辦事項持久化 (讀取與寫入皆需登入)
+app.get('/api/todos', requireAuth, (req, res) => {
   try {
     const data = getAllTodos();
     res.json({ success: true, data });
@@ -442,8 +488,8 @@ app.post('/api/todos', requireAuth, (req, res) => {
   }
 });
 
-// 8. 預覽明日課表推播內容
-app.get('/api/preview-tomorrow', (req, res) => {
+// 8. 預覽明日課表推播內容 (需管理員權限)
+app.get('/api/preview-tomorrow', requireAdmin, (req, res) => {
   try {
     const data = getTomorrowScheduleData();
     res.json({
@@ -563,12 +609,14 @@ app.post('/api/webhook', async (req, res) => {
   const channelSecret = (settings.line_channel_secret || process.env.LINE_CHANNEL_SECRET || '').trim();
   const signature = req.headers['x-line-signature'];
 
-  // 若系統配置了 Channel Secret，強制驗證 Webhook 簽章防偽造
-  if (channelSecret) {
-    if (!signature || !validateSignature(req.rawBody, channelSecret, signature)) {
-      console.warn('[LINE Webhook] 收到未經授權的 Webhook 請求 (簽章驗證失敗)');
-      return res.status(401).json({ success: false, error: 'Invalid signature' });
-    }
+  // 強制驗證 Webhook 簽章防偽造：未設定 Channel Secret 或簽章不符一律拒絕
+  if (!channelSecret) {
+    console.warn('[LINE Webhook] 未設定 LINE_CHANNEL_SECRET，Webhook 已停用');
+    return res.status(503).json({ success: false, error: 'Channel secret not configured' });
+  }
+  if (!signature || !validateSignature(req.rawBody, channelSecret, signature)) {
+    console.warn('[LINE Webhook] 收到未經授權的 Webhook 請求 (簽章驗證失敗)');
+    return res.status(401).json({ success: false, error: 'Invalid signature' });
   }
 
   // 立即回傳 200 給 LINE，避免逾時重發

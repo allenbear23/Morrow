@@ -75,12 +75,24 @@ try {
   // 欄位已存在則忽略
 }
 
-// 初始化預設管理員「林祺倫」
+// 初始化管理員種子 (自環境變數 ADMIN_USER_IDS 匯入，逗號分隔 LINE userId)
 try {
-  db.prepare(`
-    INSERT OR IGNORE INTO admin_users (user_id, user_name)
-    VALUES ('林祺倫', '林祺倫')
-  `).run();
+  const seedAdminIds = (process.env.ADMIN_USER_IDS || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(s => /^U[0-9a-fA-F-]{4,}$/.test(s));
+  const seedStmt = db.prepare(
+    `INSERT OR IGNORE INTO admin_users (user_id, user_name) VALUES (?, '')`
+  );
+  const seedTx = db.transaction((ids) => {
+    for (const id of ids) seedStmt.run(id);
+  });
+  seedTx(seedAdminIds);
+} catch (e) {}
+
+// 清除舊的名稱式管理員記錄 (名稱不再作為管理員身分依據)
+try {
+  db.prepare(`DELETE FROM admin_users WHERE user_id NOT LIKE 'U%'`).run();
 } catch (e) {}
 
 // 初始化已知的預設目標群組

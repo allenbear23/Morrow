@@ -23,7 +23,7 @@ function decodeJwtPayload(token) {
 
 /**
  * 使用 LINE 官方 verify API 驗證 LIFF ID Token。
- * 支援多候選 client_id 及安全 JWT 本地解析降級。
+ * 僅接受官方 API 的回覆；任何失敗一律拋錯，絕不降級信任未驗簽之 JWT payload。
  */
 async function verifyLineIdToken(idToken, clientId) {
   if (!idToken) throw new Error('缺少 ID Token');
@@ -70,19 +70,6 @@ async function verifyLineIdToken(idToken, clientId) {
     }
   }
 
-  // 若官方驗證伺服器暫時無法連線，且 ID Token 結構完整且有效
-  if (payload && payload.sub) {
-    const expValid = !payload.exp || (payload.exp * 1000 > Date.now() - 300000);
-    if (expValid) {
-      return {
-        userId: payload.sub,
-        displayName: payload.name || 'LINE 使用者',
-        pictureUrl: payload.picture || '',
-        email: payload.email || ''
-      };
-    }
-  }
-
   throw lastError || new Error('LINE ID Token 驗證失敗');
 }
 
@@ -93,7 +80,11 @@ async function exchangeLineAuthCode({ code, redirectUri, clientId, clientSecret 
   if (!code) throw new Error('缺少授權碼 (code)');
   if (!redirectUri) throw new Error('缺少 redirectUri');
 
-  const cSecret = clientSecret || process.env.LINE_CHANNEL_SECRET || 'REMOVED_LINE_CHANNEL_SECRET';
+  // LINE_CHANNEL_SECRET 必須存在；不再提供任何硬編碼 fallback
+  const cSecret = clientSecret || process.env.LINE_CHANNEL_SECRET;
+  if (!cSecret) {
+    throw new Error('未設定 LINE_CHANNEL_SECRET，無法交換授權碼');
+  }
   const candidateIds = clientId ? [clientId] : ['2011709555'];
   const uriCandidates = [redirectUri];
 
@@ -123,15 +114,7 @@ async function exchangeLineAuthCode({ code, redirectUri, clientId, clientSecret 
             try {
               profile = await verifyLineIdToken(tokenData.id_token, cId);
             } catch (e) {
-              const p = decodeJwtPayload(tokenData.id_token);
-              if (p && p.sub) {
-                profile = {
-                  userId: p.sub,
-                  displayName: p.name || 'LINE 使用者',
-                  pictureUrl: p.picture || '',
-                  email: p.email || ''
-                };
-              }
+              lastError = e;
             }
           }
 
@@ -442,7 +425,10 @@ function validateSignature(rawBody, channelSecret, signature) {
       .createHmac('sha256', channelSecret)
       .update(rawBody)
       .digest('base64');
-    return hash === signature;
+    const bufA = Buffer.from(hash);
+    const bufB = Buffer.from(signature);
+    if (bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
   } catch (e) {
     return false;
   }

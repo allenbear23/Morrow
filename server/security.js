@@ -1,7 +1,9 @@
 const crypto = require('crypto');
 const db = require('./db');
 
-const SESSION_SECRET = process.env.SESSION_SECRET || 'ckhs_production_stable_secret_89c489a3_2026';
+// SESSION_SECRET 不再含任何硬編碼 fallback。
+// 未設定時每次啟動產生新隨機密鑰，確保即使原始碼外洩也無法偽造簽章。
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 天
 
 /**
@@ -110,14 +112,24 @@ function cleanupExpiredSessions() {
 setInterval(cleanupExpiredSessions, 60 * 60 * 1000);
 
 /**
- * 判定身分是否為管理員
+ * 判定身分是否為管理員（僅接受 LINE 官方驗證通過的 userId，
+ * 從不依賴前端可任意偽造的 displayName）。
+ * lineVerified: 是否已通過 LINE oauth2.1 verify
  */
-function checkUserIsAdmin(userId, displayName) {
-  if (!userId && !displayName) return false;
-  if (displayName === '林祺倫' || userId === '林祺倫') return true;
+function checkUserIsAdmin(userId, displayName, lineVerified) {
+  if (!lineVerified) return false;
+  const cleanUid = String(userId || '').trim();
+  if (!cleanUid) return false;
+
+  // 環境變數額外允許的名單（逗號分隔 LINE userId）優先
+  const envAdmins = (process.env.ADMIN_USER_IDS || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  if (envAdmins.includes(cleanUid)) return true;
 
   try {
-    const row = db.prepare('SELECT 1 FROM admin_users WHERE user_id = ? OR user_name = ?').get(userId || '', displayName || '');
+    const row = db.prepare('SELECT 1 FROM admin_users WHERE user_id = ?').get(cleanUid);
     return !!row;
   } catch (e) {
     return false;
@@ -142,13 +154,6 @@ function checkRequestIsAdmin(req) {
       req.user = session;
       return true;
     }
-  }
-
-  // 3. 驗證管理員專屬金鑰 (X-Admin-Key 或 body.adminKey)
-  const configuredAdminKey = process.env.ADMIN_KEY;
-  const adminKey = req.headers['x-admin-key'] || (req.body && req.body.adminKey);
-  if (configuredAdminKey && adminKey && adminKey === configuredAdminKey) {
-    return true;
   }
 
   return false;
@@ -199,6 +204,31 @@ function requireAdmin(req, res, next) {
 }
 
 /**
+ * timing-safe 字串比較 (避免計時側信道)
+ */
+function safeEqual(a, b) {
+  const bufA = Buffer.from(String(a || ''));
+  const bufB = Buffer.from(String(b || ''));
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+/**
+ * 取得用於 rate-limit 的用戶身分鍵。
+ * 信任 X-Forwarded-For 的「最後一個」值 (由上游 proxy 附加，用戶無法偽造)；
+ * 若無則退回 socket 位址。
+ */
+function getClientIp(req) {
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) {
+    const parts = xff.split(',').map(s => s.trim()).filter(Boolean);
+    const last = parts[parts.length - 1];
+    if (last) return last;
+  }
+  return req.socket.remoteAddress || 'unknown-ip';
+}
+
+/**
  * 簡易高效率滑動視窗 Rate Limiter
  */
 function createRateLimiter({ windowMs = 60000, maxRequests = 100, message = '請求過於頻繁，請稍後再試' } = {}) {
@@ -215,7 +245,7 @@ function createRateLimiter({ windowMs = 60000, maxRequests = 100, message = '請
   }, windowMs);
 
   return (req, res, next) => {
-    const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown-ip';
+    const ip = getClientIp(req);
     const now = Date.now();
     const record = hits.get(ip) || { count: 0, startTime: now };
 
@@ -250,5 +280,7 @@ module.exports = {
   authenticate,
   requireAuth,
   requireAdmin,
-  createRateLimiter
+  createRateLimiter,
+  safeEqual,
+  getClientIp
 };
