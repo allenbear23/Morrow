@@ -849,6 +849,15 @@ app.post('/api/webhook', asyncHandler(async (req, res) => {
   }
 }));
 
+// 法律條款路由 (符合 LINE Developers 審核規範與個資法告知要求)
+app.get('/privacy', (req, res) => {
+  res.sendFile(path.join(publicDir, 'privacy.html'));
+});
+
+app.get('/terms', (req, res) => {
+  res.sendFile(path.join(publicDir, 'terms.html'));
+});
+
 // SPA fallback 路由
 app.get(/^(?!\/api).*/, (req, res) => {
   const publicIndex = path.join(publicDir, 'index.html');

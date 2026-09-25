@@ -244,6 +244,16 @@ async function testAll() {
       }
     }
 
+    // 11. 法律條款與頁尾宣告驗證
+    const footer = document.querySelector('.app-footer');
+    assert(!!footer, '頁面底部法律宣告 Footer 存在');
+    const termsLink = document.querySelector('.app-footer a[href="/terms"]');
+    const privacyLink = document.querySelector('.app-footer a[href="/privacy"]');
+    assert(!!termsLink && !!privacyLink, '頁尾服務條款與隱私權政策連結完整存在');
+
+    const loginGateLegal = document.querySelector('.login-gate-legal');
+    assert(!!loginGateLegal, '登入引導卡片包含個資與條款告知聲明');
+
     return logs;
   });
 
