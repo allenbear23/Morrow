@@ -96,8 +96,28 @@ async function getAllTodos() {
 /**
  * 辨識事項分類與代表色 (不使用任何表情符號)
  */
-function categorizeTodoItem(text) {
-  if (!text) return { type: 'other', label: '事項', color: '#475569', tagBg: '#F1F5F9', textColor: '#334155' };
+function categorizeTodoItem(target) {
+  if (!target) return { type: 'other', label: '事項', color: '#475569', tagBg: '#F1F5F9', textColor: '#334155' };
+  let text = typeof target === 'string' ? target : (target.text || '');
+  const explicitCat = typeof target === 'object' ? target.category : null;
+  if (explicitCat === 'exam') return { type: 'exam', label: '考試', color: '#EF4444', tagBg: '#FEE2E2', textColor: '#DC2626' };
+  if (explicitCat === 'homework') return { type: 'homework', label: '作業', color: '#F59E0B', tagBg: '#FEF3C7', textColor: '#D97706' };
+  if (explicitCat === 'bring') return { type: 'bring', label: '帶東西', color: '#10B981', tagBg: '#D1FAE5', textColor: '#059669' };
+  if (explicitCat === 'other') return { type: 'other', label: '事項', color: '#475569', tagBg: '#F1F5F9', textColor: '#334155' };
+
+  if (/^(\[考試\]|【考試】|\[考\]|【考】)/i.test(text)) {
+    return { type: 'exam', label: '考試', color: '#EF4444', tagBg: '#FEE2E2', textColor: '#DC2626' };
+  }
+  if (/^(\[作業\]|【作業】|\[作\]|【作】)/i.test(text)) {
+    return { type: 'homework', label: '作業', color: '#F59E0B', tagBg: '#FEF3C7', textColor: '#D97706' };
+  }
+  if (/^(\[帶東西\]|【帶東西】|\[帶\]|【帶】)/i.test(text)) {
+    return { type: 'bring', label: '帶東西', color: '#10B981', tagBg: '#D1FAE5', textColor: '#059669' };
+  }
+  if (/^(\[事項\]|【事項】|\[待辦\]|【待辦】|\[事\]|【事】)/i.test(text)) {
+    return { type: 'other', label: '事項', color: '#475569', tagBg: '#F1F5F9', textColor: '#334155' };
+  }
+
   const lower = text.toLowerCase();
   if (
     text.includes('考') || text.includes('測驗') || text.includes('小考') || text.includes('段考') || text.includes('模考') || text.includes('聽寫') || text.includes('默寫') ||

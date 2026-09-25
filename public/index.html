@@ -2,7 +2,7 @@
 <html lang="zh-TW">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 <meta property="og:type" content="website">
 <meta property="og:title" content="建中班級課表提醒系統">
 <meta property="og:description" content="高二10班課表與待辦事項 LINE MINI App">
@@ -10,6 +10,10 @@
 <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js" async></script>
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 <style>
+  :root {
+    --vvh: 100dvh;
+  }
+
   * {
     box-sizing: border-box;
     margin: 0;
@@ -652,8 +656,12 @@
     position: fixed;
     top: 0;
     left: 0;
-    width: 100vw;
-    height: 100vh;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    height: 100%;
+    height: 100dvh;
+    height: var(--vvh, 100dvh);
     background: rgba(0, 0, 0, 0.5);
     display: none;
     align-items: center;
@@ -679,7 +687,7 @@
     max-width: 480px;
     padding: 16px 14px;
     box-shadow: none;
-    max-height: 88vh;
+    max-height: calc(var(--vvh, 100dvh) - 30px);
     display: flex;
     flex-direction: column;
     border-radius: 0;
@@ -1039,7 +1047,6 @@
     padding: 6px 4px;
     border-bottom: 1px dashed #cbd5e1;
     font-size: 13.5px;
-    animation: itemSlideIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
     transition: background 0.15s ease, opacity 0.15s ease;
     gap: 8px;
   }
@@ -1125,21 +1132,31 @@
 
   .type-badge {
     font-size: 12px;
-    padding: 1px 5px;
+    padding: 2px 6px;
     border-radius: 3px;
     font-weight: bold;
     white-space: nowrap;
+    user-select: none;
+    transition: transform 0.1s ease, filter 0.1s ease;
+  }
+
+  .type-badge:hover {
+    filter: brightness(0.95);
+  }
+
+  .type-badge:active {
+    transform: scale(0.94);
   }
 
   .delete-btn {
     background: none;
-    border: 1px solid #bbb;
-    color: #666;
+    border: 1.5px solid #cbd5e1;
+    color: #64748b;
     font-size: 12px;
-    padding: 1px 5px;
+    padding: 2px 6px;
     cursor: pointer;
     border-radius: 2px;
-    transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    transition: transform 120ms ease, background-color 120ms ease, border-color 120ms ease, color 120ms ease;
   }
 
   .delete-btn:hover {
@@ -1150,6 +1167,203 @@
 
   .delete-btn:active {
     transform: scale(0.92);
+  }
+
+  .edit-btn {
+    background: none;
+    border: 1.5px solid #cbd5e1;
+    color: #64748b;
+    font-size: 12px;
+    padding: 2px 6px;
+    cursor: pointer;
+    border-radius: 2px;
+    transition: transform 120ms ease, background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+
+  .edit-btn:hover {
+    border-color: #3b82f6;
+    color: #3b82f6;
+    background-color: #eff6ff;
+  }
+
+  .edit-btn:active {
+    transform: scale(0.92);
+  }
+
+  .todo-edit-wrapper {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 10px;
+    background: #f8fafc;
+    border: 2px solid #000;
+    box-shadow: 2px 2px 0 #000;
+    border-radius: 2px;
+    box-sizing: border-box;
+  }
+
+  .todo-edit-cat-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .todo-edit-cat-label {
+    font-size: 12px;
+    font-weight: 800;
+    color: #0f172a;
+    margin-right: 2px;
+  }
+
+  .todo-cat-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    font-size: 12px;
+    font-weight: 700;
+    border: 1.5px solid #cbd5e1;
+    background: #fff;
+    cursor: pointer;
+    border-radius: 2px;
+    transition: all 0.1s ease;
+    user-select: none;
+    color: #475569;
+  }
+
+  .todo-cat-chip:hover {
+    border-color: #000;
+    color: #000;
+  }
+
+  .todo-cat-chip.active {
+    border: 2px solid #000 !important;
+    box-shadow: 2px 2px 0 #000;
+    font-weight: 800;
+  }
+
+  .todo-cat-chip.active.cat-exam {
+    background: #fee2e2;
+    color: #b91c1c;
+  }
+
+  .todo-cat-chip.active.cat-homework {
+    background: #fef3c7;
+    color: #b45309;
+  }
+
+  .todo-cat-chip.active.cat-bring {
+    background: #d1fae5;
+    color: #047857;
+  }
+
+  .todo-cat-chip.active.cat-other {
+    background: #f1f5f9;
+    color: #1e293b;
+  }
+
+  .todo-edit-input-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+  }
+
+  .todo-edit-input {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 10px;
+    font-size: 13.5px;
+    border: 1.5px solid #000;
+    border-radius: 2px;
+    box-sizing: border-box;
+    font-family: inherit;
+    outline: none;
+    background: #fff;
+    color: #000;
+  }
+
+  .todo-edit-input:focus {
+    border-color: #000;
+    box-shadow: 2px 2px 0 #000;
+  }
+
+  .todo-edit-btns {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .todo-edit-save-btn {
+    padding: 5px 12px !important;
+    font-size: 12px !important;
+    font-weight: 800 !important;
+  }
+
+  .todo-edit-cancel-btn {
+    padding: 5px 10px !important;
+    font-size: 12px !important;
+  }
+
+  #undoToastContainer {
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 100000;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    pointer-events: none;
+  }
+
+  .undo-toast {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    background: #000;
+    color: #fff;
+    padding: 8px 14px;
+    border: 2px solid #000;
+    box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.35);
+    font-size: 13px;
+    font-weight: 600;
+    pointer-events: auto;
+    animation: toastPopIn 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+    border-radius: 2px;
+    max-width: 90vw;
+  }
+
+  @keyframes toastPopIn {
+    from {
+      opacity: 0;
+      transform: translateY(12px) scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  .undo-toast-btn {
+    background: #fff;
+    color: #000;
+    border: 1.5px solid #000;
+    padding: 3px 8px;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+    border-radius: 2px;
+    box-shadow: 1.5px 1.5px 0 #000;
+    transition: transform 0.1s ease;
+  }
+
+  .undo-toast-btn:active {
+    transform: translate(1.5px, 1.5px);
+    box-shadow: none;
   }
 
   .empty-msg {
@@ -1435,16 +1649,171 @@
       grid-template-columns: 1fr;
       gap: 0;
     }
+    .modal-overlay {
+      padding: 0 !important;
+      align-items: flex-end !important; /* 手機端以 Bottom Sheet 貼底顯示，鍵盤彈出時自動貼緊鍵盤頂部 */
+      justify-content: center !important;
+    }
+
     .modal-content {
-      width: 95%;
-      border-radius: 0;
-      border: 1px solid #000;
-      position: relative;
-      bottom: auto;
-      max-height: 90vh;
-      overflow-y: auto;
-      -webkit-overflow-scrolling: touch;
-      padding: 16px 14px 20px;
+      width: 100% !important;
+      max-width: 100% !important;
+      border-radius: 14px 14px 0 0 !important;
+      border: 2px solid #000 !important;
+      border-bottom: none !important;
+      box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.35) !important;
+      position: relative !important;
+      bottom: 0 !important;
+      margin: 0 !important;
+      max-height: calc(var(--vvh, 100dvh) - 12px) !important;
+      overflow-y: auto !important;
+      overscroll-behavior: contain !important;
+      -webkit-overflow-scrolling: touch !important;
+      padding: 14px 14px calc(14px + env(safe-area-inset-bottom, 8px)) !important;
+      background: #fff !important;
+      display: flex !important;
+      flex-direction: column !important;
+    }
+
+    .modal-header, .modal-warning-bar, .quick-tags {
+      flex-shrink: 0;
+    }
+
+    .todo-list {
+      flex: 1 1 auto !important;
+      min-height: 50px !important; /* 關鍵：隨鍵盤彈出自動彈性縮小，絕不推擠遮擋輸入框 */
+      max-height: none !important;
+      overflow-y: auto !important;
+      -webkit-overflow-scrolling: touch !important;
+      margin-bottom: 8px !important;
+    }
+
+    .input-group {
+      flex-shrink: 0 !important;
+      margin-top: auto;
+      padding-top: 8px;
+      border-top: 1px dashed #cbd5e1;
+      background: #fff;
+      position: sticky;
+      bottom: 0;
+      z-index: 5;
+    }
+
+    /* 手機輸入框禁止縮放：字級固定至少 16px */
+    input, select, textarea, .todo-edit-input, #todoInput {
+      font-size: 16px !important;
+    }
+
+    /* 手機待辦事項項目加大點擊熱區 */
+    .todo-item {
+      padding: 8px 4px;
+      gap: 6px;
+    }
+
+    .todo-checkbox {
+      width: 22px;
+      height: 22px;
+      min-width: 22px;
+      min-height: 22px;
+    }
+
+    .type-badge {
+      padding: 4px 8px;
+      font-size: 13px;
+      min-height: 28px;
+      display: inline-flex;
+      align-items: center;
+      touch-action: manipulation;
+    }
+
+    .todo-item-text {
+      font-size: 14px;
+      line-height: 1.4;
+    }
+
+    .todo-author-name {
+      display: none; /* 手機小螢幕隱藏作者文字，僅保留頭像以騰出閱讀寬度 */
+    }
+
+    .delete-btn, .edit-btn {
+      padding: 6px 12px;
+      font-size: 13px;
+      min-height: 36px;
+      min-width: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      touch-action: manipulation;
+    }
+
+    /* 手機編輯框佈局優化：上下堆疊、滿版輸入與大按鈕 */
+    .todo-edit-wrapper {
+      padding: 10px;
+      gap: 10px;
+    }
+
+    .todo-edit-cat-row {
+      gap: 6px;
+    }
+
+    .todo-cat-chip {
+      padding: 6px 12px;
+      font-size: 13px;
+      min-height: 36px;
+      touch-action: manipulation;
+    }
+
+    .todo-edit-input-row {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+    }
+
+    .todo-edit-input {
+      width: 100%;
+      min-height: 40px;
+      box-sizing: border-box;
+    }
+
+    .todo-edit-btns {
+      display: flex;
+      gap: 8px;
+      width: 100%;
+    }
+
+    .todo-edit-save-btn {
+      flex: 1;
+      min-height: 40px;
+      font-size: 14px !important;
+      padding: 8px !important;
+      touch-action: manipulation;
+    }
+
+    .todo-edit-cancel-btn {
+      flex: 1;
+      min-height: 40px;
+      font-size: 14px !important;
+      padding: 8px !important;
+      touch-action: manipulation;
+    }
+
+    /* 手機新增欄位尺寸加強 */
+    #todoInput {
+      min-height: 42px;
+    }
+
+    #addTodoBtn {
+      min-height: 42px;
+      font-size: 14px;
+      padding: 0 16px;
+      touch-action: manipulation;
+    }
+
+    .quick-tag-btn {
+      min-height: 34px;
+      font-size: 13px;
+      padding: 6px 10px;
+      touch-action: manipulation;
     }
   }
 
@@ -1452,9 +1821,199 @@
     body { padding: 0; background: none; }
     .schedule-wrapper { box-shadow: none; padding: 0; max-width: 100%; }
     .small-settings-btn, .user-auth-bar, .meta-header, .date-guide-bar, .week-switcher, .badge-container, .legend-bar { display: none !important; }
+  }
+
   @keyframes spin {
     from { transform: rotate(0deg); }
     to { transform: rotate(360deg); }
+  }
+
+  /* 首次進入功能介紹引導 */
+  .onboarding-overlay {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100vw; height: 100vh; height: 100dvh;
+    background: rgba(0, 0, 0, 0.7);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 20000;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    animation: overlayFadeIn 0.18s ease forwards;
+    touch-action: none;
+  }
+
+  .onboarding-card {
+    background: #fff;
+    border: 2px solid #000;
+    box-shadow: 4px 4px 0 #000;
+    width: 92%;
+    max-width: 380px;
+    padding: 0;
+    animation: modalSlideUp 0.25s cubic-bezier(0.18, 0.9, 0.32, 1.1) forwards;
+    overflow: hidden;
+  }
+
+  .onboarding-header {
+    background: #000;
+    color: #fff;
+    padding: 14px 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .onboarding-header-title {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+  }
+
+  .onboarding-step-indicator {
+    font-size: 12px;
+    color: #aaa;
+    font-weight: 500;
+  }
+
+  .onboarding-body {
+    padding: 20px 18px 16px;
+  }
+
+  .onboarding-icon {
+    width: 48px;
+    height: 48px;
+    border: 2px solid #000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 14px;
+    background: #f8fafc;
+  }
+
+  .onboarding-icon svg {
+    width: 26px;
+    height: 26px;
+  }
+
+  .onboarding-title {
+    font-size: 17px;
+    font-weight: 700;
+    color: #000;
+    margin-bottom: 8px;
+    letter-spacing: 0.3px;
+  }
+
+  .onboarding-desc {
+    font-size: 13.5px;
+    line-height: 1.65;
+    color: #334155;
+    margin-bottom: 0;
+  }
+
+  .onboarding-footer {
+    padding: 0 18px 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .onboarding-dots {
+    display: flex;
+    gap: 6px;
+  }
+
+  .onboarding-dot {
+    width: 8px;
+    height: 8px;
+    border: 1.5px solid #000;
+    background: #fff;
+    transition: background 0.2s;
+  }
+
+  .onboarding-dot.active {
+    background: #000;
+  }
+
+  .onboarding-actions {
+    display: flex;
+    gap: 8px;
+  }
+
+  .onboarding-btn {
+    font-size: 13px;
+    font-weight: 600;
+    padding: 7px 16px;
+    border: 2px solid #000;
+    cursor: pointer;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    transition: background 0.15s, color 0.15s;
+  }
+
+  .onboarding-btn-skip {
+    background: #fff;
+    color: #000;
+  }
+
+  .onboarding-btn-skip:hover {
+    background: #f1f5f9;
+  }
+
+  .onboarding-btn-next {
+    background: #000;
+    color: #fff;
+  }
+
+  .onboarding-btn-next:hover {
+    background: #1e293b;
+  }
+
+  /* 法律聲明與頁尾樣式 */
+  .app-footer {
+    margin-top: 28px;
+    padding-top: 20px;
+    padding-bottom: 24px;
+    border-top: 1px solid #e2e8f0;
+    text-align: center;
+    color: #64748b;
+    font-size: 12.5px;
+    line-height: 1.6;
+  }
+  .app-footer a {
+    color: #475569;
+    text-decoration: none;
+    font-weight: 600;
+    transition: color 0.15s;
+  }
+  .app-footer a:hover {
+    color: #0284c7;
+    text-decoration: underline;
+  }
+  .footer-links {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 6px;
+    flex-wrap: wrap;
+  }
+  .footer-sep {
+    color: #cbd5e1;
+  }
+  .footer-copy {
+    font-size: 11.5px;
+    color: #94a3b8;
+  }
+  .login-gate-legal {
+    font-size: 11.5px;
+    color: #64748b;
+    line-height: 1.5;
+    margin-top: 10px;
+    text-align: center;
+  }
+  .login-gate-legal a {
+    color: #0284c7;
+    text-decoration: underline;
   }
 </style>
 </head>
@@ -1612,6 +2171,38 @@
     <span class="legend-item"><span class="legend-dot" style="background:#f59e0b;"></span> 作業/報告</span>
     <span class="legend-item"><span class="legend-dot" style="background:#10b981;"></span> 帶東西</span>
   </div>
+
+  <!-- 法律宣告與系統頁尾 -->
+  <footer class="app-footer">
+    <div class="footer-links">
+      <a href="/terms" target="_blank" rel="noopener noreferrer">服務條款</a>
+      <span class="footer-sep">·</span>
+      <a href="/privacy" target="_blank" rel="noopener noreferrer">隱私權政策</a>
+      <span class="footer-sep">·</span>
+      <a href="/privacy#rights" target="_blank" rel="noopener noreferrer">個資保護聲明</a>
+    </div>
+    <div class="footer-copy">
+      © 2026 班級智慧提醒系統 ｜ 依中華民國《個人資料保護法》及 LINE Developers 規範合規建置
+    </div>
+  </footer>
+</div>
+
+<!-- 首次進入功能介紹引導 -->
+<div class="onboarding-overlay" id="onboardingOverlay">
+  <div class="onboarding-card">
+    <div class="onboarding-header">
+      <span class="onboarding-header-title">功能導覽</span>
+      <span class="onboarding-step-indicator" id="onboardingStepText">1 / 4</span>
+    </div>
+    <div class="onboarding-body" id="onboardingBody"></div>
+    <div class="onboarding-footer">
+      <div class="onboarding-dots" id="onboardingDots"></div>
+      <div class="onboarding-actions">
+        <button class="onboarding-btn onboarding-btn-skip" id="onboardingSkipBtn">跳過</button>
+        <button class="onboarding-btn onboarding-btn-next" id="onboardingNextBtn">下一步</button>
+      </div>
+    </div>
+  </div>
 </div>
 
 <!-- 事項管理彈窗 (支援往上跳動畫與防呆指引) -->
@@ -1744,6 +2335,9 @@
           <button type="submit" class="add-btn">儲存設定</button>
         </div>
       </div>
+      <div style="font-size:11.5px; color:#64748b; text-align:center; margin-top:8px;">
+        本系統遵守個資法及 LINE 開發者規範 ｜ <a href="/terms" target="_blank" style="color:#0284c7; text-decoration:none;">服務條款</a> · <a href="/privacy" target="_blank" style="color:#0284c7; text-decoration:none;">隱私權政策</a>
+      </div>
     </form>
   </div>
 </div>
@@ -1827,6 +2421,22 @@
   </div>
 </div>
 
+<!-- 自訂輸入對話框 (取代系統 prompt) -->
+<div class="confirm-card-overlay" id="customPromptOverlay" style="z-index:10011;">
+  <div class="confirm-card" id="customPromptCard">
+    <div class="confirm-card-header">
+      <span class="confirm-card-badge" id="customPromptBadge">編輯</span>
+      <div class="confirm-card-title" id="customPromptTitle">編輯事項</div>
+    </div>
+    <div class="confirm-card-body" id="customPromptBody" style="margin-bottom:10px;"></div>
+    <input type="text" id="customPromptInput" class="todo-input" style="width:100%; margin-bottom:14px; font-size:14px;" />
+    <div class="confirm-card-actions">
+      <button type="button" class="sec-btn" id="customPromptCancelBtn" style="padding:6px 14px;">取消</button>
+      <button type="button" class="add-btn" id="customPromptOkBtn" style="padding:6px 16px;">確認</button>
+    </div>
+  </div>
+</div>
+
 <!-- 請先登入卡片遮罩 (獨立頂層視窗) -->
 <div class="confirm-card-overlay" id="loginGateOverlay" style="display:none; z-index:10005;">
   <div class="confirm-card" id="loginGateCard" style="max-width:400px; text-align:left; position:relative;">
@@ -1850,6 +2460,11 @@
 
       <div style="font-size:12px; color:#64748b; line-height:1.5;">
         * 點擊登入後將前往 LINE 官方授權頁面，確認後自動跳轉返回本系統。
+      </div>
+
+      <div class="login-gate-legal">
+        登入即代表您已閱讀並同意本系統之<br>
+        <a href="/terms" target="_blank" rel="noopener noreferrer">《服務條款》</a>與<a href="/privacy" target="_blank" rel="noopener noreferrer">《隱私權政策》</a>
       </div>
     </div>
 
@@ -1954,6 +2569,57 @@
       okBtn.onclick = () => {
         cleanup();
         resolve(true);
+      };
+    });
+  }
+
+  function customPrompt(message, defaultValue = "", title = "編輯事項") {
+    return new Promise((resolve) => {
+      const overlay = document.getElementById("customPromptOverlay");
+      const card = document.getElementById("customPromptCard");
+      const titleEl = document.getElementById("customPromptTitle");
+      const bodyEl = document.getElementById("customPromptBody");
+      const inputEl = document.getElementById("customPromptInput");
+      const cancelBtn = document.getElementById("customPromptCancelBtn");
+      const okBtn = document.getElementById("customPromptOkBtn");
+
+      titleEl.innerText = title;
+      bodyEl.innerText = message;
+      inputEl.value = defaultValue;
+
+      card.classList.remove("is-closing");
+      overlay.classList.remove("is-closing");
+      card.style.animation = 'none';
+      card.offsetHeight;
+      card.style.animation = '';
+
+      overlay.style.display = "flex";
+      setTimeout(() => { inputEl.focus(); inputEl.select(); }, 50);
+
+      const cleanup = () => {
+        overlay.classList.add("is-closing");
+        card.classList.add("is-closing");
+        setTimeout(() => {
+          overlay.style.display = "none";
+          overlay.classList.remove("is-closing");
+          card.classList.remove("is-closing");
+        }, 160);
+        okBtn.onclick = null;
+        cancelBtn.onclick = null;
+        inputEl.onkeydown = null;
+      };
+
+      const doConfirm = () => {
+        const val = inputEl.value;
+        cleanup();
+        resolve(val);
+      };
+
+      okBtn.onclick = doConfirm;
+      cancelBtn.onclick = () => { cleanup(); resolve(null); };
+      inputEl.onkeydown = (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); doConfirm(); }
+        if (e.key === 'Escape') { e.preventDefault(); cleanup(); resolve(null); }
       };
     });
   }
@@ -2628,6 +3294,7 @@
   }
 
   let isServerSynced = false;
+  let lastLocalSaveTime = 0;
 
   // 與伺服器同步 (公開讀取，全班資料即時統一)
   async function syncWithServer() {
@@ -2635,6 +3302,11 @@
       const res = await fetch('/api/todos');
       const json = await res.json();
       if (json && json.success && json.data) {
+        // 若本地剛在 2.5 秒內儲存過，保留本地為事實來源，避免競態重繪
+        if (Date.now() - lastLocalSaveTime < 2500) {
+          return;
+        }
+
         // 清理伺服器回傳中的非陣列髒 key
         const serverData = {};
         Object.keys(json.data).forEach(k => {
@@ -2642,6 +3314,14 @@
             serverData[k] = json.data[k];
           }
         });
+
+        // 伺服器與本地資料完全一致時，直接返回，不引發 DOM 任何重繪
+        const serverDataStr = JSON.stringify(serverData);
+        const localDataStr = JSON.stringify(todosData);
+        if (serverDataStr === localDataStr) {
+          isServerSynced = true;
+          return;
+        }
 
         if (isServerSynced) {
           // 已完成初次同步：伺服器為唯一事實來源，直接採用
@@ -2678,10 +3358,12 @@
 
         updateCellBadges();
 
-        // 若當前正開啟事項彈窗，即時重繪
+        // 若當前正開啟事項彈窗且使用者非正在編輯中，才重繪
         if (currentSlotKey) {
-          const currentFullKey = getFullKey(currentSlotKey);
-          renderSlotModalList(currentFullKey);
+          const listEl = document.getElementById("todoList");
+          if (listEl && !listEl.querySelector(".is-editing")) {
+            renderTodoList();
+          }
         }
       }
     } catch (e) {
@@ -2697,7 +3379,9 @@
     } catch (e) {}
   }
 
+  let saveTodosTimer = null;
   function saveTodos() {
+    lastLocalSaveTime = Date.now();
     // 寫入前清理非陣列的髒 key
     Object.keys(todosData).forEach(k => {
       if (!Array.isArray(todosData[k])) delete todosData[k];
@@ -2713,17 +3397,18 @@
       return;
     }
 
-    fetch('/api/todos', {
-      method: 'POST',
-      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(todosData)
-    }).then(r => r.json()).then(resJson => {
-      if (resJson && resJson.success) {
-        isServerSynced = true;
-        // POST 成功後立即拉取最新資料，確保多裝置即時同步
-        setTimeout(() => syncWithServer(), 500);
-      }
-    }).catch(err => console.error(err));
+    if (saveTodosTimer) clearTimeout(saveTodosTimer);
+    saveTodosTimer = setTimeout(() => {
+      fetch('/api/todos', {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(todosData)
+      }).then(r => r.json()).then(resJson => {
+        if (resJson && resJson.success) {
+          isServerSynced = true;
+        }
+      }).catch(err => console.error(err));
+    }, 200);
   }
 
   // 頁面重回前景焦點或定時自動同步最新全班事項
@@ -2812,6 +3497,8 @@
     }
   }
 
+  let animTimer1 = null;
+  let animTimer2 = null;
   let isWeekAnimating = false;
   function changeWeekWithAnimation(direction, targetWeek) {
     if (targetWeek < 1 || targetWeek > TOTAL_WEEKS) return;
@@ -2827,26 +3514,32 @@
       guideBar.classList.add("week-switch-flash");
     }
 
+    if (animTimer1) clearTimeout(animTimer1);
+    if (animTimer2) clearTimeout(animTimer2);
+
     if (!direction || !tableEl) {
+      if (tableEl) {
+        tableEl.style.transition = '';
+        tableEl.style.transform = '';
+        tableEl.style.opacity = '';
+      }
+      isWeekAnimating = false;
       currentWeek = targetWeek;
       updateWeekView();
       return;
     }
 
-    if (isWeekAnimating) return;
     isWeekAnimating = true;
 
-    // 第一階段：舊課表加速滑出 (150ms)
-    // left: 手指左撥/切換至下一週 -> 舊課表往左滑出 (-100%)
-    // right: 手指右撥/切換至上一週 -> 舊課表往右滑出 (+100%)
+    // 第一階段：舊課表加速滑出 (100ms)
     const exitX = (direction === 'left') ? '-100%' : '100%';
     const enterX = (direction === 'left') ? '100%' : '-100%';
 
-    tableEl.style.transition = 'transform 0.15s cubic-bezier(0.4, 0, 1, 1), opacity 0.15s ease-out';
+    tableEl.style.transition = 'transform 0.1s cubic-bezier(0.4, 0, 1, 1), opacity 0.1s ease-out';
     tableEl.style.transform = `translateX(${exitX})`;
-    tableEl.style.opacity = '0.15';
+    tableEl.style.opacity = '0.2';
 
-    setTimeout(() => {
+    animTimer1 = setTimeout(() => {
       // 切換週次資料並重新渲染格子與指引
       currentWeek = targetWeek;
       updateWeekView();
@@ -2854,21 +3547,23 @@
       // 第二階段：將新課表無過渡瞬移至入場位置
       tableEl.style.transition = 'none';
       tableEl.style.transform = `translateX(${enterX})`;
-      tableEl.style.opacity = '0.15';
+      tableEl.style.opacity = '0.2';
       void tableEl.offsetWidth; // 強制重繪
 
-      // 第三階段：超平滑彈性滑入目標位置 (340ms)
-      tableEl.style.transition = 'transform 0.34s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.28s ease-out';
+      // 第三階段：超平滑彈性滑入目標位置 (180ms)
+      tableEl.style.transition = 'transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.16s ease-out';
       tableEl.style.transform = 'translateX(0)';
       tableEl.style.opacity = '1';
 
-      setTimeout(() => {
+      animTimer2 = setTimeout(() => {
         tableEl.style.transition = '';
         tableEl.style.transform = '';
         tableEl.style.opacity = '';
         isWeekAnimating = false;
-      }, 350);
-    }, 150);
+        animTimer1 = null;
+        animTimer2 = null;
+      }, 190);
+    }, 100);
   }
 
   function updateWeekView() {
@@ -2881,13 +3576,13 @@
   }
 
   document.getElementById("prevWeekBtn").onclick = () => {
-    if (currentWeek > 1 && !isWeekAnimating) {
+    if (currentWeek > 1) {
       changeWeekWithAnimation('right', currentWeek - 1);
     }
   };
 
   document.getElementById("nextWeekBtn").onclick = () => {
-    if (currentWeek < TOTAL_WEEKS && !isWeekAnimating) {
+    if (currentWeek < TOTAL_WEEKS) {
       changeWeekWithAnimation('left', currentWeek + 1);
     }
   };
@@ -3107,6 +3802,63 @@
     });
   })();
 
+  // 針對手機鍵盤彈出動態追蹤與自適應 (Visual Viewport)
+  (function initKeyboardAdaptiveModal() {
+    function updateVvh() {
+      const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+      document.documentElement.style.setProperty('--vvh', `${h}px`);
+
+      // 若是在手機端開啟彈窗，確保彈窗覆蓋層即時對齊 visualViewport，不讓底層課表外露
+      const isMobile = window.innerWidth <= 600;
+      if (isMobile) {
+        document.querySelectorAll('.modal-overlay').forEach(overlay => {
+          if (overlay.style.display === 'flex' || getComputedStyle(overlay).display === 'flex') {
+            if (window.visualViewport) {
+              overlay.style.height = `${window.visualViewport.height}px`;
+              overlay.style.top = `${window.visualViewport.offsetTop}px`;
+            }
+          }
+        });
+      }
+    }
+
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', updateVvh);
+      window.visualViewport.addEventListener('scroll', updateVvh);
+    }
+    window.addEventListener('resize', updateVvh);
+    window.addEventListener('orientationchange', () => setTimeout(updateVvh, 100));
+    updateVvh();
+
+    // 鍵盤收起時強制重設所有捲動偏移，確保整個排版絕不走位
+    window.addEventListener('focusout', (e) => {
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target?.tagName)) {
+        setTimeout(() => {
+          updateVvh();
+          window.scrollTo(0, 0);
+          document.body.scrollTop = 0;
+          document.documentElement.scrollTop = 0;
+          document.querySelectorAll('.modal-overlay').forEach(overlay => {
+            overlay.style.height = '';
+            overlay.style.top = '';
+          });
+        }, 80);
+      }
+    });
+
+    // 鍵盤彈出時自動確保輸入框處於可視範圍
+    window.addEventListener('focusin', (e) => {
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target?.tagName)) {
+        setTimeout(() => {
+          updateVvh();
+          if (e.target.scrollIntoViewIfNeeded) {
+            e.target.scrollIntoViewIfNeeded();
+          }
+        }, 120);
+      }
+    });
+  })();
+
   // 全域鎖定主頁面上下滑動與橡皮筋回彈 (彈窗內部保留垂直滾動能力)
   document.addEventListener("touchmove", (e) => {
     if (e.target.closest(".modal-content, textarea, select, #userListContainer")) {
@@ -3121,9 +3873,24 @@
     return `w${currentWeek}_${slotKey}`;
   }
 
-  // 判斷事項類型 (無表情符號，支援中英文關鍵字)
-  function getItemCategory(txt) {
+  // 判斷事項類型 (支援物件、明確標籤與中英文關鍵字)
+  function getItemCategory(target) {
+    if (!target) return 'other';
+    let txt = '';
+    if (typeof target === 'object') {
+      if (target.category) return target.category;
+      if (target.type) return target.type;
+      txt = target.text || '';
+    } else {
+      txt = String(target);
+    }
     if (!txt) return 'other';
+
+    if (/^(\[考試\]|【考試】|\[考\]|【考】)/i.test(txt)) return 'exam';
+    if (/^(\[作業\]|【作業】|\[作\]|【作】)/i.test(txt)) return 'homework';
+    if (/^(\[帶東西\]|【帶東西】|\[帶\]|【帶】)/i.test(txt)) return 'bring';
+    if (/^(\[事項\]|【事項】|\[待辦\]|【待辦】|\[事\]|【事】)/i.test(txt)) return 'other';
+
     const lower = txt.toLowerCase();
     if (
       txt.includes('考') || txt.includes('測驗') || txt.includes('小考') || txt.includes('段考') || txt.includes('模考') || txt.includes('聽寫') || txt.includes('默寫') ||
@@ -3223,56 +3990,258 @@
     return cleaned.trim() || text;
   }
 
+  function renderCellBadgeDom(cell, list) {
+    const oldContainer = cell.querySelector(".badge-container");
+    if (oldContainer) oldContainer.remove();
+
+    if (list.length > 0) {
+      cell.classList.add("has-items");
+      const container = document.createElement("div");
+      container.className = "badge-container";
+
+      const hasExam = list.some(i => !i.done && getItemCategory(i) === 'exam');
+      const hasHw = list.some(i => !i.done && getItemCategory(i) === 'homework');
+      const hasBring = list.some(i => !i.done && getItemCategory(i) === 'bring');
+
+      if (hasExam) {
+        const b = document.createElement("div");
+        b.className = "item-badge badge-exam";
+        b.innerText = "考";
+        container.appendChild(b);
+      }
+      if (hasHw) {
+        const b = document.createElement("div");
+        b.className = "item-badge badge-homework";
+        b.innerText = "作";
+        container.appendChild(b);
+      }
+      if (hasBring) {
+        const b = document.createElement("div");
+        b.className = "item-badge badge-bring";
+        b.innerText = "帶";
+        container.appendChild(b);
+      }
+
+      const totalBadge = document.createElement("div");
+      totalBadge.className = "item-badge";
+      totalBadge.innerText = list.length;
+      container.appendChild(totalBadge);
+
+      cell.appendChild(container);
+    } else {
+      cell.classList.remove("has-items");
+    }
+  }
+
+  function updateSingleCellBadge(slotKey) {
+    if (!slotKey) return;
+    const cell = document.querySelector(`.slot-cell[data-slot="${slotKey}"]`);
+    if (!cell) return;
+    const fullKey = getFullKey(slotKey);
+    const list = todosData[fullKey] || [];
+    renderCellBadgeDom(cell, list);
+  }
+
   function updateCellBadges() {
     document.querySelectorAll(".slot-cell").forEach(cell => {
       const slot = cell.getAttribute("data-slot");
       const fullKey = getFullKey(slot);
       const list = todosData[fullKey] || [];
-      const oldContainer = cell.querySelector(".badge-container");
-      if (oldContainer) oldContainer.remove();
-
-      if (list.length > 0) {
-        cell.classList.add("has-items");
-        const container = document.createElement("div");
-        container.className = "badge-container";
-
-        const hasExam = list.some(i => !i.done && getItemCategory(i.text) === 'exam');
-        const hasHw = list.some(i => !i.done && getItemCategory(i.text) === 'homework');
-        const hasBring = list.some(i => !i.done && getItemCategory(i.text) === 'bring');
-
-        if (hasExam) {
-          const b = document.createElement("div");
-          b.className = "item-badge badge-exam";
-          b.innerText = "考";
-          container.appendChild(b);
-        }
-        if (hasHw) {
-          const b = document.createElement("div");
-          b.className = "item-badge badge-homework";
-          b.innerText = "作";
-          container.appendChild(b);
-        }
-        if (hasBring) {
-          const b = document.createElement("div");
-          b.className = "item-badge badge-bring";
-          b.innerText = "帶";
-          container.appendChild(b);
-        }
-
-        const totalBadge = document.createElement("div");
-        totalBadge.className = "item-badge";
-        totalBadge.innerText = list.length;
-        container.appendChild(totalBadge);
-
-        cell.appendChild(container);
-      } else {
-        cell.classList.remove("has-items");
-      }
+      renderCellBadgeDom(cell, list);
     });
+  }
+
+  let undoToastTimer = null;
+  function showUndoToast(msg, onUndo) {
+    let container = document.getElementById("undoToastContainer");
+    if (!container) {
+      container = document.createElement("div");
+      container.id = "undoToastContainer";
+      document.body.appendChild(container);
+    }
+    container.innerHTML = "";
+
+    const toast = document.createElement("div");
+    toast.className = "undo-toast";
+
+    const textSpan = document.createElement("span");
+    textSpan.innerText = msg;
+    toast.appendChild(textSpan);
+
+    if (typeof onUndo === "function") {
+      const undoBtn = document.createElement("button");
+      undoBtn.type = "button";
+      undoBtn.className = "undo-toast-btn";
+      undoBtn.innerText = "復原";
+      undoBtn.onclick = (e) => {
+        e.stopPropagation();
+        if (undoToastTimer) clearTimeout(undoToastTimer);
+        toast.remove();
+        onUndo();
+      };
+      toast.appendChild(undoBtn);
+    }
+
+    container.appendChild(toast);
+
+    if (undoToastTimer) clearTimeout(undoToastTimer);
+    undoToastTimer = setTimeout(() => {
+      toast.style.transition = "opacity 0.2s ease, transform 0.2s ease";
+      toast.style.opacity = "0";
+      toast.style.transform = "translateY(8px)";
+      setTimeout(() => toast.remove(), 200);
+    }, 4500);
+  }
+
+  function startEditingItem(li, item, left, right) {
+    if (li.classList.contains("is-editing")) return;
+    li.classList.add("is-editing");
+
+    left.style.display = "none";
+    right.style.display = "none";
+
+    const editWrapper = document.createElement("div");
+    editWrapper.className = "todo-edit-wrapper";
+
+    let selectedCat = getItemCategory(item);
+    const pureText = cleanTaskText(item.text, selectedCat);
+
+    // 1. 類別選擇列
+    const catRow = document.createElement("div");
+    catRow.className = "todo-edit-cat-row";
+
+    const catLabel = document.createElement("span");
+    catLabel.className = "todo-edit-cat-label";
+    catLabel.innerText = "類別：";
+    catRow.appendChild(catLabel);
+
+    const categories = [
+      { key: 'exam', label: '考試', cls: 'cat-exam', icon: CATEGORY_ICONS.exam },
+      { key: 'homework', label: '作業', cls: 'cat-homework', icon: CATEGORY_ICONS.homework },
+      { key: 'bring', label: '帶東西', cls: 'cat-bring', icon: CATEGORY_ICONS.bring },
+      { key: 'other', label: '事項', cls: 'cat-other', icon: CATEGORY_ICONS.other }
+    ];
+
+    const chipEls = [];
+    categories.forEach(c => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = `todo-cat-chip ${c.cls}` + (selectedCat === c.key ? " active" : "");
+      chip.innerHTML = `${c.icon}<span>${c.label}</span>`;
+      chip.onclick = (e) => {
+        e.stopPropagation();
+        selectedCat = c.key;
+        chipEls.forEach(el => el.classList.remove("active"));
+        chip.classList.add("active");
+        input.focus();
+      };
+      chipEls.push(chip);
+      catRow.appendChild(chip);
+    });
+
+    // 2. 文字輸入與按鈕列
+    const inputRow = document.createElement("div");
+    inputRow.className = "todo-edit-input-row";
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "todo-edit-input";
+    input.value = pureText;
+
+    const btnGroup = document.createElement("div");
+    btnGroup.className = "todo-edit-btns";
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "add-btn todo-edit-save-btn";
+    saveBtn.innerText = "儲存";
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "sec-btn todo-edit-cancel-btn";
+    cancelBtn.innerText = "取消";
+
+    btnGroup.appendChild(saveBtn);
+    btnGroup.appendChild(cancelBtn);
+
+    inputRow.appendChild(input);
+    inputRow.appendChild(btnGroup);
+
+    editWrapper.appendChild(catRow);
+    editWrapper.appendChild(inputRow);
+
+    const closeEdit = () => {
+      editWrapper.remove();
+      left.style.display = "flex";
+      right.style.display = "flex";
+      li.classList.remove("is-editing");
+    };
+
+    const doSave = () => {
+      const val = input.value.trim();
+      if (!val) {
+        input.focus();
+        return;
+      }
+      const prefixes = {
+        exam: '[考試] ',
+        homework: '[作業] ',
+        bring: '[帶東西] ',
+        other: '[事項] '
+      };
+      const cleanedVal = cleanTaskText(val, selectedCat);
+      item.category = selectedCat;
+      item.text = (prefixes[selectedCat] || '') + cleanedVal;
+      saveTodos();
+      closeEdit();
+      renderTodoList();
+      updateSingleCellBadge(currentSlotKey);
+    };
+
+    saveBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      doSave();
+    });
+    saveBtn.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      doSave();
+    };
+
+    cancelBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closeEdit();
+    });
+    cancelBtn.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closeEdit();
+    };
+
+    input.onkeydown = (e) => {
+      if (e.key === "Enter" && !e.isComposing) {
+        e.preventDefault();
+        doSave();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        closeEdit();
+      }
+    };
+
+    li.appendChild(editWrapper);
+
+    setTimeout(() => {
+      input.focus();
+      input.select();
+    }, 40);
   }
 
   function renderTodoList() {
     const listEl = document.getElementById("todoList");
+    if (!listEl) return;
+    if (listEl.querySelector(".is-editing")) return;
     listEl.innerHTML = "";
     const fullKey = getFullKey(currentSlotKey);
     const items = todosData[fullKey] || [];
@@ -3282,7 +4251,7 @@
       return;
     }
 
-    items.forEach((item, idx) => {
+    items.forEach((item) => {
       const li = document.createElement("li");
       li.className = "todo-item" + (item.done ? " done" : "");
 
@@ -3293,40 +4262,63 @@
       chk.type = "checkbox";
       chk.className = "todo-checkbox";
       chk.checked = !!item.done;
-      chk.onchange = async (e) => {
+      chk.onchange = () => {
         if (!isUserLoggedIn()) {
           chk.checked = !chk.checked;
           showLoginGate("請先登入後再標記事項狀態。");
           return;
         }
-        const targetState = chk.checked;
-        const actionText = targetState ? "標記為已完成" : "取消已完成狀態";
-        const ok = await customConfirm(`確認要將「${item.text}」${actionText}嗎？`, "狀態確認");
-        if (!ok) {
-          chk.checked = !targetState;
-          return;
-        }
-        item.done = targetState;
+        item.done = chk.checked;
         saveTodos();
-        renderTodoList();
-        updateCellBadges();
+        li.classList.toggle("done", item.done);
+        updateSingleCellBadge(currentSlotKey);
       };
 
-      const cat = getItemCategory(item.text);
+      const cat = getItemCategory(item);
       const displayText = cleanTaskText(item.text, cat);
       let catBadge = document.createElement("span");
       catBadge.className = "type-badge " + (cat === 'exam' ? 'tag-exam' : cat === 'homework' ? 'tag-homework' : cat === 'bring' ? 'tag-bring' : 'tag-report');
       catBadge.style.display = "inline-flex";
       catBadge.style.alignItems = "center";
       catBadge.style.gap = "4px";
+      catBadge.style.cursor = "pointer";
+      catBadge.title = "點擊可切換類別 (考試/作業/帶東西/事項)";
       const iconSvg = CATEGORY_ICONS[cat] || CATEGORY_ICONS.other;
       const label = cat === 'exam' ? '考試' : cat === 'homework' ? '作業' : cat === 'bring' ? '帶東西' : '事項';
       catBadge.innerHTML = `${iconSvg}<span>${label}</span>`;
 
+      // 點擊類別標籤直接循環切換類別
+      catBadge.onclick = (e) => {
+        e.stopPropagation();
+        if (!isUserLoggedIn()) {
+          showLoginGate("請先登入後再修改類別。");
+          return;
+        }
+        const cats = ['exam', 'homework', 'bring', 'other'];
+        const curCat = getItemCategory(item);
+        const nextIdx = (cats.indexOf(curCat) + 1) % cats.length;
+        const newCat = cats[nextIdx];
+        const pure = cleanTaskText(item.text, curCat);
+        const prefixes = { exam: '[考試] ', homework: '[作業] ', bring: '[帶東西] ', other: '[事項] ' };
+        item.category = newCat;
+        item.text = (prefixes[newCat] || '') + pure;
+        saveTodos();
+        renderTodoList();
+        updateSingleCellBadge(currentSlotKey);
+      };
+
       const txt = document.createElement("span");
       txt.className = "todo-item-text";
       txt.innerText = displayText;
-      txt.title = displayText;
+      txt.title = "點擊可編輯內容與類別";
+      txt.style.cursor = "pointer";
+      txt.onclick = () => {
+        if (!isUserLoggedIn()) {
+          showLoginGate("請先登入後再編輯事項。");
+          return;
+        }
+        startEditingItem(li, item, left, right);
+      };
 
       left.appendChild(chk);
       left.appendChild(catBadge);
@@ -3368,23 +4360,51 @@
       const delBtn = document.createElement("button");
       delBtn.className = "delete-btn";
       delBtn.innerText = "刪除";
-      delBtn.onclick = async () => {
+      delBtn.onclick = async (e) => {
+        e.stopPropagation();
         if (!isUserLoggedIn()) {
           showLoginGate("請先登入後再刪除事項。");
           return;
         }
-        const ok = await customConfirm(`確認要刪除事項「${item.text}」嗎？`, "刪除確認");
-        if (!ok) {
-          return;
+
+        const ok = await customConfirm(`確認要刪除事項「${displayText || item.text}」嗎？`, "刪除事項確認");
+        if (!ok) return;
+
+        const itemIdx = items.indexOf(item);
+        if (itemIdx !== -1) {
+          items.splice(itemIdx, 1);
         }
-        items.splice(idx, 1);
         if (items.length === 0) delete todosData[fullKey];
         saveTodos();
-        renderTodoList();
-        updateCellBadges();
+        updateSingleCellBadge(currentSlotKey);
+
+        li.remove();
+        if (items.length === 0) {
+          listEl.innerHTML = '<li class="empty-msg">本週此堂課尚無事項</li>';
+        }
+
+        showUndoToast(`已刪除「${displayText || item.text}」`, () => {
+          if (!todosData[fullKey]) todosData[fullKey] = [];
+          todosData[fullKey].splice(itemIdx, 0, item);
+          saveTodos();
+          renderTodoList();
+          updateSingleCellBadge(currentSlotKey);
+        });
+      };
+
+      const editBtn = document.createElement("button");
+      editBtn.className = "edit-btn";
+      editBtn.innerText = "編輯";
+      editBtn.onclick = () => {
+        if (!isUserLoggedIn()) {
+          showLoginGate("請先登入後再編輯事項。");
+          return;
+        }
+        startEditingItem(li, item, left, right);
       };
 
       right.appendChild(authorBadge);
+      right.appendChild(editBtn);
       right.appendChild(delBtn);
 
       li.appendChild(left);
@@ -3466,7 +4486,8 @@
     contentEl.style.animation = '';
 
     modalEl.style.display = "flex";
-    if (isUserLoggedIn()) {
+    // 僅在桌機滑鼠環境才自動 focus 輸入框，手機觸控環境絕不主動彈出鍵盤破壞版面
+    if (isUserLoggedIn() && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
       setTimeout(() => document.getElementById("todoInput").focus(), 80);
     }
   }
@@ -3476,11 +4497,17 @@
     const contentEl = document.getElementById("todoModalContent");
     modalEl.classList.add("is-closing");
     contentEl.classList.add("is-closing");
+    if (document.activeElement && document.activeElement.blur) {
+      document.activeElement.blur();
+    }
     setTimeout(() => {
       modalEl.style.display = "none";
+      modalEl.style.height = '';
+      modalEl.style.top = '';
       modalEl.classList.remove("is-closing");
       contentEl.classList.remove("is-closing");
       currentSlotKey = null;
+      window.scrollTo(0, 0);
     }, 180);
   }
 
@@ -3533,13 +4560,6 @@
     }
     if (!currentSlotKey) return;
 
-    const dateStr = document.getElementById("modalExactDateStr").innerText;
-    const slotTitle = document.getElementById("modalSlotTitle").innerText;
-    const ok = await customConfirm(`確認要於「${dateStr} ${slotTitle}」新增此事項嗎？\n\n內容：${val}`, "新增事項確認");
-    if (!ok) {
-      return;
-    }
-
     const fullKey = getFullKey(currentSlotKey);
     if (!todosData[fullKey]) {
       todosData[fullKey] = [];
@@ -3549,16 +4569,24 @@
       pictureUrl: currentUser.pictureUrl || "",
       userId: currentUser.userId || ""
     };
-    todosData[fullKey].push({
+    const itemCat = getItemCategory(val);
+    const newItem = {
       text: val,
+      category: itemCat,
       done: false,
       author: authorObj,
       createdAt: new Date().toISOString()
-    });
+    };
+    todosData[fullKey].push(newItem);
     saveTodos();
     input.value = "";
+    renderTodoList();
+    updateSingleCellBadge(currentSlotKey);
     updateCellBadges();
-    closeModal();
+    showUndoToast(`已新增：「${cleanTaskText(val, itemCat) || val}」`);
+    if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+      input.focus();
+    }
   }
 
   // 快捷標籤與新增按鈕事件綁定（使用捕獲階段確保未登入時必定彈出引導）
@@ -4544,6 +5572,79 @@
 
   try { updateWeekView(); } catch (e) { console.error(e); }
   try { syncWithServer(); } catch (e) { console.error(e); }
+
+  // ── 首次進入功能介紹引導 ──
+  (function initOnboarding() {
+    const ONBOARDING_KEY = 'ckhs_onboarding_done_v1';
+    if (localStorage.getItem(ONBOARDING_KEY)) return;
+
+    const steps = [
+      {
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>',
+        title: '查看全班課表',
+        desc: '左右滑動或點選上方「<  >」切換週次，點擊課表格子即可查看該節課的待辦事項與考試提醒。'
+      },
+      {
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
+        title: '新增待辦事項',
+        desc: '點擊任意課表格子，在彈出視窗中輸入事項內容（考試、作業、帶東西等），全班同學皆可即時看到。需先登入 LINE 帳號。'
+      },
+      {
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+        title: 'LINE 自動提醒',
+        desc: '系統每天下午自動將明日課表與事項推播至 LINE 群組，以 Flex Message 卡片呈現，考試、作業、帶東西分色標示。'
+      },
+      {
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
+        title: 'AI 貼上快速匯入',
+        desc: '點右上角「AI 貼上」按鈕，直接貼上班級群組訊息，AI 自動解析考試、作業、帶東西等事項並批次加入課表。'
+      }
+    ];
+
+    let currentStep = 0;
+    const overlay = document.getElementById('onboardingOverlay');
+    const body = document.getElementById('onboardingBody');
+    const stepText = document.getElementById('onboardingStepText');
+    const dotsEl = document.getElementById('onboardingDots');
+    const nextBtn = document.getElementById('onboardingNextBtn');
+    const skipBtn = document.getElementById('onboardingSkipBtn');
+
+    function renderStep() {
+      const s = steps[currentStep];
+      body.innerHTML = `
+        <div class="onboarding-icon">${s.icon}</div>
+        <div class="onboarding-title">${s.title}</div>
+        <div class="onboarding-desc">${s.desc}</div>
+      `;
+      stepText.textContent = `${currentStep + 1} / ${steps.length}`;
+      dotsEl.innerHTML = steps.map((_, i) =>
+        `<div class="onboarding-dot${i === currentStep ? ' active' : ''}"></div>`
+      ).join('');
+      nextBtn.textContent = currentStep === steps.length - 1 ? '開始使用' : '下一步';
+    }
+
+    function closeOnboarding() {
+      localStorage.setItem(ONBOARDING_KEY, '1');
+      overlay.style.display = 'none';
+    }
+
+    nextBtn.addEventListener('click', () => {
+      if (currentStep < steps.length - 1) {
+        currentStep++;
+        renderStep();
+      } else {
+        closeOnboarding();
+      }
+    });
+
+    skipBtn.addEventListener('click', closeOnboarding);
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) closeOnboarding();
+    });
+
+    renderStep();
+    overlay.style.display = 'flex';
+  })();
 
   // 初始化 LIFF 驗證 (失敗時僅紀錄警告，不重設使用者已登入身分)
   initLiff().catch(err => {
