@@ -644,8 +644,13 @@ app.get('/api/preview-tomorrow', requireAdmin, asyncHandler(async (req, res) => 
 // 9. 手動發送測試訊息到 LINE (需管理員權限)
 app.post('/api/send-test', requireAdmin, asyncHandler(async (req, res) => {
   try {
-    const result = await sendTomorrowReminder();
-    res.json({ success: true, message: '明日課表已成功推播至 LINE！', result });
+    const force = req.body && (req.body.force === true || req.body.force === 'true');
+    const result = await sendTomorrowReminder(new Date(), { forceSend: force });
+    if (result && result.skipped) {
+      res.json({ success: true, message: `明日 (${result.date} ${result.dayName}) 為週末假日，已依設定跳過發送卡片。`, result });
+    } else {
+      res.json({ success: true, message: '明日課表已成功推播至 LINE！', result });
+    }
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
   }
@@ -800,11 +805,18 @@ app.post('/api/webhook', asyncHandler(async (req, res) => {
         if (text === '課表' || text === '明日課表' || text === '明天課表') {
           try {
             const data = await getTomorrowScheduleData();
-            let msgToSend = data.flexMessage;
-            try {
-              await sendLineReplyMessage(token, evt.replyToken, msgToSend);
-            } catch {
-              await sendLineReplyMessage(token, evt.replyToken, data.textMessage);
+            if (data.isWeekend) {
+              await sendLineReplyMessage(token, evt.replyToken, {
+                type: 'text',
+                text: `${data.targetDateStr} (${data.dayName}) 為週末假日，無排定課程與待辦事項。`
+              });
+            } else {
+              let msgToSend = data.flexMessage;
+              try {
+                await sendLineReplyMessage(token, evt.replyToken, msgToSend);
+              } catch {
+                await sendLineReplyMessage(token, evt.replyToken, data.textMessage);
+              }
             }
           } catch (err) {
             console.error('[LINE Webhook] 課表查詢回覆失敗:', err.message);

@@ -128,18 +128,32 @@ function cleanTaskText(text, cat) {
  * 取得明日課表與待辦
  */
 async function getTomorrowScheduleData(referenceDate = new Date()) {
-  const tomorrow = new Date(referenceDate);
-  tomorrow.setDate(tomorrow.getDate() + 1);
+  const targetDate = new Date(referenceDate);
+  const refDay = referenceDate.getDay(); // 0 is Sun, 1 is Mon, ..., 5 is Fri, 6 is Sat
 
-  const jsDay = tomorrow.getDay(); // 0 is Sun, 1 is Mon...
+  // 星期五晚上預覽與推播下禮拜一 (+3天)；週末若查詢也是下禮拜一
+  let addDays = 1;
+  if (refDay === 5) {
+    addDays = 3; // 星期五 -> 下週一
+  } else if (refDay === 6) {
+    addDays = 2; // 星期六 -> 下週一
+  } else if (refDay === 0) {
+    addDays = 1; // 星期日 -> 星期一
+  } else {
+    addDays = 1; // 星期一至四 -> 明日
+  }
+
+  targetDate.setDate(targetDate.getDate() + addDays);
+
+  const jsDay = targetDate.getDay(); // 0 is Sun, 1 is Mon...
   const dayOfWeek = jsDay === 0 ? 7 : jsDay;
   const dayName = DAY_NAMES[jsDay];
   const fullDayName = FULL_DAY_NAMES[jsDay];
-  const weekNum = calculateWeek(tomorrow);
+  const weekNum = calculateWeek(targetDate);
 
-  const yyyy = tomorrow.getFullYear();
-  const mm = String(tomorrow.getMonth() + 1).padStart(2, '0');
-  const dd = String(tomorrow.getDate()).padStart(2, '0');
+  const yyyy = targetDate.getFullYear();
+  const mm = String(targetDate.getMonth() + 1).padStart(2, '0');
+  const dd = String(targetDate.getDate()).padStart(2, '0');
   const targetDateStr = `${yyyy}-${mm}-${dd}`;
 
   const todosAll = await getAllTodos();
@@ -147,6 +161,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
   const importantTasks = [];
 
   const isWeekend = dayOfWeek === 6 || dayOfWeek === 7;
+  const isFromFriday = (refDay === 5);
 
   if (!isWeekend) {
     const daySubjects = SCHEDULE_MATRIX[dayOfWeek] || {};
@@ -179,19 +194,24 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
     });
   }
 
-  const tomorrowMonth = tomorrow.getMonth() + 1;
-  const tomorrowDate = tomorrow.getDate();
-  const displayDateTitle = `${tomorrowMonth}月${tomorrowDate}日 ${fullDayName}`;
+  const targetMonth = targetDate.getMonth() + 1;
+  const targetDateNum = targetDate.getDate();
+  const displayDateTitle = isFromFriday
+    ? `${targetMonth}月${targetDateNum}日 ${fullDayName} (下週一)`
+    : `${targetMonth}月${targetDateNum}日 ${fullDayName}`;
+  const subInfoTitle = isFromFriday
+    ? `高二10 ｜ 第 ${weekNum} 週 (下週一)`
+    : `高二10 ｜ 第 ${weekNum} 週`;
 
   // 格式化為純文字 (清晰、無贅字，直接列出堂次與事項)
   let text = `${displayDateTitle}\n`;
-  text += `高二10 ｜ 第 ${weekNum} 週\n`;
+  text += `${subInfoTitle}\n`;
   text += `━━━━━━━━━━━━━━━\n`;
 
   if (isWeekend) {
     text += `明日為週末無排定課程。\n`;
   } else if (classesWithTodos.length === 0) {
-    text += `明日無排定事項。\n`;
+    text += isFromFriday ? `下週一無排定事項。\n` : `明日無排定事項。\n`;
   } else {
     classesWithTodos.forEach((c, idx) => {
       text += c.period === 9 ? `【其他事項】\n` : `【${c.periodName} ${c.subject}】\n`;
@@ -220,7 +240,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
   } else if (classesWithTodos.length === 0) {
     flexClassItems.push({
       type: 'text',
-      text: '明日無排定事項',
+      text: isFromFriday ? '下週一無排定事項' : '明日無排定事項',
       color: '#94A3B8',
       size: 'md',
       align: 'center',
@@ -355,13 +375,13 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
           {
             type: 'text',
             text: displayDateTitle,
-            size: '3xl',
+            size: isFromFriday ? '2xl' : '3xl',
             weight: 'bold',
             color: '#0F172A'
           },
           {
             type: 'text',
-            text: `高二10 ｜ 第 ${weekNum} 週`,
+            text: subInfoTitle,
             size: 'xs',
             color: '#64748B',
             margin: 'xs'
@@ -406,6 +426,8 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
     dayName,
     weekNum,
     isWeekend,
+    isFromFriday,
+    displayDateTitle,
     classes: classesWithTodos,
     importantTasks,
     textMessage: { type: 'text', text },
@@ -413,8 +435,24 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
   };
 }
 
-async function sendTomorrowReminder(referenceDate = new Date()) {
-  const { targetDateStr, textMessage, flexMessage } = await getTomorrowScheduleData(referenceDate);
+async function sendTomorrowReminder(referenceDate = new Date(), options = {}) {
+  const refDay = referenceDate.getDay(); // 0 is Sun, 6 is Sat
+
+  // 假日不要發送卡片：週五已發送下週一課表，週六與週日為週末放假日，排程不發送卡片打擾群組
+  const isWeekendNow = (refDay === 0 || refDay === 6);
+  if (isWeekendNow && !options.forceSend) {
+    console.log(`[Scheduler] 今日 (${DAY_NAMES[refDay]}) 為週末假日，跳過發送卡片`);
+    return { skipped: true, reason: 'weekend', refDay, dayName: DAY_NAMES[refDay] };
+  }
+
+  const data = await getTomorrowScheduleData(referenceDate);
+  const { isWeekend, targetDateStr, dayName, textMessage, flexMessage } = data;
+
+  if (isWeekend && !options.forceSend) {
+    console.log(`[Scheduler] 目標日 (${targetDateStr} ${dayName}) 為週末假日，跳過發送卡片`);
+    return { skipped: true, reason: 'weekend', date: targetDateStr, dayName };
+  }
+
   const token = await getSetting('line_channel_access_token');
   const groupId = await getSetting('line_group_id');
 
@@ -458,8 +496,12 @@ async function initScheduler() {
     async () => {
       console.log(`[Scheduler] 觸發每日提醒 (${new Date().toISOString()})...`);
       try {
-        await sendTomorrowReminder();
-        console.log('[Scheduler] 明日課表推播成功');
+        const result = await sendTomorrowReminder();
+        if (result && result.skipped) {
+          console.log(`[Scheduler] ${result.date} (${result.dayName}) 為週末假日，已自動略過推播卡片`);
+        } else {
+          console.log('[Scheduler] 明日課表推播成功');
+        }
       } catch (error) {
         console.error('[Scheduler] 推播失敗:', error.message);
       }
