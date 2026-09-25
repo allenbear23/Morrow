@@ -9,7 +9,6 @@ const DAY_NAMES = ['週日', '週一', '週二', '週三', '週四', '週五', '
 const FULL_DAY_NAMES = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 
 const PERIOD_INFOS = [
-  { period: 0, name: '早自習', time: '07:30~08:10' },
   { period: 1, name: '第一節', time: '08:10~09:00' },
   { period: 2, name: '第二節', time: '09:10~10:00' },
   { period: 3, name: '第三節', time: '10:10~11:00' },
@@ -17,7 +16,7 @@ const PERIOD_INFOS = [
   { period: 5, name: '第五節', time: '13:00~13:50' },
   { period: 6, name: '第六節', time: '14:00~14:50' },
   { period: 7, name: '第七節', time: '15:10~16:00' },
-  { period: 8, name: '第八節', time: '16:10~17:00' }
+  { period: 9, name: '其他事項', time: '' }
 ];
 
 const SCHEDULE_MATRIX = {
@@ -29,7 +28,7 @@ const SCHEDULE_MATRIX = {
     5: '數學',
     6: '數學',
     7: '基本設計',
-    8: ''
+    9: '其他事項'
   },
   2: { // 星期二
     1: '選修物理-力學一',
@@ -39,7 +38,7 @@ const SCHEDULE_MATRIX = {
     5: '國語文',
     6: '數學',
     7: '數學',
-    8: ''
+    9: '其他事項'
   },
   3: { // 星期三
     1: '音樂',
@@ -49,7 +48,7 @@ const SCHEDULE_MATRIX = {
     5: '國語文',
     6: '國語文',
     7: '班會',
-    8: ''
+    9: '其他事項'
   },
   4: { // 星期四
     1: '物理',
@@ -59,7 +58,7 @@ const SCHEDULE_MATRIX = {
     5: '音樂',
     6: '地理',
     7: '地理',
-    8: ''
+    9: '其他事項'
   },
   5: { // 星期五
     1: '美術',
@@ -69,7 +68,7 @@ const SCHEDULE_MATRIX = {
     5: '綜合活動',
     6: '資料科學',
     7: '資料科學',
-    8: ''
+    9: '其他事項'
   }
 };
 
@@ -163,7 +162,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
           period: p.period,
           periodName: p.name,
           time: p.time,
-          subject: subject || '自習/彈性',
+          subject: p.period === 9 ? '其他事項' : (subject || '自習/彈性'),
           todos: slotTodos
         });
 
@@ -171,7 +170,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
           const cat = categorizeTodoItem(item.text);
           importantTasks.push({
             periodName: p.name,
-            subject: subject || '自習/彈性',
+            subject: p.period === 9 ? '其他事項' : (subject || '自習/彈性'),
             text: item.text,
             ...cat
           });
@@ -195,7 +194,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
     text += `明日無排定事項。\n`;
   } else {
     classesWithTodos.forEach((c, idx) => {
-      text += `【${c.periodName} ${c.subject}】\n`;
+      text += c.period === 9 ? `【其他事項】\n` : `【${c.periodName} ${c.subject}】\n`;
       c.todos.forEach(t => {
         const cat = categorizeTodoItem(t.text);
         const cleanText = cleanTaskText(t.text, cat.type);
@@ -311,7 +310,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
         contents: [
           {
             type: 'text',
-            text: `${c.periodName} ${c.subject}`,
+            text: c.period === 9 ? '其他事項' : `${c.periodName} ${c.subject}`,
             size: 'lg',
             weight: 'bold',
             color: '#0F172A'
@@ -334,7 +333,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
 
   const flexMessage = {
     type: 'flex',
-    altText: `${displayDateTitle} 課堂事項`,
+    altText: `${displayDateTitle} 課表與待辦事項`,
     contents: {
       type: 'bubble',
       size: 'mega',

@@ -305,7 +305,16 @@
     user-select: none;
   }
 
-  /* 斜線表頭 */
+  /* 節次表頭 */
+  .period-header {
+    font-size: clamp(13px, 3.2vw, 16px);
+    font-weight: bold;
+    height: clamp(30px, 7vw, 38px);
+    background: #fff;
+    letter-spacing: 1px;
+  }
+
+  /* 斜線表頭 (保留相容) */
   .diagonal-header {
     position: relative;
     padding: 0 !important;
@@ -1360,7 +1369,7 @@
     <span class="class-title">班級：高二10</span>
     <div class="user-auth-bar">
       <div class="user-profile-chip" id="userProfileChip" onclick="if(typeof handleUserChipClick==='function'){handleUserChipClick()}else{var o=document.getElementById('loginGateOverlay');if(o){o.style.display='flex';o.style.zIndex='10005'}}">未登入 (點此登入)</div>
-      <button class="small-settings-btn ai-magic-btn" id="openAiImportBtn" onclick="openAiImportModal()" title="AI 貼上訊息自動解析加入課堂">
+      <button class="small-settings-btn ai-magic-btn" id="openAiImportBtn" onclick="openAiImportModal()" title="AI 貼上訊息自動解析加入課表與待辦">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:-1px; margin-right:2px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
         <span>AI 貼上</span>
       </button>
@@ -1385,27 +1394,16 @@
   <!-- 課表核心表格 -->
   <table class="schedule-table">
     <colgroup>
-      <col style="width: 4.8%;">
-      <col style="width: 5.9%;">
-      <col style="width: 10.8%;">
-      <col style="width: 15.7%;">
-      <col style="width: 15.7%;">
-      <col style="width: 15.7%;">
-      <col style="width: 15.7%;">
-      <col style="width: 15.7%;">
+      <col style="width: 10%;">
+      <col style="width: 18%;">
+      <col style="width: 18%;">
+      <col style="width: 18%;">
+      <col style="width: 18%;">
+      <col style="width: 18%;">
     </colgroup>
     <thead>
       <tr>
-        <th colspan="3" class="diagonal-header">
-          <svg viewBox="0 0 100 50" preserveAspectRatio="none">
-            <line x1="0" y1="0" x2="100" y2="50" stroke="#000" stroke-width="1.2" />
-            <line x1="0" y1="0" x2="48" y2="50" stroke="#000" stroke-width="1.0" />
-          </svg>
-          <span class="diag-text diag-subj">科目</span>
-          <span class="diag-text diag-time">時間</span>
-          <span class="diag-text diag-class">班級</span>
-          <span class="diag-text diag-week">星期</span>
-        </th>
+        <th class="period-header">節次</th>
         <th class="day-header" id="thDay1">一</th>
         <th class="day-header" id="thDay2">二</th>
         <th class="day-header" id="thDay3">三</th>
@@ -1414,21 +1412,9 @@
       </tr>
     </thead>
     <tbody>
-      <!-- 早自習 -->
+      <!-- 第一節至第七節 -->
       <tr>
-        <td colspan="3" style="font-weight:bold; letter-spacing: 2px; height: 28px; font-size: clamp(11px, 2.8vw, 14px);">早 自 習</td>
-        <td class="slot-cell" data-slot="0-1"><div class="slot-content"></div></td>
-        <td class="slot-cell" data-slot="0-2"><div class="slot-content"></div></td>
-        <td class="slot-cell" data-slot="0-3"><div class="slot-content"></div></td>
-        <td class="slot-cell" data-slot="0-4"><div class="slot-content"></div></td>
-        <td class="slot-cell" data-slot="0-5"><div class="slot-content"></div></td>
-      </tr>
-
-      <!-- 上午 -->
-      <tr>
-        <td rowspan="4" class="cell-ampm">上<br><br>午</td>
         <td class="cell-period">第<br>一<br>節</td>
-        <td class="cell-time">08:10<span class="time-tilde">~</span>09:00</td>
         <td class="slot-cell" data-slot="1-1"><div class="slot-content">選修化學<br>-物質與能</div></td>
         <td class="slot-cell" data-slot="1-2"><div class="slot-content">選修物理<br>-力學一</div></td>
         <td class="slot-cell" data-slot="1-3"><div class="slot-content">音樂</div></td>
@@ -1437,7 +1423,6 @@
       </tr>
       <tr>
         <td class="cell-period">第<br>二<br>節</td>
-        <td class="cell-time">09:10<span class="time-tilde">~</span>10:00</td>
         <td class="slot-cell" data-slot="2-1"><div class="slot-content">選修化學<br>-物質與能</div></td>
         <td class="slot-cell" data-slot="2-2"><div class="slot-content">選修物理<br>-力學一</div></td>
         <td class="slot-cell" data-slot="2-3"><div class="slot-content">英語文</div></td>
@@ -1446,7 +1431,6 @@
       </tr>
       <tr>
         <td class="cell-period">第<br>三<br>節</td>
-        <td class="cell-time">10:10<span class="time-tilde">~</span>11:00</td>
         <td class="slot-cell" data-slot="3-1"><div class="slot-content">體育</div></td>
         <td class="slot-cell" data-slot="3-2"><div class="slot-content">英語文</div></td>
         <td class="slot-cell" data-slot="3-3"><div class="slot-content">體育</div></td>
@@ -1455,19 +1439,14 @@
       </tr>
       <tr>
         <td class="cell-period">第<br>四<br>節</td>
-        <td class="cell-time">11:10<span class="time-tilde">~</span>12:00</td>
         <td class="slot-cell" data-slot="4-1"><div class="slot-content">國語文</div></td>
         <td class="slot-cell" data-slot="4-2"><div class="slot-content">英語文</div></td>
         <td class="slot-cell" data-slot="4-3"><div class="slot-content">新媒體藝<br>術</div></td>
         <td class="slot-cell" data-slot="4-4"><div class="slot-content">英語文</div></td>
         <td class="slot-cell" data-slot="4-5"><div class="slot-content">彈性學習</div></td>
       </tr>
-
-      <!-- 下午 -->
       <tr>
-        <td rowspan="4" class="cell-ampm">下<br><br>午</td>
         <td class="cell-period">第<br>五<br>節</td>
-        <td class="cell-time">13:00<span class="time-tilde">~</span>13:50</td>
         <td class="slot-cell" data-slot="5-1"><div class="slot-content">數學</div></td>
         <td class="slot-cell" data-slot="5-2"><div class="slot-content">國語文</div></td>
         <td class="slot-cell" data-slot="5-3"><div class="slot-content">國語文</div></td>
@@ -1476,7 +1455,6 @@
       </tr>
       <tr>
         <td class="cell-period">第<br>六<br>節</td>
-        <td class="cell-time">14:00<span class="time-tilde">~</span>14:50</td>
         <td class="slot-cell" data-slot="6-1"><div class="slot-content">數學</div></td>
         <td class="slot-cell" data-slot="6-2"><div class="slot-content">數學</div></td>
         <td class="slot-cell" data-slot="6-3"><div class="slot-content">國語文</div></td>
@@ -1485,21 +1463,21 @@
       </tr>
       <tr>
         <td class="cell-period">第<br>七<br>節</td>
-        <td class="cell-time">15:10<span class="time-tilde">~</span>16:00</td>
         <td class="slot-cell" data-slot="7-1"><div class="slot-content">基本設計</div></td>
         <td class="slot-cell" data-slot="7-2"><div class="slot-content">數學</div></td>
         <td class="slot-cell" data-slot="7-3"><div class="slot-content">班會</div></td>
         <td class="slot-cell" data-slot="7-4"><div class="slot-content">地理</div></td>
         <td class="slot-cell" data-slot="7-5"><div class="slot-content">資料科學</div></td>
       </tr>
+
+      <!-- 其他事項 -->
       <tr>
-        <td class="cell-period">第<br>八<br>節</td>
-        <td class="cell-time">16:10<span class="time-tilde">~</span>17:00</td>
-        <td class="slot-cell" data-slot="8-1"><div class="slot-content"></div></td>
-        <td class="slot-cell" data-slot="8-2"><div class="slot-content"></div></td>
-        <td class="slot-cell" data-slot="8-3"><div class="slot-content"></div></td>
-        <td class="slot-cell" data-slot="8-4"><div class="slot-content"></div></td>
-        <td class="slot-cell" data-slot="8-5"><div class="slot-content"></div></td>
+        <td class="cell-period" style="font-size:clamp(10px, 2.5vw, 12px); line-height:1.2; padding:4px 1px !important;">其<br>他<br>事<br>項</td>
+        <td class="slot-cell" data-slot="9-1"><div class="slot-content">其他事項</div></td>
+        <td class="slot-cell" data-slot="9-2"><div class="slot-content">其他事項</div></td>
+        <td class="slot-cell" data-slot="9-3"><div class="slot-content">其他事項</div></td>
+        <td class="slot-cell" data-slot="9-4"><div class="slot-content">其他事項</div></td>
+        <td class="slot-cell" data-slot="9-5"><div class="slot-content">其他事項</div></td>
       </tr>
     </tbody>
   </table>
@@ -1655,8 +1633,8 @@
       <div style="display:flex; align-items:center; gap:8px;">
         <span class="confirm-card-badge" style="background:#000; color:#fff; border-color:#000;">Gemini AI</span>
         <div>
-          <div class="modal-title" style="font-size:16px;">AI 課堂事項智慧解析</div>
-          <div class="modal-week-indicator">自動解析群組通知訊息並歸納至對應課堂</div>
+          <div class="modal-title" style="font-size:16px;">AI 待辦事項智慧解析</div>
+          <div class="modal-week-indicator">自動解析群組通知訊息並歸納至對應課堂或待辦事項</div>
         </div>
       </div>
       <button class="close-btn" onclick="closeAiImportModal()">&times;</button>
@@ -1665,7 +1643,7 @@
     <!-- 階段 1: 輸入原始訊息 -->
     <div id="aiStepInput" style="display:block;">
       <div style="font-size:13px; color:#334155; line-height:1.5; margin-bottom:10px;">
-        貼上 LINE 群組、聯絡簿或老師發布的通知訊息，AI 將自動辨識日期、星期與科目課堂：
+        貼上 LINE 群組、聯絡簿或老師發布的通知訊息，AI 將自動辨識日期、星期、課堂或待辦事項：
       </div>
       <textarea id="aiRawMessageInput" class="form-control" rows="10" style="width:100%; min-height:220px; font-family:inherit; font-size:13.5px; line-height:1.6; padding:12px; resize:vertical; margin-bottom:10px; box-sizing:border-box;" placeholder="在此貼上通知或聯絡簿訊息文字..."></textarea>
 
@@ -1690,7 +1668,7 @@
       </div>
 
       <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px; color:#64748b; margin-bottom:8px;">
-        <span>請確認或微調下方事項與目標課堂，確認無誤後點擊「確認加入」：</span>
+        <span>請確認或微調下方事項與安排項目，確認無誤後點擊「確認加入」：</span>
         <button type="button" class="sec-btn" onclick="toggleSelectAllAiTasks()" style="font-size:11px; padding:2px 6px;">全選/全取消</button>
       </div>
 
@@ -2436,17 +2414,16 @@
 
   const STORAGE_KEY = "ckhs_class_schedule_todos_v2";
   const dayNames = ["", "星期一", "星期二", "星期三", "星期四", "星期五"];
-  const periodNames = [
-    "早自習",
-    "第一節 (08:10~09:00)",
-    "第二節 (09:10~10:00)",
-    "第三節 (10:10~11:00)",
-    "第四節 (11:10~12:00)",
-    "第五節 (13:00~13:50)",
-    "第六節 (14:00~14:50)",
-    "第七節 (15:10~16:00)",
-    "第八節 (16:10~17:00)"
-  ];
+  const periodNames = {
+    1: "第一節",
+    2: "第二節",
+    3: "第三節",
+    4: "第四節",
+    5: "第五節",
+    6: "第六節",
+    7: "第七節",
+    9: "其他事項"
+  };
 
   const SEMESTER_START = new Date(2026, 7, 31); // 2026-08-31 Monday = Week 1
   const TOTAL_WEEKS = 21;
@@ -2646,20 +2623,79 @@
     other: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>'
   };
 
-  // 清理重複的類別文字前綴 (避免「[考試] 考試：2」重複書寫兩次)
+  // 繁體中文數字轉阿拉伯數字
+  function convertChineseNum(str) {
+    const chMap = { '一': '1', '二': '2', '三': '3', '四': '4', '五': '5', '六': '6', '七': '7', '八': '8', '九': '9', '十': '10' };
+    return str.replace(/[一二三四五六七八九十]/g, m => chMap[m] || m);
+  }
+
+  // 正規化事項文字以利判斷重複 (忽略標籤、課次寫法差異、空格與標點)
+  function normalizeTaskText(str) {
+    if (!str || typeof str !== 'string') return "";
+    let s = str.trim().toLowerCase();
+    s = s.replace(/^\[[^\]]+\]\s*/g, '');
+    s = s.replace(/^【[^】]+】\s*/g, '');
+    s = s.replace(/^(考試|小考|測驗|段考|作業|習作|報告|帶東西|帶來|記得帶|事項|待辦)[:：\s]*/g, '');
+    s = s.replace(/^考[:：\s]*/g, '');
+
+    // 中文課次轉換：第三課 / 第3課 / Unit 3 / U3 -> l3
+    s = s.replace(/第([一二三四五六七八九十\d]+)[課單元章節]/g, (match, p1) => `l${convertChineseNum(p1)}`);
+    s = s.replace(/unit\s*(\d+)/g, 'l$1');
+    s = s.replace(/u(\d+)/g, 'l$1');
+    s = s.replace(/lesson\s*(\d+)/g, 'l$1');
+
+    // 移除所有標點與空白
+    s = s.replace(/[\s\-_,:：；;。，、!！?？~～()（）]/g, '');
+    return s;
+  }
+
+  // 判斷兩事項是否重複 (包含全等、課次等價與主幹字串涵蓋)
+  function isTaskDuplicate(newText, existingList) {
+    if (!newText || !Array.isArray(existingList) || existingList.length === 0) {
+      return { isDuplicate: false };
+    }
+    const normNew = normalizeTaskText(newText);
+    if (!normNew) return { isDuplicate: false };
+
+    for (const item of existingList) {
+      const existText = item.text || "";
+      const normExist = normalizeTaskText(existText);
+      if (!normExist) continue;
+
+      if (normNew === normExist) {
+        return { isDuplicate: true, matchedItem: item };
+      }
+
+      if (normNew.length >= 3 && normExist.length >= 3) {
+        if (normNew.includes(normExist) || normExist.includes(normNew)) {
+          const minLen = Math.min(normNew.length, normExist.length);
+          const maxLen = Math.max(normNew.length, normExist.length);
+          if (minLen / maxLen >= 0.6) {
+            return { isDuplicate: true, matchedItem: item };
+          }
+        }
+      }
+    }
+    return { isDuplicate: false };
+  }
+
+  // 清理重複的類別文字前綴 (徹底清除 [考]、[考試] 等，讓標籤與內文不再重複)
   function cleanTaskText(text, cat) {
     if (!text) return "";
     let cleaned = text.trim();
+    cleaned = cleaned.replace(/^(\[考\]|【考】|\[考試\]|【考試】|考試[:：\s]*)/i, '');
+    cleaned = cleaned.replace(/^(\[作\]|【作】|\[作業\]|【作業】|作業[:：\s]*)/i, '');
+    cleaned = cleaned.replace(/^(\[帶\]|【帶】|\[帶東西\]|【帶東西】|帶東西[:：\s]*|帶來[:：\s]*)/i, '');
+    cleaned = cleaned.replace(/^(\[事\]|【事】|\[事項\]|【事項】|\[待辦\]|【待辦】|待辦[:：\s]*|事項[:：\s]*)/i, '');
+    cleaned = cleaned.trim();
     if (cat === 'exam') {
-      cleaned = cleaned.replace(/^(\[考試\]|【考試】|考試[:：\s]*)/i, '').trim();
+      cleaned = cleaned.replace(/^考[:：\s]*/i, '');
     } else if (cat === 'homework') {
-      cleaned = cleaned.replace(/^(\[作業\]|【作業】|作業[:：\s]*)/i, '').trim();
+      cleaned = cleaned.replace(/^作業[:：\s]*/i, '');
     } else if (cat === 'bring') {
-      cleaned = cleaned.replace(/^(\[帶東西\]|【帶東西】|帶東西[:：\s]*|\[帶\]|【帶】|帶[:：\s]*)/i, '').trim();
-    } else {
-      cleaned = cleaned.replace(/^(\[事項\]|【事項】|事項[:：\s]*|\[待辦\]|【待辦】|待辦[:：\s]*)/i, '').trim();
+      cleaned = cleaned.replace(/^(帶東西|帶來|記得帶來|記得帶|帶)[:：\s]*/i, '');
     }
-    return cleaned || text;
+    return cleaned.trim() || text;
   }
 
   function updateCellBadges() {
@@ -2848,7 +2884,7 @@
     const diffDays = Math.round((slotZero - todayZero) / 86400000);
 
     const titleEl = document.getElementById("modalSlotTitle");
-    titleEl.innerText = `${dayNames[dayIdx]} ${periodNames[periodIdx]}`;
+    titleEl.innerText = periodIdx === 9 ? `${dayNames[dayIdx]} 其他事項` : `${dayNames[dayIdx]} ${periodNames[periodIdx] || `第${periodIdx}節`}`;
 
     const relTag = document.getElementById("modalRelativeTag");
     const warnBar = document.getElementById("modalWarningBar");
@@ -2882,7 +2918,7 @@
       warnBar.innerText = `注意：此為未來「第 ${currentWeek} 週 (${mm}/${dd})」之預先排程。`;
     }
 
-    document.getElementById("modalSlotSubject").innerText = subjectName || "(無排定課程)";
+    document.getElementById("modalSlotSubject").innerText = periodIdx === 9 ? "非課堂事項 / 當日其他待辦" : (subjectName || "(無排定課程)");
     document.getElementById("modalExactDateStr").innerText = `${yyyy}年${mm}月${dd}日 (${dayNames[dayIdx]}) ｜ 第 ${currentWeek} 週`;
 
     document.getElementById("todoInput").value = "";
@@ -3697,10 +3733,10 @@
       const [pStr, dStr] = slot.split("-");
       const p = parseInt(pStr, 10);
       const d = parseInt(dStr, 10);
-      const subj = cell.querySelector(".slot-content")?.innerText.replace(/\n/g, "") || (p === 0 ? "早自習" : "課堂");
-      const pName = p === 0 ? "早自習" : `第${p}節`;
+      const subj = cell.querySelector(".slot-content")?.innerText.replace(/\n/g, "") || (p === 9 ? "其他事項" : "課堂");
+      const pName = p === 9 ? "其他事項" : (periodNames[p] || `第${p}節`);
       const dayName = ["", "週一", "週二", "週三", "週四", "週五"][d] || `週${d}`;
-      slots.push({ slot, p, d, subj, pName, dayName, label: `${dayName} ${pName} (${subj})` });
+      slots.push({ slot, p, d, subj, pName, dayName, label: p === 9 ? `${dayName} 其他事項 (非課堂)` : `${dayName} ${pName} (${subj})` });
     });
     const map = new Map();
     slots.forEach(s => {
@@ -3718,26 +3754,27 @@
     const confirmBtn = document.getElementById("btnConfirmAiAdd") || document.getElementById("aiConfirmAddBtn");
     if (!container) return;
 
-    const selectedCount = aiParsedTasks.filter(t => t.selected).length;
-    if (summaryEl) {
-      summaryEl.innerText = customSummary || `已成功解析出 ${aiParsedTasks.length} 項事項 (已選取 ${selectedCount} 項)，請確認或微調後加入課表：`;
-    }
-    if (confirmBtn) {
-      confirmBtn.innerHTML = `確認加入課表 (${selectedCount} 項)`;
-      confirmBtn.disabled = selectedCount === 0;
-    }
-
     container.innerHTML = "";
     const allSlots = getAllScheduleSlots();
 
     const catConfig = {
       exam: { name: '考試', color: '#DC2626', bg: '#FEE2E2' },
       homework: { name: '作業', color: '#D97706', bg: '#FEF3C7' },
-      bring: { name: '攜帶', color: '#059669', bg: '#D1FAE5' },
+      bring: { name: '帶東西', color: '#059669', bg: '#D1FAE5' },
       other: { name: '事項', color: '#475569', bg: '#F1F5F9' }
     };
 
     aiParsedTasks.forEach((item) => {
+      const fullKey = item.full_key || `w${item.week_num || item.week}_${item.slot_key}`;
+      const existingList = todosData[fullKey] || [];
+      const dupCheck = isTaskDuplicate(item.task_text || item.content || item.text, existingList);
+      const isDup = dupCheck.isDuplicate;
+
+      // 初次偵測到重複時自動取消勾選
+      if (item._userToggled !== true && isDup) {
+        item.selected = false;
+      }
+
       const card = document.createElement("div");
       card.className = "ai-task-card" + (item.selected ? " selected" : "");
       card.id = `ai_card_${item._id}`;
@@ -3750,10 +3787,20 @@
         slotOptionsHtml += `<option value="${s.slot}" data-day="${s.d}" data-period="${s.p}" data-subj="${escapeHtml(s.subj)}" ${isSelected ? 'selected' : ''}>${escapeHtml(s.label)}</option>`;
       });
 
+      const dupWarningHtml = isDup ? `
+        <div style="background:#fffbeb; color:#b45309; border:1px solid #fde68a; padding:5px 9px; border-radius:4px; font-size:12px; font-weight:700; margin-bottom:8px; display:flex; align-items:center; gap:5px;">
+          <span>該項目/時段已存在類似事項：「${escapeHtml(dupCheck.matchedItem.text)}」(已自動取消勾選)</span>
+        </div>
+      ` : '';
+
+      // 清理預設填入文字，避免殘留 [考] 等標籤
+      const cleanContent = cleanTaskText(item.task_text || item.content || item.text || '', item.category);
+
       card.innerHTML = `
         <div style="display:flex; align-items:flex-start; gap:10px;">
           <input type="checkbox" id="chk_${item._id}" ${item.selected ? 'checked' : ''} style="width:18px; height:18px; margin-top:3px; cursor:pointer;" onchange="toggleAiTaskSelect('${item._id}')" />
           <div style="flex:1; min-width:0;">
+            ${dupWarningHtml}
             <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; margin-bottom:8px;">
               <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                 <span class="ai-date-badge" style="background:#e0e7ff; color:#3730a3;">${escapeHtml(item.date || '')} (${escapeHtml(item.day_name || '')}) 第${item.week_num || item.week}週</span>
@@ -3765,7 +3812,7 @@
             </div>
 
             <div style="margin-bottom:8px;">
-              <label style="font-size:12px; font-weight:600; color:#334155; display:block; margin-bottom:3px;">安排至課堂：</label>
+              <label style="font-size:12px; font-weight:600; color:#334155; display:block; margin-bottom:3px;">安排至課程或項目：</label>
               <select class="ai-slot-selector" id="slot_${item._id}" onchange="updateAiTaskSlot('${item._id}', this)">
                 ${slotOptionsHtml}
               </select>
@@ -3773,7 +3820,7 @@
 
             <div>
               <label style="font-size:12px; font-weight:600; color:#334155; display:block; margin-bottom:3px;">事項內容 (確認或編輯修正)：</label>
-              <input type="text" class="input-text" id="text_${item._id}" value="${escapeHtml(item.task_text || item.content || item.text || '')}" style="width:100%; box-sizing:border-box; padding:6px 10px; font-size:13px; font-weight:500;" oninput="updateAiTaskText('${item._id}', this.value)" />
+              <input type="text" class="input-text" id="text_${item._id}" value="${escapeHtml(cleanContent)}" style="width:100%; box-sizing:border-box; padding:6px 10px; font-size:13px; font-weight:500;" oninput="updateAiTaskText('${item._id}', this.value)" />
             </div>
 
             ${item.original_text ? `<div style="font-size:11px; color:#64748b; margin-top:4px; font-style:italic;">原文擷取: "${escapeHtml(item.original_text)}"</div>` : ''}
@@ -3782,11 +3829,21 @@
       `;
       container.appendChild(card);
     });
+
+    const selectedCount = aiParsedTasks.filter(t => t.selected).length;
+    if (summaryEl) {
+      summaryEl.innerText = customSummary || `已成功解析出 ${aiParsedTasks.length} 項事項 (已選取 ${selectedCount} 項)，請確認或微調後加入課表：`;
+    }
+    if (confirmBtn) {
+      confirmBtn.innerHTML = `確認加入課表 (${selectedCount} 項)`;
+      confirmBtn.disabled = selectedCount === 0;
+    }
   }
 
   function toggleAiTaskSelect(id) {
     const item = aiParsedTasks.find(t => t._id === id);
     if (!item) return;
+    item._userToggled = true;
     item.selected = !item.selected;
     const card = document.getElementById(`ai_card_${id}`);
     if (card) {
@@ -3812,6 +3869,7 @@
   function toggleSelectAllAiTasks() {
     const allSelected = aiParsedTasks.every(t => t.selected);
     aiParsedTasks.forEach(t => {
+      t._userToggled = true;
       t.selected = !allSelected;
     });
     renderAiConfirmList();
@@ -3837,6 +3895,8 @@
     item.period_num = parseInt(opt.getAttribute("data-period"), 10);
     item.subject = opt.getAttribute("data-subj") || item.subject;
     item.full_key = `w${item.week_num || item.week}_${item.slot_key}`;
+    delete item._userToggled; // 切換時段/項目後重新判斷重複狀態
+    renderAiConfirmList();
   }
   window.updateAiTaskSlot = updateAiTaskSlot;
 
@@ -3881,6 +3941,9 @@
         return (str || '').replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F700}-\u{1F77F}\u{1F780}-\u{1F7FF}\u{1F800}-\u{1F8FF}\u{1F900}-\u{1F9FF}\u{1FA00}-\u{1FA6F}\u{1FA70}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, '').trim();
       };
 
+      let addedCount = 0;
+      let skippedCount = 0;
+
       chosen.forEach(item => {
         const fullKey = item.full_key || `w${item.week_num || item.week}_${item.slot_key}`;
         if (!todosData[fullKey]) {
@@ -3888,29 +3951,42 @@
         }
 
         let rawText = cleanNoEmoji(item.task_text || item.content || item.text || "");
-        let prefix = "";
-        if (item.category === 'exam') prefix = "[考] ";
-        else if (item.category === 'homework') prefix = "[作] ";
-        else if (item.category === 'bring') prefix = "[帶] ";
+        rawText = cleanTaskText(rawText, item.category);
 
-        if (rawText.startsWith("[考]") || rawText.startsWith("[作]") || rawText.startsWith("[帶]") || rawText.startsWith("[事]")) {
-          // 保留既有標籤
-        } else if (prefix) {
-          rawText = prefix + rawText;
+        // 寫入前再次防呆檢查是否重複
+        const dupCheck = isTaskDuplicate(rawText, todosData[fullKey]);
+        if (dupCheck.isDuplicate) {
+          skippedCount++;
+          return;
         }
 
+        let tagPrefix = "";
+        if (item.category === 'exam') tagPrefix = "[考試] ";
+        else if (item.category === 'homework') tagPrefix = "[作業] ";
+        else if (item.category === 'bring') tagPrefix = "[帶東西] ";
+
+        const finalTaskText = tagPrefix ? (tagPrefix + rawText) : rawText;
+
         todosData[fullKey].push({
-          text: rawText,
+          text: finalTaskText,
           done: false,
           author: authorObj,
           createdAt: nowIso
         });
+        addedCount++;
       });
 
       saveTodos();
       updateWeekView();
       closeAiImportModal();
-      await customAlert(`已成功將 ${chosen.length} 項事項加入課表！`, "加入完成");
+
+      if (addedCount > 0 && skippedCount > 0) {
+        await customAlert(`已成功加入 ${addedCount} 項事項（已自動略過 ${skippedCount} 項重複事項）。`, "加入完成");
+      } else if (addedCount > 0) {
+        await customAlert(`已成功將 ${addedCount} 項事項加入課表！`, "加入完成");
+      } else {
+        await customAlert(`所選事項在該時段/項目中皆已存在，未重複加入。`, "略過重複事項");
+      }
     } catch (e) {
       console.error("Add AI tasks error:", e);
       await customAlert("加入事項時發生錯誤，請稍後再試。", "錯誤");

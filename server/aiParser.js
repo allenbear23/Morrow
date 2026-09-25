@@ -1,7 +1,6 @@
 const { getSetting } = require('./config');
 
 const PERIOD_INFOS = [
-  { period: 0, name: '早自習', time: '07:30~08:10' },
   { period: 1, name: '第一節', time: '08:10~09:00' },
   { period: 2, name: '第二節', time: '09:10~10:00' },
   { period: 3, name: '第三節', time: '10:10~11:00' },
@@ -9,12 +8,11 @@ const PERIOD_INFOS = [
   { period: 5, name: '第五節', time: '13:00~13:50' },
   { period: 6, name: '第六節', time: '14:00~14:50' },
   { period: 7, name: '第七節', time: '15:10~16:00' },
-  { period: 8, name: '第八節', time: '16:10~17:00' }
+  { period: 9, name: '其他事項', time: '' }
 ];
 
 const SCHEDULE_MATRIX = {
   1: { // 星期一
-    0: '早自習',
     1: '選修化學-物質與能',
     2: '選修化學-物質與能',
     3: '體育',
@@ -22,10 +20,9 @@ const SCHEDULE_MATRIX = {
     5: '數學',
     6: '數學',
     7: '基本設計',
-    8: ''
+    9: '其他事項'
   },
   2: { // 星期二
-    0: '早自習',
     1: '選修物理-力學一',
     2: '選修物理-力學一',
     3: '英語文',
@@ -33,10 +30,9 @@ const SCHEDULE_MATRIX = {
     5: '國語文',
     6: '數學',
     7: '數學',
-    8: ''
+    9: '其他事項'
   },
   3: { // 星期三
-    0: '早自習',
     1: '音樂',
     2: '英語文',
     3: '體育',
@@ -44,10 +40,9 @@ const SCHEDULE_MATRIX = {
     5: '國語文',
     6: '國語文',
     7: '班會',
-    8: ''
+    9: '其他事項'
   },
   4: { // 星期四
-    0: '早自習',
     1: '物理',
     2: '物理(雙)/化學(單)',
     3: '化學',
@@ -55,10 +50,9 @@ const SCHEDULE_MATRIX = {
     5: '音樂',
     6: '地理',
     7: '地理',
-    8: ''
+    9: '其他事項'
   },
   5: { // 星期五
-    0: '早自習',
     1: '美術',
     2: '美術',
     3: '彈性學習',
@@ -66,7 +60,7 @@ const SCHEDULE_MATRIX = {
     5: '綜合活動',
     6: '資料科學',
     7: '資料科學',
-    8: ''
+    9: '其他事項'
   }
 };
 
@@ -182,38 +176,39 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null) {
   const systemPrompt = `
 你是台灣建國中學高二10班的課表管理 AI 助理。
 當前基準年份為 2026 年（115學年度第一學期，學期開始日為 2026-08-31）。
-高二10班課表架構如下：
-- 星期一 (Day 1): 0節 早自習, 1節 選修化學-物質與能, 2節 選修化學-物質與能, 3節 體育, 4節 國語文, 5節 數學, 6節 數學, 7節 基本設計
-- 星期二 (Day 2): 0節 早自習, 1節 選修物理-力學一, 2節 選修物理-力學一, 3節 英語文, 4節 英語文, 5節 國語文, 6節 數學, 7節 數學
-- 星期三 (Day 3): 0節 早自習, 1節 音樂, 2節 英語文, 3節 體育, 4節 新媒體藝術, 5節 國語文, 6節 國語文, 7節 班會
-- 星期四 (Day 4): 0節 早自習, 1節 物理, 2節 物理(雙)/化學(單), 3節 化學, 4節 英語文, 5節 音樂, 6節 地理, 7節 地理
-- 星期五 (Day 5): 0節 早自習, 1節 美術, 2節 美術, 3節 彈性學習, 4節 彈性學習, 5節 綜合活動, 6節 資料科學, 7節 資料科學
+高二10班每週課表架構（第1至第7節為課堂課程；「其他事項」非課程/非課堂，代號 period: 9）：
+- 星期一 (Day 1): 1節 選修化學-物質與能, 2節 選修化學-物質與能, 3節 體育, 4節 國語文, 5節 數學, 6節 數學, 7節 基本設計
+- 星期二 (Day 2): 1節 選修物理-力學一, 2節 選修物理-力學一, 3節 英語文, 4節 英語文, 5節 國語文, 6節 數學, 7節 數學
+- 星期三 (Day 3): 1節 音樂, 2節 英語文, 3節 體育, 4節 新媒體藝術, 5節 國語文, 6節 國語文, 7節 班會
+- 星期四 (Day 4): 1節 物理, 2節 物理(雙)/化學(單), 3節 化學, 4節 英語文, 5節 音樂, 6節 地理, 7節 地理
+- 星期五 (Day 5): 1節 美術, 2節 美術, 3節 彈性學習, 4節 彈性學習, 5節 綜合活動, 6節 資料科學, 7節 資料科學
+注意：每日最下方皆提供「其他事項」（非課堂，代號 period: 9），收錄非特定課程事項、放學後待辦、行政通知與生活雜項等。
 
 任務要求：
-分析使用者貼上的通知訊息，拆解成各單項待辦，並根據科目關鍵字匹配至最正確的日期與課堂節次。
+分析使用者貼上的通知訊息，拆解成各單項待辦，並根據科目關鍵字匹配至最正確的日期與課堂或待辦事項。
 
 重要解析規則：
 1. 日期推斷：
    - 訊息若含區間或日期（如「9/29-10/2(二)A (三)B (四)C」），請推導各項目正確日期（2026-09-29 是週二、2026-09-30 是週三、2026-10-01 是週四）。
    - 若寫「10/6(二)」，日期為「2026-10-06」。
    - 日期一律使用標準 YYYY-MM-DD 格式。
-2. 科目與課堂對應：
+2. 科目與時段/項目對應：
    - 包含「講義」、「L1/L2/L3單字片語」、「學資Unit...」、「ALL+雜誌」等明顯屬於「英語文」。
    - 包含「物理」、「力學」屬於「物理」或「選修物理」。
    - 包含「化學」、「物質與能」屬於「化學」或「選修化學」。
    - 包含「數學」屬於「數學」。
    - 包含「國文」、「國語文」屬於「國語文」。
    - 在該日期的課表中，選取該科目對應的節次（若該科目有連堂，優先填在第一堂課；如週二英語文為第3、4節，則填第3節）。
-   - 若無法判定科目，或為通用事項，則填入第 0 節（早自習）。
+   - 「其他事項」不是一堂課！若事項不屬於任何課堂科目，或為放學後、行政通知、班費/繳費、全日通用待辦等，請歸入「其他事項」（此時 period 填 9，period_name 填 "其他事項"，subject 填 "其他事項"，切勿寫成「第9節」或「課堂」）。
 3. 類別判定 (category 與 category_tag)：
-   - 考試/測驗/小考/模考 -> category: "exam", category_tag: "[考]"
-   - 作業/習作/練習/學習單/檢查/報告 -> category: "homework", category_tag: "[作]"
-   - 帶來/講義/器材/課本/工具 -> category: "bring", category_tag: "[帶]"
-   - 其他提醒事項 -> category: "course", category_tag: "[事]"
-4. 最終標題 (text)：
-   - 去除原始文字開頭的「(二)」、「(三)」、「🫵」等重複標記。
-   - 絕對不可包含任何 Emoji 表情符號（如 🫵、📝、📅、🎒 等），一律使用純文字繁體中文。
-   - 格式範例："[帶] L1講義還沒用完記得帶來"、"[考] 考L3單字片語"、"[作] 檢查檢討學資Unit29-40"。
+   - 考試/測驗/小考/模考 -> category: "exam", category_tag: "考試"
+   - 作業/習作/練習/學習單/檢查/報告 -> category: "homework", category_tag: "作業"
+   - 帶來/講義/器材/課本/工具 -> category: "bring", category_tag: "帶東西"
+   - 其他提醒事項 -> category: "course", category_tag: "事項"
+4. 最終標題 (content 與 text)：
+   - 請直接輸出純淨的事項內容，不要包含中括號前綴（如 [考]、[作] 等），因為前端已具備類別徽章。
+   - 去除「(二)」、「(三)」、「🫵」等重複日期標記或 Emoji。
+   - 範例："L1講義"、"L3單字片語"、"檢查檢討學資Unit29-40"。
 5. 槽位鍵：
    - slot_key: "\${period}-\${day_of_week}" (例如第 3 節星期二為 "3-2")。
 
@@ -231,9 +226,9 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null) {
       "subject": "英語文",
       "slot_key": "3-2",
       "category": "bring",
-      "category_tag": "[帶]",
-      "content": "L1講義還沒用完記得帶來",
-      "text": "[帶] L1講義還沒用完記得帶來"
+      "category_tag": "帶東西",
+      "content": "L1講義",
+      "text": "L1講義"
     }
   ]
 }
@@ -320,15 +315,15 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null) {
         }
 
         let period = parseInt(task.period, 10);
-        if (isNaN(period) || period < 0 || period > 8) {
-          period = 0;
+        if (isNaN(period) || period < 1 || (period > 7 && period !== 9)) {
+          period = 9; // 預設為其他事項
         }
 
         const slotKey = `${period}-${dow}`;
         const fullKey = `w${weekNum}_${slotKey}`;
         const dayName = DAY_NAMES[dow] || `星期${dow}`;
-        const periodInfo = PERIOD_INFOS.find(p => p.period === period) || { name: `第${period}節` };
-        const subjectName = SCHEDULE_MATRIX[dow]?.[period] || task.subject || '課堂事項';
+        const periodInfo = PERIOD_INFOS.find(p => p.period === period) || { name: (period === 9 ? '其他事項' : `第${period}節`) };
+        const subjectName = period === 9 ? '其他事項' : (SCHEDULE_MATRIX[dow]?.[period] || task.subject || '課程');
 
         const category = ['exam', 'homework', 'bring', 'course'].includes(task.category) ? task.category : 'other';
         const categoryTag = task.category_tag || (category === 'exam' ? '[考]' : category === 'homework' ? '[作]' : category === 'bring' ? '[帶]' : '[事]');
@@ -337,8 +332,16 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null) {
           return (str || '').replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F700}-\u{1F77F}\u{1F780}-\u{1F7FF}\u{1F800}-\u{1F8FF}\u{1F900}-\u{1F9FF}\u{1FA00}-\u{1FA6F}\u{1FA70}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, '').trim();
         };
 
-        const content = cleanNoEmoji((task.content || task.text || '').replace(/^\[[^\]]+\]\s*/, ''));
-        const fullText = `${categoryTag} ${content}`;
+        let content = cleanNoEmoji((task.content || task.text || '').replace(/^\[[^\]]+\]\s*/, '').trim());
+        if (category === 'exam') {
+          content = content.replace(/^(小考|測驗|段考|考試|考)[:：\s]*/i, '');
+        } else if (category === 'homework') {
+          content = content.replace(/^(作業|習作|報告|功課)[:：\s]*/i, '');
+        } else if (category === 'bring') {
+          content = content.replace(/^(帶東西|帶來|記得帶來|記得帶|帶)[:：\s]*/i, '');
+        }
+        content = content.trim();
+        const fullText = content;
 
         return {
           id: `ai_${Date.now()}_${idx}`,
@@ -349,7 +352,7 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null) {
           day_name: dayName,
           period,
           period_num: period,
-          period_name: periodInfo.name,
+          period_name: period === 9 ? '其他事項' : periodInfo.name,
           slot_key: slotKey,
           full_key: fullKey,
           subject: subjectName,
@@ -364,7 +367,7 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null) {
       return {
         success: true,
         summary: parsedData.summary || `成功解析出 ${processedTasks.length} 筆事項`,
-        detected_subject: parsedData.detected_subject || '課堂',
+        detected_subject: parsedData.detected_subject || '待辦事項',
         tasks: processedTasks
       };
     } catch (err) {
