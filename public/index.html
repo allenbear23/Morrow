@@ -1220,28 +1220,7 @@
     transform: scale(0.97);
   }
 
-  .login-tab-btn {
-    border: none;
-    background: none;
-    padding: 7px 12px;
-    font-size: 13px;
-    font-weight: 700;
-    color: #64748b;
-    cursor: pointer;
-    border-bottom: 2px solid transparent;
-    margin-bottom: -2px;
-    transition: all 120ms ease;
-    user-select: none;
-  }
 
-  .login-tab-btn:hover {
-    color: #0f172a;
-  }
-
-  .login-tab-btn.active {
-    color: #000;
-    border-bottom-color: #000;
-  }
 
   .line-flex-empty-notice {
     text-align: center;
@@ -1635,63 +1614,24 @@
       </div>
     </div>
 
-    <div class="confirm-card-body" id="loginGateDesc" style="font-size:13.5px; color:#111; line-height:1.6; margin-bottom:14px; font-weight:500;">
-      您尚未登入，請選擇登入方式以繼續操作。
+    <div class="confirm-card-body" id="loginGateDesc" style="font-size:13.5px; color:#111; line-height:1.6; margin-bottom:16px; font-weight:500;">
+      本系統全面採用 LINE 帳號授權登入。登入後即可編輯課堂事項、標記完成狀態與接收提醒。
     </div>
 
-    <!-- 登入標籤切換 -->
-    <div style="display:flex; border-bottom:2px solid #000; margin-bottom:14px; gap:4px;">
-      <button type="button" id="tabBtnLine" class="login-tab-btn active" onclick="switchLoginTab('line')">LINE 登入</button>
-      <button type="button" id="tabBtnAdmin" class="login-tab-btn" onclick="switchLoginTab('admin')">管理員金鑰</button>
-      <button type="button" id="tabBtnMember" class="login-tab-btn" onclick="switchLoginTab('member')">成員快速登入</button>
-    </div>
-
-    <!-- 標籤 1: LINE 登入 -->
-    <div id="panelLoginLine" class="login-panel" style="display:block;">
-      <button type="button" class="line-login-btn" id="btnLineLogin" style="margin-bottom:8px; width:100%; display:flex; align-items:center; justify-content:center; gap:8px;" onclick="triggerLineLogin()">
+    <!-- 僅保留 LINE 官方登入入口 -->
+    <div style="margin-bottom:14px;">
+      <button type="button" class="line-login-btn" id="btnLineLogin" style="margin-bottom:10px; width:100%; display:flex; align-items:center; justify-content:center; gap:8px;" onclick="triggerLineLogin()">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="#ffffff" style="flex-shrink:0;"><path d="M24 10.304c0-5.369-5.383-9.738-12-9.738-6.616 0-12 4.369-12 9.738 0 4.814 4.269 8.846 10.019 9.577.39.085.922.259 1.057.595.12.302.079.774.039 1.08l-.164 1.026c-.05.313-.24 1.226 1.074.669 1.314-.557 7.098-4.223 9.684-7.228 1.542-1.745 2.291-3.528 2.291-5.719z"/></svg>
         <span>使用 LINE 帳號登入</span>
       </button>
 
-      <a href="https://liff.line.me/2011704805-ONtwaq84" target="_blank" rel="noopener" id="btnOpenInLineMiniApp" class="sec-btn" style="margin-bottom:12px; width:100%; display:flex; align-items:center; justify-content:center; gap:6px; text-decoration:none; color:#000; font-size:13px; font-weight:700; background:#f8fafc; border:1px solid #000; padding:6px 12px; box-sizing:border-box;">
+      <a href="https://liff.line.me/2011704805-ONtwaq84" target="_blank" rel="noopener" id="btnOpenInLineMiniApp" class="sec-btn" style="margin-bottom:10px; width:100%; display:flex; align-items:center; justify-content:center; gap:6px; text-decoration:none; color:#000; font-size:13px; font-weight:700; background:#f8fafc; border:1px solid #000; padding:8px 12px; box-sizing:border-box;">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="#06c755" style="flex-shrink:0;"><path d="M24 10.304c0-5.369-5.383-9.738-12-9.738-6.616 0-12 4.369-12 9.738 0 4.814 4.269 8.846 10.019 9.577.39.085.922.259 1.057.595.12.302.079.774.039 1.08l-.164 1.026c-.05.313-.24 1.226 1.074.669 1.314-.557 7.098-4.223 9.684-7.228 1.542-1.745 2.291-3.528 2.291-5.719z"/></svg>
         <span>在 LINE App 中開啟 (MINI App)</span>
       </a>
-      <div style="font-size:12px; color:#64748b; line-height:1.4; margin-bottom:12px;">
-        * 若在一般瀏覽器（電腦/手機）無法完成 LINE 授權，請切換至「管理員金鑰」或「成員快速登入」。
+      <div style="font-size:12px; color:#64748b; line-height:1.5;">
+        * 點擊登入後將前往 LINE 官方授權頁面，確認後自動跳轉返回本系統。
       </div>
-    </div>
-
-    <!-- 標籤 2: 管理員金鑰登入 -->
-    <div id="panelLoginAdmin" class="login-panel" style="display:none;">
-      <div style="font-size:12px; color:#475569; margin-bottom:8px; line-height:1.4;">
-        輸入系統管理員金鑰，即可享有系統設定、課表編輯與群組通知全部管理權限。
-      </div>
-      <div style="margin-bottom:8px;">
-        <label style="font-size:12px; font-weight:700; display:block; margin-bottom:4px;">管理員金鑰</label>
-        <input type="password" id="loginAdminKeyInput" class="form-control" placeholder="請輸入系統管理員金鑰" autocomplete="off" onkeydown="if(event.key==='Enter') loginWithAdminKey();" />
-      </div>
-      <div style="margin-bottom:12px;">
-        <label style="font-size:12px; font-weight:700; display:block; margin-bottom:4px;">管理員稱呼 (選填)</label>
-        <input type="text" id="loginAdminNameInput" class="form-control" placeholder="例如：張老師" autocomplete="off" onkeydown="if(event.key==='Enter') loginWithAdminKey();" />
-      </div>
-      <button type="button" class="add-btn" id="btnAdminLoginSubmit" style="width:100%; padding:8px 0; margin-bottom:12px; font-weight:700;" onclick="loginWithAdminKey()">
-        以管理員身分登入
-      </button>
-    </div>
-
-    <!-- 標籤 3: 班級成員快速登入 -->
-    <div id="panelLoginMember" class="login-panel" style="display:none;">
-      <div style="font-size:12px; color:#475569; margin-bottom:8px; line-height:1.4;">
-        班級成員無需 LINE 授權即可快速輸入姓名登入，以新增待辦與標記事項。
-      </div>
-      <div style="margin-bottom:12px;">
-        <label style="font-size:12px; font-weight:700; display:block; margin-bottom:4px;">您的姓名或代號</label>
-        <input type="text" id="loginMemberNameInput" class="form-control" placeholder="例如：王小明" onkeydown="if(event.key==='Enter') loginAsMember();" />
-      </div>
-      <button type="button" class="add-btn" id="btnMemberLoginSubmit" style="width:100%; padding:8px 0; margin-bottom:12px; font-weight:700;" onclick="loginAsMember()">
-        快速登入
-      </button>
     </div>
 
     <div class="confirm-card-actions">
@@ -1886,14 +1826,7 @@
     const desc = document.getElementById("loginGateDesc");
     if (!overlay || !card) return;
     if (desc) {
-      desc.innerText = reason || "您尚未登入，請選擇登入方式以繼續操作。";
-    }
-
-    // 若在本地開發環境 (localhost / 127.0.0.1)，預設切換至管理員金鑰分頁
-    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
-      switchLoginTab('admin');
-    } else {
-      switchLoginTab('line');
+      desc.innerText = reason || "您尚未登入，請使用 LINE 帳號登入以繼續操作。";
     }
 
     card.classList.remove("is-closing");
@@ -1910,138 +1843,6 @@
     overlay.style.zIndex = "10005";
   }
   window.showLoginGate = showLoginGate;
-
-  function switchLoginTab(tab) {
-    const tabs = ['line', 'admin', 'member'];
-    tabs.forEach(t => {
-      const btn = document.getElementById('tabBtn' + t.charAt(0).toUpperCase() + t.slice(1));
-      const panel = document.getElementById('panelLogin' + t.charAt(0).toUpperCase() + t.slice(1));
-      if (btn) btn.classList.toggle('active', t === tab);
-      if (panel) panel.style.display = (t === tab) ? 'block' : 'none';
-    });
-    if (tab === 'admin') {
-      setTimeout(() => {
-        const inp = document.getElementById('loginAdminKeyInput');
-        if (inp) inp.focus();
-      }, 50);
-    } else if (tab === 'member') {
-      setTimeout(() => {
-        const inp = document.getElementById('loginMemberNameInput');
-        if (inp) inp.focus();
-      }, 50);
-    }
-  }
-  window.switchLoginTab = switchLoginTab;
-
-  async function loginWithAdminKey() {
-    const btn = document.getElementById("btnAdminLoginSubmit");
-    const keyInput = document.getElementById("loginAdminKeyInput");
-    const nameInput = document.getElementById("loginAdminNameInput");
-    const adminKey = (keyInput ? keyInput.value : "").trim();
-    const customName = (nameInput ? nameInput.value : "").trim();
-
-    if (!adminKey) {
-      await customAlert("請輸入管理員金鑰。", "提示");
-      if (keyInput) keyInput.focus();
-      return;
-    }
-
-    if (btn) {
-      btn.disabled = true;
-      btn.innerText = "驗證中...";
-    }
-
-    try {
-      const res = await fetch('/api/auth/login-admin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminKey, customName })
-      });
-      const data = await res.json();
-      if (data.success && data.sessionToken) {
-        sessionStorage.setItem("ckhs_session_token", data.sessionToken);
-        sessionStorage.setItem("ckhs_is_admin", "true");
-        localStorage.removeItem("ckhs_logged_out");
-        currentUser = {
-          name: data.name || customName,
-          displayName: data.name || customName,
-          userId: data.name || customName
-        };
-        try {
-          localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
-        } catch (e) {}
-        updateUserUI();
-        hideLoginGate();
-        await customAlert("管理員登入成功！已具備完整管理權限。", "登入成功");
-      } else {
-        await customAlert("管理員驗證失敗：" + (data.error || "金鑰錯誤"), "驗證失敗");
-      }
-    } catch (e) {
-      await customAlert("伺服器連線失敗，請確認後端運行狀態。", "連線錯誤");
-    } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.innerText = "以管理員身分登入";
-      }
-    }
-  }
-  window.loginWithAdminKey = loginWithAdminKey;
-
-  async function loginAsMember() {
-    const btn = document.getElementById("btnMemberLoginSubmit");
-    const nameInput = document.getElementById("loginMemberNameInput");
-    const name = (nameInput ? nameInput.value : "").trim();
-
-    if (!name) {
-      await customAlert("請輸入您的姓名或代號。", "提示");
-      if (nameInput) nameInput.focus();
-      return;
-    }
-
-    if (btn) {
-      btn.disabled = true;
-      btn.innerText = "登入中...";
-    }
-
-    try {
-      const res = await fetch('/api/auth/session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          displayName: name,
-          userId: 'user_' + Date.now().toString(36)
-        })
-      });
-      const data = await res.json();
-      if (data.success && data.sessionToken) {
-        sessionStorage.setItem("ckhs_session_token", data.sessionToken);
-        // 快速登入無 LINE 驗證，永不具管理員權限
-        sessionStorage.removeItem("ckhs_is_admin");
-        localStorage.removeItem("ckhs_logged_out");
-        currentUser = {
-          name: name,
-          displayName: name,
-          userId: data.data?.userId || ('user_' + Date.now().toString(36))
-        };
-        try {
-          localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
-        } catch (e) {}
-        updateUserUI();
-        hideLoginGate();
-        await customAlert(`歡迎，${name}！已完成快速登入。`, "登入成功");
-      } else {
-        await customAlert("登入失敗：" + (data.error || "未知錯誤"), "錯誤");
-      }
-    } catch (e) {
-      await customAlert("伺服器連線失敗。", "連線錯誤");
-    } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.innerText = "快速登入";
-      }
-    }
-  }
-  window.loginAsMember = loginAsMember;
 
   function hideLoginGate() {
     if (loginGateTimer) {
@@ -2361,8 +2162,7 @@
   async function triggerLineLogin() {
     // 本地開發環境 (localhost / 127.0.0.1) 不支援 LINE 官方 OAuth 授權回跳
     if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
-      await customAlert("本地開發環境（localhost）不支援 LINE 官方跳轉授權，請在下方使用「管理員金鑰」或「成員快速登入」。", "提示");
-      switchLoginTab('admin');
+      await customAlert("本地開發環境（localhost）不支援 LINE 官方跳轉授權，請使用正式站點測試 LINE 登入。", "提示");
       return;
     }
 
@@ -3134,20 +2934,15 @@
   // --- 設定與預覽彈窗 (需管理員權限) ---
   async function openSettingsModal() {
     if (!isUserLoggedIn()) {
-      showLoginGate("進入設定需要管理員權限，請先以管理員身分登入。");
-      switchLoginTab('admin');
+      showLoginGate("進入系統設定需要管理員權限，請先使用 LINE 帳號登入。");
       return;
     }
 
     if (!isCurrentUserAdmin()) {
-      const ok = await customConfirm(
-        `進入設定需要管理員權限。\n目前登入身分「${currentUser.displayName || currentUser.name}」尚未經管理員授權。\n\n請以管理員金鑰登入，或將目前 LINE 帳號設為管理員後再進入設定。`,
+      await customAlert(
+        `進入設定需要管理員權限。\n目前 LINE 身分「${currentUser.displayName || currentUser.name}」尚未經管理員授權。\n\n請由現有管理員將您的 LINE User ID 加入管理員名單。`,
         "管理員權限驗證"
       );
-      if (!ok) return;
-      hideLoginGate();
-      showLoginGate("進入設定需要管理員權限，請以管理員金鑰登入。");
-      switchLoginTab('admin');
       return;
     }
 
@@ -3222,8 +3017,7 @@
      } catch (e) {}
      closeSettingsModal();
      customAlert(message || "管理員登入已失效，請重新登入。", "權限已失效").then(() => {
-       showLoginGate("請重新登入以繼續管理操作。");
-       switchLoginTab('admin');
+       showLoginGate("請重新使用 LINE 帳號登入。");
      });
    }
 
