@@ -1,114 +1,344 @@
-const Database = require('better-sqlite3');
 const path = require('path');
 const fs = require('fs');
 
-const defaultPath = path.resolve(__dirname, 'database.sqlite');
-const dbPath = process.env.DB_PATH ? path.resolve(process.env.DB_PATH) : defaultPath;
+const DATABASE_URL = (process.env.DATABASE_URL || '').trim();
 
-const dbDir = path.dirname(dbPath);
-if (!fs.existsSync(dbDir)) {
-  fs.mkdirSync(dbDir, { recursive: true });
+/**
+ * 資料層：支援兩種後端
+ * - 設定 DATABASE_URL → Supabase Postgres (pg)
+ * - 未設定 → SQLite (better-sqlite3) 供本機開發/測試
+ * 對外一律提供 async API：db.all / db.get / db.run / db.exec / db.transaction
+ */
+
+let mode = 'sqlite';
+if (DATABASE_URL) {
+  mode = 'pg';
 }
 
-const db = new Database(dbPath);
+// ---------- SQLite 分支 ----------
+if (mode === 'sqlite') {
+  const Database = require('better-sqlite3');
+  const defaultPath = path.resolve(__dirname, 'database.sqlite');
+  const dbPath = process.env.DB_PATH ? path.resolve(process.env.DB_PATH) : defaultPath;
 
-// 啟用 WAL 模式以提升效能
-db.pragma('journal_mode = WAL');
+  const dbDir = path.dirname(dbPath);
+  if (!fs.existsSync(dbDir)) {
+    fs.mkdirSync(dbDir, { recursive: true });
+  }
 
-// 初始化資料庫綱要
-db.exec(`
-  CREATE TABLE IF NOT EXISTS schedules (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    title TEXT NOT NULL,
-    category TEXT DEFAULT 'course', -- course=課程, exam=考試, homework=作業, bring=帶東西, other=其他
-    day_of_week INTEGER, -- 1=週一, 2=週二, ..., 7=週日
-    start_time TEXT NOT NULL, -- HH:mm
-    end_time TEXT NOT NULL,   -- HH:mm
-    location TEXT,
-    instructor TEXT,
-    color TEXT DEFAULT '#4F46E5',
-    note TEXT,
-    is_recurring INTEGER DEFAULT 1, -- 1: 每週重複, 0: 單次行程
-    specific_date TEXT,            -- YYYY-MM-DD
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-  );
+  const sqlite = new Database(dbPath);
+  sqlite.pragma('journal_mode = WAL');
 
-  CREATE TABLE IF NOT EXISTS settings (
-    key TEXT PRIMARY KEY,
-    value TEXT
-  );
+  function applySqliteSchema() {
+    sqlite.exec(`
+      CREATE TABLE IF NOT EXISTS schedules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        category TEXT DEFAULT 'course',
+        day_of_week INTEGER,
+        start_time TEXT NOT NULL,
+        end_time TEXT NOT NULL,
+        location TEXT,
+        instructor TEXT,
+        color TEXT DEFAULT '#4F46E5',
+        note TEXT,
+        is_recurring INTEGER DEFAULT 1,
+        specific_date TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
 
-  CREATE TABLE IF NOT EXISTS todos (
-    key TEXT PRIMARY KEY,
-    data TEXT NOT NULL,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-  );
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT
+      );
 
-  CREATE TABLE IF NOT EXISTS line_groups (
-    group_id TEXT PRIMARY KEY,
-    group_name TEXT,
-    picture_url TEXT,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-  );
+      CREATE TABLE IF NOT EXISTS todos (
+        key TEXT PRIMARY KEY,
+        data TEXT NOT NULL,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
 
-  CREATE TABLE IF NOT EXISTS admin_users (
-    user_id TEXT PRIMARY KEY,
-    user_name TEXT,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-  );
+      CREATE TABLE IF NOT EXISTS line_groups (
+        group_id TEXT PRIMARY KEY,
+        group_name TEXT,
+        picture_url TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
 
-  CREATE TABLE IF NOT EXISTS sessions (
-    token TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL,
-    display_name TEXT NOT NULL,
-    is_admin INTEGER DEFAULT 0,
-    expires_at INTEGER NOT NULL,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-  );
-`);
+      CREATE TABLE IF NOT EXISTS admin_users (
+        user_id TEXT PRIMARY KEY,
+        user_name TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
 
-// 自動遷移 category 欄位 (若先前建立之資料表尚未包含)
-try {
-  db.exec("ALTER TABLE schedules ADD COLUMN category TEXT DEFAULT 'course'");
-} catch (e) {
-  // 欄位已存在則忽略
+      CREATE TABLE IF NOT EXISTS sessions (
+        token TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        is_admin INTEGER DEFAULT 0,
+        expires_at INTEGER NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE TABLE IF NOT EXISTS users (
+        user_id TEXT PRIMARY KEY,
+        display_name TEXT,
+        picture_url TEXT,
+        is_admin INTEGER DEFAULT 0,
+        is_env_admin INTEGER DEFAULT 0,
+        last_seen DATETIME DEFAULT CURRENT_TIMESTAMP,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+
+    try {
+      sqlite.exec("ALTER TABLE schedules ADD COLUMN category TEXT DEFAULT 'course'");
+    } catch (e) {}
+
+    // 種子：環境變數管理員
+    const seedAdminIds = (process.env.ADMIN_USER_IDS || '')
+      .split(',')
+      .map(s => s.trim())
+      .filter(s => /^U[0-9a-fA-F-]{4,}$/.test(s));
+    const seedStmt = sqlite.prepare(
+      `INSERT OR IGNORE INTO admin_users (user_id, user_name) VALUES (?, '')`
+    );
+    const seedTx = sqlite.transaction((ids) => {
+      for (const id of ids) seedStmt.run(id);
+    });
+    seedTx(seedAdminIds);
+
+    // 清除舊的名稱式管理員記錄
+    try {
+      sqlite.prepare(`DELETE FROM admin_users WHERE user_id NOT LIKE 'U%'`).run();
+    } catch (e) {}
+
+    // 預設目標群組
+    try {
+      sqlite.prepare(`
+        INSERT OR IGNORE INTO line_groups (group_id, group_name)
+        VALUES ('C564521f67b22a69898f091bfe27a9a26', '林祺倫')
+      `).run();
+    } catch (e) {}
+
+    // 預設設定
+    const defaultSettings = [
+      { key: 'line_channel_access_token', value: '' },
+      { key: 'line_group_id', value: 'C564521f67b22a69898f091bfe27a9a26' },
+      { key: 'remind_time', value: '17:00' },
+      { key: 'is_active', value: '1' }
+    ];
+    const insertSetting = sqlite.prepare(`
+      INSERT OR IGNORE INTO settings (key, value) VALUES (@key, @value)
+    `);
+    for (const setting of defaultSettings) {
+      insertSetting.run(setting);
+    }
+    try {
+      sqlite.prepare(`UPDATE settings SET value = 'C564521f67b22a69898f091bfe27a9a26' WHERE key = 'line_group_id' AND (value IS NULL OR value = '')`).run();
+    } catch (e) {}
+  }
+
+  applySqliteSchema();
+
+  // 將 `?` 佔位符轉為 better-sqlite3 慣用帶參數陣列
+  const api = {
+    mode,
+    async all(sql, params = []) {
+      return sqlite.prepare(sql).all(...params);
+    },
+    async get(sql, params = []) {
+      return sqlite.prepare(sql).get(...params) || null;
+    },
+    async run(sql, params = []) {
+      const res = sqlite.prepare(sql).run(...params);
+      return { changes: res.changes, lastId: res.lastInsertRowid };
+    },
+    async exec(sql) {
+      sqlite.exec(sql);
+      return { changes: 0 };
+    },
+    async transaction(fn) {
+      const runTx = sqlite.transaction((done) => {
+        const txApi = {
+          async all(sql, params = []) { return sqlite.prepare(sql).all(...params); },
+          async get(sql, params = []) { return sqlite.prepare(sql).get(...params) || null; },
+          async run(sql, params = []) {
+            const r = sqlite.prepare(sql).run(...params);
+            return { changes: r.changes, lastId: r.lastInsertRowid };
+          }
+        };
+        return done(txApi);
+      });
+      return runTx(fn);
+    }
+  };
+  module.exports = api;
+} else {
+  // ---------- Postgres (Supabase) 分支 ----------
+  const { Pool } = require('pg');
+
+  const pool = new Pool({
+    connectionString: DATABASE_URL,
+    max: 5,
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 10000,
+    ssl: { rejectUnauthorized: false }
+  });
+
+  // 將 SQL 字串中的 `?` 依序轉為 Postgres 的 $1, $2, ...
+  function toPgSql(sql) {
+    let idx = 0;
+    return sql.replace(/\?/g, () => `$${++idx}`);
+  }
+
+  async function applyPgSchema() {
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS schedules (
+        id BIGSERIAL PRIMARY KEY,
+        title TEXT NOT NULL,
+        category TEXT DEFAULT 'course',
+        day_of_week INTEGER,
+        start_time TEXT NOT NULL,
+        end_time TEXT NOT NULL,
+        location TEXT,
+        instructor TEXT,
+        color TEXT DEFAULT '#4F46E5',
+        note TEXT,
+        is_recurring INTEGER DEFAULT 1,
+        specific_date TEXT,
+        created_at TIMESTAMPTZ DEFAULT now()
+      );
+
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS todos (
+        key TEXT PRIMARY KEY,
+        data TEXT NOT NULL,
+        updated_at TIMESTAMPTZ DEFAULT now()
+      );
+
+      CREATE TABLE IF NOT EXISTS line_groups (
+        group_id TEXT PRIMARY KEY,
+        group_name TEXT,
+        picture_url TEXT,
+        created_at TIMESTAMPTZ DEFAULT now(),
+        updated_at TIMESTAMPTZ DEFAULT now()
+      );
+
+      CREATE TABLE IF NOT EXISTS admin_users (
+        user_id TEXT PRIMARY KEY,
+        user_name TEXT,
+        created_at TIMESTAMPTZ DEFAULT now()
+      );
+
+      CREATE TABLE IF NOT EXISTS sessions (
+        token TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        is_admin INTEGER DEFAULT 0,
+        expires_at BIGINT NOT NULL,
+        created_at TIMESTAMPTZ DEFAULT now()
+      );
+
+      CREATE TABLE IF NOT EXISTS users (
+        user_id TEXT PRIMARY KEY,
+        display_name TEXT,
+        picture_url TEXT,
+        is_admin INTEGER DEFAULT 0,
+        is_env_admin INTEGER DEFAULT 0,
+        last_seen TIMESTAMPTZ DEFAULT now(),
+        created_at TIMESTAMPTZ DEFAULT now()
+      );
+    `);
+
+    // 種子：環境變數管理員
+    const seedAdminIds = (process.env.ADMIN_USER_IDS || '')
+      .split(',')
+      .map(s => s.trim())
+      .filter(s => /^U[0-9a-fA-F-]{4,}$/.test(s));
+    for (const id of seedAdminIds) {
+      await pool.query(
+        toPgSql(`INSERT INTO admin_users (user_id, user_name) VALUES (?, '') ON CONFLICT (user_id) DO NOTHING`),
+        [id]
+      );
+    }
+
+    // 清除舊的名稱式管理員記錄
+    await pool.query(`DELETE FROM admin_users WHERE user_id NOT LIKE 'U%'`);
+
+    // 預設目標群組
+    await pool.query(
+      `INSERT INTO line_groups (group_id, group_name) VALUES ('C564521f67b22a69898f091bfe27a9a26', '林祺倫') ON CONFLICT (group_id) DO NOTHING`
+    );
+
+    // 預設設定
+    const defaultSettings = [
+      { key: 'line_channel_access_token', value: '' },
+      { key: 'line_group_id', value: 'C564521f67b22a69898f091bfe27a9a26' },
+      { key: 'remind_time', value: '17:00' },
+      { key: 'is_active', value: '1' }
+    ];
+    for (const setting of defaultSettings) {
+      await pool.query(
+        toPgSql(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING`),
+        [setting.key, setting.value]
+      );
+    }
+    await pool.query(
+      `UPDATE settings SET value = 'C564521f67b22a69898f091bfe27a9a26' WHERE key = 'line_group_id' AND (value IS NULL OR value = '')`
+    );
+  }
+
+  const api = {
+    mode,
+    async all(sql, params = []) {
+      const res = await pool.query(toPgSql(sql), params);
+      return res.rows;
+    },
+    async get(sql, params = []) {
+      const res = await pool.query(toPgSql(sql), params);
+      return res.rows[0] || null;
+    },
+    async run(sql, params = []) {
+      const res = await pool.query(toPgSql(sql), params);
+      return { changes: res.rowCount, lastId: res.rows && res.rows[0] ? res.rows[0].id : null };
+    },
+    async exec(sql) {
+      const res = await pool.query(sql);
+      return { changes: res.rowCount };
+    },
+    async transaction(fn) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const txApi = {
+          async all(sql, params = []) { const r = await client.query(toPgSql(sql), params); return r.rows; },
+          async get(sql, params = []) { const r = await client.query(toPgSql(sql), params); return r.rows[0] || null; },
+          async run(sql, params = []) {
+            const r = await client.query(toPgSql(sql), params);
+            return { changes: r.rowCount, lastId: r.rows && r.rows[0] ? r.rows[0].id : null };
+          }
+        };
+        const result = await fn(txApi);
+        await client.query('COMMIT');
+        return result;
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+    }
+  };
+
+  applyPgSchema().catch((err) => {
+    console.error('[DB] Postgres schema 初始化失敗:', err.message);
+  });
+
+  module.exports = api;
 }
-
-// 初始化預設管理員「林祺倫」
-try {
-  db.prepare(`
-    INSERT OR IGNORE INTO admin_users (user_id, user_name)
-    VALUES ('林祺倫', '林祺倫')
-  `).run();
-} catch (e) {}
-
-// 初始化已知的預設目標群組
-try {
-  db.prepare(`
-    INSERT OR IGNORE INTO line_groups (group_id, group_name)
-    VALUES ('C564521f67b22a69898f091bfe27a9a26', '林祺倫')
-  `).run();
-} catch (e) {}
-
-// 預設設定
-const defaultSettings = [
-  { key: 'line_channel_access_token', value: '' },
-  { key: 'line_group_id', value: 'C564521f67b22a69898f091bfe27a9a26' },
-  { key: 'remind_time', value: '17:00' }, // 每日提醒時間 (HH:mm)
-  { key: 'is_active', value: '1' }         // 是否啟用自動提醒
-];
-
-const insertSetting = db.prepare(`
-  INSERT OR IGNORE INTO settings (key, value) VALUES (@key, @value)
-`);
-
-for (const setting of defaultSettings) {
-  insertSetting.run(setting);
-}
-
-try {
-  db.prepare(`UPDATE settings SET value = 'C564521f67b22a69898f091bfe27a9a26' WHERE key = 'line_group_id' AND (value IS NULL OR value = '')`).run();
-} catch (e) {}
-
-module.exports = db;

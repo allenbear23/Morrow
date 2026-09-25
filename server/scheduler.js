@@ -84,8 +84,8 @@ function calculateWeek(date) {
   return week;
 }
 
-function getAllTodos() {
-  const row = db.prepare('SELECT data FROM todos WHERE key = ?').get('all');
+async function getAllTodos() {
+  const row = await db.get('SELECT data FROM todos WHERE key = ?', ['all']);
   if (!row) return {};
   try {
     return JSON.parse(row.data);
@@ -128,7 +128,7 @@ function cleanTaskText(text, cat) {
 /**
  * 取得明日課表與待辦
  */
-function getTomorrowScheduleData(referenceDate = new Date()) {
+async function getTomorrowScheduleData(referenceDate = new Date()) {
   const tomorrow = new Date(referenceDate);
   tomorrow.setDate(tomorrow.getDate() + 1);
 
@@ -143,7 +143,7 @@ function getTomorrowScheduleData(referenceDate = new Date()) {
   const dd = String(tomorrow.getDate()).padStart(2, '0');
   const targetDateStr = `${yyyy}-${mm}-${dd}`;
 
-  const todosAll = getAllTodos();
+  const todosAll = await getAllTodos();
   const classesWithTodos = [];
   const importantTasks = [];
 
@@ -330,7 +330,7 @@ function getTomorrowScheduleData(referenceDate = new Date()) {
     });
   }
 
-  const siteUrl = getSetting('site_url') || 'https://smartreminder-cwaw.onrender.com';
+  const siteUrl = await getSetting('site_url') || 'https://smartreminder-cwaw.onrender.com';
 
   const flexMessage = {
     type: 'flex',
@@ -415,9 +415,9 @@ function getTomorrowScheduleData(referenceDate = new Date()) {
 }
 
 async function sendTomorrowReminder(referenceDate = new Date()) {
-  const { targetDateStr, textMessage, flexMessage } = getTomorrowScheduleData(referenceDate);
-  const token = getSetting('line_channel_access_token');
-  const groupId = getSetting('line_group_id');
+  const { targetDateStr, textMessage, flexMessage } = await getTomorrowScheduleData(referenceDate);
+  const token = await getSetting('line_channel_access_token');
+  const groupId = await getSetting('line_group_id');
 
   if (!token || !groupId) {
     throw new Error('未設定完整的 LINE Token 或目標 Group ID，無法發送');
@@ -431,19 +431,19 @@ async function sendTomorrowReminder(referenceDate = new Date()) {
   }
 }
 
-function initScheduler() {
+async function initScheduler() {
   if (activeCronJob) {
     activeCronJob.stop();
     activeCronJob = null;
   }
 
-  const isActive = getSetting('is_active') === '1';
+  const isActive = await getSetting('is_active') === '1';
   if (!isActive) {
     console.log('[Scheduler] 自動排程目前已停用');
     return;
   }
 
-  const remindTime = getSetting('remind_time') || '17:00';
+  const remindTime = await getSetting('remind_time') || '17:00';
   const [hour, minute] = remindTime.split(':').map((v) => parseInt(v, 10));
 
   if (isNaN(hour) || isNaN(minute)) {
