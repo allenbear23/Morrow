@@ -577,10 +577,13 @@ app.post('/api/ai/parse-tasks', requireAuth, asyncHandler(async (req, res) => {
       });
     }
 
-    const rawMsg = (req.body?.message || req.body?.text || '').trim();
+    let rawMsg = (req.body?.message || req.body?.text || '').trim();
+    if (rawMsg.length > 500) {
+      rawMsg = rawMsg.substring(0, 500);
+    }
     const apiKey = req.body?.apiKey || req.body?.geminiApiKey;
     if (!rawMsg) {
-      return res.status(400).json({ success: false, error: '請提供欲解析的課堂通知訊息文字' });
+      return res.status(400).json({ success: false, error: '請提供欲解析的通知訊息文字' });
     }
     const result = await parseTasksWithGemini(rawMsg, apiKey);
     res.json(result);

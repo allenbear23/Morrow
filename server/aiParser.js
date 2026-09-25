@@ -161,12 +161,137 @@ async function discoverUsableGeminiModels(apiKey) {
 }
 
 /**
+ * 自動拆解複合事項 (例如「收數學學資1-3考1-3」拆成作業與考試兩筆獨立事項)
+ */
+function trySplitCompoundTask(task) {
+  const text = (task.content || task.text || task.task_text || '').trim();
+  if (!text) return [task];
+
+  // 1. 收/交/檢查/寫/改... + 考...
+  // 例: "收數學學資1-3考1-3", "交作業考英文單字", "收講義/考第一章"
+  const m1 = text.match(/^(.*?(?:收|交|寫|檢查|改)[^考測驗]+?)[,\s/、+&，]*(考(?:試|小考|\d|[A-Za-z]|第|單字|單元|課|章|一|二|三|四|五|六|七|八|九|十|選修|國|英|數|物|化|生|地|歷|公).*)$/);
+  if (m1) {
+    const part1 = m1[1].trim();
+    const part2 = m1[2].trim();
+    if (part1 && part2) {
+      return [
+        {
+          ...task,
+          content: part1,
+          text: part1,
+          task_text: part1,
+          category: 'homework',
+          category_tag: '作業'
+        },
+        {
+          ...task,
+          content: part2,
+          text: part2,
+          task_text: part2,
+          category: 'exam',
+          category_tag: '考試'
+        }
+      ];
+    }
+  }
+
+  // 2. 考... + 收/交/檢查/寫...
+  // 例: "考1-3收數學學資1-3", "考英文單字交作文"
+  const m2 = text.match(/^(.*?(?:考|測驗|小考)[^收交寫檢查]+?)[,\s/、+&，]*((?:收|交|寫|檢查|改).*)$/);
+  if (m2) {
+    const part1 = m2[1].trim();
+    const part2 = m2[2].trim();
+    if (part1 && part2) {
+      return [
+        {
+          ...task,
+          content: part1,
+          text: part1,
+          task_text: part1,
+          category: 'exam',
+          category_tag: '考試'
+        },
+        {
+          ...task,
+          content: part2,
+          text: part2,
+          task_text: part2,
+          category: 'homework',
+          category_tag: '作業'
+        }
+      ];
+    }
+  }
+
+  // 3. 帶... + 考...
+  // 例: "帶圓規考數學", "帶實驗衣考化學"
+  const m3 = text.match(/^(.*?(?:帶|攜帶)[^考測驗]+?)[,\s/、+&，]*(考(?:試|小考|\d|[A-Za-z]|第|單字|單元|課|章|一|二|三|四|五|六|七|八|九|十|選修|國|英|數|物|化|生|地|歷|公).*)$/);
+  if (m3) {
+    const part1 = m3[1].trim();
+    const part2 = m3[2].trim();
+    if (part1 && part2) {
+      return [
+        {
+          ...task,
+          content: part1,
+          text: part1,
+          task_text: part1,
+          category: 'bring',
+          category_tag: '帶東西'
+        },
+        {
+          ...task,
+          content: part2,
+          text: part2,
+          task_text: part2,
+          category: 'exam',
+          category_tag: '考試'
+        }
+      ];
+    }
+  }
+
+  // 4. 帶... + 收/交...
+  // 例: "帶圓規收講義", "帶課本交作業"
+  const m4 = text.match(/^(.*?(?:帶|攜帶)[^收交寫檢查]+?)[,\s/、+&，]*((?:收|交|寫|檢查).*)$/);
+  if (m4) {
+    const part1 = m4[1].trim();
+    const part2 = m4[2].trim();
+    if (part1 && part2) {
+      return [
+        {
+          ...task,
+          content: part1,
+          text: part1,
+          task_text: part1,
+          category: 'bring',
+          category_tag: '帶東西'
+        },
+        {
+          ...task,
+          content: part2,
+          text: part2,
+          task_text: part2,
+          category: 'homework',
+          category_tag: '作業'
+        }
+      ];
+    }
+  }
+
+  return [task];
+}
+
+/**
  * 使用 Gemini AI 將群組訊息解析為課表待辦事項
  */
 async function parseTasksWithGemini(rawMessage, customApiKey = null) {
   if (!rawMessage || typeof rawMessage !== 'string' || !rawMessage.trim()) {
     throw new Error('請提供欲解析的訊息文字');
   }
+
+  // 限制傳給 AI 的文字長度（上限 500 字元，避免超長導致解析異常或字數過多無法顯示）
+  const sanitizedMessage = rawMessage.trim().substring(0, 500);
 
   const apiKey = (customApiKey && customApiKey.trim()) || (await getGeminiApiKey());
   if (!apiKey) {
@@ -200,35 +325,67 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null) {
    - 包含「國文」、「國語文」屬於「國語文」。
    - 在該日期的課表中，選取該科目對應的節次（若該科目有連堂，優先填在第一堂課；如週二英語文為第3、4節，則填第3節）。
    - 「其他事項」不是一堂課！若事項不屬於任何課堂科目，或為放學後、行政通知、班費/繳費、全日通用待辦等，請歸入「其他事項」（此時 period 填 9，period_name 填 "其他事項"，subject 填 "其他事項"，切勿寫成「第9節」或「課堂」）。
-3. 類別判定 (category 與 category_tag)：
+3. 複合事項徹底拆解（最重要核心原則）：
+   - 同一行或同一個句子內，若包含多個不同動作、目的或類別（例如同時有「收/交/檢查作業」與「考試/測驗」，或「帶物品」與「考試」），**必須嚴格拆解為獨立的多筆事項，絕對禁止合併為單一事項**！
+   - 常見複合句式拆解規範：
+     * 「收數學學資1-3考1-3」-> 包含作業與考試，必須拆為 2 筆：
+       1) category: "homework", category_tag: "作業", content: "收數學學資1-3"
+       2) category: "exam", category_tag: "考試", content: "考1-3"
+     * 「交英文作文考L3單字」-> 拆為 2 筆：
+       1) category: "homework", category_tag: "作業", content: "交英文作文"
+       2) category: "exam", category_tag: "考試", content: "考L3單字"
+     * 「帶化學講義考化學」-> 拆為 2 筆：
+       1) category: "bring", category_tag: "帶東西", content: "化學講義"
+       2) category: "exam", category_tag: "考試", content: "考化學"
+     * 「考1-3收學資」-> 拆為 2 筆：
+       1) category: "exam", category_tag: "考試", content: "考1-3"
+       2) category: "homework", category_tag: "作業", content: "收學資"
+   - 任何「收...考...」、「交...考...」、「帶...考...」均須分別獨立指派正確的 category，切勿合為一體。
+4. 類別判定 (category 與 category_tag)：
    - 考試/測驗/小考/模考 -> category: "exam", category_tag: "考試"
-   - 作業/習作/練習/學習單/檢查/報告 -> category: "homework", category_tag: "作業"
+   - 作業/習作/練習/學習單/檢查/報告/收/交 -> category: "homework", category_tag: "作業"
    - 帶來/講義/器材/課本/工具 -> category: "bring", category_tag: "帶東西"
    - 其他提醒事項 -> category: "course", category_tag: "事項"
-4. 最終標題 (content 與 text)：
+5. 最終標題 (content 與 text)：
    - 請直接輸出純淨的事項內容，不要包含中括號前綴（如 [考]、[作] 等），因為前端已具備類別徽章。
    - 去除「(二)」、「(三)」、「🫵」等重複日期標記或 Emoji。
-   - 範例："L1講義"、"L3單字片語"、"檢查檢討學資Unit29-40"。
-5. 槽位鍵：
+   - 範例："收數學學資1-3"、"考1-3"、"L1講義"、"檢查檢討學資Unit29-40"。
+6. 槽位鍵：
    - slot_key: "\${period}-\${day_of_week}" (例如第 3 節星期二為 "3-2")。
+7. 每筆事項字數精簡規範（極重要）：
+   - 因課表欄位與畫面空間有限，**每筆待辦事項的標題 (content 與 text) 必須嚴格精簡在 15 至 20 個中文字以內**！
+   - 若原始通知內容過長（例如「必修2-1~2-3 (化學方程式) 及選修1-1~1-3」），**必須主動精簡摘錄核心重點**（例如濃縮為「必修2-1~2-3、選修1-1」），禁止直接抄錄過長冗贅之整段描述，確保文字在任何裝置都能完整顯示而不被截斷。
 
 請一律回傳嚴格的 JSON 物件格式（內容不可含任何表情符號）：
 {
   "summary": "一句話簡述解析結果",
-  "detected_subject": "主要學科名稱（例如 英語文）",
+  "detected_subject": "主要學科名稱（例如 數學）",
   "tasks": [
     {
       "date": "2026-09-29",
       "day_of_week": 2,
       "day_name": "星期二",
-      "period": 3,
-      "period_name": "第三節",
-      "subject": "英語文",
-      "slot_key": "3-2",
-      "category": "bring",
-      "category_tag": "帶東西",
-      "content": "L1講義",
-      "text": "L1講義"
+      "period": 6,
+      "period_name": "第六節",
+      "subject": "數學",
+      "slot_key": "6-2",
+      "category": "homework",
+      "category_tag": "作業",
+      "content": "收數學學資1-3",
+      "text": "收數學學資1-3"
+    },
+    {
+      "date": "2026-09-29",
+      "day_of_week": 2,
+      "day_name": "星期二",
+      "period": 6,
+      "period_name": "第六節",
+      "subject": "數學",
+      "slot_key": "6-2",
+      "category": "exam",
+      "category_tag": "考試",
+      "content": "考1-3",
+      "text": "考1-3"
     }
   ]
 }
@@ -249,7 +406,7 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null) {
           contents: [
             {
               role: 'user',
-              parts: [{ text: `${systemPrompt}\n\n待解析的訊息文字如下：\n\"\"\"\n${rawMessage}\n\"\"\"` }]
+              parts: [{ text: `${systemPrompt}\n\n待解析的訊息文字如下：\n\"\"\"\n${sanitizedMessage}\n\"\"\"` }]
             }
           ],
           generationConfig: {
@@ -268,7 +425,7 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null) {
             contents: [
               {
                 role: 'user',
-                parts: [{ text: `${systemPrompt}\n\n注意：請直接輸出合法且唯一的 JSON 物件，勿包含多餘註解或文字。\n\n待解析的訊息文字如下：\n\"\"\"\n${rawMessage}\n\"\"\"` }]
+                parts: [{ text: `${systemPrompt}\n\n注意：請直接輸出合法且唯一的 JSON 物件，勿包含多餘註解或文字。\n\n待解析的訊息文字如下：\n\"\"\"\n${sanitizedMessage}\n\"\"\"` }]
               }
             ],
             generationConfig: {
@@ -302,8 +459,14 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null) {
         throw new Error('Gemini 回傳格式不符合 tasks 陣列規範');
       }
 
+      // 複合事項拆解防呆 (例如「收數學學資1-3考1-3」拆成作業與考試兩筆獨立事項)
+      const rawTasks = [];
+      for (const t of parsedData.tasks) {
+        rawTasks.push(...trySplitCompoundTask(t));
+      }
+
       // 補全週次、full_key 與驗證合法性
-      const processedTasks = parsedData.tasks.map((task, idx) => {
+      const processedTasks = rawTasks.map((task, idx) => {
         const dateStr = task.date || new Date().toISOString().split('T')[0];
         const weekNum = calcWeekNum(dateStr);
         let dow = parseInt(task.day_of_week, 10);
@@ -341,6 +504,9 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null) {
           content = content.replace(/^(帶東西|帶來|記得帶來|記得帶|帶)[:：\s]*/i, '');
         }
         content = content.trim();
+        if (content.length > 25) {
+          content = content.substring(0, 25);
+        }
         const fullText = content;
 
         return {
