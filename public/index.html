@@ -1256,8 +1256,8 @@
 
   .line-flex-header-clean {
     border-bottom: 2px solid #0f172a;
-    padding-bottom: 8px;
-    margin-bottom: 12px;
+    padding-bottom: 12px;
+    margin-bottom: 16px;
   }
 
   .line-flex-large-date {
@@ -1265,42 +1265,30 @@
     font-weight: 800;
     color: #0f172a;
     letter-spacing: -0.5px;
-    line-height: 1.2;
-  }
-
-  .line-flex-sub-info {
-    font-size: 12px;
-    color: #64748b;
-    margin-top: 3px;
+    line-height: 1.25;
   }
 
   .line-flex-body-clean {
-    max-height: 250px;
+    max-height: 320px;
     overflow-y: auto;
   }
 
   .line-flex-period-block {
-    margin-bottom: 14px;
-  }
-
-  .line-flex-period-block:last-child {
     margin-bottom: 0;
   }
 
   .line-flex-period-title {
-    font-size: 15px;
-    font-weight: bold;
+    font-size: 17px;
+    font-weight: 800;
     color: #0f172a;
-    margin-bottom: 5px;
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
+    margin-bottom: 8px;
+    display: block;
   }
 
-  .line-flex-period-time {
-    font-size: 12px;
-    font-weight: normal;
-    color: #64748b;
+  .line-flex-separator {
+    height: 1px;
+    background: #e2e8f0;
+    margin: 16px 0;
   }
 
   .line-flex-todo-row {
@@ -1314,10 +1302,14 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 22px;
+    width: 54px;
     height: 22px;
     border-radius: 4px;
     flex-shrink: 0;
+    font-size: 11px;
+    font-weight: 700;
+    text-align: center;
+    letter-spacing: 0.5px;
   }
 
   .line-flex-todo-text {
@@ -1728,14 +1720,13 @@
           <div class="line-flex-card">
             <div class="line-flex-header-clean">
               <div class="line-flex-large-date" id="flexCardLargeDate">載入中...</div>
-              <div class="line-flex-sub-info" id="flexCardSubInfo">載入中...</div>
             </div>
             <div class="line-flex-body-clean" id="flexCardBody">
               載入中...
             </div>
-            <!-- 卡片跳轉提示/按鈕 -->
-            <div style="padding:10px 14px 12px; background:#fff; border-top:1px solid #e2e8f0; text-align:center;">
-              <a href="#" onclick="window.open('https://smartreminder-cwaw.onrender.com', '_blank'); return false;" style="display:block; width:100%; padding:7px 0; background:#0F172A; color:#fff; text-decoration:none; font-size:12px; font-weight:600; text-align:center;">開啟課表與待辦事項 (點擊卡片跳轉)</a>
+            <!-- 卡片按鈕 (與真實 LINE 卡片 Footer 100% 一致) -->
+            <div style="padding:12px 0 0; background:#fff; text-align:center;">
+              <a href="#" onclick="window.open('https://smartreminder-cwaw.onrender.com', '_blank'); return false;" style="display:block; width:100%; height:38px; line-height:38px; background:#0F172A; color:#fff; text-decoration:none; font-size:14px; font-weight:bold; border-radius:4px; text-align:center;">開啟課表與待辦事項</a>
             </div>
           </div>
         </div>
@@ -3052,11 +3043,22 @@
     return `w${currentWeek}_${slotKey}`;
   }
 
-  // 判斷事項類型 (無表情符號)
+  // 判斷事項類型 (無表情符號，支援中英文關鍵字)
   function getItemCategory(txt) {
-    if (txt.includes('考') || txt.includes('測驗') || txt.includes('小考') || txt.includes('段考') || txt.includes('模考')) return 'exam';
-    if (txt.includes('作業') || txt.includes('報告') || txt.includes('功課') || txt.includes('習作') || txt.includes('學習單') || txt.includes('練習') || txt.includes('卷')) return 'homework';
-    if (txt.includes('帶') || txt.includes('準備') || txt.includes('講義') || txt.includes('器材') || txt.includes('用具') || txt.includes('課本')) return 'bring';
+    if (!txt) return 'other';
+    const lower = txt.toLowerCase();
+    if (
+      txt.includes('考') || txt.includes('測驗') || txt.includes('小考') || txt.includes('段考') || txt.includes('模考') || txt.includes('聽寫') || txt.includes('默寫') ||
+      lower.includes('test') || lower.includes('exam') || lower.includes('quiz')
+    ) return 'exam';
+    if (
+      txt.includes('作業') || txt.includes('報告') || txt.includes('功課') || txt.includes('習作') || txt.includes('學習單') || txt.includes('練習') || txt.includes('卷') || txt.includes('講義') ||
+      lower.includes('hw') || lower.includes('homework') || lower.includes('report') || lower.includes('assignment')
+    ) return 'homework';
+    if (
+      txt.includes('帶') || txt.includes('準備') || txt.includes('講義') || txt.includes('器材') || txt.includes('用具') || txt.includes('課本') || txt.includes('球拍') || txt.includes('泳衣') ||
+      lower.includes('bring') || lower.includes('prepare') || lower.includes('take')
+    ) return 'bring';
     return 'other';
   }
 
@@ -3813,7 +3815,6 @@
   async function loadPreview() {
     document.getElementById("previewTextContent").innerText = "載入明日預覽中...";
     document.getElementById("flexCardLargeDate").innerText = "載入中...";
-    document.getElementById("flexCardSubInfo").innerText = "載入中...";
     document.getElementById("flexCardBody").innerHTML = '<div style="color:#64748b; font-size:12px; text-align:center; padding:16px 0;">載入明日資料中...</div>';
 
     try {
@@ -3822,23 +3823,25 @@
       if (data.success) {
         document.getElementById("previewTextContent").innerText = data.previewText;
 
-        // 大字日期與星期幾 (例如：9月24日 星期四)
-        const parts = data.targetDate.split("-");
-        const m = parseInt(parts[1], 10);
-        const d = parseInt(parts[2], 10);
-        const fullDay = data.dayName.replace("週", "星期");
-        document.getElementById("flexCardLargeDate").innerText = `${m}月${d}日 ${fullDay}`;
-        document.getElementById("flexCardSubInfo").innerText = `高二10 ｜ 第 ${data.weekNum} 週`;
+        // 大字日期與星期幾 (例如：9月28日 星期一，與實際卡片完全一致)
+        const dateTitle = data.displayDateTitle || (() => {
+          const parts = data.targetDate.split("-");
+          const m = parseInt(parts[1], 10);
+          const d = parseInt(parts[2], 10);
+          const fullDay = data.dayName.replace("週", "星期");
+          return `${m}月${d}日 ${fullDay}`;
+        })();
+        document.getElementById("flexCardLargeDate").innerText = dateTitle;
 
         let bodyHtml = "";
         if (data.classes && data.classes.length > 0) {
-          data.classes.forEach(c => {
-            const startTime = c.time.split('~')[0];
+          data.classes.forEach((c, idx) => {
+            const classTitle = c.period === 9 ? '其他事項' : `${c.periodName} ${c.subject}`;
             let todosHtml = "";
             (c.todos || []).forEach(t => {
               const cat = getItemCategory(t.text);
               const displayText = cleanTaskText(t.text, cat);
-              let badgeColor = "#475569";
+              let badgeColor = "#334155";
               let badgeBg = "#F1F5F9";
               let badgeLabel = "事項";
               if (cat === 'exam') {
@@ -3855,15 +3858,12 @@
                 badgeLabel = "帶東西";
               }
 
-              const iconSvg = CATEGORY_ICONS[cat] || CATEGORY_ICONS.other;
               let authorChipHtml = "";
               if (t.author && (t.author.displayName || t.author.name)) {
                 const aName = escapeHtml(t.author.displayName || t.author.name);
                 let aAvatar = "";
                 if (t.author.pictureUrl) {
-                  aAvatar = `<img src="${escapeHtml(t.author.pictureUrl)}" class="line-flex-author-avatar" alt="${aName}" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline-flex';" /><span class="line-flex-author-fallback" style="display:none;">${DEFAULT_USER_SVG}</span>`;
-                } else {
-                  aAvatar = `<span class="line-flex-author-fallback">${DEFAULT_USER_SVG}</span>`;
+                  aAvatar = `<img src="${escapeHtml(t.author.pictureUrl)}" class="line-flex-author-avatar" alt="${aName}" onerror="this.style.display='none';" />`;
                 }
                 authorChipHtml = `
                   <span class="line-flex-author-chip" title="發布者: ${aName}">
@@ -3875,21 +3875,21 @@
 
               todosHtml += `
                 <div class="line-flex-todo-row">
-                  <span class="line-flex-todo-badge" style="background:${badgeBg}; color:${badgeColor};" title="${badgeLabel}">${iconSvg}</span>
-                  <span class="line-flex-todo-text">${displayText}</span>
+                  <span class="line-flex-todo-badge" style="background:${badgeBg}; color:${badgeColor};">${badgeLabel}</span>
+                  <span class="line-flex-todo-text">${escapeHtml(displayText)}</span>
                   ${authorChipHtml}
                 </div>
               `;
             });
 
+            const separatorHtml = idx < data.classes.length - 1 ? '<div class="line-flex-separator"></div>' : '';
+
             bodyHtml += `
               <div class="line-flex-period-block">
-                <div class="line-flex-period-title">
-                  <span>${c.periodName} ${c.subject}</span>
-                  <span class="line-flex-period-time">${startTime}</span>
-                </div>
+                <div class="line-flex-period-title">${escapeHtml(classTitle)}</div>
                 ${todosHtml}
               </div>
+              ${separatorHtml}
             `;
           });
         } else {

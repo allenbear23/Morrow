@@ -97,13 +97,24 @@ async function getAllTodos() {
  * 辨識事項分類與代表色 (不使用任何表情符號)
  */
 function categorizeTodoItem(text) {
-  if (text.includes('考') || text.includes('測驗') || text.includes('小考') || text.includes('段考') || text.includes('模考')) {
+  if (!text) return { type: 'other', label: '事項', color: '#475569', tagBg: '#F1F5F9', textColor: '#334155' };
+  const lower = text.toLowerCase();
+  if (
+    text.includes('考') || text.includes('測驗') || text.includes('小考') || text.includes('段考') || text.includes('模考') || text.includes('聽寫') || text.includes('默寫') ||
+    lower.includes('test') || lower.includes('exam') || lower.includes('quiz')
+  ) {
     return { type: 'exam', label: '考試', color: '#EF4444', tagBg: '#FEE2E2', textColor: '#DC2626' };
   }
-  if (text.includes('作業') || text.includes('報告') || text.includes('功課') || text.includes('習作') || text.includes('學習單') || text.includes('練習') || text.includes('卷')) {
+  if (
+    text.includes('作業') || text.includes('報告') || text.includes('功課') || text.includes('習作') || text.includes('學習單') || text.includes('練習') || text.includes('卷') || text.includes('講義') ||
+    lower.includes('hw') || lower.includes('homework') || lower.includes('report') || lower.includes('assignment')
+  ) {
     return { type: 'homework', label: '作業', color: '#F59E0B', tagBg: '#FEF3C7', textColor: '#D97706' };
   }
-  if (text.includes('帶') || text.includes('準備') || text.includes('器材') || text.includes('講義') || text.includes('用具') || text.includes('課本')) {
+  if (
+    text.includes('帶') || text.includes('準備') || text.includes('器材') || text.includes('用具') || text.includes('課本') || text.includes('球拍') || text.includes('泳衣') ||
+    lower.includes('bring') || lower.includes('prepare') || lower.includes('take')
+  ) {
     return { type: 'bring', label: '帶東西', color: '#10B981', tagBg: '#D1FAE5', textColor: '#059669' };
   }
   return { type: 'other', label: '事項', color: '#475569', tagBg: '#F1F5F9', textColor: '#334155' };
@@ -196,22 +207,16 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
 
   const targetMonth = targetDate.getMonth() + 1;
   const targetDateNum = targetDate.getDate();
-  const displayDateTitle = isFromFriday
-    ? `${targetMonth}月${targetDateNum}日 ${fullDayName} (下週一)`
-    : `${targetMonth}月${targetDateNum}日 ${fullDayName}`;
-  const subInfoTitle = isFromFriday
-    ? `高二10 ｜ 第 ${weekNum} 週 (下週一)`
-    : `高二10 ｜ 第 ${weekNum} 週`;
+  const displayDateTitle = `${targetMonth}月${targetDateNum}日 ${fullDayName}`;
 
   // 格式化為純文字 (清晰、無贅字，直接列出堂次與事項)
   let text = `${displayDateTitle}\n`;
-  text += `${subInfoTitle}\n`;
   text += `━━━━━━━━━━━━━━━\n`;
 
   if (isWeekend) {
     text += `明日為週末無排定課程。\n`;
   } else if (classesWithTodos.length === 0) {
-    text += isFromFriday ? `下週一無排定事項。\n` : `明日無排定事項。\n`;
+    text += `明日無排定事項。\n`;
   } else {
     classesWithTodos.forEach((c, idx) => {
       text += c.period === 9 ? `【其他事項】\n` : `【${c.periodName} ${c.subject}】\n`;
@@ -240,7 +245,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
   } else if (classesWithTodos.length === 0) {
     flexClassItems.push({
       type: 'text',
-      text: isFromFriday ? '下週一無排定事項' : '明日無排定事項',
+      text: '明日無排定事項',
       color: '#94A3B8',
       size: 'md',
       align: 'center',
@@ -256,10 +261,11 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
             layout: 'horizontal',
             backgroundColor: cat.tagBg,
             cornerRadius: 'sm',
-            paddingStart: 'sm',
-            paddingEnd: 'sm',
+            width: '54px',
             paddingTop: 'xs',
             paddingBottom: 'xs',
+            justifyContent: 'center',
+            alignItems: 'center',
             flex: 0,
             contents: [
               {
@@ -267,7 +273,9 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
                 text: cat.label,
                 size: 'xs',
                 color: cat.textColor,
-                weight: 'bold'
+                weight: 'bold',
+                align: 'center',
+                flex: 0
               }
             ]
           },
@@ -326,7 +334,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
       flexClassItems.push({
         type: 'box',
         layout: 'vertical',
-        margin: idx === 0 ? 'none' : 'lg',
+        ...(idx > 0 ? { margin: 'lg' } : {}),
         contents: [
           {
             type: 'text',
@@ -359,7 +367,6 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
       size: 'mega',
       action: {
         type: 'uri',
-        label: '前往課表網站',
         uri: siteUrl
       },
       body: {
@@ -368,23 +375,16 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
         paddingAll: 'xl',
         action: {
           type: 'uri',
-          label: '前往課表網站',
           uri: siteUrl
         },
         contents: [
           {
             type: 'text',
             text: displayDateTitle,
-            size: isFromFriday ? '2xl' : '3xl',
+            size: '3xl',
             weight: 'bold',
-            color: '#0F172A'
-          },
-          {
-            type: 'text',
-            text: subInfoTitle,
-            size: 'xs',
-            color: '#64748B',
-            margin: 'xs'
+            color: '#0F172A',
+            wrap: true
           },
           {
             type: 'separator',
@@ -403,7 +403,6 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
         type: 'box',
         layout: 'vertical',
         paddingAll: 'md',
-        paddingTop: 'none',
         contents: [
           {
             type: 'button',
@@ -412,7 +411,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
               label: '開啟課表與待辦事項',
               uri: siteUrl
             },
-            style: 'secondary',
+            style: 'primary',
             color: '#0F172A',
             height: 'sm'
           }
@@ -463,8 +462,8 @@ async function sendTomorrowReminder(referenceDate = new Date(), options = {}) {
   try {
     return await sendLinePushMessage(token, groupId, [flexMessage]);
   } catch (err) {
-    console.warn('Flex Message 發送失敗，嘗試純文字發送:', err.message);
-    return await sendLinePushMessage(token, groupId, [textMessage]);
+    console.error('[Scheduler] Flex Message 卡片發送失敗:', err.message);
+    throw err;
   }
 }
 

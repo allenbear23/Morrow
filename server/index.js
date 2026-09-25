@@ -12,7 +12,10 @@ const {
   validateSignature,
   verifyLineIdToken,
   verifyLineAccessToken,
-  exchangeLineAuthCode
+  exchangeLineAuthCode,
+  createGroupWelcomeCard,
+  createGroupBindCard,
+  createUserProfileCard
 } = require('./line');
 const {
   createSession,
@@ -631,6 +634,7 @@ app.get('/api/preview-tomorrow', requireAdmin, asyncHandler(async (req, res) => 
       targetDate: data.targetDateStr,
       dayName: data.dayName,
       weekNum: data.weekNum,
+      displayDateTitle: data.displayDateTitle,
       previewText: data.textMessage.text,
       flexMessage: data.flexMessage,
       classes: data.classes,
@@ -785,15 +789,13 @@ app.post('/api/webhook', asyncHandler(async (req, res) => {
         }
       }
 
+      const siteUrl = (await getSetting('site_url')) || process.env.SITE_URL || 'https://smartreminder-cwaw.onrender.com';
+
       if (evt.type === 'join' && groupId && evt.replyToken && token) {
         try {
           await upsertSetting('line_group_id', groupId);
-
-          const welcomeMsg = {
-            type: 'text',
-            text: `【建中高二10 課表提醒系統】\n已成功加入群組！\n本群組 ID：${groupId}\n\n已自動設定為每日提醒推播目標群組。\n每日將於 ${settings.remind_time || '17:00'} 自動推送明日課表。\n在群組輸入「課表」可隨時查詢明日課表。`
-          };
-          await sendLineReplyMessage(token, evt.replyToken, welcomeMsg);
+          const welcomeCard = createGroupWelcomeCard(groupId, settings.remind_time, siteUrl);
+          await sendLineReplyMessage(token, evt.replyToken, welcomeCard);
         } catch (err) {
           console.error('[LINE Webhook] join 事件處理失敗:', err.message);
         }
@@ -805,41 +807,23 @@ app.post('/api/webhook', asyncHandler(async (req, res) => {
         if (text === '課表' || text === '明日課表' || text === '明天課表') {
           try {
             const data = await getTomorrowScheduleData();
-            if (data.isWeekend) {
-              await sendLineReplyMessage(token, evt.replyToken, {
-                type: 'text',
-                text: `${data.targetDateStr} (${data.dayName}) 為週末假日，無排定課程與待辦事項。`
-              });
-            } else {
-              let msgToSend = data.flexMessage;
-              try {
-                await sendLineReplyMessage(token, evt.replyToken, msgToSend);
-              } catch {
-                await sendLineReplyMessage(token, evt.replyToken, data.textMessage);
-              }
-            }
+            // 發送到群組一律發送卡片 (Flex Message)
+            await sendLineReplyMessage(token, evt.replyToken, data.flexMessage);
           } catch (err) {
-            console.error('[LINE Webhook] 課表查詢回覆失敗:', err.message);
+            console.error('[LINE Webhook] 課表查詢卡片回覆失敗:', err.message);
           }
         } else if (text === '群組ID' || text === '群組id' || text === '綁定' || text === '綁定群組') {
           try {
             if (groupId) {
               await upsertSetting('line_group_id', groupId);
-
-              const bindMsg = {
-                type: 'text',
-                text: `本群組 ID：\n${groupId}\n\n已成功綁定為課表推播目標！每日提醒將推送到此群組。`
-              };
-              await sendLineReplyMessage(token, evt.replyToken, bindMsg);
+              const bindCard = createGroupBindCard(groupId, siteUrl);
+              await sendLineReplyMessage(token, evt.replyToken, bindCard);
             } else {
-              const personalMsg = {
-                type: 'text',
-                text: `您好，您的個人 User ID 為：\n${source.userId || '未知'}`
-              };
-              await sendLineReplyMessage(token, evt.replyToken, personalMsg);
+              const personalCard = createUserProfileCard(source.userId, siteUrl);
+              await sendLineReplyMessage(token, evt.replyToken, personalCard);
             }
           } catch (err) {
-            console.error('[LINE Webhook] 綁定回覆失敗:', err.message);
+            console.error('[LINE Webhook] 綁定卡片回覆失敗:', err.message);
           }
         }
       }
