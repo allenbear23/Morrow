@@ -340,6 +340,43 @@ app.post('/api/users/:userId/admin', requireAdmin, asyncHandler(async (req, res)
   }
 }));
 
+// Cloudflare Turnstile 人機驗證驗證器
+async function verifyTurnstileToken(token, remoteIp) {
+  const secretKey = (process.env.CLOUDFLARE_TURNSTILE_SECRET_KEY || process.env.TURNSTILE_SECRET_KEY || '1x00000000000000000000000000000000AA').trim();
+  if (!token) {
+    return { success: false, error: '請先完成 Cloudflare 人機驗證' };
+  }
+  try {
+    const formData = new URLSearchParams();
+    formData.append('secret', secretKey);
+    formData.append('response', token);
+    if (remoteIp) {
+      formData.append('remoteip', remoteIp);
+    }
+
+    const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      body: formData,
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded'
+      }
+    });
+
+    const data = await response.json();
+    if (data.success) {
+      return { success: true };
+    }
+    return {
+      success: false,
+      error: 'Cloudflare 驗證失敗，請重新完成驗證',
+      details: data['error-codes'] || []
+    };
+  } catch (err) {
+    console.error('Turnstile verification error:', err);
+    return { success: false, error: '人機驗證服務連線異常，請稍後再試' };
+  }
+}
+
 // 4.6 公開站點設定 (僅提供前端登入初始化所需的必要公鑰與 ID，絕不洩漏機敏密鑰)
 app.get('/api/public-config', asyncHandler(async (req, res) => {
   try {
@@ -349,6 +386,7 @@ app.get('/api/public-config', asyncHandler(async (req, res) => {
       data: {
         line_liff_id: (settings.line_liff_id || '2011704805-ONtwaq84').trim(),
         line_channel_id: (settings.line_channel_id || process.env.LINE_CHANNEL_ID || '2011709555').trim(),
+        turnstile_site_key: (process.env.CLOUDFLARE_TURNSTILE_SITE_KEY || process.env.TURNSTILE_SITE_KEY || '1x00000000000000000000AA').trim(),
         site_url: await getSetting('site_url')
       }
     });
@@ -526,9 +564,19 @@ app.post('/api/settings', requireAdmin, asyncHandler(async (req, res) => {
   }
 }));
 
-// 6.5 AI 課堂事項智慧解析 (需登入)
+// 6.5 AI 課堂事項智慧解析 (需登入與 Cloudflare Turnstile 驗證)
 app.post('/api/ai/parse-tasks', requireAuth, asyncHandler(async (req, res) => {
   try {
+    const turnstileToken = req.body?.turnstileToken || req.body?.['cf-turnstile-response'];
+    const clientIp = req.headers['cf-connecting-ip'] || (req.headers['x-forwarded-for'] ? String(req.headers['x-forwarded-for']).split(',')[0].trim() : req.ip);
+    const verification = await verifyTurnstileToken(turnstileToken, clientIp);
+    if (!verification.success) {
+      return res.status(403).json({
+        success: false,
+        error: verification.error || '人機驗證未通過，請重新驗證'
+      });
+    }
+
     const rawMsg = (req.body?.message || req.body?.text || '').trim();
     const apiKey = req.body?.apiKey || req.body?.geminiApiKey;
     if (!rawMsg) {

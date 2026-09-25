@@ -8,6 +8,7 @@
 <meta property="og:description" content="高二10班課表與待辦事項 LINE MINI App">
 <title>班級課表提醒系統 - LINE MINI App</title>
 <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js" async></script>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 <style>
   * {
     box-sizing: border-box;
@@ -1666,7 +1667,13 @@
       <div style="font-size:13px; color:#334155; line-height:1.5; margin-bottom:10px;">
         貼上 LINE 群組、聯絡簿或老師發布的通知訊息，AI 將自動辨識日期、星期與科目課堂：
       </div>
-      <textarea id="aiRawMessageInput" class="form-control" rows="10" style="width:100%; min-height:220px; font-family:inherit; font-size:13.5px; line-height:1.6; padding:12px; resize:vertical; margin-bottom:12px; box-sizing:border-box;" placeholder="在此貼上通知或聯絡簿訊息文字..."></textarea>
+      <textarea id="aiRawMessageInput" class="form-control" rows="10" style="width:100%; min-height:220px; font-family:inherit; font-size:13.5px; line-height:1.6; padding:12px; resize:vertical; margin-bottom:10px; box-sizing:border-box;" placeholder="在此貼上通知或聯絡簿訊息文字..."></textarea>
+
+      <!-- Cloudflare Turnstile 人機驗證 -->
+      <div style="margin-bottom:12px;">
+        <div style="font-size:12px; font-weight:700; color:#475569; margin-bottom:6px;">安全驗證</div>
+        <div id="aiTurnstileContainer" style="min-height:65px; display:flex; align-items:center;"></div>
+      </div>
 
       <div style="display:flex; justify-content:flex-end; align-items:center; gap:8px; margin-top:4px;">
         <button type="button" class="sec-btn" onclick="closeAiImportModal()">取消</button>
@@ -1870,6 +1877,9 @@
   let currentUser = null;
   let currentLiffId = "2011704805-ONtwaq84";
   let currentLineChannelId = "2011709555";
+  let currentTurnstileSiteKey = "1x00000000000000000000AA";
+  let turnstileWidgetId = null;
+  let currentTurnstileToken = "";
   let liffInitPromise = null;
 
   function isUserLoggedIn() {
@@ -2066,6 +2076,7 @@
       if (json.success && json.data) {
         if (json.data.line_liff_id) currentLiffId = json.data.line_liff_id.trim();
         if (json.data.line_channel_id) currentLineChannelId = json.data.line_channel_id.trim();
+        if (json.data.turnstile_site_key) currentTurnstileSiteKey = json.data.turnstile_site_key.trim();
       }
     } catch (e) {}
 
@@ -3481,6 +3492,47 @@
   // --- AI 智慧解析課堂事項 ---
   let aiParsedTasks = [];
 
+  function initOrResetAiTurnstile() {
+    currentTurnstileToken = "";
+    const container = document.getElementById("aiTurnstileContainer");
+    if (!container) return;
+
+    if (window.turnstile) {
+      try {
+        if (turnstileWidgetId !== null) {
+          window.turnstile.reset(turnstileWidgetId);
+        } else {
+          turnstileWidgetId = window.turnstile.render("#aiTurnstileContainer", {
+            sitekey: currentTurnstileSiteKey || "1x00000000000000000000AA",
+            theme: "light",
+            callback: function(token) {
+              currentTurnstileToken = token;
+            },
+            "expired-callback": function() {
+              currentTurnstileToken = "";
+            },
+            "error-callback": function() {
+              currentTurnstileToken = "";
+            }
+          });
+        }
+      } catch (err) {
+        console.error("Turnstile 初始化異常:", err);
+      }
+    } else {
+      let attempts = 0;
+      const interval = setInterval(() => {
+        attempts++;
+        if (window.turnstile) {
+          clearInterval(interval);
+          initOrResetAiTurnstile();
+        } else if (attempts > 30) {
+          clearInterval(interval);
+        }
+      }, 200);
+    }
+  }
+
   function openAiImportModal() {
     if (!isUserLoggedIn()) {
       showLoginGate("請先使用 LINE 登入後再使用 AI 解析加入功能。");
@@ -3496,6 +3548,7 @@
     modalEl.style.display = "flex";
 
     backToAiInput();
+    setTimeout(initOrResetAiTurnstile, 50);
   }
   window.openAiImportModal = openAiImportModal;
 
@@ -3516,13 +3569,12 @@
     if (e.target.id === "aiImportModal") closeAiImportModal();
   };
 
-
-
   function backToAiInput() {
     const stepInput = document.getElementById("aiStepInput");
     const stepConfirm = document.getElementById("aiStepConfirm");
     if (stepInput) stepInput.style.display = "block";
     if (stepConfirm) stepConfirm.style.display = "none";
+    initOrResetAiTurnstile();
   }
   window.backToAiInput = backToAiInput;
 
@@ -3535,6 +3587,16 @@
     const text = (inputEl ? inputEl.value : "").trim();
     if (!text) {
       await customAlert("請輸入或貼上要解析的課堂聯絡事項文字！", "提示");
+      return;
+    }
+
+    // 檢查 Cloudflare Turnstile 人機驗證
+    let token = currentTurnstileToken;
+    if (!token && window.turnstile && turnstileWidgetId !== null) {
+      token = window.turnstile.getResponse(turnstileWidgetId);
+    }
+    if (!token) {
+      await customAlert("請先完成 Cloudflare 人機驗證！", "驗證提示");
       return;
     }
 
@@ -3557,10 +3619,19 @@
       const res = await fetch('/api/ai/parse-tasks', {
         method: 'POST',
         headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ message: text, text: text })
+        body: JSON.stringify({ message: text, text: text, turnstileToken: token })
       });
 
       if (res.status === 401 || res.status === 403) {
+        const errJson = await res.json().catch(() => ({}));
+        if (errJson && errJson.error && errJson.error.includes("Cloudflare")) {
+          await customAlert(errJson.error, "驗證失敗");
+          if (window.turnstile && turnstileWidgetId !== null) {
+            window.turnstile.reset(turnstileWidgetId);
+            currentTurnstileToken = "";
+          }
+          return;
+        }
         showLoginGate("登入已失效，請重新登入後再使用 AI 解析。");
         return;
       }
@@ -3572,12 +3643,20 @@
         } else {
           await customAlert("AI 解析失敗：" + (json.error || "未知錯誤"), "解析錯誤");
         }
+        if (window.turnstile && turnstileWidgetId !== null) {
+          window.turnstile.reset(turnstileWidgetId);
+          currentTurnstileToken = "";
+        }
         return;
       }
 
       const tasks = json.data?.tasks || json.tasks || [];
       if (!tasks.length) {
         await customAlert("AI 未在該段文字中解析出具體的課堂待辦事項，請檢查文字內容或補充資訊。", "未解析出事項");
+        if (window.turnstile && turnstileWidgetId !== null) {
+          window.turnstile.reset(turnstileWidgetId);
+          currentTurnstileToken = "";
+        }
         return;
       }
 
@@ -3600,6 +3679,12 @@
         parseBtn.disabled = false;
         parseBtn.innerHTML = originalHtml || "<span>開始解析</span>";
       }
+      if (window.turnstile && turnstileWidgetId !== null) {
+        try {
+          window.turnstile.reset(turnstileWidgetId);
+        } catch (_) {}
+      }
+      currentTurnstileToken = "";
     }
   }
   window.startAiParse = startAiParse;
