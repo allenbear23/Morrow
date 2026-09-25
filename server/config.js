@@ -11,19 +11,19 @@ const ENV_MAP = {
   site_url: 'SITE_URL'
 };
 
-function getSetting(key) {
+async function getSetting(key) {
   const envKey = ENV_MAP[key];
   if (envKey && process.env[envKey] !== undefined && process.env[envKey] !== '') {
     return process.env[envKey];
   }
-  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+  const row = await db.get('SELECT value FROM settings WHERE key = ?', [key]);
   if (row && row.value) return row.value;
   if (key === 'site_url') return 'https://smartreminder-cwaw.onrender.com';
   return null;
 }
 
-function getSettings() {
-  const rows = db.prepare('SELECT key, value FROM settings').all();
+async function getSettings() {
+  const rows = await db.all('SELECT key, value FROM settings');
   const settings = {};
   rows.forEach(r => { settings[r.key] = r.value; });
   for (const [key, envKey] of Object.entries(ENV_MAP)) {
