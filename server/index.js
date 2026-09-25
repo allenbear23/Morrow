@@ -491,16 +491,9 @@ app.get('/api/settings', asyncHandler(async (req, res) => {
     delete safeData.line_channel_access_token;
     delete safeData.line_channel_secret;
     delete safeData.line_liff_id;
+    delete safeData.gemini_api_key;
     safeData.has_token = hasEnvToken;
     safeData.has_gemini_key = hasGeminiKey;
-    if (raw.gemini_api_key) {
-      const k = raw.gemini_api_key.trim();
-      safeData.gemini_api_key_masked = k.length > 8 ? k.substring(0, 6) + '...' + k.slice(-4) : '******';
-    } else if (process.env.GEMINI_API_KEY) {
-      safeData.gemini_api_key_masked = '已自伺服器環境變數載入 (GEMINI_API_KEY)';
-    } else {
-      safeData.gemini_api_key_masked = '';
-    }
     res.json({ success: true, data: safeData });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -516,7 +509,7 @@ app.post('/api/settings', requireAdmin, asyncHandler(async (req, res) => {
       for (const [key, value] of Object.entries(updates)) {
         if (value === undefined || value === null) continue;
         // 機敏憑證一律由環境變數管理，網頁不得寫入
-        if (key === 'line_channel_access_token' || key === 'line_channel_secret' || key === 'line_liff_id') continue;
+        if (key === 'line_channel_access_token' || key === 'line_channel_secret' || key === 'line_liff_id' || key === 'gemini_api_key') continue;
         const strVal = String(value).trim();
         await tx.run(`
           INSERT INTO settings (key, value) VALUES (?, ?)
