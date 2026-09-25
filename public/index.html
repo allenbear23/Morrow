@@ -1452,9 +1452,151 @@
     body { padding: 0; background: none; }
     .schedule-wrapper { box-shadow: none; padding: 0; max-width: 100%; }
     .small-settings-btn, .user-auth-bar, .meta-header, .date-guide-bar, .week-switcher, .badge-container, .legend-bar { display: none !important; }
+  }
+
   @keyframes spin {
     from { transform: rotate(0deg); }
     to { transform: rotate(360deg); }
+  }
+
+  /* 首次進入功能介紹引導 */
+  .onboarding-overlay {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100vw; height: 100vh; height: 100dvh;
+    background: rgba(0, 0, 0, 0.7);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 20000;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    animation: overlayFadeIn 0.18s ease forwards;
+    touch-action: none;
+  }
+
+  .onboarding-card {
+    background: #fff;
+    border: 2px solid #000;
+    box-shadow: 4px 4px 0 #000;
+    width: 92%;
+    max-width: 380px;
+    padding: 0;
+    animation: modalSlideUp 0.25s cubic-bezier(0.18, 0.9, 0.32, 1.1) forwards;
+    overflow: hidden;
+  }
+
+  .onboarding-header {
+    background: #000;
+    color: #fff;
+    padding: 14px 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .onboarding-header-title {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+  }
+
+  .onboarding-step-indicator {
+    font-size: 12px;
+    color: #aaa;
+    font-weight: 500;
+  }
+
+  .onboarding-body {
+    padding: 20px 18px 16px;
+  }
+
+  .onboarding-icon {
+    width: 48px;
+    height: 48px;
+    border: 2px solid #000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 14px;
+    background: #f8fafc;
+  }
+
+  .onboarding-icon svg {
+    width: 26px;
+    height: 26px;
+  }
+
+  .onboarding-title {
+    font-size: 17px;
+    font-weight: 700;
+    color: #000;
+    margin-bottom: 8px;
+    letter-spacing: 0.3px;
+  }
+
+  .onboarding-desc {
+    font-size: 13.5px;
+    line-height: 1.65;
+    color: #334155;
+    margin-bottom: 0;
+  }
+
+  .onboarding-footer {
+    padding: 0 18px 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .onboarding-dots {
+    display: flex;
+    gap: 6px;
+  }
+
+  .onboarding-dot {
+    width: 8px;
+    height: 8px;
+    border: 1.5px solid #000;
+    background: #fff;
+    transition: background 0.2s;
+  }
+
+  .onboarding-dot.active {
+    background: #000;
+  }
+
+  .onboarding-actions {
+    display: flex;
+    gap: 8px;
+  }
+
+  .onboarding-btn {
+    font-size: 13px;
+    font-weight: 600;
+    padding: 7px 16px;
+    border: 2px solid #000;
+    cursor: pointer;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    transition: background 0.15s, color 0.15s;
+  }
+
+  .onboarding-btn-skip {
+    background: #fff;
+    color: #000;
+  }
+
+  .onboarding-btn-skip:hover {
+    background: #f1f5f9;
+  }
+
+  .onboarding-btn-next {
+    background: #000;
+    color: #fff;
+  }
+
+  .onboarding-btn-next:hover {
+    background: #1e293b;
   }
 </style>
 </head>
@@ -1611,6 +1753,24 @@
     <span class="legend-item"><span class="legend-dot" style="background:#ef4444;"></span> 考試</span>
     <span class="legend-item"><span class="legend-dot" style="background:#f59e0b;"></span> 作業/報告</span>
     <span class="legend-item"><span class="legend-dot" style="background:#10b981;"></span> 帶東西</span>
+  </div>
+</div>
+
+<!-- 首次進入功能介紹引導 -->
+<div class="onboarding-overlay" id="onboardingOverlay">
+  <div class="onboarding-card">
+    <div class="onboarding-header">
+      <span class="onboarding-header-title">功能導覽</span>
+      <span class="onboarding-step-indicator" id="onboardingStepText">1 / 4</span>
+    </div>
+    <div class="onboarding-body" id="onboardingBody"></div>
+    <div class="onboarding-footer">
+      <div class="onboarding-dots" id="onboardingDots"></div>
+      <div class="onboarding-actions">
+        <button class="onboarding-btn onboarding-btn-skip" id="onboardingSkipBtn">跳過</button>
+        <button class="onboarding-btn onboarding-btn-next" id="onboardingNextBtn">下一步</button>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -4544,6 +4704,79 @@
 
   try { updateWeekView(); } catch (e) { console.error(e); }
   try { syncWithServer(); } catch (e) { console.error(e); }
+
+  // ── 首次進入功能介紹引導 ──
+  (function initOnboarding() {
+    const ONBOARDING_KEY = 'ckhs_onboarding_done_v1';
+    if (localStorage.getItem(ONBOARDING_KEY)) return;
+
+    const steps = [
+      {
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>',
+        title: '查看全班課表',
+        desc: '左右滑動或點選上方「<  >」切換週次，點擊課表格子即可查看該節課的待辦事項與考試提醒。'
+      },
+      {
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
+        title: '新增待辦事項',
+        desc: '點擊任意課表格子，在彈出視窗中輸入事項內容（考試、作業、帶東西等），全班同學皆可即時看到。需先登入 LINE 帳號。'
+      },
+      {
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+        title: 'LINE 自動提醒',
+        desc: '系統每天下午自動將明日課表與事項推播至 LINE 群組，以 Flex Message 卡片呈現，考試、作業、帶東西分色標示。'
+      },
+      {
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
+        title: 'AI 貼上快速匯入',
+        desc: '點右上角「AI 貼上」按鈕，直接貼上班級群組訊息，AI 自動解析考試、作業、帶東西等事項並批次加入課表。'
+      }
+    ];
+
+    let currentStep = 0;
+    const overlay = document.getElementById('onboardingOverlay');
+    const body = document.getElementById('onboardingBody');
+    const stepText = document.getElementById('onboardingStepText');
+    const dotsEl = document.getElementById('onboardingDots');
+    const nextBtn = document.getElementById('onboardingNextBtn');
+    const skipBtn = document.getElementById('onboardingSkipBtn');
+
+    function renderStep() {
+      const s = steps[currentStep];
+      body.innerHTML = `
+        <div class="onboarding-icon">${s.icon}</div>
+        <div class="onboarding-title">${s.title}</div>
+        <div class="onboarding-desc">${s.desc}</div>
+      `;
+      stepText.textContent = `${currentStep + 1} / ${steps.length}`;
+      dotsEl.innerHTML = steps.map((_, i) =>
+        `<div class="onboarding-dot${i === currentStep ? ' active' : ''}"></div>`
+      ).join('');
+      nextBtn.textContent = currentStep === steps.length - 1 ? '開始使用' : '下一步';
+    }
+
+    function closeOnboarding() {
+      localStorage.setItem(ONBOARDING_KEY, '1');
+      overlay.style.display = 'none';
+    }
+
+    nextBtn.addEventListener('click', () => {
+      if (currentStep < steps.length - 1) {
+        currentStep++;
+        renderStep();
+      } else {
+        closeOnboarding();
+      }
+    });
+
+    skipBtn.addEventListener('click', closeOnboarding);
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) closeOnboarding();
+    });
+
+    renderStep();
+    overlay.style.display = 'flex';
+  })();
 
   // 初始化 LIFF 驗證 (失敗時僅紀錄警告，不重設使用者已登入身分)
   initLiff().catch(err => {
