@@ -2324,7 +2324,7 @@
 </head>
 
 <body>
-  <!-- LINE 登入中全螢幕轉圈圈畫面 -->
+  <!-- LINE 登入中全螢幕轉圈圈畫面 (僅在授權回跳換證時顯示) -->
   <div class="auth-loading-overlay" id="authLoadingOverlay">
     <div class="auth-spinner-card">
       <div class="auth-spinner-ring"></div>
@@ -2332,19 +2332,81 @@
       <div class="auth-loading-subtext">正在取得帳號身分與課表設定</div>
     </div>
   </div>
+
+  <!-- 請先登入卡片遮罩 (初次進入網站或未登入時直接呈現，不自動跳轉) -->
+  <div class="confirm-card-overlay" id="loginGateOverlay" style="display:none; z-index:10005;">
+    <div class="confirm-card" id="loginGateCard" style="max-width:400px; text-align:left; position:relative;">
+      <div class="confirm-card-header"
+        style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span class="confirm-card-badge" style="background:#000; color:#fff; border-color:#000;">身分驗證</span>
+          <div class="confirm-card-title" id="loginGateTitle" style="font-size:16px; font-weight:800; color:#000;">請先登入
+          </div>
+        </div>
+      </div>
+
+      <div class="confirm-card-body" id="loginGateDesc"
+        style="font-size:13.5px; color:#111; line-height:1.6; margin-bottom:16px; font-weight:500;">
+        本系統全面採用 LINE 帳號授權登入。登入後即可編輯課堂事項、標記完成狀態與接收提醒。
+      </div>
+
+      <!-- 僅保留 LINE 官方登入入口 -->
+      <div style="margin-bottom:14px;">
+        <button type="button" class="line-login-btn" id="btnLineLogin"
+          style="margin-bottom:10px; width:100%; display:flex; align-items:center; justify-content:center; gap:8px;"
+          onclick="triggerLineLogin()">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="#ffffff" style="flex-shrink:0;">
+            <path
+              d="M24 10.304c0-5.369-5.383-9.738-12-9.738-6.616 0-12 4.369-12 9.738 0 4.814 4.269 8.846 10.019 9.577.39.085.922.259 1.057.595.12.302.079.774.039 1.08l-.164 1.026c-.05.313-.24 1.226 1.074.669 1.314-.557 7.098-4.223 9.684-7.228 1.542-1.745 2.291-3.528 2.291-5.719z" />
+          </svg>
+          <span>使用 LINE 帳號登入</span>
+        </button>
+
+        <div style="font-size:12px; color:#64748b; line-height:1.5;">
+          * 點擊登入後將前往 LINE 官方授權頁面，確認後自動跳轉返回本系統。
+        </div>
+
+        <div class="login-gate-legal">
+          登入即代表您已閱讀並同意本系統之<br>
+          <a href="/terms" target="_blank" rel="noopener noreferrer">《服務條款》</a>與<a href="/privacy" target="_blank"
+            rel="noopener noreferrer">《隱私權政策》</a>
+        </div>
+      </div>
+
+      <div class="confirm-card-actions">
+        <div
+          style="padding:6px 16px; width:100%; text-align:center; background:#f1f5f9; border:1px solid #cbd5e1; color:#475569; font-size:12.5px; font-weight:600; border-radius:4px;">
+          登入後即可使用</div>
+      </div>
+    </div>
+  </div>
+
   <script>
-    // 在 LINE App 內或剛授權跳轉時，第一時間開啟轉圈圈避免白屏或未登入閃爍
+    // 舊使用者維持載入畫面；新使用者 (初次進入) 直接展示登入頁面且不自動跳轉
     (function () {
       try {
-        var ua = navigator.userAgent || '';
-        var isLine = /Line/i.test(ua) || /LIFF/i.test(ua);
         var qs = window.location.search || '';
         var hasCode = qs.indexOf('code=') !== -1 || qs.indexOf('liff') !== -1;
-        var el = document.getElementById('authLoadingOverlay');
-        if (el && (isLine || hasCode)) {
-          el.style.display = 'flex';
+        var hasSession = !!sessionStorage.getItem('ckhs_session_token');
+        var hasCachedUser = !!localStorage.getItem('ckhs_line_user');
+        var hasLoggedOut = localStorage.getItem('ckhs_logged_out') === '1';
+        var isOldUser = (hasSession || hasCachedUser) && !hasLoggedOut;
+
+        var authEl = document.getElementById('authLoadingOverlay');
+        var gateEl = document.getElementById('loginGateOverlay');
+
+        if (hasCode || isOldUser) {
+          // 授權回跳或舊使用者：維持載入轉圈畫面
+          if (authEl) authEl.style.display = 'flex';
+          if (gateEl) gateEl.style.display = 'none';
+        } else {
+          // 新使用者 (第一次進入網站) 或已登出者：直接展示登入頁面，不自動跳轉
+          if (authEl) authEl.style.display = 'none';
+          if (gateEl) {
+            gateEl.style.display = 'flex';
+            gateEl.style.zIndex = '10005';
+          }
         }
-        window.__isLineEnvInitial = (isLine || hasCode);
       } catch (e) { }
     })();
   </script>
@@ -2998,53 +3060,7 @@
     </div>
   </div>
 
-  <!-- 請先登入卡片遮罩 (獨立頂層視窗) -->
-  <div class="confirm-card-overlay" id="loginGateOverlay" style="display:none; z-index:10005;">
-    <div class="confirm-card" id="loginGateCard" style="max-width:400px; text-align:left; position:relative;">
-      <div class="confirm-card-header"
-        style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
-        <div style="display:flex; align-items:center; gap:8px;">
-          <span class="confirm-card-badge" style="background:#000; color:#fff; border-color:#000;">身分驗證</span>
-          <div class="confirm-card-title" id="loginGateTitle" style="font-size:16px; font-weight:800; color:#000;">請先登入
-          </div>
-        </div>
-      </div>
 
-      <div class="confirm-card-body" id="loginGateDesc"
-        style="font-size:13.5px; color:#111; line-height:1.6; margin-bottom:16px; font-weight:500;">
-        本系統全面採用 LINE 帳號授權登入。登入後即可編輯課堂事項、標記完成狀態與接收提醒。
-      </div>
-
-      <!-- 僅保留 LINE 官方登入入口 -->
-      <div style="margin-bottom:14px;">
-        <button type="button" class="line-login-btn" id="btnLineLogin"
-          style="margin-bottom:10px; width:100%; display:flex; align-items:center; justify-content:center; gap:8px;"
-          onclick="triggerLineLogin()">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="#ffffff" style="flex-shrink:0;">
-            <path
-              d="M24 10.304c0-5.369-5.383-9.738-12-9.738-6.616 0-12 4.369-12 9.738 0 4.814 4.269 8.846 10.019 9.577.39.085.922.259 1.057.595.12.302.079.774.039 1.08l-.164 1.026c-.05.313-.24 1.226 1.074.669 1.314-.557 7.098-4.223 9.684-7.228 1.542-1.745 2.291-3.528 2.291-5.719z" />
-          </svg>
-          <span>使用 LINE 帳號登入</span>
-        </button>
-
-        <div style="font-size:12px; color:#64748b; line-height:1.5;">
-          * 點擊登入後將前往 LINE 官方授權頁面，確認後自動跳轉返回本系統。
-        </div>
-
-        <div class="login-gate-legal">
-          登入即代表您已閱讀並同意本系統之<br>
-          <a href="/terms" target="_blank" rel="noopener noreferrer">《服務條款》</a>與<a href="/privacy" target="_blank"
-            rel="noopener noreferrer">《隱私權政策》</a>
-        </div>
-      </div>
-
-      <div class="confirm-card-actions">
-        <div
-          style="padding:6px 16px; width:100%; text-align:center; background:#f1f5f9; border:1px solid #cbd5e1; color:#475569; font-size:12.5px; font-weight:600; border-radius:4px;">
-          登入後即可使用</div>
-      </div>
-    </div>
-  </div>
 
   <!-- 座號輸入彈窗 (進入網站時要求輸入座號) -->
   <div class="confirm-card-overlay" id="seatModalOverlay" style="display:none; z-index:10006;">
@@ -3560,79 +3576,59 @@
     }
 
     async function doInitLiff() {
-      const isLine = /Line/i.test(navigator.userAgent || '') || /LIFF/i.test(navigator.userAgent || '');
       const urlParams = new URLSearchParams(window.location.search);
       const hasCodeOrLiff = urlParams.has('code') || urlParams.has('liff.state');
 
-      // 在 LINE App 內或授權回跳換證時，展示轉圈圈畫面
-      if (isLine || hasCodeOrLiff) {
+      const hasLoggedOut = localStorage.getItem("ckhs_logged_out") === "1";
+      const hasCachedUser = !hasLoggedOut && !!localStorage.getItem("ckhs_line_user");
+      const isOldUser = hasCachedUser || !!sessionStorage.getItem("ckhs_session_token");
+
+      // 舊使用者或換證回跳時維持轉圈圈載入畫面；新使用者不轉圈，直接看登入頁面
+      if (hasCodeOrLiff || isOldUser) {
         showAuthLoading("LINE 登入驗證中...");
       }
 
       try {
-        // 1. 讀取本地既有快取身分 (並驗證資料有效性)
-        //    僅當後端 session token 仍存在於本頁時才信任快取，
-        //    避免資料庫遷移或 session 過期後殘留舊身分偽裝成已登入。
-        const hasValidToken = !!sessionStorage.getItem("ckhs_session_token");
-        try {
-          const cached = hasValidToken
-            ? (localStorage.getItem("ckhs_line_user") || sessionStorage.getItem("ckhs_line_user"))
-            : null;
-          if (cached) {
-            const parsed = JSON.parse(cached);
-            if (parsed && (parsed.userId || parsed.displayName || parsed.name)) {
-              currentUser = parsed;
-              hideLoginGate();
-            } else {
-              currentUser = null;
-              localStorage.removeItem("ckhs_line_user");
-              sessionStorage.removeItem("ckhs_line_user");
-            }
-          } else {
-            currentUser = null;
-            if (!hasValidToken) {
-              localStorage.removeItem("ckhs_line_user");
-              sessionStorage.removeItem("ckhs_line_user");
-              sessionStorage.removeItem("ckhs_is_admin");
-            }
-          }
-          updateUserUI();
-        } catch (e) {
-          currentUser = null;
-          updateUserUI();
-        }
-
-        // 1.5 如果存在 cookie/session 的後端 token，但本地沒有對應身分快取，
-        //     則以 token 向後端取回有效身分，確保頁面重整後依然是「已登入」。
-        if (!currentUser && sessionStorage.getItem("ckhs_session_token")) {
+        // 1. 讀取本地既有快取身分 (若使用者手動登出則不讀取)
+        if (!hasLoggedOut) {
           try {
-            const token = sessionStorage.getItem("ckhs_session_token");
-            const res = await fetch('/api/auth/session', {
+            const cached = localStorage.getItem("ckhs_line_user") || sessionStorage.getItem("ckhs_line_user");
+            if (cached) {
+              const parsed = JSON.parse(cached);
+              if (parsed && (parsed.userId || parsed.displayName || parsed.name)) {
+                currentUser = parsed;
+                hideLoginGate();
+              }
+            }
+          } catch (e) { }
+        }
+        updateUserUI();
+
+        // 1.5 舊使用者快速換證/建立 Session Token：
+        //     若本地有身分但分頁 session token 尚未建立，向伺服器同步開通 session
+        if (currentUser && !sessionStorage.getItem("ckhs_session_token")) {
+          try {
+            const sRes = await fetch('/api/auth/session', {
               method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token}`
-              },
-              body: JSON.stringify({ refreshOnly: true })
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                ...currentUser,
+                seatNumber: getSeatNumber()
+              })
             });
-            const json = await res.json();
-            if (json.success && json.sessionToken) {
-              const uData = json.data || {};
-              currentUser = {
-                name: uData.displayName || json.displayName || '使用者',
-                displayName: uData.displayName || json.displayName || '使用者',
-                userId: uData.userId || json.userId || '',
-                pictureUrl: uData.pictureUrl || ''
-              };
-              if (uData.seatNumber && !getSeatNumber()) {
-                localStorage.setItem(SEAT_STORAGE_KEY, String(uData.seatNumber));
-                localStorage.setItem("class_seat_no", String(uData.seatNumber));
+            const sJson = await sRes.json();
+            if (sJson.success && sJson.sessionToken) {
+              sessionStorage.setItem("ckhs_session_token", sJson.sessionToken);
+              if (sJson.data && sJson.data.seatNumber && !getSeatNumber()) {
+                localStorage.setItem(SEAT_STORAGE_KEY, String(sJson.data.seatNumber));
+                localStorage.setItem("class_seat_no", String(sJson.data.seatNumber));
                 updateSeatUI();
               }
-              sessionStorage.setItem("ckhs_session_token", json.sessionToken);
-              if (json.isAdmin) sessionStorage.setItem("ckhs_is_admin", "true");
-              else sessionStorage.removeItem("ckhs_is_admin");
-              localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
+              if (sJson.isAdmin) {
+                sessionStorage.setItem("ckhs_is_admin", "true");
+              } else {
+                sessionStorage.removeItem("ckhs_is_admin");
+              }
               hideLoginGate();
               updateUserUI();
               syncWithServer();
@@ -3695,10 +3691,10 @@
               sessionStorage.removeItem("ckhs_pending_liff_login");
             }
 
-            // 初始化 LIFF SDK。若使用者手動登出過，則不在進站時自動跳轉；首次進站未登出時依設定執行
+            // 初始化 LIFF SDK。關閉外部瀏覽器自動跳轉，進入網站一律先停留在站內展示登入頁面
             await liffObj.init({
               liffId: currentLiffId,
-              withLoginOnExternalBrowser: !hasLoggedOut
+              withLoginOnExternalBrowser: false
             });
             isLiffReady = true;
 
@@ -3708,31 +3704,11 @@
               window.history.replaceState({}, document.title, cleanUrl || '/');
             }
 
-            const inClient = liffObj.isInClient && liffObj.isInClient();
             const loggedIn = liffObj.isLoggedIn && liffObj.isLoggedIn();
 
             if (!loggedIn) {
-              // 待登入狀態：若需跳轉則執行官方跳轉
-              if (needPendingLogin) {
-                try {
-                  liffObj.login({ redirectUri: redirectUri });
-                } catch (e) {
-                  window.location.href = `https://liff.line.me/${currentLiffId}`;
-                }
-                return;
-              }
-
-              // LINE App 內部容器：自動靜默登入
-              if (inClient) {
-                try {
-                  liffObj.login();
-                } catch (e) { }
-                return;
-              }
-
-              // 一般瀏覽器：不自動跳轉，待使用者操作需要登入的功能時，
-              // 由 showLoginGate 彈出登入卡片引導其選擇登入方式
-              console.log("LIFF 未登入，等待使用者操作時引導登入。");
+              // 未登入狀態：一律停留在本站首頁並展示登入頁面，不自動執行任何跳轉
+              console.log("LIFF 未登入，停留在首頁展示登入頁面。");
             } else {
               // 已登入
               localStorage.removeItem("ckhs_logged_out");
@@ -3836,18 +3812,28 @@
         updateUserUI();
         syncWithServer();
 
-        // 檢查是否有登出後待彈出的登入引導；若未登入則主動彈出請先登入卡片
+        // 登入狀態檢查：若已登入隱藏登入頁面並在無座號時提示設定；若未登入則確保顯示登入頁面
         try {
-          const pendingGateMsg = sessionStorage.getItem("ckhs_show_login_gate");
-          if (pendingGateMsg) {
-            sessionStorage.removeItem("ckhs_show_login_gate");
-            setTimeout(() => showLoginGate(pendingGateMsg), 60);
-          } else if (!isUserLoggedIn()) {
-            setTimeout(() => {
-              if (!isUserLoggedIn()) {
-                showLoginGate("進入本站請先登入。登入後即可進行課堂事項編輯、標註完成狀態與系統設定。");
-              }
-            }, 120);
+          if (isUserLoggedIn()) {
+            hideLoginGate();
+            if (typeof window.triggerOnboardingIfNeed === 'function') {
+              setTimeout(window.triggerOnboardingIfNeed, 250);
+            }
+            if (!getSeatNumber()) {
+              setTimeout(() => {
+                if (isUserLoggedIn() && !getSeatNumber()) {
+                  promptSeatNumber(false);
+                }
+              }, 450);
+            }
+          } else {
+            const pendingGateMsg = sessionStorage.getItem("ckhs_show_login_gate");
+            if (pendingGateMsg) {
+              sessionStorage.removeItem("ckhs_show_login_gate");
+              showLoginGate(pendingGateMsg);
+            } else {
+              showLoginGate("本系統全面採用 LINE 帳號授權登入。登入後即可編輯課堂事項、標記完成狀態與接收提醒。");
+            }
           }
         } catch (e) { }
       } finally {
@@ -6882,8 +6868,17 @@
         if (e.target === overlay) closeOnboarding();
       });
 
-      renderStep();
-      overlay.style.display = 'flex';
+      window.triggerOnboardingIfNeed = function() {
+        if (!isUserLoggedIn()) return;
+        if (localStorage.getItem(ONBOARDING_KEY)) return;
+        renderStep();
+        overlay.style.display = 'flex';
+      };
+
+      // 嚴格限制：僅在已登入時才自動展示功能導覽，未登入前絕對不彈出
+      if (isUserLoggedIn()) {
+        window.triggerOnboardingIfNeed();
+      }
     })();
 
     // --- 進入網站時要求輸入座號 ---
@@ -6899,9 +6894,11 @@
       }
       const currentSeat = getSeatNumber();
       if (!currentSeat) {
-        setTimeout(() => {
-          promptSeatNumber(false);
-        }, 150);
+        if (isUserLoggedIn()) {
+          setTimeout(() => {
+            promptSeatNumber(false);
+          }, 150);
+        }
       } else {
         updateSeatUI();
       }
