@@ -698,6 +698,160 @@ function createUserProfileCard(userId, siteUrl = 'https://smartreminder-cwaw.onr
   };
 }
 
+/**
+ * 建立 AI 課堂事項防呆確認 Flex 卡片
+ */
+function createAiTaskConfirmationCard(tasks, taskId, siteUrl = 'https://smartreminder-cwaw.onrender.com') {
+  const contents = (tasks || []).slice(0, 6).map(t => {
+    const isExam = t.category === 'exam';
+    const isHw = t.category === 'homework';
+    const isBring = t.category === 'bring';
+    const badgeBg = isExam ? '#FEE2E2' : isHw ? '#FEF3C7' : isBring ? '#D1FAE5' : '#F1F5F9';
+    const badgeColor = isExam ? '#DC2626' : isHw ? '#D97706' : isBring ? '#059669' : '#475569';
+    const label = isExam ? '考試' : isHw ? '作業' : isBring ? '帶東西' : '事項';
+
+    return {
+      type: 'box',
+      layout: 'vertical',
+      backgroundColor: '#F8FAFC',
+      cornerRadius: 'md',
+      paddingAll: 'md',
+      margin: 'md',
+      contents: [
+        {
+          type: 'box',
+          layout: 'horizontal',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          contents: [
+            {
+              type: 'text',
+              text: `第${t.week_num}週 ${t.day_name} ${t.period_name}`,
+              size: 'xs',
+              color: '#64748B',
+              weight: 'bold'
+            },
+            {
+              type: 'box',
+              layout: 'horizontal',
+              backgroundColor: badgeBg,
+              cornerRadius: 'sm',
+              paddingStart: 'sm',
+              paddingEnd: 'sm',
+              paddingTop: 'xs',
+              paddingBottom: 'xs',
+              contents: [
+                {
+                  type: 'text',
+                  text: label,
+                  size: 'xxs',
+                  color: badgeColor,
+                  weight: 'bold'
+                }
+              ]
+            }
+          ]
+        },
+        {
+          type: 'text',
+          text: `${t.subject}：${t.content}`,
+          size: 'sm',
+          weight: 'bold',
+          color: '#0F172A',
+          wrap: true,
+          margin: 'sm'
+        }
+      ]
+    };
+  });
+
+  return {
+    type: 'flex',
+    altText: `🤖 AI 偵測到 ${tasks.length} 筆課堂事項，請點擊確認加入課表`,
+    contents: {
+      type: 'bubble',
+      size: 'mega',
+      header: {
+        type: 'box',
+        layout: 'vertical',
+        backgroundColor: '#0F172A',
+        paddingAll: 'lg',
+        contents: [
+          {
+            type: 'text',
+            text: '🤖 AI 課堂事項偵測',
+            color: '#FFFFFF',
+            weight: 'bold',
+            size: 'md'
+          },
+          {
+            type: 'text',
+            text: '已自群組訊息辨識出以下排程，請核對並確認：',
+            color: '#94A3B8',
+            size: 'xs',
+            margin: 'xs',
+            wrap: true
+          }
+        ]
+      },
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: 'md',
+        contents: contents
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        spacing: 'sm',
+        paddingAll: 'md',
+        contents: [
+          {
+            type: 'button',
+            style: 'primary',
+            color: '#0F172A',
+            height: 'sm',
+            action: {
+              type: 'postback',
+              label: '✅ 確認加入課表',
+              data: `action=confirm_ai_task&taskId=${taskId}`,
+              displayText: '已確認將此事項加入課表'
+            }
+          },
+          {
+            type: 'button',
+            style: 'secondary',
+            height: 'sm',
+            action: {
+              type: 'postback',
+              label: '✕ 忽略',
+              data: `action=dismiss_ai_task&taskId=${taskId}`,
+              displayText: '忽略此事項'
+            }
+          }
+        ]
+      }
+    }
+  };
+}
+
+async function getLineUserProfile(token, userId, groupId = null) {
+  if (!token || !userId) return null;
+  try {
+    let url = `https://api.line.me/v2/bot/profile/${userId}`;
+    if (groupId) {
+      url = `https://api.line.me/v2/bot/group/${groupId}/member/${userId}`;
+    }
+    const res = await fetch(url, {
+      headers: { 'Authorization': `Bearer ${token.trim()}` }
+    });
+    if (res.ok) {
+      return await res.json();
+    }
+  } catch (e) {}
+  return null;
+}
+
 module.exports = {
   CATEGORY_META,
   verifyLineIdToken,
@@ -711,5 +865,7 @@ module.exports = {
   formatScheduleMessage,
   createGroupWelcomeCard,
   createGroupBindCard,
-  createUserProfileCard
+  createUserProfileCard,
+  createAiTaskConfirmationCard,
+  getLineUserProfile
 };

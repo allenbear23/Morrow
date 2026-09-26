@@ -15,7 +15,9 @@ const {
   exchangeLineAuthCode,
   createGroupWelcomeCard,
   createGroupBindCard,
-  createUserProfileCard
+  createUserProfileCard,
+  createAiTaskConfirmationCard,
+  getLineUserProfile
 } = require('./line');
 const {
   createSession,
@@ -762,7 +764,61 @@ app.post('/api/groups/select', requireAdmin, asyncHandler(async (req, res) => {
   }
 }));
 
-// 10. LINE Webhook (接收並記錄 Group ID、進群自動綁定、支援群組查詢指令)
+// --- AI 課堂事項群組自動偵測與防呆確認機制 ---
+const pendingAiTasks = new Map();
+const groupAiCooldowns = new Map();
+
+// 定期清理超過 10 分鐘未確認之暫存任務
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, item] of pendingAiTasks.entries()) {
+    if (now - item.createdAt > 600000) {
+      pendingAiTasks.delete(id);
+    }
+  }
+}, 60000);
+
+async function appendTasksToTodos(tasks, authorInfo) {
+  const currentTodos = (await getAllTodos()) || {};
+  for (const t of tasks) {
+    const fullKey = t.full_key;
+    if (!currentTodos[fullKey]) {
+      currentTodos[fullKey] = [];
+    }
+    const cat = t.category || 'other';
+    const prefixes = {
+      exam: '[考試] ',
+      homework: '[作業] ',
+      bring: '[帶東西] ',
+      other: '[事項] '
+    };
+    const prefix = prefixes[cat] || '';
+    const taskItem = {
+      text: prefix + t.content,
+      category: cat,
+      done: false,
+      author: {
+        name: authorInfo?.name || '班級成員',
+        pictureUrl: authorInfo?.pictureUrl || '',
+        userId: authorInfo?.userId || ''
+      },
+      createdAt: new Date().toISOString()
+    };
+    currentTodos[fullKey].push(taskItem);
+  }
+
+  const sanitized = {};
+  for (const [k, v] of Object.entries(currentTodos)) {
+    if (Array.isArray(v)) sanitized[k] = v;
+  }
+  const str = JSON.stringify(sanitized);
+  await db.run(`
+    INSERT INTO todos (key, data, updated_at) VALUES ('all', ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(key) DO UPDATE SET data = excluded.data, updated_at = CURRENT_TIMESTAMP
+  `, [str]);
+}
+
+// 10. LINE Webhook (接收並記錄 Group ID、進群自動綁定、支援群組查詢指令與 AI 偵測)
 app.post('/api/webhook', asyncHandler(async (req, res) => {
   const settings = await getSettings();
   const channelSecret = (settings.line_channel_secret || process.env.LINE_CHANNEL_SECRET || '').trim();
@@ -807,6 +863,7 @@ app.post('/api/webhook', asyncHandler(async (req, res) => {
 
       const siteUrl = (await getSetting('site_url')) || process.env.SITE_URL || 'https://smartreminder-cwaw.onrender.com';
 
+      // 1. 機器人進群歡迎卡片
       if (evt.type === 'join' && groupId && evt.replyToken && token) {
         try {
           await upsertSetting('line_group_id', groupId);
@@ -817,13 +874,13 @@ app.post('/api/webhook', asyncHandler(async (req, res) => {
         }
       }
 
+      // 2. 文字訊息處理 (關鍵字查詢 + AI 課堂排程自動偵測)
       if (evt.type === 'message' && evt.message && evt.message.type === 'text' && evt.replyToken && token) {
         const text = evt.message.text.trim();
 
         if (text === '課表' || text === '明日課表' || text === '明天課表') {
           try {
             const data = await getTomorrowScheduleData();
-            // 發送到群組一律發送卡片 (Flex Message)
             await sendLineReplyMessage(token, evt.replyToken, data.flexMessage);
           } catch (err) {
             console.error('[LINE Webhook] 課表查詢卡片回覆失敗:', err.message);
@@ -841,6 +898,128 @@ app.post('/api/webhook', asyncHandler(async (req, res) => {
           } catch (err) {
             console.error('[LINE Webhook] 綁定卡片回覆失敗:', err.message);
           }
+        } else if (/[@＠]威寶/i.test(text)) {
+          // 嚴格限制：僅採納來自「官方推播群組」之 @威寶 訊息
+          const pushGroupId = (settings.line_group_id || '').trim();
+          const isFromPushGroup = !!(pushGroupId && groupId && groupId === pushGroupId);
+
+          if (!isFromPushGroup) {
+            // 若非推播群組訊息則不予採納 (私聊則給予溫馨引導提示)
+            if (!groupId && evt.replyToken) {
+              await sendLineReplyMessage(token, evt.replyToken, {
+                type: 'text',
+                text: '⚠️ @威寶 AI 課表排程功能僅限於「班級官方推播群組」內使用，請至班級群組中標註 @威寶。'
+              }).catch(() => {});
+            }
+            continue;
+          }
+
+          // 必須 @威寶 才丟 AI 解析排程
+          const cleanText = text.replace(/[@＠]威寶/gi, '').trim();
+
+          if (!cleanText || cleanText.length < 3) {
+            try {
+              await sendLineReplyMessage(token, evt.replyToken, {
+                type: 'text',
+                text: '👋 您好！請在 @威寶 後面附上要登記的課堂事項，例如：\n「@威寶 明天第三節數學要考第二單元」或貼上聯絡簿訊息。'
+              });
+            } catch (replyErr) {
+              console.error('[LINE Webhook] 提示回覆失敗:', replyErr.message);
+            }
+          } else {
+            const now = Date.now();
+            const cooldownKey = groupId || source.userId || 'global';
+            const lastTrigger = groupAiCooldowns.get(cooldownKey) || 0;
+
+            if (now - lastTrigger >= 4000) {
+              groupAiCooldowns.set(cooldownKey, now);
+              try {
+                const parsedResult = await parseTasksWithGemini(cleanText);
+                if (parsedResult && parsedResult.tasks && parsedResult.tasks.length > 0) {
+                  const taskId = `ai_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+                  pendingAiTasks.set(taskId, {
+                    tasks: parsedResult.tasks,
+                    createdAt: Date.now(),
+                    groupId,
+                    rawText: cleanText
+                  });
+                  const confirmCard = createAiTaskConfirmationCard(parsedResult.tasks, taskId, siteUrl);
+                  await sendLineReplyMessage(token, evt.replyToken, confirmCard);
+                } else {
+                  await sendLineReplyMessage(token, evt.replyToken, {
+                    type: 'text',
+                    text: '🤖 未在訊息中辨識出具體的課表事項。請確認包含星期、節次/科目或待辦內容（例如：明天第二節英文小考）。'
+                  });
+                }
+              } catch (aiErr) {
+                console.warn('[LINE Webhook] AI 自動解析略過或失敗:', aiErr.message);
+                await sendLineReplyMessage(token, evt.replyToken, {
+                  type: 'text',
+                  text: '⚠️ AI 解析服務暫時忙碌中，請稍後再試或直接至課表網站手動登記。'
+                }).catch(() => {});
+              }
+            }
+          }
+        }
+      }
+
+      // 3. Postback 事件處理 (防呆確認加入課表 / 忽略)
+      if (evt.type === 'postback' && evt.postback && evt.postback.data && token) {
+        try {
+          const params = new URLSearchParams(evt.postback.data);
+          const action = params.get('action');
+          const taskId = params.get('taskId');
+
+          if (action === 'confirm_ai_task' && taskId) {
+            const pushGroupId = (settings.line_group_id || '').trim();
+            if (pushGroupId && groupId && groupId !== pushGroupId) {
+              if (evt.replyToken) {
+                await sendLineReplyMessage(token, evt.replyToken, {
+                  type: 'text',
+                  text: '⚠️ 僅限班級官方推播群組成員可執行此確認操作。'
+                });
+              }
+              continue;
+            }
+
+            const taskEntry = pendingAiTasks.get(taskId);
+            if (!taskEntry) {
+              if (evt.replyToken) {
+                await sendLineReplyMessage(token, evt.replyToken, {
+                  type: 'text',
+                  text: '⚠️ 此確認卡片已過期或已處理完畢。'
+                });
+              }
+            } else {
+              pendingAiTasks.delete(taskId);
+              const userProfile = await getLineUserProfile(token, source.userId, groupId).catch(() => null);
+              const authorName = userProfile ? (userProfile.displayName || '同學') : '同學';
+
+              await appendTasksToTodos(taskEntry.tasks, {
+                name: `${authorName}`,
+                pictureUrl: userProfile ? (userProfile.pictureUrl || '') : '',
+                userId: source.userId || ''
+              });
+
+              const itemsDesc = taskEntry.tasks.map(t => `• ${t.day_name} ${t.period_name} (${t.subject})：${t.content}`).join('\n');
+              if (evt.replyToken) {
+                await sendLineReplyMessage(token, evt.replyToken, {
+                  type: 'text',
+                  text: `✅ 已由「${authorName}」確認將事項登記至課表！\n\n${itemsDesc}\n\n👉 開啟課表：${siteUrl}`
+                });
+              }
+            }
+          } else if (action === 'dismiss_ai_task' && taskId) {
+            pendingAiTasks.delete(taskId);
+            if (evt.replyToken) {
+              await sendLineReplyMessage(token, evt.replyToken, {
+                type: 'text',
+                text: '👌 已忽略該排程項目，未寫入課表。'
+              });
+            }
+          }
+        } catch (postbackErr) {
+          console.error('[LINE Webhook] Postback 處理例外:', postbackErr.message);
         }
       }
     }

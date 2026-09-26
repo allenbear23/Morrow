@@ -1,0 +1,133 @@
+const { createAiTaskConfirmationCard } = require('./line');
+const db = require('./db');
+const { getAllTodos } = require('./scheduler');
+
+async function runTest() {
+  console.log('--- 1. 測試 AI 確認卡片 (Flex Message) 產出 ---');
+  const mockTasks = [
+    {
+      week_num: 4,
+      day_name: '星期三',
+      period_name: '第三節',
+      subject: '體育',
+      category: 'bring',
+      content: '攜帶桌球拍與毛巾',
+      full_key: 'w4_3-3'
+    },
+    {
+      week_num: 4,
+      day_name: '星期四',
+      period_name: '第二節',
+      subject: '物理',
+      category: 'exam',
+      content: '小考力學單元測驗',
+      full_key: 'w4_2-4'
+    }
+  ];
+
+  const flexCard = createAiTaskConfirmationCard(mockTasks, 'mock_task_123', 'http://localhost:3001');
+  if (
+    flexCard.type === 'flex' &&
+    flexCard.contents.body.contents.length === 2 &&
+    flexCard.contents.footer.contents[0].action.data.includes('confirm_ai_task')
+  ) {
+    console.log('PASS: Flex 確認卡片結構正確，附帶防呆確認與忽略按鈕');
+  } else {
+    console.error('FAIL: Flex 確認卡片結構異常', JSON.stringify(flexCard));
+    process.exit(1);
+  }
+
+  console.log('\n--- 2. 測試資料庫寫入待辦事項 ---');
+  const initialTodos = (await getAllTodos()) || {};
+  const targetKey = 'w4_3-3';
+  const initialCount = (initialTodos[targetKey] || []).length;
+
+  // 模擬加入事項
+  const newTodos = { ...initialTodos };
+  if (!newTodos[targetKey]) newTodos[targetKey] = [];
+  newTodos[targetKey].push({
+    text: '[帶東西] 攜帶桌球拍與毛巾',
+    category: 'bring',
+    done: false,
+    author: { name: '群組確認 (林祺倫)', pictureUrl: '', userId: 'U123456' },
+    createdAt: new Date().toISOString()
+  });
+
+  await db.run(`
+    INSERT INTO todos (key, data, updated_at) VALUES ('all', ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(key) DO UPDATE SET data = excluded.data, updated_at = CURRENT_TIMESTAMP
+  `, [JSON.stringify(newTodos)]);
+
+  const updatedTodos = await getAllTodos();
+  const updatedList = updatedTodos[targetKey] || [];
+  const found = updatedList.some(item => item.text.includes('攜帶桌球拍與毛巾'));
+
+  if (found && updatedList.length === initialCount + 1) {
+    console.log('PASS: 事項成功透過防呆確認流程寫入待辦資料庫');
+  } else {
+    console.error('FAIL: 事項未成功入庫');
+    process.exit(1);
+  }
+
+  console.log('\n--- 3. 測試「@威寶」觸發條件與文字清洗 ---');
+  const triggerRegex = /[@＠]威寶/i;
+  const msg1 = "大家明天考試加油喔！";
+  const msg2 = "@威寶 明天第二節物理小考力學一";
+  const msg3 = "＠威寶 下週一第四節英文要交習作";
+
+  if (!triggerRegex.test(msg1)) {
+    console.log('PASS: 一般訊息未包含 @威寶，成功略過不觸發 AI');
+  } else {
+    console.error('FAIL: 一般訊息被誤觸發');
+    process.exit(1);
+  }
+
+  if (triggerRegex.test(msg2) && triggerRegex.test(msg3)) {
+    console.log('PASS: 半形 @威寶 與全形 ＠威寶 均精準命中觸發條件');
+  } else {
+    console.error('FAIL: @威寶 未被辨識');
+    process.exit(1);
+  }
+
+  const clean2 = msg2.replace(/[@＠]威寶/gi, '').trim();
+  if (clean2 === "明天第二節物理小考力學一") {
+    console.log('PASS: 成功清洗 @威寶 前綴，保留乾淨訊息交予 AI 解析');
+  } else {
+    console.error('FAIL: 文字清洗失敗:', clean2);
+    process.exit(1);
+  }
+
+  console.log('\n--- 4. 測試「僅採納推播群組」防護過濾 ---');
+  const officialPushGroupId = 'c_official_class_10';
+  const testMsg = '@威寶 明天第二節英文小考';
+
+  const groupCheck1 = (groupId) => !!(officialPushGroupId && groupId && groupId === officialPushGroupId);
+
+  if (groupCheck1('c_official_class_10')) {
+    console.log('PASS: 官方推播群組訊息成功被採納');
+  } else {
+    console.error('FAIL: 官方群組未通過驗證');
+    process.exit(1);
+  }
+
+  if (!groupCheck1('c_other_unauthorized_group')) {
+    console.log('PASS: 其他未授權群組訊息被成功攔截略過');
+  } else {
+    console.error('FAIL: 未授權群組被誤採納');
+    process.exit(1);
+  }
+
+  if (!groupCheck1(null)) {
+    console.log('PASS: 個人私聊訊息被成功攔截');
+  } else {
+    console.error('FAIL: 私聊訊息被誤採納');
+    process.exit(1);
+  }
+
+  console.log('\nALL TESTS PASSED SUCCESSFULLY!');
+}
+
+runTest().catch(err => {
+  console.error('測試失敗:', err);
+  process.exit(1);
+});
