@@ -427,61 +427,80 @@
       flex-wrap: wrap;
     }
 
-    /* 首頁風格的課表選擇彈窗 (Schedule Picker Modal) */
+    /* 首頁風格的課表選擇彈窗 (Schedule Picker Modal) - 支援全方向順暢滑動與自適應寬度 */
     .modal-overlay {
       position: fixed;
       top: 0;
       left: 0;
       right: 0;
       bottom: 0;
-      background: rgba(0, 0, 0, 0.5);
-      display: flex;
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      background: rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(2px);
+      -webkit-backdrop-filter: blur(2px);
+      display: none;
       justify-content: center;
       align-items: center;
       z-index: 9999;
-      padding: 8px;
+      padding: 12px 8px;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      touch-action: pan-y;
+      overscroll-behavior: contain;
     }
 
     .modal-content {
       background: #fff;
       border: 2px solid #000;
       width: 100%;
-      max-width: 680px;
-      padding: 14px;
-      max-height: 94vh;
-      overflow-y: auto;
-      box-shadow: none;
+      max-width: 580px;
+      padding: 10px 8px;
+      margin: auto;
+      max-height: calc(100dvh - 20px);
+      box-shadow: 4px 4px 0 #000;
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 6px;
+      overflow: hidden;
     }
 
     .modal-header-row {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      border-bottom: 1px solid #000;
+      border-bottom: 2px solid #000;
       padding-bottom: 6px;
+      flex-shrink: 0;
     }
 
     .modal-title-text {
       font-size: 15px;
       font-weight: bold;
+      letter-spacing: 0.5px;
     }
 
-    /* 首頁 schedule-table 課表 100% 視覺復刻 */
+    /* 課表滾動視窗：寬度 100% 自適應螢幕，無水平滾動條，縱向可滑動 */
     .schedule-viewport {
       width: 100%;
-      overflow-x: auto;
+      max-height: calc(100dvh - 180px);
+      overflow-x: hidden;
+      overflow-y: auto;
       -webkit-overflow-scrolling: touch;
+      touch-action: pan-y;
+      border: 2px solid #000;
+      background: #fff;
+      position: relative;
     }
 
     table.schedule-table {
       width: 100%;
       border-collapse: collapse;
-      border: 2.5px solid #000;
       table-layout: fixed;
       background-color: #fff;
+      user-select: none;
+      -webkit-user-select: none;
     }
 
     table.schedule-table th,
@@ -490,59 +509,140 @@
       text-align: center;
       vertical-align: middle;
       padding: 2px 1px;
-      line-height: 1.18;
+      line-height: 1.15;
       position: relative;
       user-select: none;
+      -webkit-user-select: none;
     }
 
     .period-header {
-      font-size: clamp(12px, 3vw, 15px);
+      font-size: clamp(12px, 3.2vw, 15px);
       font-weight: bold;
-      height: 32px;
+      height: 38px;
       background: #fff;
     }
 
     .day-header {
-      font-size: clamp(13px, 3.4vw, 17px);
+      font-size: clamp(13px, 3.4vw, 16px);
       font-weight: bold;
-      height: 32px;
+      height: 38px;
       background: #fff;
+      padding: 2px 1px !important;
+      transition: background 0.15s, color 0.15s;
     }
 
-    .cell-period {
-      font-size: 11px;
-      font-weight: bold;
-      background: #fff;
-      width: 38px;
-      padding: 2px !important;
-      line-height: 1.15;
-    }
-
-    .slot-cell {
-      height: 44px;
-      cursor: pointer;
-      font-size: clamp(10.5px, 2.7vw, 13px);
-      transition: background 0.1s, color 0.1s;
-      word-break: break-all;
-    }
-
-    .slot-cell:hover {
+    .day-header.col-selected-day {
       background: #000 !important;
       color: #fff !important;
     }
 
-    .slot-cell.is-current-selected {
+    .day-header-date {
+      font-size: 10px;
+      font-weight: normal;
+      line-height: 1;
+      margin-top: 1px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    /* 週次切換器 (首頁同款樣式) */
+    .week-switcher {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+    }
+
+    .week-btn {
+      background: #fff;
+      border: 1px solid #000;
+      color: #000;
+      width: 22px;
+      height: 22px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: bold;
+      user-select: none;
+      padding: 0;
+      transition: background-color 140ms ease;
+    }
+
+    .week-btn:hover:not(:disabled) {
       background: #000;
       color: #fff;
+    }
+
+    .week-btn:disabled {
+      border-color: #ccc;
+      color: #ccc;
+      cursor: not-allowed;
+    }
+
+    .week-select {
+      font-size: 12.5px;
+      font-weight: bold;
+      border: 1px solid #000;
+      padding: 1px 4px;
+      background: #fff;
+      color: #000;
+      cursor: pointer;
+      outline: none;
+      height: 22px;
+    }
+
+    .week-date-range {
+      font-size: 12px;
+      color: #000;
+      font-weight: normal;
+      white-space: nowrap;
+    }
+
+    .cell-period {
+      font-size: clamp(10px, 2.6vw, 12px);
+      font-weight: bold;
+      background: #fafafa;
+      padding: 3px 1px !important;
+      line-height: 1.15;
+    }
+
+    .slot-cell {
+      height: clamp(42px, 9.5vw, 54px);
+      cursor: pointer;
+      font-size: 12px;
+      transition: background 0.12s, color 0.12s;
+      background: #fff;
+    }
+
+    .slot-cell:hover,
+    .slot-cell:active {
+      background: #f1f5f9;
+    }
+
+    .slot-cell.is-current-selected {
+      background: #000 !important;
+      color: #fff !important;
       font-weight: bold;
     }
 
+    .slot-cell.is-current-selected .slot-content {
+      color: #fff !important;
+    }
+
     .slot-content {
+      font-size: clamp(10px, 2.7vw, 13px);
+      font-weight: bold;
       display: flex;
-      align-items: center;
+      flex-direction: column;
       justify-content: center;
+      align-items: center;
+      min-height: 36px;
       height: 100%;
-      padding: 2px;
+      padding: 1px 2px;
+      text-align: center;
+      line-height: 1.15;
+      word-break: break-all;
+      letter-spacing: -0.2px;
     }
 
     /* 狀態提示面板 */
@@ -565,17 +665,101 @@
       color: #444;
       line-height: 1.6;
     }
+
+    /* LINE 登入中與全螢幕轉圈圈畫面 (與首頁完全一致) */
+    .auth-loading-overlay {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 10030;
+      opacity: 1;
+      transition: opacity 0.25s ease, visibility 0.25s ease;
+      touch-action: none;
+      overscroll-behavior: none;
+    }
+
+    .auth-loading-overlay.fade-out {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    .auth-spinner-card {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      padding: 24px 32px;
+      background: #ffffff;
+      border: 2px solid #000;
+      box-shadow: 4px 4px 0 #000;
+    }
+
+    .auth-spinner-ring {
+      width: 40px;
+      height: 40px;
+      border: 3.5px solid #e2e8f0;
+      border-top-color: #06c755;
+      /* LINE 標誌綠 */
+      border-right-color: #000000;
+      border-radius: 50%;
+      animation: authSpin 0.75s linear infinite;
+    }
+
+    @keyframes authSpin {
+      0% {
+        transform: rotate(0deg);
+      }
+
+      100% {
+        transform: rotate(360deg);
+      }
+    }
+
+    .auth-loading-text {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: #000;
+      letter-spacing: 0.5px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    .auth-loading-subtext {
+      font-size: 11.5px;
+      color: #64748b;
+      margin-top: -4px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
   </style>
 </head>
 <body>
 
+  <!-- LINE 登入中全螢幕轉圈圈畫面 (與首頁一致) -->
+  <div class="auth-loading-overlay" id="authLoadingOverlay" style="display: flex;">
+    <div class="auth-spinner-card">
+      <div class="auth-spinner-ring"></div>
+      <div class="auth-loading-text" id="authLoadingText">LINE 登入驗證中...</div>
+      <div class="auth-loading-subtext" id="authLoadingSubtext">正在取得帳號身分與課表設定</div>
+    </div>
+  </div>
+
   <main class="schedule-wrapper" id="mainContainer">
-    <!-- 頂部資訊列 (首頁 meta-header) -->
+    <!-- 頂部資訊列 (首頁 meta-header，純展示不可修改) -->
     <div class="meta-header">
       <div class="class-title">高二 10 班</div>
       <div class="user-auth-bar">
-        <span class="seat-badge" id="seatBadge" onclick="editSeatNumber()" style="cursor: pointer;" title="點此輸入或修改座號">未登記座號</span>
-        <div class="user-profile-chip" id="userChip" onclick="editUserName()" style="cursor: pointer;" title="點此修改姓名">
+        <span class="seat-badge" id="seatBadge">未登記座號</span>
+        <div class="user-profile-chip" id="userChip">
           <img src="" class="user-chip-avatar" id="userAvatarImg" style="display: none;" />
           <span class="user-chip-name" id="userNameText">檢查登入狀態...</span>
         </div>
@@ -594,8 +778,8 @@
       <button type="button" class="btn-main-black" onclick="triggerLineLogin()">使用 LINE 登入</button>
     </div>
 
-    <!-- 載入中畫面 -->
-    <div class="state-panel" id="loadingPanel">
+    <!-- 載入中畫面 (備用或相容) -->
+    <div class="state-panel" id="loadingPanel" style="display: none;">
       <div class="state-title">讀取排程事項資料中</div>
       <div class="state-desc">請稍候，系統正與資料庫同步...</div>
     </div>
@@ -620,10 +804,10 @@
       <!-- 事項列表 -->
       <div class="task-list-section" id="taskListContainer"></div>
 
-      <!-- 登記人身分確認與修改條 -->
+      <!-- 登記人身分確認條 (純展示不可修改) -->
       <div class="date-guide-bar" style="background: #fafafa; border: 1px dashed #000; display: flex; justify-content: space-between; align-items: center;">
-        <div><strong>登記發布人：</strong><span id="authorPreviewText" style="font-weight: bold; cursor: pointer; text-decoration: underline;" onclick="editSeatNumber()">載入中...</span></div>
-        <button type="button" class="btn-main-white" style="padding: 2px 6px; font-size: 11px;" onclick="editSeatNumber()">修改座號/稱呼</button>
+        <div><strong>登記發布人：</strong><span id="authorPreviewText" style="font-weight: bold;">載入中...</span></div>
+        <div style="font-size: 11.5px; color: #555;">(依登入帳號自動登記)</div>
       </div>
 
       <!-- 底部送出欄 -->
@@ -634,7 +818,7 @@
     </div>
   </main>
 
-  <!-- 課表選擇彈窗 (首頁課表格子復刻) -->
+  <!-- 課表選擇彈窗 (首頁課表格子復刻，支援滑動與完整文字展示) -->
   <div class="modal-overlay" id="schedulePickerModal" style="display: none;" onclick="handlePickerOverlayClick(event)">
     <div class="modal-content">
       <div class="modal-header-row">
@@ -642,34 +826,38 @@
         <button type="button" class="btn-main-white" style="padding: 1px 6px; font-size: 13px;" onclick="closeSchedulePicker()">&times;</button>
       </div>
 
-      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px;">
-        <div>
-          <strong>週次：</strong>
-          <select id="pickerWeekSelect" class="todo-input" style="width: auto; display: inline-block; padding: 2px 6px; font-size: 12.5px;" onchange="onPickerWeekChange(Number(this.value))">
-            <!-- 1~20 週 -->
-          </select>
+      <!-- 日期與週次指引橫條 (首頁完全同款) -->
+      <div class="date-guide-bar" style="margin-bottom: 2px; padding: 4px 6px;">
+        <div class="date-guide-left">
+          <button type="button" class="btn-main-white" id="pickerThisWeekBtn" style="padding: 1px 7px; font-size: 11.5px; font-weight: bold;" onclick="goToPickerCurrentWeek()">本週</button>
+          <button type="button" class="btn-main-white" id="pickerNextWeekQuickBtn" style="padding: 1px 7px; font-size: 11.5px; font-weight: bold;" onclick="goToPickerNextWeek()">下週</button>
+          <span class="week-date-range" id="pickerWeekDateRange"></span>
         </div>
-        <div style="font-size: 12px; color: #555;">點擊任意課表格子即可選定</div>
+        <div class="week-switcher">
+          <button type="button" class="week-btn" id="pickerPrevWeekBtn" title="上一週" onclick="changePickerWeek(-1)">&lt;</button>
+          <select class="week-select" id="pickerWeekSelect" onchange="onPickerWeekChange(Number(this.value))"></select>
+          <button type="button" class="week-btn" id="pickerNextWeekBtn" title="下一週" onclick="changePickerWeek(1)">&gt;</button>
+        </div>
       </div>
 
       <div class="schedule-viewport">
         <table class="schedule-table">
           <colgroup>
-            <col style="width: 14%;">
-            <col style="width: 17.2%;">
-            <col style="width: 17.2%;">
-            <col style="width: 17.2%;">
-            <col style="width: 17.2%;">
-            <col style="width: 17.2%;">
+            <col style="width: 10%;">
+            <col style="width: 18%;">
+            <col style="width: 18%;">
+            <col style="width: 18%;">
+            <col style="width: 18%;">
+            <col style="width: 18%;">
           </colgroup>
           <thead>
             <tr>
               <th class="period-header">節次</th>
-              <th class="day-header">一</th>
-              <th class="day-header">二</th>
-              <th class="day-header">三</th>
-              <th class="day-header">四</th>
-              <th class="day-header">五</th>
+              <th class="day-header" id="pickerThDay1">一</th>
+              <th class="day-header" id="pickerThDay2">二</th>
+              <th class="day-header" id="pickerThDay3">三</th>
+              <th class="day-header" id="pickerThDay4">四</th>
+              <th class="day-header" id="pickerThDay5">五</th>
             </tr>
           </thead>
           <tbody id="pickerTableBody">
@@ -678,13 +866,41 @@
         </table>
       </div>
 
-      <div style="display: flex; justify-content: flex-end; margin-top: 4px;">
-        <button type="button" class="btn-main-white" style="padding: 3px 10px; font-size: 12px;" onclick="closeSchedulePicker()">關閉</button>
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 4px; padding-top: 6px; border-top: 1px solid #eee;">
+        <div id="pickerSelectionPreview" style="font-size: 12px; font-weight: bold; color: #111;">
+          已選擇：載入中...
+        </div>
+        <div style="display: flex; gap: 6px;">
+          <button type="button" class="btn-main-white" style="padding: 3px 10px; font-size: 12px;" onclick="closeSchedulePicker()">取消</button>
+          <button type="button" class="btn-main-black" style="padding: 3px 12px; font-size: 12px;" onclick="confirmPickerSelection()">確定套用</button>
+        </div>
       </div>
     </div>
   </div>
 
   <script>
+    // 學期與週次設定 (與首頁完全一致)
+    const SEMESTER_START = new Date(2026, 7, 31); // 2026-08-31 Monday = Week 1
+    const TOTAL_WEEKS = 21;
+
+    function getWeekRange(weekNum) {
+      const start = new Date(SEMESTER_START.getTime() + (weekNum - 1) * 7 * 86400000);
+      const end = new Date(start.getTime() + 4 * 86400000);
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${pad(start.getMonth() + 1)}/${pad(start.getDate())}~${pad(end.getMonth() + 1)}/${pad(end.getDate())}`;
+    }
+
+    function calculateCurrentWeek() {
+      const now = new Date();
+      const diffDays = Math.floor((now - SEMESTER_START) / 86400000);
+      const week = Math.floor(diffDays / 7) + 1;
+      if (week < 1) return 1;
+      if (week > TOTAL_WEEKS) return TOTAL_WEEKS;
+      return week;
+    }
+
+    const ACTUAL_CURRENT_WEEK = calculateCurrentWeek();
+
     // 高二10班標準課表
     const CLASS_SCHEDULE_GRID = {
       1: { 1: '選修化學-物質與能', 2: '選修物理-力學一', 3: '音樂', 4: '物理', 5: '美術' },
@@ -720,6 +936,38 @@
     let currentUser = null;
     let items = [];
     let activePickerIdx = null;
+    let authLoadingTimer = null;
+
+    function showAuthLoading(text = "LINE 登入驗證中...", subtext = "正在取得帳號身分與課表設定") {
+      const overlay = document.getElementById("authLoadingOverlay");
+      const txtEl = document.getElementById("authLoadingText");
+      const subEl = document.getElementById("authLoadingSubtext");
+      if (!overlay) return;
+      if (txtEl) txtEl.textContent = text;
+      if (subEl) subEl.textContent = subtext;
+      overlay.classList.remove("fade-out");
+      overlay.style.display = "flex";
+
+      if (authLoadingTimer) clearTimeout(authLoadingTimer);
+      // 8 秒超時兜底自動關閉，避免網路異常時無限轉圈
+      authLoadingTimer = setTimeout(() => {
+        hideAuthLoading();
+      }, 8000);
+    }
+
+    function hideAuthLoading() {
+      if (authLoadingTimer) {
+        clearTimeout(authLoadingTimer);
+        authLoadingTimer = null;
+      }
+      const overlay = document.getElementById("authLoadingOverlay");
+      if (!overlay) return;
+      overlay.classList.add("fade-out");
+      setTimeout(() => {
+        overlay.style.display = "none";
+        overlay.classList.remove("fade-out");
+      }, 260);
+    }
 
     // --- 1. 身分與 LIFF 初始化 ---
     async function initAuth() {
@@ -857,59 +1105,6 @@
       }
     }
 
-    async function syncUserProfileToDb(seatNum, name) {
-      const token = sessionStorage.getItem('ckhs_session_token') || localStorage.getItem('ckhs_session_token');
-      const uid = currentUser?.userId || '';
-      if (!token && !uid) return;
-      try {
-        await fetch('/api/user/profile', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { 'Authorization': `Bearer ${token}` } : {})
-          },
-          body: JSON.stringify({
-            userId: uid,
-            seatNumber: seatNum !== null && seatNum !== undefined ? seatNum : (getSeatNumber() ? parseInt(getSeatNumber(), 10) : null),
-            displayName: name || currentUser?.displayName || currentUser?.name || ''
-          })
-        });
-      } catch (e) {}
-    }
-
-    function editSeatNumber() {
-      const current = getSeatNumber();
-      const input = prompt('請輸入您的班級座號 (1 ~ 60)：', current);
-      if (input !== null) {
-        const num = parseInt(input.trim(), 10);
-        if (!isNaN(num) && num >= 1 && num <= 60) {
-          setSeatNumber(num);
-          syncUserProfileToDb(num, null);
-        } else if (input.trim() === '') {
-          setSeatNumber('');
-          syncUserProfileToDb(null, null);
-        } else {
-          alert('請輸入 1 到 60 之間的數字座號');
-        }
-        updateUserDisplay();
-      }
-    }
-
-    function editUserName() {
-      const current = (currentUser && (currentUser.displayName || currentUser.name)) || '';
-      const input = prompt('請輸入您的登記姓名或稱呼：', current);
-      if (input !== null && input.trim()) {
-        if (!currentUser) currentUser = {};
-        currentUser.displayName = input.trim();
-        currentUser.name = input.trim();
-        try {
-          localStorage.setItem('ckhs_line_user', JSON.stringify(currentUser));
-        } catch (e) {}
-        syncUserProfileToDb(null, input.trim());
-        updateUserDisplay();
-      }
-    }
-
     function triggerLineLogin() {
       if (window.liff && currentLiffId) {
         try {
@@ -950,6 +1145,7 @@
         document.getElementById('loadingPanel').style.display = 'none';
         document.getElementById('contentPanel').style.display = 'flex';
         renderItems();
+        hideAuthLoading();
       } catch (err) {
         showError('連線異常', '無法連接伺服器，請檢查網路連線。');
       }
@@ -1081,39 +1277,168 @@
     }
 
     // --- 3. 首頁風格課表選擇器 (Schedule Picker Modal) ---
+    let pickerCurrentWeek = 1;
+    let pickerSelectedDay = 1;
+    let pickerSelectedPeriod = 1;
+    let pickerSelectedSubject = '';
+    let pickerIsAnimating = false;
+    let pickerSwipeInitialized = false;
+
     function openSchedulePicker(idx) {
       activePickerIdx = idx;
       const targetItem = items[idx];
       if (!targetItem) return;
 
-      const weekSelect = document.getElementById('pickerWeekSelect');
-      weekSelect.innerHTML = Array.from({ length: 20 }, (_, i) => i + 1).map(w =>
-        `<option value="${w}" ${w === targetItem.week_num ? 'selected' : ''}>第 ${w} 週</option>`
-      ).join('');
+      pickerCurrentWeek = Number(targetItem.week_num) || 1;
+      pickerSelectedDay = Number(targetItem.day_of_week) || 1;
+      pickerSelectedPeriod = Number(targetItem.period_num) || 1;
+      pickerSelectedSubject = targetItem.subject || (CLASS_SCHEDULE_GRID[pickerSelectedPeriod] && CLASS_SCHEDULE_GRID[pickerSelectedPeriod][pickerSelectedDay]) || '課程';
 
-      renderPickerSchedule(targetItem.day_of_week, targetItem.period_num);
-      document.getElementById('schedulePickerModal').style.display = 'flex';
-    }
+      updatePickerWeekSelect();
+      renderPickerSchedule();
+      updatePickerSelectionPreview();
 
-    function closeSchedulePicker() {
-      document.getElementById('schedulePickerModal').style.display = 'none';
-      activePickerIdx = null;
-    }
-
-    function handlePickerOverlayClick(e) {
-      if (e.target && e.target.id === 'schedulePickerModal') {
-        closeSchedulePicker();
+      document.body.style.overflow = 'hidden';
+      const modal = document.getElementById('schedulePickerModal');
+      const tableEl = modal.querySelector('.schedule-table');
+      if (tableEl) {
+        tableEl.style.transition = '';
+        tableEl.style.transform = '';
+        tableEl.style.opacity = '';
       }
+      modal.style.display = 'flex';
+
+      if (!pickerSwipeInitialized) {
+        initPickerSwipeNavigation();
+        pickerSwipeInitialized = true;
+      }
+    }
+
+    function updatePickerSelectionPreview() {
+      const previewEl = document.getElementById('pickerSelectionPreview');
+      if (!previewEl) return;
+      const dayChar = DAY_NAMES[pickerSelectedDay] || '一';
+      const periodText = PERIOD_TEXT[pickerSelectedPeriod] || '第一節';
+      const sub = pickerSelectedSubject || (CLASS_SCHEDULE_GRID[pickerSelectedPeriod] && CLASS_SCHEDULE_GRID[pickerSelectedPeriod][pickerSelectedDay]) || '課程';
+      previewEl.innerHTML = `已選擇：<strong>第 ${pickerCurrentWeek} 週 星期${dayChar} ${periodText}（${escapeHtml(sub)}）</strong>`;
+    }
+
+    function updatePickerWeekSelect() {
+      const weekSelect = document.getElementById('pickerWeekSelect');
+      if (weekSelect) {
+        weekSelect.innerHTML = Array.from({ length: TOTAL_WEEKS }, (_, i) => i + 1).map(w => {
+          let label = `第 ${w} 週`;
+          if (w === ACTUAL_CURRENT_WEEK) {
+            label += " (本週)";
+          } else if (w === ACTUAL_CURRENT_WEEK + 1) {
+            label += " (下週)";
+          }
+          return `<option value="${w}" ${w === pickerCurrentWeek ? 'selected' : ''}>${label}</option>`;
+        }).join('');
+      }
+
+      const prevBtn = document.getElementById('pickerPrevWeekBtn');
+      const nextBtn = document.getElementById('pickerNextWeekBtn');
+      if (prevBtn) prevBtn.disabled = pickerCurrentWeek <= 1;
+      if (nextBtn) nextBtn.disabled = pickerCurrentWeek >= TOTAL_WEEKS;
+
+      const rangeEl = document.getElementById('pickerWeekDateRange');
+      if (rangeEl) {
+        rangeEl.textContent = `(${getWeekRange(pickerCurrentWeek)})`;
+      }
+    }
+
+    function goToPickerCurrentWeek() {
+      if (pickerCurrentWeek !== ACTUAL_CURRENT_WEEK) {
+        changePickerWeekTo(ACTUAL_CURRENT_WEEK, ACTUAL_CURRENT_WEEK > pickerCurrentWeek ? 1 : -1);
+      }
+    }
+
+    function goToPickerNextWeek() {
+      const nextW = Math.min(TOTAL_WEEKS, ACTUAL_CURRENT_WEEK + 1);
+      if (pickerCurrentWeek !== nextW) {
+        changePickerWeekTo(nextW, nextW > pickerCurrentWeek ? 1 : -1);
+      }
+    }
+
+    function changePickerWeek(delta) {
+      const targetWeek = Math.min(TOTAL_WEEKS, Math.max(1, pickerCurrentWeek + delta));
+      if (targetWeek === pickerCurrentWeek) return;
+      changePickerWeekTo(targetWeek, delta > 0 ? 1 : -1);
     }
 
     function onPickerWeekChange(newWeek) {
-      if (activePickerIdx !== null && items[activePickerIdx]) {
-        items[activePickerIdx].week_num = newWeek;
+      if (newWeek === pickerCurrentWeek) return;
+      const dir = newWeek > pickerCurrentWeek ? 1 : -1;
+      changePickerWeekTo(newWeek, dir);
+    }
+
+    function changePickerWeekTo(targetWeek, direction = 0) {
+      if (pickerIsAnimating) return;
+      const modal = document.getElementById('schedulePickerModal');
+      const tableEl = modal ? modal.querySelector('.schedule-table') : null;
+      pickerCurrentWeek = targetWeek;
+
+      // 亮起的日期 (pickerSelectedDay) 與節次 (pickerSelectedPeriod) 永遠保持固定不變！
+      pickerSelectedSubject = (CLASS_SCHEDULE_GRID[pickerSelectedPeriod] && CLASS_SCHEDULE_GRID[pickerSelectedPeriod][pickerSelectedDay]) || (pickerSelectedPeriod === 9 ? '其他事項' : '課程');
+
+      updatePickerWeekSelect();
+      updatePickerSelectionPreview();
+
+      if (direction !== 0 && tableEl) {
+        pickerIsAnimating = true;
+        tableEl.style.pointerEvents = 'none'; // 切換動畫期間絕對禁止任何點擊干擾
+        const exitX = direction > 0 ? '-100%' : '100%';
+        const enterX = direction > 0 ? '100%' : '-100%';
+        tableEl.style.transition = 'transform 0.12s ease-in, opacity 0.12s ease-in';
+        tableEl.style.transform = `translateX(${exitX})`;
+        tableEl.style.opacity = '0.15';
+
+        setTimeout(() => {
+          renderPickerSchedule();
+          tableEl.style.transition = 'none';
+          tableEl.style.transform = `translateX(${enterX})`;
+          void tableEl.offsetWidth; // 強制重繪
+          tableEl.style.transition = 'transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.16s ease-out';
+          tableEl.style.transform = 'translateX(0)';
+          tableEl.style.opacity = '1';
+
+          setTimeout(() => {
+            tableEl.style.transition = '';
+            tableEl.style.transform = '';
+            tableEl.style.opacity = '';
+            tableEl.style.pointerEvents = '';
+            pickerIsAnimating = false;
+          }, 190);
+        }, 130);
+      } else {
+        renderPickerSchedule();
       }
     }
 
-    function renderPickerSchedule(selectedDay, selectedPeriod) {
+    function renderPickerSchedule() {
+      // 1. 高亮選中的星期表頭，並顯示該週每天的具體日期（切換週次時亮起的星期保持不變）
+      for (let d = 1; d <= 5; d++) {
+        const th = document.getElementById(`pickerThDay${d}`);
+        if (th) {
+          const slotDate = new Date(SEMESTER_START.getTime() + (pickerCurrentWeek - 1) * 7 * 86400000 + (d - 1) * 86400000);
+          const dateStr = `${String(slotDate.getMonth() + 1).padStart(2, '0')}/${String(slotDate.getDate()).padStart(2, '0')}`;
+          th.innerHTML = `
+            <div style="line-height: 1.1;">${DAY_NAMES[d] || ''}</div>
+            <div class="day-header-date">${dateStr}</div>
+          `;
+
+          if (d === pickerSelectedDay) {
+            th.classList.add('col-selected-day');
+          } else {
+            th.classList.remove('col-selected-day');
+          }
+        }
+      }
+
+      // 2. 渲染課表格子（高亮格子同樣固定在 pickerSelectedDay 與 pickerSelectedPeriod）
       const tbody = document.getElementById('pickerTableBody');
+      if (!tbody) return;
       tbody.innerHTML = '';
 
       const periods = [1, 2, 3, 4, 5, 6, 7, 9];
@@ -1126,11 +1451,15 @@
 
         for (let d = 1; d <= 5; d++) {
           const sub = (CLASS_SCHEDULE_GRID[p] && CLASS_SCHEDULE_GRID[p][d]) || '';
-          const isSelected = selectedDay === d && selectedPeriod === p;
+          const isSelected = (d === pickerSelectedDay && p === pickerSelectedPeriod);
           const td = document.createElement('td');
           td.className = `slot-cell ${isSelected ? 'is-current-selected' : ''}`;
           td.innerHTML = `<div class="slot-content">${escapeHtml(sub)}</div>`;
-          td.onclick = () => selectSlotFromPicker(d, p, sub);
+          td.onclick = (e) => {
+            e.stopPropagation();
+            if (window.__pickerJustSwiped || pickerIsAnimating) return;
+            selectSlotFromPicker(d, p, sub);
+          };
           tr.appendChild(td);
         }
 
@@ -1138,15 +1467,134 @@
       });
     }
 
+    function initPickerSwipeNavigation() {
+      const modal = document.getElementById('schedulePickerModal');
+      if (!modal) return;
+      const viewport = modal.querySelector('.schedule-viewport');
+      const tableEl = modal.querySelector('.schedule-table');
+      if (!viewport || !tableEl) return;
+
+      let startX = 0;
+      let startY = 0;
+      let isTracking = false;
+      let isHorizontalGesture = false;
+      let currentDeltaX = 0;
+
+      viewport.addEventListener('touchstart', (e) => {
+        if (pickerIsAnimating) return;
+        if (e.touches.length !== 1) return;
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+        currentDeltaX = 0;
+        isTracking = true;
+        isHorizontalGesture = false;
+      }, { passive: true });
+
+      viewport.addEventListener('touchmove', (e) => {
+        if (!isTracking || pickerIsAnimating) return;
+        const curX = e.touches[0].clientX;
+        const curY = e.touches[0].clientY;
+        const deltaX = curX - startX;
+        const deltaY = curY - startY;
+
+        // 關鍵：如果還不是水平手勢，只有在水平位移大於 18px 且顯著大於垂直位移時才觸發
+        if (!isHorizontalGesture) {
+          if (Math.abs(deltaX) > 18 && Math.abs(deltaX) > Math.abs(deltaY) * 1.5) {
+            isHorizontalGesture = true;
+          } else if (Math.abs(deltaY) > 12) {
+            isTracking = false;
+            return;
+          } else {
+            return;
+          }
+        }
+
+        if (isHorizontalGesture) {
+          if (e.cancelable) e.preventDefault();
+          tableEl.style.pointerEvents = 'none'; // 滑動期間封鎖格子點擊，避免放手誤觸
+          currentDeltaX = deltaX;
+          window.__pickerJustSwiped = true;
+          let dampedX = deltaX * 0.7;
+          if ((deltaX > 0 && pickerCurrentWeek <= 1) || (deltaX < 0 && pickerCurrentWeek >= TOTAL_WEEKS)) {
+            dampedX = deltaX * 0.25;
+          }
+          tableEl.style.transition = 'none';
+          tableEl.style.transform = `translateX(${dampedX}px)`;
+          tableEl.style.opacity = Math.max(0.4, 1 - Math.abs(deltaX) / 320).toFixed(2);
+        }
+      }, { passive: false });
+
+      const finishGesture = () => {
+        if (!isTracking) return;
+        isTracking = false;
+        if (!isHorizontalGesture) {
+          tableEl.style.transition = '';
+          tableEl.style.transform = '';
+          tableEl.style.opacity = '';
+          tableEl.style.pointerEvents = '';
+          return;
+        }
+
+        window.__pickerJustSwiped = true;
+        tableEl.style.pointerEvents = 'none';
+        setTimeout(() => {
+          window.__pickerJustSwiped = false;
+          if (!pickerIsAnimating) tableEl.style.pointerEvents = '';
+        }, 300);
+
+        const threshold = 38;
+        if (currentDeltaX < -threshold && pickerCurrentWeek < TOTAL_WEEKS) {
+          changePickerWeek(1);
+        } else if (currentDeltaX > threshold && pickerCurrentWeek > 1) {
+          changePickerWeek(-1);
+        } else {
+          tableEl.style.transition = 'transform 0.2s ease-out, opacity 0.2s ease-out';
+          tableEl.style.transform = 'translateX(0)';
+          tableEl.style.opacity = '1';
+          setTimeout(() => {
+            tableEl.style.transition = '';
+            tableEl.style.transform = '';
+            tableEl.style.opacity = '';
+            tableEl.style.pointerEvents = '';
+          }, 210);
+        }
+      };
+
+      viewport.addEventListener('touchend', finishGesture);
+      viewport.addEventListener('touchcancel', finishGesture);
+    }
+
+    function closeSchedulePicker() {
+      document.getElementById('schedulePickerModal').style.display = 'none';
+      document.body.style.overflow = '';
+      activePickerIdx = null;
+    }
+
+    function handlePickerOverlayClick(e) {
+      if (e.target && e.target.id === 'schedulePickerModal') {
+        closeSchedulePicker();
+      }
+    }
+
     function selectSlotFromPicker(day, period, subject) {
+      if (pickerIsAnimating) return;
+      pickerSelectedDay = day;
+      pickerSelectedPeriod = period;
+      pickerSelectedSubject = subject || (CLASS_SCHEDULE_GRID[period] && CLASS_SCHEDULE_GRID[period][day]) || '課程';
+      renderPickerSchedule();
+      updatePickerSelectionPreview();
+    }
+
+    function confirmPickerSelection() {
       if (activePickerIdx !== null && items[activePickerIdx]) {
         const item = items[activePickerIdx];
-        item.day_of_week = day;
-        item.period_num = period;
-        item.subject = subject || '課程';
-        closeSchedulePicker();
+        item.week_num = pickerCurrentWeek;
+        item.day_of_week = pickerSelectedDay;
+        item.period_num = pickerSelectedPeriod;
+        item.subject = pickerSelectedSubject || (CLASS_SCHEDULE_GRID[pickerSelectedPeriod] && CLASS_SCHEDULE_GRID[pickerSelectedPeriod][pickerSelectedDay]) || '課程';
         renderItems();
       }
+      closeSchedulePicker();
     }
 
     // --- 4. 提交寫入課表 ---
@@ -1168,6 +1616,7 @@
       const btn = document.getElementById('submitConfirmBtn');
       btn.disabled = true;
       btn.textContent = '寫入課表中...';
+      showAuthLoading('寫入課表中...', '正在將事項加入班級課表與資料庫');
 
       const token = sessionStorage.getItem('ckhs_session_token') || localStorage.getItem('ckhs_session_token');
       const seat = getSeatNumber();
@@ -1240,11 +1689,13 @@
 
           showSuccess(tasksToPost.length, authorName);
         } else {
+          hideAuthLoading();
           alert(json.error || '寫入失敗，請重試');
           btn.disabled = false;
           updateSummary();
         }
       } catch (err) {
+        hideAuthLoading();
         alert('網路請求失敗，請稍後重試');
         btn.disabled = false;
         updateSummary();
@@ -1252,6 +1703,7 @@
     }
 
     function showSuccess(count, confirmedAuthor) {
+      showAuthLoading('登記完成！', '即將為您返回課表首頁...');
       const container = document.getElementById('mainContainer');
       const authorText = confirmedAuthor || '同學';
       container.innerHTML = `
@@ -1267,6 +1719,7 @@
     }
 
     function showError(title, desc) {
+      hideAuthLoading();
       document.getElementById('loadingPanel').style.display = 'none';
       const container = document.getElementById('mainContainer');
       container.innerHTML = `
@@ -1290,8 +1743,13 @@
     }
 
     (async function init() {
-      await initAuth();
-      await loadTaskData();
+      showAuthLoading('載入排程事項中...', '正在取得身分與群組排程資訊');
+      try {
+        await initAuth();
+        await loadTaskData();
+      } catch (e) {
+        hideAuthLoading();
+      }
     })();
   </script>
 </body>
