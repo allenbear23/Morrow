@@ -26,6 +26,7 @@ const {
   checkUserIsAdmin,
   checkRequestIsAdmin,
   recordUser,
+  getUser,
   setUserAdmin,
   getUsersList,
   authenticate,
@@ -409,7 +410,7 @@ app.all('/api/auth/check-admin', asyncHandler(async (req, res) => {
 // 4.8 安全 Session 簽發端點 (支援 LINE ID Token 官方驗證與 Session 持久化)
 app.post('/api/auth/session', async (req, res) => {
   try {
-    const { idToken, accessToken, userId, displayName, pictureUrl, refreshOnly } = req.body || {};
+    const { idToken, accessToken, userId, displayName, pictureUrl, seatNumber, refreshOnly } = req.body || {};
 
     // 0. refreshOnly：僅用現有 Bearer Token 回傳目前身分與管理員狀態，
     //    供前端在頁面重整後恢復登入狀態（不重新核發新 token）。
@@ -422,7 +423,9 @@ app.post('/api/auth/session', async (req, res) => {
         success: true,
         data: {
           userId: session.userId,
-          displayName: session.displayName
+          displayName: session.displayName,
+          seatNumber: session.seatNumber ?? null,
+          pictureUrl: session.pictureUrl ?? null
         },
         sessionToken: req.sessionToken,
         isAdmin: session.isAdmin
@@ -475,6 +478,12 @@ app.post('/api/auth/session', async (req, res) => {
     cleanUid = cleanUid || ('line_' + Date.now().toString(36));
     cleanName = cleanName || 'LINE 使用者';
 
+    // 若資料庫已有該使用者的座號記錄，在前端未傳入新座號時自動沿用
+    const existingUser = cleanUid ? await getUser(cleanUid) : null;
+    const parsedSeat = (seatNumber !== undefined && seatNumber !== null && seatNumber !== '' && !isNaN(parseInt(seatNumber, 10)))
+      ? parseInt(seatNumber, 10)
+      : (existingUser ? existingUser.seat_number : null);
+
     // 管理員判定：僅當通過 LINE 官方驗證且 userId 在管理員名單中才算管理員，
     // 完全不信任前端可偽造的 displayName。
     const isAdmin = await checkUserIsAdmin(cleanUid, cleanName, isLineVerified);
@@ -483,7 +492,8 @@ app.post('/api/auth/session', async (req, res) => {
       userId: cleanUid,
       displayName: cleanName,
       isAdmin,
-      pictureUrl: cleanPic
+      pictureUrl: cleanPic,
+      seatNumber: parsedSeat
     });
 
     res.json({
@@ -491,7 +501,8 @@ app.post('/api/auth/session', async (req, res) => {
       data: {
         userId: cleanUid,
         displayName: cleanName,
-        pictureUrl: cleanPic
+        pictureUrl: cleanPic,
+        seatNumber: parsedSeat
       },
       sessionToken,
       isAdmin,
@@ -501,6 +512,36 @@ app.post('/api/auth/session', async (req, res) => {
     res.status(500).json({ success: false, error: err.message });
   }
 });
+
+// 4.85 更新個人座號或名稱 (存入 users 資料庫)
+app.post('/api/user/profile', authenticate, asyncHandler(async (req, res) => {
+  const { seatNumber, displayName, userId } = req.body || {};
+  const uid = (req.user && req.user.userId) || userId || '';
+  if (!uid) {
+    return res.status(400).json({ success: false, error: '缺少用戶身分' });
+  }
+  const cleanName = displayName || (req.user && req.user.displayName) || '';
+  const pic = (req.user && req.user.pictureUrl) || '';
+  const parsedSeat = (seatNumber !== undefined && seatNumber !== null && seatNumber !== '' && !isNaN(parseInt(seatNumber, 10)))
+    ? parseInt(seatNumber, 10)
+    : null;
+
+  await recordUser({
+    userId: uid,
+    displayName: cleanName,
+    pictureUrl: pic,
+    seatNumber: parsedSeat
+  });
+
+  res.json({
+    success: true,
+    data: {
+      userId: uid,
+      displayName: cleanName,
+      seatNumber: parsedSeat
+    }
+  });
+}));
 
 // 4.9 伺服器端主動撤銷 Session (登出)
 app.post('/api/auth/logout', asyncHandler(async (req, res) => {
@@ -838,6 +879,16 @@ async function appendTasksToTodos(tasks, authorInfo) {
     INSERT INTO todos (key, data, updated_at) VALUES ('all', ?, CURRENT_TIMESTAMP)
     ON CONFLICT(key) DO UPDATE SET data = excluded.data, updated_at = CURRENT_TIMESTAMP
   `, [str]);
+
+  // 同步將登記人的帳號、名稱與號碼存入 users 資料庫
+  if (authorInfo && authorInfo.userId) {
+    await recordUser({
+      userId: authorInfo.userId,
+      displayName: authorInfo.displayName || authorInfo.name,
+      pictureUrl: authorInfo.pictureUrl,
+      seatNumber: authorInfo.seatNumber
+    });
+  }
 }
 
 // 9.5 取得待確認 AI 任務資料 (網頁核對頁面使用)
@@ -880,7 +931,19 @@ app.post('/api/confirm-pending-task', asyncHandler(async (req, res) => {
   const finalName = String(authData.name || authData.displayName || authorName || user.displayName || user.name || '同學').slice(0, 30).trim();
   const finalPic = authData.pictureUrl || user.pictureUrl || '';
   const finalUid = authData.userId || user.userId || '';
-  const finalSeat = authData.seatNumber || null;
+  const finalSeat = (authData.seatNumber !== undefined && authData.seatNumber !== null && authData.seatNumber !== '' && !isNaN(parseInt(authData.seatNumber, 10)))
+    ? parseInt(authData.seatNumber, 10)
+    : (user.seatNumber || null);
+
+  // 確保帳號、名稱、號碼同步存入 users 資料庫
+  if (finalUid) {
+    await recordUser({
+      userId: finalUid,
+      displayName: finalName,
+      pictureUrl: finalPic,
+      seatNumber: finalSeat
+    });
+  }
 
   await appendTasksToTodos(tasksToCommit, {
     name: finalName,
@@ -897,7 +960,8 @@ app.post('/api/confirm-pending-task', asyncHandler(async (req, res) => {
     success: true,
     message: '已成功將事項加入課表',
     count: tasksToCommit.length,
-    author: finalName
+    author: finalName,
+    seatNumber: finalSeat
   });
 }));
 

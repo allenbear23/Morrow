@@ -10,7 +10,7 @@ const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 天
  * 記錄/更新使用者主檔 (每個登入過網站的 LINE 身分)
  * admin 狀態：env 白名單優先，其次 DB admin_users / users.is_admin
  */
-async function recordUser({ userId, displayName, pictureUrl }) {
+async function recordUser({ userId, displayName, pictureUrl, seatNumber }) {
   const uid = String(userId || '').trim();
   if (!uid) return;
   // 管理員金鑰登入的系統身分不列入「服務使用者」
@@ -28,17 +28,22 @@ async function recordUser({ userId, displayName, pictureUrl }) {
     dbAdmin = row ? 1 : 0;
   } catch (e) {}
 
+  const parsedSeat = (seatNumber !== undefined && seatNumber !== null && seatNumber !== '' && !isNaN(parseInt(seatNumber, 10)))
+    ? parseInt(seatNumber, 10)
+    : null;
+
   try {
     await db.run(`
-      INSERT INTO users (user_id, display_name, picture_url, is_admin, is_env_admin, last_seen)
-      VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+      INSERT INTO users (user_id, display_name, seat_number, picture_url, is_admin, is_env_admin, last_seen)
+      VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
       ON CONFLICT(user_id) DO UPDATE SET
         display_name = COALESCE(NULLIF(excluded.display_name, ''), users.display_name),
+        seat_number = COALESCE(excluded.seat_number, users.seat_number),
         picture_url = COALESCE(NULLIF(excluded.picture_url, ''), users.picture_url),
         is_admin = excluded.is_admin,
         is_env_admin = excluded.is_env_admin,
         last_seen = CURRENT_TIMESTAMP
-    `, [uid, String(displayName || '').trim(), String(pictureUrl || '').trim(), dbAdmin, isEnvAdmin]);
+    `, [uid, String(displayName || '').trim(), parsedSeat, String(pictureUrl || '').trim(), dbAdmin, isEnvAdmin]);
   } catch (err) {
     console.error('[Security] 記錄使用者失敗:', err.message);
   }
@@ -84,7 +89,7 @@ async function setUserAdmin(userId, isAdmin) {
 async function getUsersList() {
   try {
     const rows = await db.all(`
-      SELECT user_id, display_name, picture_url, is_admin, is_env_admin,
+      SELECT user_id, display_name, seat_number, picture_url, is_admin, is_env_admin,
              last_seen, created_at
       FROM users
       ORDER BY is_admin DESC, is_env_admin DESC, last_seen DESC
@@ -102,6 +107,7 @@ async function getUsersList() {
         rows.push({
           user_id: id,
           display_name: '管理員 (環境變數)',
+          seat_number: null,
           picture_url: null,
           is_admin: 1,
           is_env_admin: 1,
@@ -125,14 +131,31 @@ async function getUsersList() {
 }
 
 /**
+ * 取得單一使用者資料 (包含座號、名稱、權限等)
+ */
+async function getUser(userId) {
+  const uid = String(userId || '').trim();
+  if (!uid) return null;
+  try {
+    return await db.get(`
+      SELECT user_id, display_name, seat_number, picture_url, is_admin, is_env_admin, last_seen, created_at
+      FROM users
+      WHERE user_id = ?
+    `, [uid]);
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
  * 建立持久化 Session 並存入資料庫
  */
-async function createSession({ userId, displayName, isAdmin = false, pictureUrl }) {
+async function createSession({ userId, displayName, isAdmin = false, pictureUrl, seatNumber }) {
   const cleanUid = String(userId || '').trim() || ('line_' + Date.now().toString(36));
   const cleanName = String(displayName || '').trim() || '使用者';
   const expiresAt = Date.now() + SESSION_TTL_MS;
 
-  await recordUser({ userId: cleanUid, displayName: cleanName, pictureUrl });
+  await recordUser({ userId: cleanUid, displayName: cleanName, pictureUrl, seatNumber });
 
   const payload = {
     userId: cleanUid,
@@ -188,8 +211,13 @@ async function verifySession(token) {
       return null;
     }
 
-    // 從資料庫核實 session 是否仍然存在且未被撤銷
-    const row = await db.get('SELECT user_id, display_name, is_admin, expires_at FROM sessions WHERE token = ?', [token]);
+    // 從資料庫核實 session 是否仍然存在且未被撤銷，同時關聯最新 users 資料 (座號與頭像)
+    const row = await db.get(`
+      SELECT s.user_id, s.display_name, s.is_admin, s.expires_at, u.seat_number, u.picture_url
+      FROM sessions s
+      LEFT JOIN users u ON s.user_id = u.user_id
+      WHERE s.token = ?
+    `, [token]);
     if (!row) {
       return null;
     }
@@ -202,7 +230,9 @@ async function verifySession(token) {
     return {
       userId: row.user_id,
       displayName: row.display_name,
-      isAdmin: Number(row.is_admin) === 1
+      isAdmin: Number(row.is_admin) === 1,
+      seatNumber: row.seat_number ?? null,
+      pictureUrl: row.picture_url ?? null
     };
   } catch (e) {
     return null;
@@ -399,6 +429,7 @@ module.exports = {
   checkUserIsAdmin,
   checkRequestIsAdmin,
   recordUser,
+  getUser,
   setUserAdmin,
   getUsersList,
   authenticate,

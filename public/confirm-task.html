@@ -778,12 +778,21 @@
                 const sRes = await fetch('/api/auth/session', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ ...currentUser, idToken })
+                  body: JSON.stringify({
+                    ...currentUser,
+                    idToken,
+                    seatNumber: getSeatNumber() ? parseInt(getSeatNumber(), 10) : null
+                  })
                 });
                 const sJson = await sRes.json();
-                if (sJson.success && sJson.sessionToken) {
-                  sessionStorage.setItem('ckhs_session_token', sJson.sessionToken);
-                  localStorage.setItem('ckhs_session_token', sJson.sessionToken);
+                if (sJson.success) {
+                  if (sJson.sessionToken) {
+                    sessionStorage.setItem('ckhs_session_token', sJson.sessionToken);
+                    localStorage.setItem('ckhs_session_token', sJson.sessionToken);
+                  }
+                  if (sJson.data && sJson.data.seatNumber && !getSeatNumber()) {
+                    setSeatNumber(sJson.data.seatNumber);
+                  }
                 }
               }
             }
@@ -796,8 +805,22 @@
       updateUserDisplay();
     }
 
+    function getSeatNumber() {
+      return localStorage.getItem('ckhs_seat_number') || localStorage.getItem('class_seat_no') || '';
+    }
+
+    function setSeatNumber(num) {
+      if (num) {
+        localStorage.setItem('ckhs_seat_number', String(num));
+        localStorage.setItem('class_seat_no', String(num));
+      } else {
+        localStorage.removeItem('ckhs_seat_number');
+        localStorage.removeItem('class_seat_no');
+      }
+    }
+
     function updateUserDisplay() {
-      const seat = localStorage.getItem('class_seat_no');
+      const seat = getSeatNumber();
       const rawName = (currentUser && (currentUser.displayName || currentUser.name)) || '同學';
       const authorFormatted = seat ? `${seat}號 ${rawName}` : rawName;
 
@@ -834,15 +857,37 @@
       }
     }
 
+    async function syncUserProfileToDb(seatNum, name) {
+      const token = sessionStorage.getItem('ckhs_session_token') || localStorage.getItem('ckhs_session_token');
+      const uid = currentUser?.userId || '';
+      if (!token && !uid) return;
+      try {
+        await fetch('/api/user/profile', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+          },
+          body: JSON.stringify({
+            userId: uid,
+            seatNumber: seatNum !== null && seatNum !== undefined ? seatNum : (getSeatNumber() ? parseInt(getSeatNumber(), 10) : null),
+            displayName: name || currentUser?.displayName || currentUser?.name || ''
+          })
+        });
+      } catch (e) {}
+    }
+
     function editSeatNumber() {
-      const current = localStorage.getItem('class_seat_no') || '';
+      const current = getSeatNumber();
       const input = prompt('請輸入您的班級座號 (1 ~ 60)：', current);
       if (input !== null) {
         const num = parseInt(input.trim(), 10);
         if (!isNaN(num) && num >= 1 && num <= 60) {
-          localStorage.setItem('class_seat_no', String(num));
+          setSeatNumber(num);
+          syncUserProfileToDb(num, null);
         } else if (input.trim() === '') {
-          localStorage.removeItem('class_seat_no');
+          setSeatNumber('');
+          syncUserProfileToDb(null, null);
         } else {
           alert('請輸入 1 到 60 之間的數字座號');
         }
@@ -860,6 +905,7 @@
         try {
           localStorage.setItem('ckhs_line_user', JSON.stringify(currentUser));
         } catch (e) {}
+        syncUserProfileToDb(null, input.trim());
         updateUserDisplay();
       }
     }
@@ -1124,12 +1170,12 @@
       btn.textContent = '寫入課表中...';
 
       const token = sessionStorage.getItem('ckhs_session_token') || localStorage.getItem('ckhs_session_token');
-      const seat = localStorage.getItem('class_seat_no');
+      const seat = getSeatNumber();
       const rawName = (currentUser && (currentUser.displayName || currentUser.name)) || '同學';
       const authorName = seat ? `${seat}號 ${rawName}` : rawName;
       const authorObj = {
         name: authorName,
-        displayName: authorName,
+        displayName: rawName,
         pictureUrl: currentUser?.pictureUrl || '',
         userId: currentUser?.userId || '',
         seatNumber: seat ? parseInt(seat, 10) : null
