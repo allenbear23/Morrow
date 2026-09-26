@@ -84,6 +84,7 @@ if (mode === 'sqlite') {
       CREATE TABLE IF NOT EXISTS users (
         user_id TEXT PRIMARY KEY,
         display_name TEXT,
+        seat_number INTEGER,
         picture_url TEXT,
         is_admin INTEGER DEFAULT 0,
         is_env_admin INTEGER DEFAULT 0,
@@ -94,6 +95,9 @@ if (mode === 'sqlite') {
 
     try {
       sqlite.exec("ALTER TABLE schedules ADD COLUMN category TEXT DEFAULT 'course'");
+    } catch (e) {}
+    try {
+      sqlite.exec("ALTER TABLE users ADD COLUMN seat_number INTEGER");
     } catch (e) {}
 
     // 種子：環境變數管理員
@@ -248,6 +252,7 @@ if (mode === 'sqlite') {
       CREATE TABLE IF NOT EXISTS users (
         user_id TEXT PRIMARY KEY,
         display_name TEXT,
+        seat_number INTEGER,
         picture_url TEXT,
         is_admin INTEGER DEFAULT 0,
         is_env_admin INTEGER DEFAULT 0,
@@ -255,6 +260,10 @@ if (mode === 'sqlite') {
         created_at TIMESTAMPTZ DEFAULT now()
       );
     `);
+
+    try {
+      await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS seat_number INTEGER');
+    } catch (e) {}
 
     // 種子：環境變數管理員
     const seedAdminIds = (process.env.ADMIN_USER_IDS || '')
