@@ -509,7 +509,7 @@ function createGroupWelcomeCard(groupId, remindTime, siteUrl = 'https://smartrem
           },
           {
             type: 'text',
-            text: '已成功加入本群組並就緒！以下為系統完整功能說明：',
+            text: '已成功加入本群組並就緒！',
             size: 'xs',
             color: '#94A3B8',
             margin: 'xs',
@@ -521,135 +521,39 @@ function createGroupWelcomeCard(groupId, remindTime, siteUrl = 'https://smartrem
         type: 'box',
         layout: 'vertical',
         paddingAll: 'lg',
-        spacing: 'md',
+        spacing: 'sm',
         contents: [
-          // 功能 1：AI 訊息智慧排程辨識
-          {
-            type: 'box',
-            layout: 'vertical',
-            backgroundColor: '#F8FAFC',
-            cornerRadius: 'md',
-            paddingAll: 'md',
-            contents: [
-              {
-                type: 'text',
-                text: '🤖 AI 訊息智慧排程辨識',
-                weight: 'bold',
-                size: 'sm',
-                color: '#0F172A'
-              },
-              {
-                type: 'text',
-                text: '在群組傳送「下週四考化學」、「明天交作業」等訊息，AI 即刻自動解析並發送確認卡片，點擊核對即可一鍵寫入全班課表。',
-                size: 'xs',
-                color: '#475569',
-                wrap: true,
-                margin: 'xs',
-                lineSpacing: '2px'
-              }
-            ]
-          },
-          // 功能 2：每日明日課表推播提醒
-          {
-            type: 'box',
-            layout: 'vertical',
-            backgroundColor: '#F8FAFC',
-            cornerRadius: 'md',
-            paddingAll: 'md',
-            contents: [
-              {
-                type: 'text',
-                text: '⏰ 每日明日課表推播提醒',
-                weight: 'bold',
-                size: 'sm',
-                color: '#0F172A'
-              },
-              {
-                type: 'text',
-                text: `每日定時 (${remindTime || '20:30'}) 自動向群組發送明日課表、考試範圍、作業與攜帶物品清單，不漏接任何重要課業。`,
-                size: 'xs',
-                color: '#475569',
-                wrap: true,
-                margin: 'xs',
-                lineSpacing: '2px'
-              }
-            ]
-          },
-          // 功能 3：線上自適應班級課表
-          {
-            type: 'box',
-            layout: 'vertical',
-            backgroundColor: '#F8FAFC',
-            cornerRadius: 'md',
-            paddingAll: 'md',
-            contents: [
-              {
-                type: 'text',
-                text: '📅 線上自適應班級課表',
-                weight: 'bold',
-                size: 'sm',
-                color: '#0F172A'
-              },
-              {
-                type: 'text',
-                text: '手機一屏自適應排版，支援按週次滑動切換、單雙週自動適配課程、考試/作業代表色標籤，並可隨時管理各堂課待辦事項。',
-                size: 'xs',
-                color: '#475569',
-                wrap: true,
-                margin: 'xs',
-                lineSpacing: '2px'
-              }
-            ]
-          },
-          // 功能 4：隨時指令互動查詢
-          {
-            type: 'box',
-            layout: 'vertical',
-            backgroundColor: '#F8FAFC',
-            cornerRadius: 'md',
-            paddingAll: 'md',
-            contents: [
-              {
-                type: 'text',
-                text: '💬 隨時指令查詢',
-                weight: 'bold',
-                size: 'sm',
-                color: '#0F172A'
-              },
-              {
-                type: 'text',
-                text: '在群組輸入「/課表」或「/明天課表」可取得明日課程；輸入「/介紹」可查看功能說明；輸入「/群組ID」可查看綁定資訊。',
-                size: 'xs',
-                color: '#475569',
-                wrap: true,
-                margin: 'xs',
-                lineSpacing: '2px'
-              }
-            ]
-          },
-          // 群組資訊欄
           {
             type: 'box',
             layout: 'vertical',
             backgroundColor: '#F1F5F9',
             cornerRadius: 'sm',
-            paddingAll: 'sm',
+            paddingAll: 'md',
             contents: [
               {
                 type: 'text',
-                text: `推播設定：每日 ${remindTime || '20:30'} 自動向本群組推播`,
-                size: 'xxs',
-                color: '#64748B'
+                text: `推播設定：每日 ${remindTime || '18:00'} 自動向本群組推播`,
+                size: 'xs',
+                color: '#334155',
+                weight: 'bold'
               },
               {
                 type: 'text',
                 text: `群組識別碼：${groupId}`,
                 size: 'xxs',
-                color: '#94A3B8',
+                color: '#64748B',
                 wrap: true,
                 margin: 'xs'
               }
             ]
+          },
+          {
+            type: 'text',
+            text: '系統完整功能與操作手冊請點擊下方按鈕前往網頁查看。',
+            size: 'xs',
+            color: '#64748B',
+            wrap: true,
+            margin: 'md'
           }
         ]
       },
@@ -679,17 +583,6 @@ function createGroupWelcomeCard(groupId, remindTime, siteUrl = 'https://smartrem
               type: 'uri',
               label: '📖 查看完整圖文教學手冊',
               uri: `${cleanSiteUrl}/guide`
-            }
-          },
-          {
-            type: 'button',
-            style: 'secondary',
-            color: '#E2E8F0',
-            height: 'sm',
-            action: {
-              type: 'message',
-              label: '查詢明日課表',
-              text: '/課表'
             }
           }
         ]

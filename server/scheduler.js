@@ -311,37 +311,6 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
           }
         ];
 
-        if (t.author && (t.author.displayName || t.author.name)) {
-          const authorName = t.author.displayName || t.author.name;
-          const authorBoxContents = [];
-          if (t.author.pictureUrl && t.author.pictureUrl.startsWith('https://')) {
-            authorBoxContents.push({
-              type: 'image',
-              url: t.author.pictureUrl,
-              size: 'xxs',
-              aspectMode: 'cover',
-              aspectRatio: '1:1'
-            });
-          }
-          authorBoxContents.push({
-            type: 'text',
-            text: authorName,
-            size: 'xxs',
-            color: '#64748B',
-            align: 'end',
-            gravity: 'center'
-          });
-          rowContents.push({
-            type: 'box',
-            layout: 'horizontal',
-            flex: 0,
-            alignItems: 'center',
-            spacing: 'xs',
-            margin: 'sm',
-            contents: authorBoxContents
-          });
-        }
-
         return {
           type: 'box',
           layout: 'horizontal',

@@ -5691,13 +5691,14 @@
       try {
         const res = await fetch('/api/send-test', {
           method: 'POST',
-          headers: getAdminHeaders()
+          headers: Object.assign({}, getAdminHeaders(), { 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ force: true })
         });
         const json = await res.json();
         if (json.success) {
-          await customAlert("明日課表與提醒已成功推播至 LINE 群組。", "發送成功");
+          await customAlert(json.message || "明日課表與提醒已成功推播至 LINE 群組。", "發送成功");
         } else {
-          await customAlert("發送失敗：" + json.error, "發送失敗");
+          await customAlert("發送失敗：" + (json.error || "未知錯誤"), "發送失敗");
         }
       } catch (e) {
         await customAlert("網路連線錯誤，請確認後端服務運作中。", "連線錯誤");
