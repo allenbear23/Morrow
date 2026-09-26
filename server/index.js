@@ -1039,25 +1039,40 @@ app.post('/api/webhook', asyncHandler(async (req, res) => {
       if (evt.type === 'message' && evt.message && evt.message.type === 'text' && evt.replyToken && token) {
         const text = evt.message.text.trim();
 
-        if (text === '課表' || text === '明日課表' || text === '明天課表') {
-          try {
-            const data = await getTomorrowScheduleData();
-            await sendLineReplyMessage(token, evt.replyToken, data.flexMessage);
-          } catch (err) {
-            console.error('[LINE Webhook] 課表查詢卡片回覆失敗:', err.message);
-          }
-        } else if (text === '群組ID' || text === '群組id' || text === '綁定' || text === '綁定群組') {
-          try {
-            if (groupId) {
-              await upsertSetting('line_group_id', groupId);
-              const bindCard = createGroupBindCard(groupId, siteUrl);
-              await sendLineReplyMessage(token, evt.replyToken, bindCard);
-            } else {
-              const personalCard = createUserProfileCard(source.userId, siteUrl);
-              await sendLineReplyMessage(token, evt.replyToken, personalCard);
+        // 嚴格規範：所有查詢指令必須以 / 或 ／ 開頭，避免群組日常對話誤觸
+        const isSlashCmd = text.startsWith('/') || text.startsWith('／');
+
+        if (isSlashCmd) {
+          const cleanCmd = text.replace(/^[/／]/, '').trim();
+          const cleanCmdLower = cleanCmd.toLowerCase();
+
+          if (cleanCmd === '課表' || cleanCmd === '明日課表' || cleanCmd === '明天課表') {
+            try {
+              const data = await getTomorrowScheduleData();
+              await sendLineReplyMessage(token, evt.replyToken, data.flexMessage);
+            } catch (err) {
+              console.error('[LINE Webhook] 課表查詢卡片回覆失敗:', err.message);
             }
-          } catch (err) {
-            console.error('[LINE Webhook] 綁定卡片回覆失敗:', err.message);
+          } else if (cleanCmdLower === '群組id' || cleanCmd === '綁定' || cleanCmd === '綁定群組' || cleanCmdLower === 'groupid' || cleanCmdLower === 'bind') {
+            try {
+              if (groupId) {
+                await upsertSetting('line_group_id', groupId);
+                const bindCard = createGroupBindCard(groupId, siteUrl);
+                await sendLineReplyMessage(token, evt.replyToken, bindCard);
+              } else {
+                const personalCard = createUserProfileCard(source.userId, siteUrl);
+                await sendLineReplyMessage(token, evt.replyToken, personalCard);
+              }
+            } catch (err) {
+              console.error('[LINE Webhook] 綁定卡片回覆失敗:', err.message);
+            }
+          } else if (cleanCmd === '介紹' || cleanCmd === '使用說明' || cleanCmd === '功能' || cleanCmd === '說明' || cleanCmdLower === 'help' || cleanCmd === '?') {
+            try {
+              const welcomeCard = createGroupWelcomeCard(groupId || '個人頻道', settings.remind_time, siteUrl);
+              await sendLineReplyMessage(token, evt.replyToken, welcomeCard);
+            } catch (err) {
+              console.error('[LINE Webhook] 介紹卡片回覆失敗:', err.message);
+            }
           }
         } else if (/[@＠]威寶/i.test(text)) {
           // 嚴格限制：僅採納來自「官方推播群組」之 @威寶 訊息
