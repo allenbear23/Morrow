@@ -2186,6 +2186,140 @@
       color: #0284c7;
       text-decoration: underline;
     }
+
+    /* 設定分頁切換 */
+    .settings-tabs {
+      display: flex;
+      gap: 6px;
+      border-bottom: 2px solid #000;
+      margin-bottom: 16px;
+      padding-bottom: 2px;
+    }
+
+    .settings-tab-btn {
+      background: none;
+      border: 1px solid transparent;
+      padding: 7px 14px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #64748b;
+      cursor: pointer;
+      border-radius: 4px 4px 0 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s ease;
+    }
+
+    .settings-tab-btn:hover {
+      color: #0f172a;
+      background: #f1f5f9;
+    }
+
+    .settings-tab-btn.active {
+      color: #fff;
+      background: #000;
+      border: 1px solid #000;
+    }
+
+    /* 客製化座號提醒系統樣式 */
+    .seat-reminder-card {
+      border: 1.5px solid #000;
+      border-radius: 6px;
+      padding: 12px;
+      margin-bottom: 12px;
+      background: #fff;
+      box-shadow: 2px 2px 0 #000;
+      transition: all 0.15s ease;
+    }
+
+    .seat-reminder-card:hover {
+      box-shadow: 3px 3px 0 #000;
+    }
+
+    .seat-reminder-card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+
+    .seat-reminder-title {
+      font-size: 14.5px;
+      font-weight: 800;
+      color: #0f172a;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .seat-badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 3px;
+    }
+
+    .seat-badge-order {
+      background: #e0e7ff;
+      color: #3730a3;
+    }
+
+    .seat-badge-random {
+      background: #f3e8ff;
+      color: #6b21a8;
+    }
+
+    .seat-badge-cycle {
+      background: #dcfce7;
+      color: #166534;
+    }
+
+    .seat-status-active {
+      font-size: 11px;
+      font-weight: 700;
+      color: #15803d;
+      background: #dcfce7;
+      padding: 2px 6px;
+      border-radius: 3px;
+    }
+
+    .seat-status-paused {
+      font-size: 11px;
+      font-weight: 700;
+      color: #64748b;
+      background: #f1f5f9;
+      padding: 2px 6px;
+      border-radius: 3px;
+    }
+
+    .seat-reminder-meta {
+      font-size: 12px;
+      color: #475569;
+      line-height: 1.5;
+      margin-bottom: 8px;
+    }
+
+    .seat-current-assigned {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 4px;
+      padding: 8px 10px;
+      font-size: 12.5px;
+      color: #0f172a;
+      margin-bottom: 8px;
+    }
+
+    .seat-actions-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      border-top: 1px solid #f1f5f9;
+      padding-top: 8px;
+      flex-wrap: wrap;
+    }
   </style>
 </head>
 
@@ -2511,114 +2645,248 @@
 
   <!-- 系統設定與明日推播彈窗 (由右上角小按鈕觸發) -->
   <div class="modal-overlay" id="settingsModal">
-    <div class="modal-content" id="settingsModalContent" style="max-width:500px;">
-      <div class="modal-header">
+    <div class="modal-content" id="settingsModalContent" style="max-width:580px; width:95%; max-height:90vh; overflow-y:auto;">
+      <div class="modal-header" style="margin-bottom:12px;">
         <div>
-          <div class="modal-title">LINE 自動提醒設定</div>
-          <div class="modal-week-indicator" id="statusSummary">每日下午自動推播明日課表與事項</div>
+          <div class="modal-title">系統與推播管理</div>
+          <div class="modal-week-indicator" id="statusSummary">管理員專屬設定面板</div>
         </div>
         <button class="close-btn" onclick="closeSettingsModal()">&times;</button>
       </div>
 
-      <form onsubmit="handleSaveSettings(event)">
+      <!-- 分頁切換選單 -->
+      <div class="settings-tabs">
+        <button type="button" class="settings-tab-btn active" id="tabBtnLineSettings" onclick="switchSettingsTab('line')">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>每日課表推播
+        </button>
+        <button type="button" class="settings-tab-btn" id="tabBtnSeatReminders" onclick="switchSettingsTab('seat')">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>客製化座號提醒
+        </button>
+      </div>
+
+      <!-- 分頁 1: 原有 LINE 課表與群組設定 -->
+      <div id="tabContentLineSettings">
+        <form onsubmit="handleSaveSettings(event)">
+          <div class="form-row">
+            <label class="form-label">推播發送目標群組</label>
+            <select id="groupSelectDropdown" class="form-control" onchange="onGroupSelectChange(this.value)">
+              <option value="">-- 請選擇推播目標群組 --</option>
+            </select>
+            <div style="font-size:11.5px; color:#555; margin-top:3px; line-height:1.4;">機器人加入群組並輸入「綁定」或「課表」後，此處即可選擇推播目標群組。
+            </div>
+          </div>
+
+          <div class="form-row" id="adminBindingRow">
+            <label class="form-label">管理員帳號綁定</label>
+            <div style="display:flex; gap:6px; align-items:stretch;">
+              <input type="text" id="inputAdminBindUserId" class="form-control" placeholder="貼上 LINE User ID (U 開頭)"
+                style="flex:1;" />
+              <button type="button" class="add-btn" onclick="bindCurrentAdmin()"
+                style="white-space:nowrap;">設為管理員</button>
+            </div>
+            <div style="font-size:11.5px; color:#555; margin-top:3px; line-height:1.4;">
+              需先以管理員金鑰登入。將指定 LINE 帳號加入管理員名單，即可用 LINE 登入取得管理權限。你的 User ID 可在 LINE 群組對機器人輸入「綁定」查詢。<span
+                id="adminBindStatus"></span>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <label class="form-label">已註冊使用者 <span id="userListCount"
+                style="color:#94a3b8; font-weight:400;"></span></label>
+            <div id="userListContainer"
+              style="max-height:180px; overflow-y:auto; border:1px solid #E2E8F0; border-radius:6px; padding:6px;">
+              <div style="font-size:12px; color:#94a3b8; padding:10px; text-align:center;">載入中...</div>
+            </div>
+            <div style="font-size:11.5px; color:#555; margin-top:3px; line-height:1.4;">
+              所有曾以 LINE 登入本服務的使用者。可快速授予或移除其管理員權限；「環境變數管理」帳號需在 Render 環境變數中調整。
+            </div>
+          </div>
+
+          <div class="settings-grid-row">
+            <div class="form-row">
+              <label class="form-label">每日提醒時間</label>
+              <input type="time" id="inputRemindTime" class="form-control" value="17:00" required />
+            </div>
+            <div class="form-row">
+              <label class="form-label">自動推播狀態</label>
+              <select id="inputIsActive" class="form-control">
+                <option value="1">啟用自動推播</option>
+                <option value="0">暫停推播</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- 明日推播內容預覽區塊 (支援 LINE 卡片視覺與純文字) -->
+          <div style="margin-top:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+              <label class="form-label" style="margin-bottom:0;">明日推播訊息預覽</label>
+              <div style="display:flex; gap:5px;">
+                <button type="button" class="sec-btn" id="previewModeCardBtn"
+                  style="padding:3px 9px; font-size:12px; background:#0f172a; color:#fff;"
+                  onclick="switchPreviewMode('card')">LINE 卡片視覺</button>
+                <button type="button" class="sec-btn" id="previewModeTextBtn" style="padding:3px 9px; font-size:12px;"
+                  onclick="switchPreviewMode('text')">純文字</button>
+                <button type="button" class="sec-btn" style="padding:3px 8px; font-size:12px;"
+                  onclick="loadPreview()">重整</button>
+              </div>
+            </div>
+
+            <!-- LINE 聊天室卡片視覺容器 -->
+            <div id="previewCardContainer" class="line-chat-bg">
+              <div class="line-flex-card">
+                <div class="line-flex-header-clean">
+                  <div class="line-flex-large-date" id="flexCardLargeDate">載入中...</div>
+                </div>
+                <div class="line-flex-body-clean" id="flexCardBody">
+                  載入中...
+                </div>
+                <!-- 卡片按鈕 (與真實 LINE 卡片 Footer 100% 一致) -->
+                <div style="padding:12px 0 0; background:#fff; text-align:center;">
+                  <a href="#" onclick="window.open('https://smartreminder-cwaw.onrender.com', '_blank'); return false;"
+                    style="display:block; width:100%; height:38px; line-height:38px; background:#0F172A; color:#fff; text-decoration:none; font-size:14px; font-weight:bold; border-radius:4px; text-align:center;">開啟課表與待辦事項</a>
+                </div>
+              </div>
+            </div>
+
+            <!-- 純文字容器 (預設隱藏，可切換) -->
+            <div id="previewTextContainer" class="line-preview-box" style="display:none;">
+              <div class="line-msg-bubble" id="previewTextContent">載入中...</div>
+            </div>
+          </div>
+
+          <div
+            style="display:flex; justify-content:space-between; gap:6px; margin-top:14px; padding-top:10px; border-top:1px solid #000; position:sticky; bottom:-16px; background:#fff; z-index:10;">
+            <button type="button" class="sec-btn" id="testSendBtn" onclick="handleSendTest()">發送測試至 LINE</button>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="sec-btn" onclick="closeSettingsModal()">關閉</button>
+              <button type="submit" class="add-btn">儲存設定</button>
+            </div>
+          </div>
+          <div style="font-size:11.5px; color:#64748b; text-align:center; margin-top:8px;">
+            本系統遵守個資法及 LINE 開發者規範 ｜ <a href="/terms" target="_blank" style="color:#0284c7; text-decoration:none;">服務條款</a>
+            · <a href="/privacy" target="_blank" style="color:#0284c7; text-decoration:none;">隱私權政策</a>
+          </div>
+        </form>
+      </div>
+
+      <!-- 分頁 2: 客製化座號提醒系統 -->
+      <div id="tabContentSeatReminders" style="display:none;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:12px; gap:8px;">
+          <div>
+            <div style="font-weight:800; font-size:14px; color:#0F172A;">座號定時發送工具</div>
+            <div style="font-size:12px; color:#64748B; margin-top:2px;">以學生座號為基準，自訂依序輪替或抽籤定時提醒（如值日生、環境整潔、作業抽查等）</div>
+          </div>
+          <button type="button" class="add-btn" onclick="openSeatReminderFormModal()"
+            style="padding:6px 12px; font-size:12.5px; white-space:nowrap; display:inline-flex; align-items:center; gap:4px;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+            新增提醒
+          </button>
+        </div>
+
+        <!-- 座號提醒清單容器 -->
+        <div id="seatRemindersListContainer" style="min-height:160px; max-height:480px; overflow-y:auto; padding-right:2px;">
+          <div style="text-align:center; padding:30px 10px; color:#94a3b8; font-size:13px;">載入中...</div>
+        </div>
+
+        <div style="display:flex; justify-content:flex-end; margin-top:14px; padding-top:10px; border-top:1px solid #e2e8f0;">
+          <button type="button" class="sec-btn" onclick="closeSettingsModal()">關閉</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 新增 / 編輯客製化座號提醒彈窗 -->
+  <div class="modal-overlay" id="seatReminderEditModal" style="display:none; z-index:10005;">
+    <div class="modal-content" style="max-width:480px; width:94%; max-height:90vh; overflow-y:auto;">
+      <div class="modal-header">
+        <div>
+          <div class="modal-title" id="srModalTitle">新增客製化座號提醒</div>
+          <div class="modal-week-indicator">設定提醒名稱、任務內容與排號碼方式</div>
+        </div>
+        <button class="close-btn" onclick="closeSeatReminderFormModal()">&times;</button>
+      </div>
+
+      <form onsubmit="handleSaveSeatReminder(event)">
+        <input type="hidden" id="srFormId" value="" />
+
         <div class="form-row">
-          <label class="form-label">推播發送目標群組</label>
-          <select id="groupSelectDropdown" class="form-control" onchange="onGroupSelectChange(this.value)">
-            <option value="">-- 請選擇推播目標群組 --</option>
+          <label class="form-label">提醒名稱 <span style="color:#ef4444;">*</span></label>
+          <input type="text" id="srTitle" class="form-control" placeholder="例：今日值日生、環境整潔輪值、作業抽查" required />
+        </div>
+
+        <div class="form-row">
+          <label class="form-label">提醒任務內容 / 說明</label>
+          <textarea id="srContent" class="form-control" rows="3" placeholder="例：負責擦黑板、維護教室整潔，放學前請確認門窗鎖妥。"></textarea>
+          <div style="font-size:11.5px; color:#64748B; margin-top:2px;">將在推播卡片中完整展示任務細節。</div>
+        </div>
+
+        <div class="form-row">
+          <label class="form-label">排號碼方式 <span style="color:#ef4444;">*</span></label>
+          <select id="srMode" class="form-control">
+            <option value="order">按照順序輪替 (1 -> 2 -> 3 ... 循環)</option>
+            <option value="random">每次純隨機抽籤 (每次皆有相同機率)</option>
+            <option value="random_cycle">循環抽籤 (不重複抽完一整輪才重置)</option>
           </select>
-          <div style="font-size:11.5px; color:#555; margin-top:3px; line-height:1.4;">機器人加入群組並輸入「綁定」或「課表」後，此處即可選擇推播目標群組。
-          </div>
-        </div>
-
-        <div class="form-row" id="adminBindingRow">
-          <label class="form-label">管理員帳號綁定</label>
-          <div style="display:flex; gap:6px; align-items:stretch;">
-            <input type="text" id="inputAdminBindUserId" class="form-control" placeholder="貼上 LINE User ID (U 開頭)"
-              style="flex:1;" />
-            <button type="button" class="add-btn" onclick="bindCurrentAdmin()"
-              style="white-space:nowrap;">設為管理員</button>
-          </div>
-          <div style="font-size:11.5px; color:#555; margin-top:3px; line-height:1.4;">
-            需先以管理員金鑰登入。將指定 LINE 帳號加入管理員名單，即可用 LINE 登入取得管理權限。你的 User ID 可在 LINE 群組對機器人輸入「綁定」查詢。<span
-              id="adminBindStatus"></span>
-          </div>
         </div>
 
         <div class="form-row">
-          <label class="form-label">已註冊使用者 <span id="userListCount"
-              style="color:#94a3b8; font-weight:400;"></span></label>
-          <div id="userListContainer"
-            style="max-height:180px; overflow-y:auto; border:1px solid #E2E8F0; border-radius:6px; padding:6px;">
-            <div style="font-size:12px; color:#94a3b8; padding:10px; text-align:center;">載入中...</div>
+          <label class="form-label">LINE 推播發送格式 <span style="color:#ef4444;">*</span></label>
+          <select id="srSendFormat" class="form-control">
+            <option value="text">以文字發送提醒 (支援 @該座號的使用者)</option>
+            <option value="both">文字提醒 (@標註) + 視覺卡片</option>
+            <option value="card">僅發送視覺卡片 (無 @標註通知)</option>
+          </select>
+          <div style="font-size:11.5px; color:#64748B; margin-top:2px;">依據 LINE 官方規範，文字訊息才能標註 (@) 並發送震動通知給該座號同學。</div>
+        </div>
+
+        <div class="settings-grid-row">
+          <div class="form-row">
+            <label class="form-label">每次選取人數</label>
+            <input type="number" id="srCountPerTime" class="form-control" min="1" max="20" value="1" required />
           </div>
-          <div style="font-size:11.5px; color:#555; margin-top:3px; line-height:1.4;">
-            所有曾以 LINE 登入本服務的使用者。可快速授予或移除其管理員權限；「環境變數管理」帳號需在 Render 環境變數中調整。
+          <div class="form-row">
+            <label class="form-label">定時發送時間</label>
+            <input type="time" id="srScheduleTime" class="form-control" value="07:30" required />
           </div>
         </div>
 
         <div class="settings-grid-row">
           <div class="form-row">
-            <label class="form-label">每日提醒時間</label>
-            <input type="time" id="inputRemindTime" class="form-control" value="17:00" required />
+            <label class="form-label">座號起始 (最小)</label>
+            <input type="number" id="srSeatMin" class="form-control" min="1" value="1" required />
           </div>
           <div class="form-row">
-            <label class="form-label">自動推播狀態</label>
-            <select id="inputIsActive" class="form-control">
-              <option value="1">啟用自動推播</option>
-              <option value="0">暫停推播</option>
+            <label class="form-label">座號結束 (最大)</label>
+            <input type="number" id="srSeatMax" class="form-control" min="1" value="45" required />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <label class="form-label">排除座號 (選填)</label>
+          <input type="text" id="srExcludeSeats" class="form-control" placeholder="例：3, 14, 25（以逗號分隔）" />
+          <div style="font-size:11.5px; color:#64748B; margin-top:2px;">請假、轉學生或特殊職務不列入排定者。</div>
+        </div>
+
+        <div class="settings-grid-row">
+          <div class="form-row">
+            <label class="form-label">推播星期</label>
+            <select id="srScheduleDays" class="form-control">
+              <option value="1,2,3,4,5">平日 (週一至週五)</option>
+              <option value="0,1,2,3,4,5,6">每天 (週一至週日)</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label class="form-label">排程啟用狀態</label>
+            <select id="srIsActive" class="form-control">
+              <option value="1">啟用定時排程</option>
+              <option value="0">暫停排程</option>
             </select>
           </div>
         </div>
 
-        <!-- 明日推播內容預覽區塊 (支援 LINE 卡片視覺與純文字) -->
-        <div style="margin-top:10px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-            <label class="form-label" style="margin-bottom:0;">明日推播訊息預覽</label>
-            <div style="display:flex; gap:5px;">
-              <button type="button" class="sec-btn" id="previewModeCardBtn"
-                style="padding:3px 9px; font-size:12px; background:#0f172a; color:#fff;"
-                onclick="switchPreviewMode('card')">LINE 卡片視覺</button>
-              <button type="button" class="sec-btn" id="previewModeTextBtn" style="padding:3px 9px; font-size:12px;"
-                onclick="switchPreviewMode('text')">純文字</button>
-              <button type="button" class="sec-btn" style="padding:3px 8px; font-size:12px;"
-                onclick="loadPreview()">重整</button>
-            </div>
-          </div>
-
-          <!-- LINE 聊天室卡片視覺容器 -->
-          <div id="previewCardContainer" class="line-chat-bg">
-            <div class="line-flex-card">
-              <div class="line-flex-header-clean">
-                <div class="line-flex-large-date" id="flexCardLargeDate">載入中...</div>
-              </div>
-              <div class="line-flex-body-clean" id="flexCardBody">
-                載入中...
-              </div>
-              <!-- 卡片按鈕 (與真實 LINE 卡片 Footer 100% 一致) -->
-              <div style="padding:12px 0 0; background:#fff; text-align:center;">
-                <a href="#" onclick="window.open('https://smartreminder-cwaw.onrender.com', '_blank'); return false;"
-                  style="display:block; width:100%; height:38px; line-height:38px; background:#0F172A; color:#fff; text-decoration:none; font-size:14px; font-weight:bold; border-radius:4px; text-align:center;">開啟課表與待辦事項</a>
-              </div>
-            </div>
-          </div>
-
-          <!-- 純文字容器 (預設隱藏，可切換) -->
-          <div id="previewTextContainer" class="line-preview-box" style="display:none;">
-            <div class="line-msg-bubble" id="previewTextContent">載入中...</div>
-          </div>
-        </div>
-
-        <div
-          style="display:flex; justify-content:space-between; gap:6px; margin-top:14px; padding-top:10px; border-top:1px solid #000; position:sticky; bottom:-16px; background:#fff; z-index:10;">
-          <button type="button" class="sec-btn" id="testSendBtn" onclick="handleSendTest()">發送測試至 LINE</button>
-          <div style="display:flex; gap:6px;">
-            <button type="button" class="sec-btn" onclick="closeSettingsModal()">關閉</button>
-            <button type="submit" class="add-btn">儲存設定</button>
-          </div>
-        </div>
-        <div style="font-size:11.5px; color:#64748b; text-align:center; margin-top:8px;">
-          本系統遵守個資法及 LINE 開發者規範 ｜ <a href="/terms" target="_blank" style="color:#0284c7; text-decoration:none;">服務條款</a>
-          · <a href="/privacy" target="_blank" style="color:#0284c7; text-decoration:none;">隱私權政策</a>
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px; padding-top:12px; border-top:1px solid #e2e8f0;">
+          <button type="button" class="sec-btn" onclick="closeSeatReminderFormModal()">取消</button>
+          <button type="submit" class="add-btn" id="srSubmitBtn">儲存提醒設定</button>
         </div>
       </form>
     </div>
@@ -5190,6 +5458,8 @@
       } catch (e) { }
       loadPreview();
       loadUserList();
+      switchSettingsTab('line');
+      loadSeatRemindersList();
 
       // 顯示管理員綁定狀態
       const bindStatus = document.getElementById("adminBindStatus");
@@ -5549,6 +5819,13 @@
       if (e.target.id === "settingsModal") closeSettingsModal();
     };
 
+    const srModal = document.getElementById("seatReminderEditModal");
+    if (srModal) {
+      srModal.onclick = (e) => {
+        if (e.target.id === "seatReminderEditModal") closeSeatReminderFormModal();
+      };
+    }
+
     let currentPreviewMode = 'card';
     function switchPreviewMode(mode) {
       currentPreviewMode = mode;
@@ -5740,6 +6017,306 @@
         await customAlert("儲存失敗，請檢查後端連線。", "連線錯誤");
       }
     }
+
+    // --- 客製化座號提醒系統前端邏輯 ---
+    let loadedSeatReminders = [];
+
+    function switchSettingsTab(tab) {
+      const lineTabBtn = document.getElementById("tabBtnLineSettings");
+      const seatTabBtn = document.getElementById("tabBtnSeatReminders");
+      const lineTabContent = document.getElementById("tabContentLineSettings");
+      const seatTabContent = document.getElementById("tabContentSeatReminders");
+
+      if (tab === 'seat') {
+        if (lineTabBtn) lineTabBtn.classList.remove("active");
+        if (seatTabBtn) seatTabBtn.classList.add("active");
+        if (lineTabContent) lineTabContent.style.display = "none";
+        if (seatTabContent) seatTabContent.style.display = "block";
+        loadSeatRemindersList();
+      } else {
+        if (seatTabBtn) seatTabBtn.classList.remove("active");
+        if (lineTabBtn) lineTabBtn.classList.add("active");
+        if (seatTabContent) seatTabContent.style.display = "none";
+        if (lineTabContent) lineTabContent.style.display = "block";
+      }
+    }
+    window.switchSettingsTab = switchSettingsTab;
+
+    async function loadSeatRemindersList() {
+      const container = document.getElementById("seatRemindersListContainer");
+      if (!container) return;
+
+      container.innerHTML = '<div style="text-align:center; padding:30px 10px; color:#94a3b8; font-size:13px;">載入中...</div>';
+
+      try {
+        const res = await fetch('/api/seat-reminders', { headers: getAdminHeaders() });
+        if (res.status === 403) {
+          handleAdminAuthBlocked("管理員登入已失效，請重新登入後再進行操作。");
+          return;
+        }
+        const json = await res.json();
+        if (!json.success || !Array.isArray(json.data)) {
+          container.innerHTML = `<div style="text-align:center; padding:20px; color:#ef4444; font-size:13px;">載入失敗：${escapeHtml(json.error || '未知錯誤')}</div>`;
+          return;
+        }
+
+        loadedSeatReminders = json.data;
+
+        if (loadedSeatReminders.length === 0) {
+          container.innerHTML = `
+            <div style="text-align:center; padding:35px 20px; border:2px dashed #CBD5E1; border-radius:8px; background:#F8FAFC; margin-top:6px;">
+              <div style="font-size:24px; margin-bottom:6px;">📋</div>
+              <div style="font-weight:700; color:#334155; font-size:14px;">目前尚無客製化座號提醒</div>
+              <div style="font-size:12px; color:#64748B; margin-top:4px; line-height:1.5;">點選右上角「+ 新增提醒」建立值日生、整潔輪值或抽籤項目。</div>
+            </div>
+          `;
+          return;
+        }
+
+        let html = '';
+        loadedSeatReminders.forEach(item => {
+          const modeBadgeClass = item.mode === 'random' ? 'seat-badge-random' : (item.mode === 'random_cycle' ? 'seat-badge-cycle' : 'seat-badge-order');
+          const statusBadge = item.is_active
+            ? '<span class="seat-status-active">● 啟用中</span>'
+            : '<span class="seat-status-paused">○ 已暫停</span>';
+
+          const state = item.current_state || {};
+          const lastAssigned = Array.isArray(state.last_assigned) && state.last_assigned.length > 0
+            ? state.last_assigned.map(s => {
+                const matchedUser = (loadedUsers || []).find(u => u.seat_number === s);
+                return matchedUser && matchedUser.display_name ? `${s} 號 (${escapeHtml(matchedUser.display_name)})` : `${s} 號`;
+              }).join('、')
+            : '（尚未排定）';
+
+          const daysDesc = (item.schedule_days || '').includes('0') ? '每天' : '平日 (週一至五)';
+          const excludeText = item.exclude_seats ? ` ｜ 排除座號：${escapeHtml(item.exclude_seats)}` : '';
+
+          html += `
+            <div class="seat-reminder-card">
+              <div class="seat-reminder-card-header">
+                <div class="seat-reminder-title">
+                  <span>${escapeHtml(item.title)}</span>
+                  <span class="seat-badge ${modeBadgeClass}">${escapeHtml(item.mode_label || item.mode)}</span>
+                </div>
+                <div>${statusBadge}</div>
+              </div>
+
+              <div class="seat-reminder-meta">
+                <div>⏰ 定時時間：<b>${daysDesc} ${escapeHtml(item.schedule_time || '07:30')}</b> ｜ 格式：<b>${escapeHtml(item.send_format_label || '純文字 (@標註)')}</b> ｜ 每次 <b>${item.count_per_time || 1}</b> 人 ｜ 座號範圍 <b>${item.seat_min || 1} ~ ${item.seat_max || 45}</b>${excludeText}</div>
+                ${item.content ? `<div style="margin-top:4px; color:#0f172a; background:#FEF3C7; padding:5px 8px; border-radius:4px; font-size:12px;">📝 <b>任務說明：</b>${escapeHtml(item.content)}</div>` : ''}
+              </div>
+
+              <div class="seat-current-assigned">
+                <span style="font-weight:700; color:#475569;">目前排定號碼：</span>
+                <span style="font-weight:800; color:#0F172A;">${lastAssigned}</span>
+                ${state.last_assigned_at ? `<span style="font-size:11px; color:#94A3B8; margin-left:6px;">(${new Date(state.last_assigned_at).toLocaleDateString()})</span>` : ''}
+              </div>
+
+              <div class="seat-actions-row">
+                <div style="display:flex; gap:6px;">
+                  <button type="button" class="sec-btn" style="padding:4px 8px; font-size:12px;" onclick="triggerSeatReminderPrompt(${item.id})">
+                    即刻排定 / 抽籤
+                  </button>
+                  <button type="button" class="sec-btn" style="padding:4px 8px; font-size:12px;" onclick="handleResetSeatReminder(${item.id})">
+                    重置進度
+                  </button>
+                </div>
+                <div style="display:flex; gap:6px;">
+                  <button type="button" class="sec-btn" style="padding:4px 8px; font-size:12px;" onclick="openSeatReminderFormModal(${item.id})">
+                    編輯
+                  </button>
+                  <button type="button" class="sec-btn" style="padding:4px 8px; font-size:12px; color:#dc2626;" onclick="handleDeleteSeatReminder(${item.id}, '${escapeHtml(item.title)}')">
+                    刪除
+                  </button>
+                </div>
+              </div>
+            </div>
+          `;
+        });
+
+        container.innerHTML = html;
+      } catch (err) {
+        container.innerHTML = `<div style="text-align:center; padding:20px; color:#ef4444; font-size:13px;">無法載入座號提醒：${escapeHtml(err.message)}</div>`;
+      }
+    }
+    window.loadSeatRemindersList = loadSeatRemindersList;
+
+    function openSeatReminderFormModal(id = null) {
+      const modal = document.getElementById("seatReminderEditModal");
+      const titleEl = document.getElementById("srModalTitle");
+      const formIdEl = document.getElementById("srFormId");
+
+      if (id) {
+        const item = loadedSeatReminders.find(r => r.id == id);
+        if (!item) return;
+        titleEl.innerText = "編輯客製化座號提醒";
+        formIdEl.value = item.id;
+        document.getElementById("srTitle").value = item.title || "";
+        document.getElementById("srContent").value = item.content || "";
+        document.getElementById("srMode").value = item.mode || "order";
+        document.getElementById("srSendFormat").value = item.send_format || "text";
+        document.getElementById("srCountPerTime").value = item.count_per_time || 1;
+        document.getElementById("srScheduleTime").value = item.schedule_time || "07:30";
+        document.getElementById("srSeatMin").value = item.seat_min || 1;
+        document.getElementById("srSeatMax").value = item.seat_max || 45;
+        document.getElementById("srExcludeSeats").value = item.exclude_seats || "";
+        document.getElementById("srScheduleDays").value = item.schedule_days || "1,2,3,4,5";
+        document.getElementById("srIsActive").value = item.is_active ? "1" : "0";
+      } else {
+        titleEl.innerText = "新增客製化座號提醒";
+        formIdEl.value = "";
+        document.getElementById("srTitle").value = "";
+        document.getElementById("srContent").value = "";
+        document.getElementById("srMode").value = "order";
+        document.getElementById("srSendFormat").value = "text";
+        document.getElementById("srCountPerTime").value = 1;
+        document.getElementById("srScheduleTime").value = "07:30";
+        document.getElementById("srSeatMin").value = 1;
+        const maxUserSeat = loadedUsers && loadedUsers.length > 0
+          ? Math.max(...loadedUsers.map(u => u.seat_number || 0), 45)
+          : 45;
+        document.getElementById("srSeatMax").value = maxUserSeat;
+        document.getElementById("srExcludeSeats").value = "";
+        document.getElementById("srScheduleDays").value = "1,2,3,4,5";
+        document.getElementById("srIsActive").value = "1";
+      }
+
+      modal.style.display = "flex";
+    }
+    window.openSeatReminderFormModal = openSeatReminderFormModal;
+
+    function closeSeatReminderFormModal() {
+      const modal = document.getElementById("seatReminderEditModal");
+      if (modal) modal.style.display = "none";
+    }
+    window.closeSeatReminderFormModal = closeSeatReminderFormModal;
+
+    async function handleSaveSeatReminder(e) {
+      e.preventDefault();
+      const id = document.getElementById("srFormId").value;
+      const title = document.getElementById("srTitle").value.trim();
+      if (!title) {
+        await customAlert("請輸入提醒名稱。", "提示");
+        return;
+      }
+
+      const payload = {
+        title,
+        content: document.getElementById("srContent").value.trim(),
+        mode: document.getElementById("srMode").value,
+        send_format: document.getElementById("srSendFormat").value || "text",
+        count_per_time: parseInt(document.getElementById("srCountPerTime").value, 10) || 1,
+        schedule_time: document.getElementById("srScheduleTime").value,
+        seat_min: parseInt(document.getElementById("srSeatMin").value, 10) || 1,
+        seat_max: parseInt(document.getElementById("srSeatMax").value, 10) || 45,
+        exclude_seats: document.getElementById("srExcludeSeats").value.trim(),
+        schedule_days: document.getElementById("srScheduleDays").value,
+        is_active: document.getElementById("srIsActive").value === "1" ? 1 : 0
+      };
+
+      const btn = document.getElementById("srSubmitBtn");
+      btn.disabled = true;
+      btn.innerText = "儲存中...";
+
+      try {
+        const url = id ? `/api/seat-reminders/${id}` : '/api/seat-reminders';
+        const method = id ? 'PUT' : 'POST';
+        const res = await fetch(url, {
+          method,
+          headers: getAdminHeaders(),
+          body: JSON.stringify(payload)
+        });
+        const json = await res.json();
+        if (json.success) {
+          closeSeatReminderFormModal();
+          await loadSeatRemindersList();
+          await customAlert(json.message || "座號提醒設定已儲存。", "設定成功");
+        } else {
+          await customAlert("儲存失敗：" + (json.error || "未知錯誤"), "儲存失敗");
+        }
+      } catch (err) {
+        await customAlert("網路連線錯誤，請確認後端服務運作中。", "連線錯誤");
+      } finally {
+        btn.disabled = false;
+        btn.innerText = "儲存提醒設定";
+      }
+    }
+    window.handleSaveSeatReminder = handleSaveSeatReminder;
+
+    async function triggerSeatReminderPrompt(id) {
+      const item = loadedSeatReminders.find(r => r.id == id);
+      if (!item) return;
+
+      const sendLine = await customConfirm(
+        `即將為「${item.title}」執行排號/抽籤。\n\n是否要【同步推播卡片訊息至 LINE 群組】？\n\n點選「確認」將立即推播至 LINE\n點選「取消」則僅在系統內更新號碼不推播。`,
+        "即刻排定 / 抽籤"
+      );
+
+      try {
+        const res = await fetch(`/api/seat-reminders/${id}/trigger`, {
+          method: 'POST',
+          headers: getAdminHeaders(),
+          body: JSON.stringify({ sendLine })
+        });
+        const json = await res.json();
+        if (json.success) {
+          await loadSeatRemindersList();
+          const assignedStr = json.data.assignedList.map(a => a.label).join('、');
+          await customAlert(`排定成功！\n\n📌 最新排定號碼：${assignedStr}${sendLine ? '\n\n已成功將通知推播至 LINE 群組。' : ''}`, "排定結果");
+        } else {
+          await customAlert("排定失敗：" + (json.error || "未知錯誤"), "失敗");
+        }
+      } catch (e) {
+        await customAlert("伺服器連線錯誤。", "連線錯誤");
+      }
+    }
+    window.triggerSeatReminderPrompt = triggerSeatReminderPrompt;
+
+    async function handleResetSeatReminder(id) {
+      const item = loadedSeatReminders.find(r => r.id == id);
+      const title = item ? item.title : "";
+      const ok = await customConfirm(`確認要重置「${title}」的輪替/抽籤進度紀錄嗎？\n\n重置後，依序輪替將從起始座號重新開始；循環抽籤將清空已抽過名單。`, "重置確認");
+      if (!ok) return;
+
+      try {
+        const res = await fetch(`/api/seat-reminders/${id}/reset`, {
+          method: 'POST',
+          headers: getAdminHeaders()
+        });
+        const json = await res.json();
+        if (json.success) {
+          await loadSeatRemindersList();
+          await customAlert("進度已重置完成。", "重置成功");
+        } else {
+          await customAlert("重置失敗：" + (json.error || "未知錯誤"), "失敗");
+        }
+      } catch (e) {
+        await customAlert("伺服器連線錯誤。", "連線錯誤");
+      }
+    }
+    window.handleResetSeatReminder = handleResetSeatReminder;
+
+    async function handleDeleteSeatReminder(id, title) {
+      const ok = await customConfirm(`確認要刪除「${title}」這項座號提醒嗎？\n\n刪除後排程將自動停止且無法復原。`, "刪除確認");
+      if (!ok) return;
+
+      try {
+        const res = await fetch(`/api/seat-reminders/${id}`, {
+          method: 'DELETE',
+          headers: getAdminHeaders()
+        });
+        const json = await res.json();
+        if (json.success) {
+          await loadSeatRemindersList();
+          await customAlert("已刪除該座號提醒。", "刪除成功");
+        } else {
+          await customAlert("刪除失敗：" + (json.error || "未知錯誤"), "失敗");
+        }
+      } catch (e) {
+        await customAlert("伺服器連線錯誤。", "連線錯誤");
+      }
+    }
+    window.handleDeleteSeatReminder = handleDeleteSeatReminder;
 
     // --- AI 智慧解析課堂事項 ---
     let aiParsedTasks = [];

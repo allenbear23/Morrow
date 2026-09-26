@@ -1,3 +1,4 @@
+require('dotenv').config();
 const path = require('path');
 const fs = require('fs');
 
@@ -91,6 +92,24 @@ if (mode === 'sqlite') {
         last_seen DATETIME DEFAULT CURRENT_TIMESTAMP,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       );
+
+      CREATE TABLE IF NOT EXISTS seat_reminders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        content TEXT,
+        mode TEXT DEFAULT 'order',
+        count_per_time INTEGER DEFAULT 1,
+        seat_min INTEGER DEFAULT 1,
+        seat_max INTEGER DEFAULT 45,
+        exclude_seats TEXT DEFAULT '',
+        schedule_time TEXT DEFAULT '07:30',
+        schedule_days TEXT DEFAULT '1,2,3,4,5',
+        send_format TEXT DEFAULT 'text',
+        current_state TEXT DEFAULT '{}',
+        is_active INTEGER DEFAULT 1,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
     `);
 
     try {
@@ -98,6 +117,9 @@ if (mode === 'sqlite') {
     } catch (e) {}
     try {
       sqlite.exec("ALTER TABLE users ADD COLUMN seat_number INTEGER");
+    } catch (e) {}
+    try {
+      sqlite.exec("ALTER TABLE seat_reminders ADD COLUMN send_format TEXT DEFAULT 'text'");
     } catch (e) {}
 
     // 種子：環境變數管理員
@@ -259,10 +281,31 @@ if (mode === 'sqlite') {
         last_seen TIMESTAMPTZ DEFAULT now(),
         created_at TIMESTAMPTZ DEFAULT now()
       );
+
+      CREATE TABLE IF NOT EXISTS seat_reminders (
+        id BIGSERIAL PRIMARY KEY,
+        title TEXT NOT NULL,
+        content TEXT,
+        mode TEXT DEFAULT 'order',
+        count_per_time INTEGER DEFAULT 1,
+        seat_min INTEGER DEFAULT 1,
+        seat_max INTEGER DEFAULT 45,
+        exclude_seats TEXT DEFAULT '',
+        schedule_time TEXT DEFAULT '07:30',
+        schedule_days TEXT DEFAULT '1,2,3,4,5',
+        send_format TEXT DEFAULT 'text',
+        current_state TEXT DEFAULT '{}',
+        is_active INTEGER DEFAULT 1,
+        created_at TIMESTAMPTZ DEFAULT now(),
+        updated_at TIMESTAMPTZ DEFAULT now()
+      );
     `);
 
     try {
       await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS seat_number INTEGER');
+    } catch (e) {}
+    try {
+      await pool.query("ALTER TABLE seat_reminders ADD COLUMN IF NOT EXISTS send_format TEXT DEFAULT 'text'");
     } catch (e) {}
 
     // 種子：環境變數管理員
@@ -314,8 +357,13 @@ if (mode === 'sqlite') {
       return res.rows[0] || null;
     },
     async run(sql, params = []) {
-      const res = await pool.query(toPgSql(sql), params);
-      return { changes: res.rowCount, lastId: res.rows && res.rows[0] ? res.rows[0].id : null };
+      let finalSql = sql;
+      if (/^\s*insert\s+into/i.test(finalSql) && !/returning/i.test(finalSql)) {
+        finalSql += ' RETURNING *';
+      }
+      const res = await pool.query(toPgSql(finalSql), params);
+      const row0 = res.rows && res.rows[0];
+      return { changes: res.rowCount, lastId: row0 ? (row0.id !== undefined ? row0.id : (row0.user_id || row0[Object.keys(row0)[0]])) : null };
     },
     async exec(sql) {
       const res = await pool.query(sql);
@@ -329,8 +377,13 @@ if (mode === 'sqlite') {
           async all(sql, params = []) { const r = await client.query(toPgSql(sql), params); return r.rows; },
           async get(sql, params = []) { const r = await client.query(toPgSql(sql), params); return r.rows[0] || null; },
           async run(sql, params = []) {
-            const r = await client.query(toPgSql(sql), params);
-            return { changes: r.rowCount, lastId: r.rows && r.rows[0] ? r.rows[0].id : null };
+            let finalSql = sql;
+            if (/^\s*insert\s+into/i.test(finalSql) && !/returning/i.test(finalSql)) {
+              finalSql += ' RETURNING *';
+            }
+            const r = await client.query(toPgSql(finalSql), params);
+            const row0 = r.rows && r.rows[0];
+            return { changes: r.rowCount, lastId: row0 ? (row0.id !== undefined ? row0.id : (row0.user_id || row0[Object.keys(row0)[0]])) : null };
           }
         };
         const result = await fn(txApi);

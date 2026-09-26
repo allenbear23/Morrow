@@ -1,9 +1,10 @@
+require('dotenv').config();
 const crypto = require('crypto');
 const db = require('./db');
 
 // SESSION_SECRET 不再含任何硬編碼 fallback。
 // 未設定時每次啟動產生新隨機密鑰，確保即使原始碼外洩也無法偽造簽章。
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const SESSION_SECRET = (process.env.SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 天
 
 /**

@@ -4,7 +4,16 @@ const cors = require('cors');
 const path = require('path');
 const db = require('./db');
 const { getSettings, getSetting } = require('./config');
-const { initScheduler, getTomorrowScheduleData, sendTomorrowReminder, getAllTodos } = require('./scheduler');
+const { initScheduler, initSeatRemindersScheduler, getTomorrowScheduleData, sendTomorrowReminder, getAllTodos } = require('./scheduler');
+const {
+  getAllSeatReminders,
+  getSeatReminderById,
+  createSeatReminder,
+  updateSeatReminder,
+  deleteSeatReminder,
+  resetSeatReminderState,
+  executeSeatReminder
+} = require('./seatReminders');
 const {
   sendLinePushMessage,
   sendLineReplyMessage,
@@ -745,6 +754,45 @@ app.post('/api/send-test', requireAdmin, asyncHandler(async (req, res) => {
     console.error('[Send-Test] 測試發送失敗:', err.message);
     res.status(400).json({ success: false, error: err.message });
   }
+}));
+
+// 9.1 客製化座號提醒系統 API (需管理員權限)
+app.get('/api/seat-reminders', requireAdmin, asyncHandler(async (req, res) => {
+  const items = await getAllSeatReminders();
+  res.json({ success: true, data: items });
+}));
+
+app.post('/api/seat-reminders', requireAdmin, asyncHandler(async (req, res) => {
+  const item = await createSeatReminder(req.body);
+  await initSeatRemindersScheduler();
+  res.json({ success: true, data: item, message: '客製化座號提醒已成功建立！' });
+}));
+
+app.put('/api/seat-reminders/:id', requireAdmin, asyncHandler(async (req, res) => {
+  const item = await updateSeatReminder(req.params.id, req.body);
+  await initSeatRemindersScheduler();
+  res.json({ success: true, data: item, message: '客製化座號提醒已更新！' });
+}));
+
+app.delete('/api/seat-reminders/:id', requireAdmin, asyncHandler(async (req, res) => {
+  await deleteSeatReminder(req.params.id);
+  await initSeatRemindersScheduler();
+  res.json({ success: true, message: '座號提醒已刪除' });
+}));
+
+app.post('/api/seat-reminders/:id/reset', requireAdmin, asyncHandler(async (req, res) => {
+  const item = await resetSeatReminderState(req.params.id);
+  res.json({ success: true, data: item, message: '已重設該提醒之進度紀錄' });
+}));
+
+app.post('/api/seat-reminders/:id/trigger', requireAdmin, asyncHandler(async (req, res) => {
+  const sendLine = req.body && (req.body.sendLine === true || req.body.sendLine === 'true');
+  const result = await executeSeatReminder(req.params.id, { sendLine, dryRun: false });
+  res.json({
+    success: true,
+    data: result,
+    message: sendLine ? `已排定號碼（${result.assignedList.map(a => a.label).join('、')}）並成功推播至 LINE 群組！` : `已排定號碼：${result.assignedList.map(a => a.label).join('、')}`
+  });
 }));
 
 // 輔助函式：記錄或更新已加入的 LINE 群組資訊
