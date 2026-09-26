@@ -102,6 +102,27 @@
     background: #e2e8f0;
   }
 
+  .seat-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: #ffffff;
+    border: 1px solid #000;
+    padding: 1px 6px;
+    border-radius: 0;
+    font-size: 12px;
+    font-weight: 700;
+    color: #000;
+    cursor: pointer;
+    font-family: inherit;
+    user-select: none;
+    transition: background 0.15s;
+  }
+
+  .seat-badge:hover {
+    background: #f1f5f9;
+  }
+
   .user-chip-avatar {
     width: 18px;
     height: 18px;
@@ -2046,7 +2067,10 @@
 <div class="schedule-wrapper">
   <!-- 頂部資訊列：班級名稱與使用者登入身分、設定按鈕 -->
   <div class="meta-header">
-    <span class="class-title">班級：高二10</span>
+    <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+      <span class="class-title">班級：高二10</span>
+      <span class="seat-badge" id="seatNumberBadge" onclick="promptSeatNumber(true)" title="點選修改座號">座號：--</span>
+    </div>
     <div class="user-auth-bar">
       <div class="user-profile-chip" id="userProfileChip" onclick="if(typeof handleUserChipClick==='function'){handleUserChipClick()}else{var o=document.getElementById('loginGateOverlay');if(o){o.style.display='flex';o.style.zIndex='10005'}}">未登入 (點此登入)</div>
       <button class="small-settings-btn ai-magic-btn" id="openAiImportBtn" onclick="openAiImportModal()" title="AI 貼上訊息自動解析加入課表與待辦">
@@ -2474,6 +2498,32 @@
   </div>
 </div>
 
+<!-- 座號輸入彈窗 (進入網站時要求輸入座號) -->
+<div class="confirm-card-overlay" id="seatModalOverlay" style="display:none; z-index:10006;">
+  <div class="confirm-card" id="seatModalCard" style="max-width:360px; text-align:center;">
+    <div style="display:inline-flex; align-items:center; justify-content:center; width:44px; height:44px; border-radius:50%; background:#f1f5f9; margin-bottom:12px; border:1px solid #000;">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+    </div>
+    <div class="confirm-card-title" id="seatModalTitle" style="font-size:18px; font-weight:800; color:#000; margin-bottom:6px;">請輸入您的座號</div>
+    <div class="confirm-card-body" id="seatModalDesc" style="font-size:13.5px; color:#475569; line-height:1.5; margin-bottom:16px;">
+      歡迎使用高二10班課表系統！<br>請輸入您的班級座號以利事項標記與個人化顯示。
+    </div>
+
+    <div style="margin-bottom:16px;">
+      <div style="position:relative; max-width:180px; margin:0 auto;">
+        <input type="number" id="seatNumberInput" min="1" max="60" placeholder="1 ~ 50" class="todo-input" style="font-size:22px; font-weight:800; text-align:center; padding:8px 12px; width:100%; border:2px solid #000; border-radius:0;" />
+        <span style="position:absolute; right:12px; top:50%; transform:translateY(-50%); font-size:14px; font-weight:700; color:#000;">號</span>
+      </div>
+      <div id="seatInputError" style="display:none; color:#ef4444; font-size:12px; margin-top:6px; font-weight:700;">請輸入 1 到 60 之間的有效座號</div>
+    </div>
+
+    <div class="confirm-card-actions" style="display:flex; gap:8px; justify-content:center;">
+      <button type="button" class="sec-btn" id="seatModalCancelBtn" style="display:none; padding:6px 16px;" onclick="closeSeatModal()">取消</button>
+      <button type="button" class="add-btn" id="seatModalSubmitBtn" style="padding:6px 20px; font-size:13.5px;" onclick="handleSeatSubmit()">確認進入</button>
+    </div>
+  </div>
+</div>
+
 <script>
   // 自訂確認與通知卡片邏輯 (完全取代瀏覽器預設 alert / confirm)
   function customConfirm(message, title = "操作確認") {
@@ -2673,11 +2723,124 @@
     return headers;
   }
 
+  // --- 座號管理機制 (進入網站時要求輸入座號) ---
+  const SEAT_STORAGE_KEY = "ckhs_seat_number";
+
+  function getSeatNumber() {
+    try {
+      const s = localStorage.getItem(SEAT_STORAGE_KEY);
+      if (s && !isNaN(parseInt(s, 10))) {
+        const num = parseInt(s, 10);
+        if (num >= 1 && num <= 60) return num;
+      }
+    } catch(e) {}
+    return null;
+  }
+  window.getSeatNumber = getSeatNumber;
+
+  function updateSeatUI() {
+    const seat = getSeatNumber();
+    const badge = document.getElementById("seatNumberBadge");
+    if (badge) {
+      if (seat) {
+        badge.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:-1px;"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> <span>${seat} 號</span>`;
+        badge.title = `目前座號：${seat} 號 (點選可修改)`;
+      } else {
+        badge.innerHTML = `<span>未設座號</span>`;
+        badge.title = "點選設定您的班級座號";
+      }
+    }
+    updateUserUI();
+  }
+  window.updateSeatUI = updateSeatUI;
+
+  function promptSeatNumber(isManualChange = false) {
+    const overlay = document.getElementById("seatModalOverlay");
+    const card = document.getElementById("seatModalCard");
+    const input = document.getElementById("seatNumberInput");
+    const errEl = document.getElementById("seatInputError");
+    const cancelBtn = document.getElementById("seatModalCancelBtn");
+    const titleEl = document.getElementById("seatModalTitle");
+    const submitBtn = document.getElementById("seatModalSubmitBtn");
+
+    if (!overlay || !input) return;
+
+    const currentSeat = getSeatNumber();
+    input.value = currentSeat ? currentSeat : "";
+    if (errEl) errEl.style.display = "none";
+
+    if (isManualChange) {
+      titleEl.innerText = "修改座號";
+      cancelBtn.style.display = "inline-block";
+      submitBtn.innerText = "儲存變更";
+    } else {
+      titleEl.innerText = "請輸入您的座號";
+      cancelBtn.style.display = "none";
+      submitBtn.innerText = "確認進入";
+    }
+
+    card.classList.remove("is-closing");
+    overlay.classList.remove("is-closing");
+    overlay.style.animation = 'none';
+    card.style.animation = 'none';
+    overlay.offsetHeight;
+    card.offsetHeight;
+    overlay.style.animation = '';
+    card.style.animation = '';
+
+    overlay.style.display = "flex";
+    setTimeout(() => {
+      input.focus();
+      input.select();
+    }, 60);
+  }
+  window.promptSeatNumber = promptSeatNumber;
+
+  function closeSeatModal() {
+    const overlay = document.getElementById("seatModalOverlay");
+    const card = document.getElementById("seatModalCard");
+    if (!overlay || !card) return;
+    overlay.classList.add("is-closing");
+    card.classList.add("is-closing");
+    setTimeout(() => {
+      overlay.style.display = "none";
+      overlay.classList.remove("is-closing");
+      card.classList.remove("is-closing");
+    }, 180);
+  }
+  window.closeSeatModal = closeSeatModal;
+
+  function handleSeatSubmit() {
+    const input = document.getElementById("seatNumberInput");
+    const errEl = document.getElementById("seatInputError");
+    const raw = (input.value || "").trim();
+    const num = parseInt(raw, 10);
+
+    if (!raw || isNaN(num) || num < 1 || num > 60) {
+      if (errEl) {
+        errEl.style.display = "block";
+        errEl.innerText = "請輸入 1 到 60 之間的有效座號";
+      }
+      input.focus();
+      return;
+    }
+
+    localStorage.setItem(SEAT_STORAGE_KEY, String(num));
+    closeSeatModal();
+    updateSeatUI();
+    showUndoToast(`已設定座號：${num} 號`);
+  }
+  window.handleSeatSubmit = handleSeatSubmit;
+
   function updateUserUI() {
     const chip = document.getElementById("userProfileChip");
     if (!chip) return;
+    const seatNum = getSeatNumber();
+    const seatPrefix = seatNum ? `${seatNum}號 ` : "";
+
     if (isUserLoggedIn()) {
-      const name = escapeHtml(currentUser.displayName || currentUser.name || "班級成員");
+      const rawName = currentUser.displayName || currentUser.name || "班級成員";
+      const name = escapeHtml(seatPrefix + rawName);
       const admin = isCurrentUserAdmin();
       const badgeText = admin ? "管理員" : "已登入";
       let avatarHtml = "";
@@ -2700,9 +2863,10 @@
       chip.title = "正在取得 LINE 身分中";
     } else {
       currentUser = null;
+      const unauthText = seatNum ? `${seatNum}號 (未登入)` : "未登入 (點此登入)";
       chip.innerHTML = `
         <span class="user-chip-fallback">${DEFAULT_USER_SVG}</span>
-        <span class="user-chip-name">未登入 (點此登入)</span>
+        <span class="user-chip-name">${escapeHtml(unauthText)}</span>
       `;
       chip.title = "點選進行 LINE 登入";
     }
@@ -4564,10 +4728,14 @@
     if (!todosData[fullKey]) {
       todosData[fullKey] = [];
     }
+    const seatNum = getSeatNumber();
+    const rawName = currentUser.displayName || currentUser.name || "班級成員";
+    const authorName = seatNum ? `${seatNum}號 ${rawName}` : rawName;
     const authorObj = {
-      name: currentUser.displayName || currentUser.name || "班級成員",
+      name: authorName,
       pictureUrl: currentUser.pictureUrl || "",
-      userId: currentUser.userId || ""
+      userId: currentUser.userId || "",
+      seatNumber: seatNum || null
     };
     const itemCat = getItemCategory(val);
     const newItem = {
@@ -5644,6 +5812,27 @@
 
     renderStep();
     overlay.style.display = 'flex';
+  })();
+
+  // --- 進入網站時要求輸入座號 ---
+  (function initSeatCheck() {
+    const seatInput = document.getElementById("seatNumberInput");
+    if (seatInput) {
+      seatInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          handleSeatSubmit();
+        }
+      });
+    }
+    const currentSeat = getSeatNumber();
+    if (!currentSeat) {
+      setTimeout(() => {
+        promptSeatNumber(false);
+      }, 150);
+    } else {
+      updateSeatUI();
+    }
   })();
 
   // 初始化 LIFF 驗證 (失敗時僅紀錄警告，不重設使用者已登入身分)
