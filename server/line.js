@@ -676,6 +676,17 @@ function createGroupWelcomeCard(groupId, remindTime, siteUrl = 'https://smartrem
             color: '#E2E8F0',
             height: 'sm',
             action: {
+              type: 'uri',
+              label: '📖 查看完整圖文教學手冊',
+              uri: `${cleanSiteUrl}/guide`
+            }
+          },
+          {
+            type: 'button',
+            style: 'secondary',
+            color: '#E2E8F0',
+            height: 'sm',
+            action: {
               type: 'message',
               label: '查詢明日課表',
               text: '/課表'

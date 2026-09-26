@@ -1234,6 +1234,10 @@ app.get('/terms', (req, res) => {
   res.sendFile(path.join(publicDir, 'terms.html'));
 });
 
+app.get(['/guide', '/tutorial'], (req, res) => {
+  res.sendFile(path.join(publicDir, 'guide.html'));
+});
+
 // SPA fallback 路由
 app.get(/^(?!\/api).*/, (req, res) => {
   const publicIndex = path.join(publicDir, 'index.html');
