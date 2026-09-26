@@ -29,6 +29,8 @@ const {
   recordUser,
   getUser,
   setUserAdmin,
+  updateUserProfileByAdmin,
+  deleteUserByAdmin,
   getUsersList,
   authenticate,
   requireAuth,
@@ -340,6 +342,33 @@ app.post('/api/users/:userId/admin', requireAdmin, asyncHandler(async (req, res)
     const result = await setUserAdmin(req.params.userId, !!req.body.isAdmin);
     if (!result.success) {
       return res.status(result.envLocked ? 400 : 500).json({ success: false, error: result.error });
+    }
+    res.json({ success: true, data: await getUsersList() });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+}));
+
+// 4.60 管理員編輯使用者 (座號、姓名，需管理員權限)
+app.put('/api/users/:userId', requireAdmin, asyncHandler(async (req, res) => {
+  try {
+    const { displayName, seatNumber } = req.body || {};
+    const result = await updateUserProfileByAdmin(req.params.userId, { displayName, seatNumber });
+    if (!result.success) {
+      return res.status(400).json({ success: false, error: result.error });
+    }
+    res.json({ success: true, data: await getUsersList() });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+}));
+
+// 4.61 管理員刪除使用者 (需管理員權限)
+app.delete('/api/users/:userId', requireAdmin, asyncHandler(async (req, res) => {
+  try {
+    const result = await deleteUserByAdmin(req.params.userId);
+    if (!result.success) {
+      return res.status(400).json({ success: false, error: result.error });
     }
     res.json({ success: true, data: await getUsersList() });
   } catch (err) {

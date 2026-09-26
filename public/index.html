@@ -1862,8 +1862,15 @@
       }
 
       .todo-author-name {
-        display: none;
-        /* 手機小螢幕隱藏作者文字，僅保留頭像以騰出閱讀寬度 */
+        display: inline-block;
+        font-size: 11px;
+        color: #475569;
+        font-weight: 600;
+        max-width: 65px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        vertical-align: middle;
       }
 
       .delete-btn,
@@ -2232,7 +2239,7 @@
         <button class="small-settings-btn" id="shareMiniAppBtn" onclick="shareMiniApp()" style="display:none;"
           title="分享課表至 LINE 好友或群組">分享</button>
         <a href="/guide" class="small-settings-btn" style="text-decoration:none; display:inline-flex; align-items:center;" title="完整使用教學與功能圖文介紹">教學</a>
-        <button class="small-settings-btn" onclick="openSettingsModal()" title="LINE 推播與系統設定">設定</button>
+        <button class="small-settings-btn" id="adminSettingsBtn" onclick="openSettingsModal()" style="display:none;" title="LINE 推播與系統設定">設定</button>
       </div>
     </div>
 
@@ -3174,6 +3181,12 @@
         <span class="user-chip-name">${escapeHtml(unauthText)}</span>
       `;
         chip.title = "點選進行 LINE 登入";
+      }
+
+      // 僅在確認管理員身分後才顯示設定按鈕
+      const adminBtn = document.getElementById("adminSettingsBtn");
+      if (adminBtn) {
+        adminBtn.style.display = (isUserLoggedIn() && isCurrentUserAdmin()) ? "inline-flex" : "none";
       }
     }
 
@@ -4828,7 +4841,8 @@
         right.className = "todo-item-right";
 
         const author = item.author || null;
-        const authorName = author ? (author.displayName || author.name || "班級成員") : "系統";
+        const seatStr = (author && author.seatNumber) ? `(${author.seatNumber}號) ` : '';
+        const authorName = author ? (seatStr + (author.displayName || author.name || "班級成員")) : "系統";
         const authorBadge = document.createElement("div");
         authorBadge.className = "todo-author-badge";
         authorBadge.title = `發布者: ${authorName}`;
@@ -5242,41 +5256,150 @@
           container.innerHTML = "";
           loadedUsers.forEach(u => {
             const row = document.createElement("div");
-            row.style.cssText = "display:flex; align-items:center; gap:8px; padding:6px 4px; border-bottom:1px solid #F1F5F9;";
+            row.style.cssText = "display:flex; flex-direction:column; gap:4px; padding:8px 6px; border-bottom:1px solid #E2E8F0;";
+
+            const topRow = document.createElement("div");
+            topRow.style.cssText = "display:flex; align-items:center; gap:8px;";
+
             if (u.picture_url) {
               const img = document.createElement("img");
               img.src = u.picture_url;
-              img.style.cssText = "width:28px; height:28px; border-radius:50%; flex:none;";
+              img.style.cssText = "width:30px; height:30px; border-radius:50%; flex:none; border:1px solid #000;";
               img.onerror = () => { img.style.display = 'none'; };
-              row.appendChild(img);
+              topRow.appendChild(img);
             }
+
             const name = escapeHtml(u.display_name || u.user_id || '未知使用者');
             const info = document.createElement("div");
             info.style.cssText = "flex:1; min-width:0;";
-            info.innerHTML = `<div style="font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${name}
-            ${u.is_admin ? '<span style="color:#059669; font-size:11px; font-weight:400;">管理員</span>' : ''}
-            ${u.is_env_admin ? '<span style="color:#7C3AED; font-size:11px; font-weight:400;">環境變數</span>' : ''}</div>
-            <div style="font-size:11px; color:#94a3b8;">${escapeHtml(u.user_id)}${u.last_seen ? ' · ' + escapeHtml(String(u.last_seen).slice(0, 10)) : ''}</div>`;
-            row.appendChild(info);
 
-            const btn = document.createElement("button");
-            btn.type = "button";
+            const seatBadge = (u.seat_number !== null && u.seat_number !== undefined && u.seat_number !== '')
+              ? `<span style="display:inline-block; border:1px solid #000; background:#000; color:#fff; font-size:11px; font-weight:bold; padding:0 5px; margin-right:4px;">${escapeHtml(String(u.seat_number))} 號</span>`
+              : `<span style="display:inline-block; border:1px solid #cbd5e1; background:#f8fafc; color:#94a3b8; font-size:10px; padding:0 4px; margin-right:4px;">未設座號</span>`;
+
+            info.innerHTML = `
+              <div style="font-size:13px; font-weight:600; display:flex; align-items:center; flex-wrap:wrap; gap:2px;">
+                ${seatBadge}
+                <span>${name}</span>
+                ${u.is_admin ? '<span style="color:#059669; font-size:11px; font-weight:bold; margin-left:3px;">[管理員]</span>' : ''}
+                ${u.is_env_admin ? '<span style="color:#7C3AED; font-size:11px; font-weight:bold; margin-left:3px;">[環境變數]</span>' : ''}
+              </div>
+              <div style="font-size:10.5px; color:#64748b; margin-top:2px;">
+                ${escapeHtml(u.user_id)}${u.last_seen ? ' · 最後上線: ' + escapeHtml(String(u.last_seen).slice(0, 10)) : ''}
+              </div>
+            `;
+            topRow.appendChild(info);
+
+            // 操作按鈕群
+            const btnGroup = document.createElement("div");
+            btnGroup.style.cssText = "display:flex; align-items:center; gap:4px; flex-wrap:wrap; justify-content:flex-end; margin-top:2px;";
+
+            // 1. 編輯按鈕
+            const editBtn = document.createElement("button");
+            editBtn.type = "button";
+            editBtn.className = "small-settings-btn";
+            editBtn.innerText = "編輯";
+            editBtn.title = "編輯該使用者座號與暱稱";
+            btnGroup.appendChild(editBtn);
+
+            // 2. 管理員權限按鈕
+            const adminBtn = document.createElement("button");
+            adminBtn.type = "button";
             const isMgr = !!(u.is_admin || u.is_env_admin);
-            btn.className = isMgr ? "sec-btn" : "add-btn";
-            btn.style.cssText = "padding:4px 10px; font-size:12px; flex:none;";
+            adminBtn.className = "small-settings-btn";
             if (u.is_env_admin) {
-              btn.innerText = "環境管理";
-              btn.disabled = true;
-              btn.style.opacity = "0.5";
-              btn.title = "此帳號由 ADMIN_USER_IDS 環境變數管理";
+              adminBtn.innerText = "環境管理";
+              adminBtn.disabled = true;
+              adminBtn.style.opacity = "0.5";
+              adminBtn.title = "此帳號由 ADMIN_USER_IDS 環境變數管理";
             } else if (isMgr) {
-              btn.innerText = "取消管理員";
-              btn.onclick = () => toggleUserAdmin(u.user_id, false, btn);
+              adminBtn.innerText = "取消管理員";
+              adminBtn.onclick = () => toggleUserAdmin(u.user_id, false, adminBtn);
             } else {
-              btn.innerText = "設為管理員";
-              btn.onclick = () => toggleUserAdmin(u.user_id, true, btn);
+              adminBtn.innerText = "設為管理員";
+              adminBtn.onclick = () => toggleUserAdmin(u.user_id, true, adminBtn);
             }
-            row.appendChild(btn);
+            btnGroup.appendChild(adminBtn);
+
+            // 3. 刪除按鈕
+            if (!u.is_env_admin) {
+              const delBtn = document.createElement("button");
+              delBtn.type = "button";
+              delBtn.className = "small-settings-btn";
+              delBtn.style.color = "#dc2626";
+              delBtn.style.borderColor = "#dc2626";
+              delBtn.innerText = "刪除";
+              delBtn.title = "從系統中刪除此使用者";
+              delBtn.onclick = () => deleteUserByAdminAction(u.user_id, u.display_name || u.user_id, delBtn);
+              btnGroup.appendChild(delBtn);
+            }
+
+            // 行內編輯表單容器 (預設隱藏)
+            const editForm = document.createElement("div");
+            editForm.style.cssText = "display:none; align-items:center; gap:6px; margin-top:6px; padding:6px; background:#f8fafc; border:1px solid #000; flex-wrap:wrap;";
+            editForm.innerHTML = `
+              <span style="font-size:12px; font-weight:bold;">座號:</span>
+              <input type="number" min="1" max="99" class="edit-user-seat" value="${u.seat_number || ''}" placeholder="1-99" style="width:55px; font-size:12px; padding:2px 4px; border:1px solid #000; font-family:inherit;" />
+              <span style="font-size:12px; font-weight:bold; margin-left:4px;">姓名:</span>
+              <input type="text" class="edit-user-name" value="${escapeHtml(u.display_name || '')}" placeholder="顯示名稱" style="width:110px; font-size:12px; padding:2px 4px; border:1px solid #000; font-family:inherit;" />
+              <button type="button" class="small-settings-btn save-edit-btn" style="background:#000; color:#fff;">儲存</button>
+              <button type="button" class="small-settings-btn cancel-edit-btn">取消</button>
+            `;
+
+            editBtn.onclick = () => {
+              const isVisible = editForm.style.display === "flex";
+              editForm.style.display = isVisible ? "none" : "flex";
+              editBtn.innerText = isVisible ? "編輯" : "收合";
+            };
+
+            const cancelBtn = editForm.querySelector(".cancel-edit-btn");
+            cancelBtn.onclick = () => {
+              editForm.style.display = "none";
+              editBtn.innerText = "編輯";
+            };
+
+            const saveBtn = editForm.querySelector(".save-edit-btn");
+            saveBtn.onclick = async () => {
+              const seatVal = editForm.querySelector(".edit-user-seat").value.trim();
+              const nameVal = editForm.querySelector(".edit-user-name").value.trim();
+              if (!nameVal) {
+                await customAlert("使用者姓名不可為空。", "輸入錯誤");
+                return;
+              }
+              if (seatVal !== '') {
+                const sNum = parseInt(seatVal, 10);
+                if (isNaN(sNum) || sNum < 1 || sNum > 99) {
+                  await customAlert("座號必須為 1 至 99 的數字。", "輸入錯誤");
+                  return;
+                }
+              }
+              saveBtn.disabled = true;
+              saveBtn.innerText = "儲存中...";
+              try {
+                const res = await fetch(`/api/users/${encodeURIComponent(u.user_id)}`, {
+                  method: 'PUT',
+                  headers: Object.assign({}, getAdminHeaders(), { 'Content-Type': 'application/json' }),
+                  body: JSON.stringify({ displayName: nameVal, seatNumber: seatVal || null })
+                });
+                const json = await res.json();
+                if (json.success) {
+                  await loadUserList();
+                  await customAlert("使用者資料已成功更新。", "設定完成");
+                } else {
+                  saveBtn.disabled = false;
+                  saveBtn.innerText = "儲存";
+                  await customAlert("更新失敗：" + (json.error || "未知錯誤"), "更新失敗");
+                }
+              } catch (e) {
+                saveBtn.disabled = false;
+                saveBtn.innerText = "儲存";
+                await customAlert("連線錯誤，無法更新資料。", "連線錯誤");
+              }
+            };
+
+            row.appendChild(topRow);
+            row.appendChild(btnGroup);
+            row.appendChild(editForm);
             container.appendChild(row);
           });
         } else {
@@ -5288,6 +5411,41 @@
         }
       } catch (e) {
         container.innerHTML = '<div style="font-size:12px; color:#DC2626; padding:10px; text-align:center;">無法載入使用者清單</div>';
+      }
+    }
+
+    async function deleteUserByAdminAction(userId, userName, btnEl) {
+      const ok = await customConfirm(
+        `確定要刪除使用者「${userName}」嗎？\n\n刪除後該使用者將從名單中移除，其現有的登入憑證也將一併失效。`,
+        "刪除使用者確認"
+      );
+      if (!ok) return;
+      if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.innerText = "刪除中...";
+      }
+      try {
+        const res = await fetch(`/api/users/${encodeURIComponent(userId)}`, {
+          method: 'DELETE',
+          headers: getAdminHeaders()
+        });
+        const json = await res.json();
+        if (json.success) {
+          await loadUserList();
+          await customAlert(`已成功刪除使用者「${userName}」。`, "刪除成功");
+        } else {
+          if (btnEl) {
+            btnEl.disabled = false;
+            btnEl.innerText = "刪除";
+          }
+          await customAlert("刪除失敗：" + (json.error || "未知錯誤"), "刪除失敗");
+        }
+      } catch (e) {
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.innerText = "刪除";
+        }
+        await customAlert("連線錯誤，無法刪除使用者。", "連線錯誤");
       }
     }
 

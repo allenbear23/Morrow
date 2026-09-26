@@ -83,6 +83,66 @@ async function setUserAdmin(userId, isAdmin) {
 }
 
 /**
+ * 管理員編輯使用者資訊 (座號、顯示名稱)
+ */
+async function updateUserProfileByAdmin(userId, { displayName, seatNumber }) {
+  const uid = String(userId || '').trim();
+  if (!uid) return { success: false, error: '缺少 userId' };
+
+  let cleanSeat = null;
+  if (seatNumber !== undefined && seatNumber !== null && seatNumber !== '') {
+    const parsed = parseInt(seatNumber, 10);
+    if (!isNaN(parsed) && parsed >= 1 && parsed <= 99) {
+      cleanSeat = parsed;
+    } else {
+      return { success: false, error: '座號必須為 1 至 99 之間的數字' };
+    }
+  }
+
+  const cleanName = String(displayName || '').trim();
+  if (!cleanName) {
+    return { success: false, error: '使用者名稱不可為空' };
+  }
+
+  try {
+    await db.run(`
+      UPDATE users
+      SET display_name = ?, seat_number = ?
+      WHERE user_id = ?
+    `, [cleanName, cleanSeat, uid]);
+
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * 管理員刪除使用者
+ */
+async function deleteUserByAdmin(userId) {
+  const uid = String(userId || '').trim();
+  if (!uid) return { success: false, error: '缺少 userId' };
+
+  const envAdmins = (process.env.ADMIN_USER_IDS || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  if (envAdmins.includes(uid)) {
+    return { success: false, error: '此帳號為環境變數指定之管理員，無法刪除' };
+  }
+
+  try {
+    await db.run('DELETE FROM users WHERE user_id = ?', [uid]);
+    await db.run('DELETE FROM admin_users WHERE user_id = ?', [uid]);
+    await db.run('DELETE FROM sessions WHERE user_id = ?', [uid]);
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+/**
  * 取得使用者清單 (管理員後台用)
  * 去重且保留 session 中最後見到的顯示名稱
  */
@@ -431,6 +491,8 @@ module.exports = {
   recordUser,
   getUser,
   setUserAdmin,
+  updateUserProfileByAdmin,
+  deleteUserByAdmin,
   getUsersList,
   authenticate,
   requireAuth,
