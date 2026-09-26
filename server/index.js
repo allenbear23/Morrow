@@ -4,7 +4,16 @@ const cors = require('cors');
 const path = require('path');
 const db = require('./db');
 const { getSettings, getSetting } = require('./config');
-const { initScheduler, getTomorrowScheduleData, sendTomorrowReminder, getAllTodos } = require('./scheduler');
+const { initScheduler, initSeatRemindersScheduler, getTomorrowScheduleData, sendTomorrowReminder, getAllTodos } = require('./scheduler');
+const {
+  getAllSeatReminders,
+  getSeatReminderById,
+  createSeatReminder,
+  updateSeatReminder,
+  deleteSeatReminder,
+  resetSeatReminderState,
+  executeSeatReminder
+} = require('./seatReminders');
 const {
   sendLinePushMessage,
   sendLineReplyMessage,
@@ -15,6 +24,7 @@ const {
   exchangeLineAuthCode,
   createGroupWelcomeCard,
   createGroupBindCard,
+  createGroupInfoCard,
   createUserProfileCard,
   createAiTaskConfirmationCard,
   getLineUserProfile
@@ -28,6 +38,8 @@ const {
   recordUser,
   getUser,
   setUserAdmin,
+  updateUserProfileByAdmin,
+  deleteUserByAdmin,
   getUsersList,
   authenticate,
   requireAuth,
@@ -339,6 +351,33 @@ app.post('/api/users/:userId/admin', requireAdmin, asyncHandler(async (req, res)
     const result = await setUserAdmin(req.params.userId, !!req.body.isAdmin);
     if (!result.success) {
       return res.status(result.envLocked ? 400 : 500).json({ success: false, error: result.error });
+    }
+    res.json({ success: true, data: await getUsersList() });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+}));
+
+// 4.60 管理員編輯使用者 (座號、姓名，需管理員權限)
+app.put('/api/users/:userId', requireAdmin, asyncHandler(async (req, res) => {
+  try {
+    const { displayName, seatNumber } = req.body || {};
+    const result = await updateUserProfileByAdmin(req.params.userId, { displayName, seatNumber });
+    if (!result.success) {
+      return res.status(400).json({ success: false, error: result.error });
+    }
+    res.json({ success: true, data: await getUsersList() });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+}));
+
+// 4.61 管理員刪除使用者 (需管理員權限)
+app.delete('/api/users/:userId', requireAdmin, asyncHandler(async (req, res) => {
+  try {
+    const result = await deleteUserByAdmin(req.params.userId);
+    if (!result.success) {
+      return res.status(400).json({ success: false, error: result.error });
     }
     res.json({ success: true, data: await getUsersList() });
   } catch (err) {
@@ -707,16 +746,53 @@ app.get('/api/preview-tomorrow', requireAdmin, asyncHandler(async (req, res) => 
 // 9. 手動發送測試訊息到 LINE (需管理員權限)
 app.post('/api/send-test', requireAdmin, asyncHandler(async (req, res) => {
   try {
-    const force = req.body && (req.body.force === true || req.body.force === 'true');
-    const result = await sendTomorrowReminder(new Date(), { forceSend: force });
-    if (result && result.skipped) {
-      res.json({ success: true, message: `明日 (${result.date} ${result.dayName}) 為週末假日，已依設定跳過發送卡片。`, result });
-    } else {
-      res.json({ success: true, message: '明日課表已成功推播至 LINE！', result });
-    }
+    // 手動測試發送一律強制發送 (forceSend: true)，不被週末略過限制攔截
+    const result = await sendTomorrowReminder(new Date(), { forceSend: true });
+    console.log('[Send-Test] 測試發送成功:', result);
+    res.json({ success: true, message: '明日課表與提醒已成功推播至 LINE 群組！', result });
   } catch (err) {
+    console.error('[Send-Test] 測試發送失敗:', err.message);
     res.status(400).json({ success: false, error: err.message });
   }
+}));
+
+// 9.1 客製化座號提醒系統 API (需管理員權限)
+app.get('/api/seat-reminders', requireAdmin, asyncHandler(async (req, res) => {
+  const items = await getAllSeatReminders();
+  res.json({ success: true, data: items });
+}));
+
+app.post('/api/seat-reminders', requireAdmin, asyncHandler(async (req, res) => {
+  const item = await createSeatReminder(req.body);
+  await initSeatRemindersScheduler();
+  res.json({ success: true, data: item, message: '客製化座號提醒已成功建立！' });
+}));
+
+app.put('/api/seat-reminders/:id', requireAdmin, asyncHandler(async (req, res) => {
+  const item = await updateSeatReminder(req.params.id, req.body);
+  await initSeatRemindersScheduler();
+  res.json({ success: true, data: item, message: '客製化座號提醒已更新！' });
+}));
+
+app.delete('/api/seat-reminders/:id', requireAdmin, asyncHandler(async (req, res) => {
+  await deleteSeatReminder(req.params.id);
+  await initSeatRemindersScheduler();
+  res.json({ success: true, message: '座號提醒已刪除' });
+}));
+
+app.post('/api/seat-reminders/:id/reset', requireAdmin, asyncHandler(async (req, res) => {
+  const item = await resetSeatReminderState(req.params.id);
+  res.json({ success: true, data: item, message: '已重設該提醒之進度紀錄' });
+}));
+
+app.post('/api/seat-reminders/:id/trigger', requireAdmin, asyncHandler(async (req, res) => {
+  const sendLine = req.body && (req.body.sendLine === true || req.body.sendLine === 'true');
+  const result = await executeSeatReminder(req.params.id, { sendLine, dryRun: false });
+  res.json({
+    success: true,
+    data: result,
+    message: sendLine ? `已排定號碼（${result.assignedList.map(a => a.label).join('、')}）並成功推播至 LINE 群組！` : `已排定號碼：${result.assignedList.map(a => a.label).join('、')}`
+  });
 }));
 
 // 輔助函式：記錄或更新已加入的 LINE 群組資訊
@@ -1013,21 +1089,15 @@ app.post('/api/webhook', asyncHandler(async (req, res) => {
       if (groupId) {
         console.log(`[LINE Webhook] 偵測到群組 ID: ${groupId}`);
         await upsertSetting('last_detected_group_id', groupId);
-
         recordLineGroup(token, groupId).catch(() => {});
-
-        if (!settings.line_group_id) {
-          await upsertSetting('line_group_id', groupId);
-          console.log(`[LINE Webhook] 系統尚未綁定群組，已自動將此群組設為推播目標: ${groupId}`);
-        }
       }
 
       const siteUrl = (await getSetting('site_url')) || process.env.SITE_URL || 'https://smartreminder-cwaw.onrender.com';
 
-      // 1. 機器人進群歡迎卡片
+      // 1. 機器人進群歡迎卡片 (僅記錄群組資訊，不自動覆蓋推播目標)
       if (evt.type === 'join' && groupId && evt.replyToken && token) {
         try {
-          await upsertSetting('line_group_id', groupId);
+          await recordLineGroup(token, groupId).catch(() => {});
           const welcomeCard = createGroupWelcomeCard(groupId, settings.remind_time, siteUrl);
           await sendLineReplyMessage(token, evt.replyToken, welcomeCard);
         } catch (err) {
@@ -1039,25 +1109,66 @@ app.post('/api/webhook', asyncHandler(async (req, res) => {
       if (evt.type === 'message' && evt.message && evt.message.type === 'text' && evt.replyToken && token) {
         const text = evt.message.text.trim();
 
-        if (text === '課表' || text === '明日課表' || text === '明天課表') {
-          try {
-            const data = await getTomorrowScheduleData();
-            await sendLineReplyMessage(token, evt.replyToken, data.flexMessage);
-          } catch (err) {
-            console.error('[LINE Webhook] 課表查詢卡片回覆失敗:', err.message);
-          }
-        } else if (text === '群組ID' || text === '群組id' || text === '綁定' || text === '綁定群組') {
-          try {
-            if (groupId) {
-              await upsertSetting('line_group_id', groupId);
-              const bindCard = createGroupBindCard(groupId, siteUrl);
-              await sendLineReplyMessage(token, evt.replyToken, bindCard);
-            } else {
-              const personalCard = createUserProfileCard(source.userId, siteUrl);
-              await sendLineReplyMessage(token, evt.replyToken, personalCard);
+        // 嚴格規範：所有查詢指令必須以 / 或 ／ 開頭，避免群組日常對話誤觸
+        const isSlashCmd = text.startsWith('/') || text.startsWith('／');
+
+        if (isSlashCmd) {
+          const cleanCmd = text.replace(/^[/／]/, '').trim();
+          const cleanCmdLower = cleanCmd.toLowerCase();
+
+          if (cleanCmd === '課表' || cleanCmd === '明日課表' || cleanCmd === '明天課表') {
+            try {
+              const data = await getTomorrowScheduleData();
+              await sendLineReplyMessage(token, evt.replyToken, data.flexMessage);
+            } catch (err) {
+              console.error('[LINE Webhook] 課表查詢卡片回覆失敗:', err.message);
             }
-          } catch (err) {
-            console.error('[LINE Webhook] 綁定卡片回覆失敗:', err.message);
+          } else if (cleanCmdLower === '群組id' || cleanCmdLower === 'groupid') {
+            // 純查詢群組 ID，不允許未經授權變更推播目標
+            try {
+              if (groupId) {
+                const infoCard = createGroupInfoCard(groupId, groupId === settings.line_group_id, siteUrl);
+                await sendLineReplyMessage(token, evt.replyToken, infoCard);
+              } else {
+                const personalCard = createUserProfileCard(source.userId, siteUrl);
+                await sendLineReplyMessage(token, evt.replyToken, personalCard);
+              }
+            } catch (err) {
+              console.error('[LINE Webhook] 群組資訊查詢失敗:', err.message);
+            }
+          } else if (cleanCmd === '綁定' || cleanCmd === '綁定群組' || cleanCmdLower === 'bind') {
+            // 嚴格防護：只有系統管理員可以修改推播目標群組
+            try {
+              if (!groupId) {
+                await sendLineReplyMessage(token, evt.replyToken, {
+                  type: 'text',
+                  text: 'ℹ️ 綁定指令僅限於 LINE 群組中使用。'
+                });
+              } else {
+                const isAdmin = await checkUserIsAdmin(source.userId, '', true);
+                if (!isAdmin) {
+                  await sendLineReplyMessage(token, evt.replyToken, {
+                    type: 'text',
+                    text: '⛔ 權限不足：推播群組設定僅限「系統管理員」操作。\n若需指定此群組為每日提醒推播目標，請由管理員登入網站後台設定。'
+                  });
+                } else {
+                  await upsertSetting('line_group_id', groupId);
+                  settings.line_group_id = groupId;
+                  const bindCard = createGroupBindCard(groupId, siteUrl);
+                  await sendLineReplyMessage(token, evt.replyToken, bindCard);
+                  console.log(`[LINE Webhook] 管理員 (${source.userId}) 成功將推播群組設定為: ${groupId}`);
+                }
+              }
+            } catch (err) {
+              console.error('[LINE Webhook] 綁定處理失敗:', err.message);
+            }
+          } else if (cleanCmd === '介紹' || cleanCmd === '使用說明' || cleanCmd === '功能' || cleanCmd === '說明' || cleanCmdLower === 'help' || cleanCmd === '?') {
+            try {
+              const welcomeCard = createGroupWelcomeCard(groupId || '個人頻道', settings.remind_time, siteUrl);
+              await sendLineReplyMessage(token, evt.replyToken, welcomeCard);
+            } catch (err) {
+              console.error('[LINE Webhook] 介紹卡片回覆失敗:', err.message);
+            }
           }
         } else if (/[@＠]威寶/i.test(text)) {
           // 嚴格限制：僅採納來自「官方推播群組」之 @威寶 訊息
@@ -1196,6 +1307,10 @@ app.get('/privacy', (req, res) => {
 
 app.get('/terms', (req, res) => {
   res.sendFile(path.join(publicDir, 'terms.html'));
+});
+
+app.get(['/guide', '/tutorial'], (req, res) => {
+  res.sendFile(path.join(publicDir, 'guide.html'));
 });
 
 // SPA fallback 路由

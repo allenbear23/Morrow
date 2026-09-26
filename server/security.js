@@ -1,9 +1,10 @@
+require('dotenv').config();
 const crypto = require('crypto');
 const db = require('./db');
 
 // SESSION_SECRET 不再含任何硬編碼 fallback。
 // 未設定時每次啟動產生新隨機密鑰，確保即使原始碼外洩也無法偽造簽章。
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const SESSION_SECRET = (process.env.SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 天
 
 /**
@@ -76,6 +77,66 @@ async function setUserAdmin(userId, isAdmin) {
       await db.run(`DELETE FROM admin_users WHERE user_id = ?`, [uid]);
       await db.run(`UPDATE users SET is_admin = 0 WHERE user_id = ?`, [uid]);
     }
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * 管理員編輯使用者資訊 (座號、顯示名稱)
+ */
+async function updateUserProfileByAdmin(userId, { displayName, seatNumber }) {
+  const uid = String(userId || '').trim();
+  if (!uid) return { success: false, error: '缺少 userId' };
+
+  let cleanSeat = null;
+  if (seatNumber !== undefined && seatNumber !== null && seatNumber !== '') {
+    const parsed = parseInt(seatNumber, 10);
+    if (!isNaN(parsed) && parsed >= 1 && parsed <= 99) {
+      cleanSeat = parsed;
+    } else {
+      return { success: false, error: '座號必須為 1 至 99 之間的數字' };
+    }
+  }
+
+  const cleanName = String(displayName || '').trim();
+  if (!cleanName) {
+    return { success: false, error: '使用者名稱不可為空' };
+  }
+
+  try {
+    await db.run(`
+      UPDATE users
+      SET display_name = ?, seat_number = ?
+      WHERE user_id = ?
+    `, [cleanName, cleanSeat, uid]);
+
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * 管理員刪除使用者
+ */
+async function deleteUserByAdmin(userId) {
+  const uid = String(userId || '').trim();
+  if (!uid) return { success: false, error: '缺少 userId' };
+
+  const envAdmins = (process.env.ADMIN_USER_IDS || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  if (envAdmins.includes(uid)) {
+    return { success: false, error: '此帳號為環境變數指定之管理員，無法刪除' };
+  }
+
+  try {
+    await db.run('DELETE FROM users WHERE user_id = ?', [uid]);
+    await db.run('DELETE FROM admin_users WHERE user_id = ?', [uid]);
+    await db.run('DELETE FROM sessions WHERE user_id = ?', [uid]);
     return { success: true };
   } catch (err) {
     return { success: false, error: err.message };
@@ -431,6 +492,8 @@ module.exports = {
   recordUser,
   getUser,
   setUserAdmin,
+  updateUserProfileByAdmin,
+  deleteUserByAdmin,
   getUsersList,
   authenticate,
   requireAuth,
