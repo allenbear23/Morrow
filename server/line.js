@@ -982,6 +982,116 @@ async function getLineUserProfile(token, userId, groupId = null) {
   return null;
 }
 
+function createGroupInfoCard(groupId, isCurrentPushTarget = false, siteUrl = 'https://smartreminder-cwaw.onrender.com') {
+  const cleanSiteUrl = (siteUrl || 'https://smartreminder-cwaw.onrender.com').replace(/\/+$/, '');
+  const statusBadgeBg = isCurrentPushTarget ? '#D1FAE5' : '#F1F5F9';
+  const statusBadgeColor = isCurrentPushTarget ? '#059669' : '#64748B';
+  const statusText = isCurrentPushTarget ? '目前推播目標' : '未設為推播目標';
+
+  return {
+    type: 'flex',
+    altText: `群組識別碼：${groupId}`,
+    contents: {
+      type: 'bubble',
+      size: 'mega',
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: 'xl',
+        contents: [
+          {
+            type: 'box',
+            layout: 'horizontal',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            contents: [
+              {
+                type: 'text',
+                text: '群組識別資訊',
+                weight: 'bold',
+                size: 'xl',
+                color: '#0F172A'
+              },
+              {
+                type: 'box',
+                layout: 'horizontal',
+                backgroundColor: statusBadgeBg,
+                cornerRadius: 'sm',
+                paddingStart: 'sm',
+                paddingEnd: 'sm',
+                paddingTop: 'xs',
+                paddingBottom: 'xs',
+                contents: [
+                  {
+                    type: 'text',
+                    text: statusText,
+                    size: 'xxs',
+                    color: statusBadgeColor,
+                    weight: 'bold'
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            type: 'separator',
+            margin: 'md',
+            color: '#0F172A'
+          },
+          {
+            type: 'box',
+            layout: 'vertical',
+            margin: 'lg',
+            spacing: 'sm',
+            contents: [
+              {
+                type: 'text',
+                text: '群組 Group ID：',
+                size: 'sm',
+                color: '#334155',
+                weight: 'bold'
+              },
+              {
+                type: 'text',
+                text: groupId || '未知',
+                size: 'xs',
+                color: '#64748B',
+                wrap: true
+              },
+              {
+                type: 'text',
+                text: 'ℹ️ 提示：為保護班級課表安全，推播群組設定僅限「系統管理員」操作。',
+                size: 'xxs',
+                color: '#94A3B8',
+                wrap: true,
+                margin: 'sm'
+              }
+            ]
+          }
+        ]
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: 'md',
+        contents: [
+          {
+            type: 'button',
+            action: {
+              type: 'uri',
+              label: '開啟班級課表網站',
+              uri: cleanSiteUrl
+            },
+            style: 'primary',
+            color: '#0F172A',
+            height: 'sm'
+          }
+        ]
+      }
+    }
+  };
+}
+
 module.exports = {
   CATEGORY_META,
   verifyLineIdToken,
@@ -995,6 +1105,7 @@ module.exports = {
   formatScheduleMessage,
   createGroupWelcomeCard,
   createGroupBindCard,
+  createGroupInfoCard,
   createUserProfileCard,
   createAiTaskConfirmationCard,
   getLineUserProfile

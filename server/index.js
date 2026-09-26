@@ -15,6 +15,7 @@ const {
   exchangeLineAuthCode,
   createGroupWelcomeCard,
   createGroupBindCard,
+  createGroupInfoCard,
   createUserProfileCard,
   createAiTaskConfirmationCard,
   getLineUserProfile
@@ -1013,21 +1014,15 @@ app.post('/api/webhook', asyncHandler(async (req, res) => {
       if (groupId) {
         console.log(`[LINE Webhook] 偵測到群組 ID: ${groupId}`);
         await upsertSetting('last_detected_group_id', groupId);
-
         recordLineGroup(token, groupId).catch(() => {});
-
-        if (!settings.line_group_id) {
-          await upsertSetting('line_group_id', groupId);
-          console.log(`[LINE Webhook] 系統尚未綁定群組，已自動將此群組設為推播目標: ${groupId}`);
-        }
       }
 
       const siteUrl = (await getSetting('site_url')) || process.env.SITE_URL || 'https://smartreminder-cwaw.onrender.com';
 
-      // 1. 機器人進群歡迎卡片
+      // 1. 機器人進群歡迎卡片 (僅記錄群組資訊，不自動覆蓋推播目標)
       if (evt.type === 'join' && groupId && evt.replyToken && token) {
         try {
-          await upsertSetting('line_group_id', groupId);
+          await recordLineGroup(token, groupId).catch(() => {});
           const welcomeCard = createGroupWelcomeCard(groupId, settings.remind_time, siteUrl);
           await sendLineReplyMessage(token, evt.replyToken, welcomeCard);
         } catch (err) {
@@ -1053,18 +1048,44 @@ app.post('/api/webhook', asyncHandler(async (req, res) => {
             } catch (err) {
               console.error('[LINE Webhook] 課表查詢卡片回覆失敗:', err.message);
             }
-          } else if (cleanCmdLower === '群組id' || cleanCmd === '綁定' || cleanCmd === '綁定群組' || cleanCmdLower === 'groupid' || cleanCmdLower === 'bind') {
+          } else if (cleanCmdLower === '群組id' || cleanCmdLower === 'groupid') {
+            // 純查詢群組 ID，不允許未經授權變更推播目標
             try {
               if (groupId) {
-                await upsertSetting('line_group_id', groupId);
-                const bindCard = createGroupBindCard(groupId, siteUrl);
-                await sendLineReplyMessage(token, evt.replyToken, bindCard);
+                const infoCard = createGroupInfoCard(groupId, groupId === settings.line_group_id, siteUrl);
+                await sendLineReplyMessage(token, evt.replyToken, infoCard);
               } else {
                 const personalCard = createUserProfileCard(source.userId, siteUrl);
                 await sendLineReplyMessage(token, evt.replyToken, personalCard);
               }
             } catch (err) {
-              console.error('[LINE Webhook] 綁定卡片回覆失敗:', err.message);
+              console.error('[LINE Webhook] 群組資訊查詢失敗:', err.message);
+            }
+          } else if (cleanCmd === '綁定' || cleanCmd === '綁定群組' || cleanCmdLower === 'bind') {
+            // 嚴格防護：只有系統管理員可以修改推播目標群組
+            try {
+              if (!groupId) {
+                await sendLineReplyMessage(token, evt.replyToken, {
+                  type: 'text',
+                  text: 'ℹ️ 綁定指令僅限於 LINE 群組中使用。'
+                });
+              } else {
+                const isAdmin = await checkUserIsAdmin(source.userId, '', true);
+                if (!isAdmin) {
+                  await sendLineReplyMessage(token, evt.replyToken, {
+                    type: 'text',
+                    text: '⛔ 權限不足：推播群組設定僅限「系統管理員」操作。\n若需指定此群組為每日提醒推播目標，請由管理員登入網站後台設定。'
+                  });
+                } else {
+                  await upsertSetting('line_group_id', groupId);
+                  settings.line_group_id = groupId;
+                  const bindCard = createGroupBindCard(groupId, siteUrl);
+                  await sendLineReplyMessage(token, evt.replyToken, bindCard);
+                  console.log(`[LINE Webhook] 管理員 (${source.userId}) 成功將推播群組設定為: ${groupId}`);
+                }
+              }
+            } catch (err) {
+              console.error('[LINE Webhook] 綁定處理失敗:', err.message);
             }
           } else if (cleanCmd === '介紹' || cleanCmd === '使用說明' || cleanCmd === '功能' || cleanCmd === '說明' || cleanCmdLower === 'help' || cleanCmd === '?') {
             try {
