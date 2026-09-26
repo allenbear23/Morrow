@@ -781,9 +781,15 @@ setInterval(() => {
 async function appendTasksToTodos(tasks, authorInfo) {
   const currentTodos = (await getAllTodos()) || {};
   for (const t of tasks) {
-    const fullKey = t.full_key;
-    if (!currentTodos[fullKey]) {
-      currentTodos[fullKey] = [];
+    const weekNum = t.week_num || 1;
+    const dayOfWeek = t.day_of_week || 1;
+    const periodNum = t.period_num || 1;
+    
+    // 首頁 slotKey 規範: ${periodNum}-${dayOfWeek} (節次-星期)
+    const standardKey = `w${weekNum}_${periodNum}-${dayOfWeek}`;
+
+    if (!currentTodos[standardKey]) {
+      currentTodos[standardKey] = [];
     }
     const cat = t.category || 'other';
     const prefixes = {
@@ -793,18 +799,34 @@ async function appendTasksToTodos(tasks, authorInfo) {
       other: '[事項] '
     };
     const prefix = prefixes[cat] || '';
+    const cleanContent = String(t.content || '').trim();
+    const cleanSubject = String(t.subject || '').trim();
+    let textToStore = cleanContent;
+    if (cleanSubject && !cleanContent.includes(cleanSubject)) {
+      textToStore = `${cleanSubject}：${cleanContent}`;
+    }
+
     const taskItem = {
-      text: prefix + t.content,
+      text: prefix + textToStore,
       category: cat,
       done: false,
       author: {
         name: authorInfo?.name || '班級成員',
+        displayName: authorInfo?.displayName || authorInfo?.name || '班級成員',
         pictureUrl: authorInfo?.pictureUrl || '',
-        userId: authorInfo?.userId || ''
+        userId: authorInfo?.userId || '',
+        seatNumber: authorInfo?.seatNumber || null
       },
       createdAt: new Date().toISOString()
     };
-    currentTodos[fullKey].push(taskItem);
+    currentTodos[standardKey].push(taskItem);
+
+    // 同步相容舊格式 key (防止不同版本讀取時漏失)
+    const legacyKey = `w${weekNum}_${dayOfWeek}-${periodNum}`;
+    if (legacyKey !== standardKey) {
+      if (!currentTodos[legacyKey]) currentTodos[legacyKey] = [];
+      currentTodos[legacyKey].push(taskItem);
+    }
   }
 
   const sanitized = {};
@@ -817,6 +839,81 @@ async function appendTasksToTodos(tasks, authorInfo) {
     ON CONFLICT(key) DO UPDATE SET data = excluded.data, updated_at = CURRENT_TIMESTAMP
   `, [str]);
 }
+
+// 9.5 取得待確認 AI 任務資料 (網頁核對頁面使用)
+app.get('/api/pending-task/:id', asyncHandler(async (req, res) => {
+  const taskId = req.params.id;
+  const taskEntry = pendingAiTasks.get(taskId);
+  if (!taskEntry) {
+    return res.status(404).json({ success: false, error: '此事項已過期或已處理完畢' });
+  }
+  res.json({
+    success: true,
+    data: {
+      id: taskId,
+      tasks: taskEntry.tasks,
+      rawText: taskEntry.rawText,
+      createdAt: taskEntry.createdAt
+    }
+  });
+}));
+
+// 9.6 網頁確認加入課表 (憑有效 taskId 一次性 Token 授權核准寫入，完整保存登記人身分)
+app.post('/api/confirm-pending-task', asyncHandler(async (req, res) => {
+  const { taskId, authorName, author, authorInfo, selectedTasks } = req.body || {};
+  if (!taskId) {
+    return res.status(400).json({ success: false, error: '缺少 taskId 參數' });
+  }
+
+  const taskEntry = pendingAiTasks.get(taskId);
+  if (!taskEntry) {
+    return res.status(404).json({ success: false, error: '此事項已過期或已由其他成員處理完畢' });
+  }
+
+  // 確定要寫入的項目 (採納經使用者在核對網頁上編輯/勾選的 tasks)
+  const tasksToCommit = Array.isArray(selectedTasks) && selectedTasks.length > 0 
+    ? selectedTasks 
+    : taskEntry.tasks;
+
+  const authData = author || authorInfo || {};
+  const user = req.user || {};
+  const finalName = String(authData.name || authData.displayName || authorName || user.displayName || user.name || '同學').slice(0, 30).trim();
+  const finalPic = authData.pictureUrl || user.pictureUrl || '';
+  const finalUid = authData.userId || user.userId || '';
+  const finalSeat = authData.seatNumber || null;
+
+  await appendTasksToTodos(tasksToCommit, {
+    name: finalName,
+    displayName: finalName,
+    pictureUrl: finalPic,
+    userId: finalUid,
+    seatNumber: finalSeat
+  });
+
+  // 成功寫入後自記憶體移除，防止重複點擊
+  pendingAiTasks.delete(taskId);
+
+  res.json({
+    success: true,
+    message: '已成功將事項加入課表',
+    count: tasksToCommit.length,
+    author: finalName
+  });
+}));
+
+// 9.7 網頁取消待確認任務
+app.post('/api/cancel-pending-task', asyncHandler(async (req, res) => {
+  const { taskId } = req.body || {};
+  if (taskId && pendingAiTasks.has(taskId)) {
+    pendingAiTasks.delete(taskId);
+  }
+  res.json({ success: true, message: '已取消' });
+}));
+
+// 網頁路由支援 /confirm-task 與 /confirm-task.html
+app.get('/confirm-task', (req, res) => {
+  res.sendFile(path.join(__dirname, '../public/confirm-task.html'));
+});
 
 // 10. LINE Webhook (接收並記錄 Group ID、進群自動綁定、支援群組查詢指令與 AI 偵測)
 app.post('/api/webhook', asyncHandler(async (req, res) => {

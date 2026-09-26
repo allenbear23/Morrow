@@ -1,0 +1,1252 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>核對課堂事項 - 班級課表提醒系統</title>
+  <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js" async></script>
+  <style>
+    :root {
+      --vvh: 100dvh;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      background-color: #f6f6f6;
+      font-family: "DFKai-SB", "BiauKai", "標楷體", "Kaiti TC", "Songti TC", "Noto Serif TC", serif;
+      color: #000;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      min-height: 100vh;
+      padding: 10px 6px;
+    }
+
+    /* 與首頁一致的外層包裝容器 */
+    .schedule-wrapper {
+      background: #fff;
+      width: 100%;
+      max-width: 820px;
+      padding: 10px 10px 14px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* 頂部資訊列：班級與使用者身分 (與首頁 meta-header 相同) */
+    .meta-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 2px;
+      padding: 0 2px;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .class-title {
+      font-size: clamp(14px, 3.8vw, 18px);
+      font-weight: bold;
+      white-space: nowrap;
+      letter-spacing: 1px;
+    }
+
+    .user-auth-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .seat-badge {
+      display: inline-flex;
+      align-items: center;
+      background: #ffffff;
+      border: 1px solid #000;
+      padding: 1px 6px;
+      border-radius: 0;
+      font-size: 12px;
+      font-weight: 700;
+      color: #000;
+      font-family: inherit;
+      user-select: none;
+    }
+
+    .user-profile-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: #ffffff;
+      border: 1px solid #000;
+      padding: 1px 6px;
+      border-radius: 0;
+      font-size: 12px;
+      color: #000;
+      font-family: inherit;
+      user-select: none;
+    }
+
+    .user-chip-avatar {
+      width: 18px;
+      height: 18px;
+      border-radius: 0;
+      object-fit: cover;
+      display: block;
+      border: 1px solid #000;
+    }
+
+    .user-chip-name {
+      max-width: 100px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 12px;
+      font-weight: bold;
+    }
+
+    /* 首頁風格抬頭大標題 */
+    .header {
+      text-align: center;
+      margin-bottom: 4px;
+    }
+
+    .header h1 {
+      font-size: clamp(17px, 4.6vw, 25px);
+      letter-spacing: clamp(1px, 0.8vw, 3px);
+      font-weight: 800;
+      white-space: nowrap;
+      line-height: 1.25;
+    }
+
+    .header .academic-year {
+      font-size: clamp(13px, 3.4vw, 17px);
+      letter-spacing: clamp(1px, 0.6vw, 2px);
+      font-weight: 700;
+      white-space: nowrap;
+      margin-top: 1px;
+    }
+
+    .header .year-num {
+      font-size: clamp(14px, 3.8vw, 19px);
+      letter-spacing: 2px;
+      margin-right: 2px;
+      font-family: "Times New Roman", Times, serif;
+      font-weight: normal;
+    }
+
+    /* 登入引導橫條 (未登入時呈現) */
+    .login-guide-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #fff;
+      border: 1px solid #000;
+      padding: 6px 10px;
+      font-size: 12.5px;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    /* 操作指引橫條 (首頁 date-guide-bar 風格) */
+    .date-guide-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #fff;
+      border: 1px solid #000;
+      padding: 6px 8px;
+      font-size: 12px;
+      font-family: inherit;
+      border-radius: 0;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    /* 首頁按鈕體系 */
+    .btn-main-black {
+      background: #000;
+      color: #fff;
+      border: 1px solid #000;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: bold;
+      padding: 6px 12px;
+      cursor: pointer;
+      user-select: none;
+      transition: background 0.15s;
+    }
+
+    .btn-main-black:hover:not(:disabled) {
+      background: #333;
+    }
+
+    .btn-main-black:disabled {
+      background: #ccc;
+      border-color: #ccc;
+      color: #666;
+      cursor: not-allowed;
+    }
+
+    .btn-main-white {
+      background: #fff;
+      color: #000;
+      border: 1px solid #000;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: bold;
+      padding: 6px 12px;
+      cursor: pointer;
+      user-select: none;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.15s, color 0.15s;
+    }
+
+    .btn-main-white:hover {
+      background: #000;
+      color: #fff;
+    }
+
+    .btn-main-danger {
+      background: #fff;
+      color: #b91c1c;
+      border: 1px solid #ef4444;
+      font-family: inherit;
+      font-size: 12px;
+      padding: 2px 6px;
+      cursor: pointer;
+    }
+
+    .btn-main-danger:hover {
+      background: #fee2e2;
+    }
+
+    /* 事項卡片容器 (首頁 ai-task-card 風格) */
+    .task-list-section {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .ai-task-card {
+      background: #fff;
+      border: 1px solid #000;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: opacity 0.15s ease;
+    }
+
+    .ai-task-card.is-unchecked {
+      opacity: 0.45;
+      background: #f8fafc;
+    }
+
+    .ai-task-top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .task-header-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .task-check-input {
+      width: 17px;
+      height: 17px;
+      accent-color: #000;
+      cursor: pointer;
+    }
+
+    .task-index-label {
+      font-size: 13px;
+      font-weight: bold;
+    }
+
+    /* 課堂選擇槽位 (純課表點選，無任何下拉選單) */
+    .slot-display-box {
+      border: 1px solid #000;
+      background: #fafafa;
+      padding: 8px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      cursor: pointer;
+      user-select: none;
+      transition: background 0.12s;
+    }
+
+    .slot-display-box:hover {
+      background: #f1f5f9;
+    }
+
+    .slot-info-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 13px;
+    }
+
+    .slot-pill-week {
+      background: #000;
+      color: #fff;
+      font-size: 11px;
+      padding: 1px 6px;
+      font-weight: bold;
+    }
+
+    .slot-pill-time {
+      font-weight: bold;
+      color: #000;
+    }
+
+    .slot-pill-subject {
+      background: #fff;
+      border: 1px solid #000;
+      padding: 1px 6px;
+      font-size: 12px;
+      font-weight: bold;
+    }
+
+    .btn-pick-schedule {
+      background: #000;
+      color: #fff;
+      border: 1px solid #000;
+      font-family: inherit;
+      font-size: 12px;
+      padding: 3px 8px;
+      cursor: pointer;
+      font-weight: bold;
+      white-space: nowrap;
+    }
+
+    .btn-pick-schedule:hover {
+      background: #333;
+    }
+
+    /* 首頁 quick-tags 分類選擇按鈕體系 */
+    .quick-tags {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+
+    .quick-tag-label {
+      font-size: 12px;
+      font-weight: bold;
+      margin-right: 2px;
+    }
+
+    .quick-tag-btn {
+      border: 1px solid #000;
+      padding: 2px 8px;
+      font-size: 12px;
+      cursor: pointer;
+      font-family: inherit;
+      font-weight: bold;
+      transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease;
+      user-select: none;
+    }
+
+    .quick-tag-btn:hover {
+      transform: translateY(-1px);
+    }
+
+    .quick-tag-btn.active {
+      outline: 2px solid #000;
+      outline-offset: 1px;
+    }
+
+    .tag-exam {
+      background: #fee2e2;
+      color: #b91c1c;
+      border-color: #ef4444;
+    }
+
+    .tag-homework {
+      background: #fef3c7;
+      color: #b45309;
+      border-color: #f59e0b;
+    }
+
+    .tag-bring {
+      background: #d1fae5;
+      color: #047857;
+      border-color: #10b981;
+    }
+
+    .tag-report {
+      background: #f1f5f9;
+      color: #334155;
+      border-color: #94a3b8;
+    }
+
+    /* 首頁 todo-input 輸入框風格 */
+    .todo-input {
+      width: 100%;
+      border: 1px solid #000;
+      padding: 7px 8px;
+      font-size: 13.5px;
+      font-family: inherit;
+      outline: none;
+      background: #fff;
+    }
+
+    .todo-input:focus {
+      outline: 2px solid #000;
+      outline-offset: -1px;
+    }
+
+    /* 底部操作按鈕 */
+    .footer-bar {
+      display: flex;
+      justify-content: flex-end;
+      align-items: center;
+      gap: 10px;
+      margin-top: 6px;
+      padding-top: 10px;
+      border-top: 1px solid #000;
+      flex-wrap: wrap;
+    }
+
+    /* 首頁風格的課表選擇彈窗 (Schedule Picker Modal) */
+    .modal-overlay {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: rgba(0, 0, 0, 0.5);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      z-index: 9999;
+      padding: 8px;
+    }
+
+    .modal-content {
+      background: #fff;
+      border: 2px solid #000;
+      width: 100%;
+      max-width: 680px;
+      padding: 14px;
+      max-height: 94vh;
+      overflow-y: auto;
+      box-shadow: none;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .modal-header-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid #000;
+      padding-bottom: 6px;
+    }
+
+    .modal-title-text {
+      font-size: 15px;
+      font-weight: bold;
+    }
+
+    /* 首頁 schedule-table 課表 100% 視覺復刻 */
+    .schedule-viewport {
+      width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    table.schedule-table {
+      width: 100%;
+      border-collapse: collapse;
+      border: 2.5px solid #000;
+      table-layout: fixed;
+      background-color: #fff;
+    }
+
+    table.schedule-table th,
+    table.schedule-table td {
+      border: 1px solid #000;
+      text-align: center;
+      vertical-align: middle;
+      padding: 2px 1px;
+      line-height: 1.18;
+      position: relative;
+      user-select: none;
+    }
+
+    .period-header {
+      font-size: clamp(12px, 3vw, 15px);
+      font-weight: bold;
+      height: 32px;
+      background: #fff;
+    }
+
+    .day-header {
+      font-size: clamp(13px, 3.4vw, 17px);
+      font-weight: bold;
+      height: 32px;
+      background: #fff;
+    }
+
+    .cell-period {
+      font-size: 11px;
+      font-weight: bold;
+      background: #fff;
+      width: 38px;
+      padding: 2px !important;
+      line-height: 1.15;
+    }
+
+    .slot-cell {
+      height: 44px;
+      cursor: pointer;
+      font-size: clamp(10.5px, 2.7vw, 13px);
+      transition: background 0.1s, color 0.1s;
+      word-break: break-all;
+    }
+
+    .slot-cell:hover {
+      background: #000 !important;
+      color: #fff !important;
+    }
+
+    .slot-cell.is-current-selected {
+      background: #000;
+      color: #fff;
+      font-weight: bold;
+    }
+
+    .slot-content {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 100%;
+      padding: 2px;
+    }
+
+    /* 狀態提示面板 */
+    .state-panel {
+      text-align: center;
+      padding: 30px 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .state-title {
+      font-size: 17px;
+      font-weight: bold;
+    }
+
+    .state-desc {
+      font-size: 13px;
+      color: #444;
+      line-height: 1.6;
+    }
+  </style>
+</head>
+<body>
+
+  <main class="schedule-wrapper" id="mainContainer">
+    <!-- 頂部資訊列 (首頁 meta-header) -->
+    <div class="meta-header">
+      <div class="class-title">高二 10 班</div>
+      <div class="user-auth-bar">
+        <span class="seat-badge" id="seatBadge" onclick="editSeatNumber()" style="cursor: pointer;" title="點此輸入或修改座號">未登記座號</span>
+        <div class="user-profile-chip" id="userChip" onclick="editUserName()" style="cursor: pointer;" title="點此修改姓名">
+          <img src="" class="user-chip-avatar" id="userAvatarImg" style="display: none;" />
+          <span class="user-chip-name" id="userNameText">檢查登入狀態...</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 抬頭標題 (首頁 header 風格) -->
+    <div class="header">
+      <h1>課堂事項核對與登記</h1>
+      <div class="academic-year"><span class="year-num">114</span>學年度第<span class="year-num">2</span>學期 事項確認</div>
+    </div>
+
+    <!-- 未登入警示引導條 -->
+    <div id="loginGuideBar" class="login-guide-bar" style="display: none;">
+      <div><strong>登入說明：</strong>寫入班級課表事項需先登入 LINE 帳號以核實身分。</div>
+      <button type="button" class="btn-main-black" onclick="triggerLineLogin()">使用 LINE 登入</button>
+    </div>
+
+    <!-- 載入中畫面 -->
+    <div class="state-panel" id="loadingPanel">
+      <div class="state-title">讀取排程事項資料中</div>
+      <div class="state-desc">請稍候，系統正與資料庫同步...</div>
+    </div>
+
+    <!-- 主表單內容 -->
+    <div id="contentPanel" style="display: none; flex-direction: column; gap: 12px;">
+      <!-- 操作指引橫條 -->
+      <div class="date-guide-bar">
+        <div><strong>操作說明：</strong>以下事項已由群組訊息辨識。點擊<strong>課堂橫條</strong>即可開啟課表更換堂課，點擊類別按鈕切換類別，完成後點擊送出。</div>
+      </div>
+
+      <!-- 工具按鈕列 -->
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+        <div style="display: flex; align-items: center; gap: 6px; font-size: 12.5px;">
+          <button type="button" class="btn-main-white" style="padding: 3px 8px; font-size: 12px;" onclick="toggleSelectAll(true)">全部勾選</button>
+          <button type="button" class="btn-main-white" style="padding: 3px 8px; font-size: 12px;" onclick="toggleSelectAll(false)">取消全選</button>
+          <span id="selectionSummary">已選擇 0 筆</span>
+        </div>
+        <button type="button" class="btn-main-white" style="padding: 3px 8px; font-size: 12px;" onclick="addNewItem()">+ 新增一筆事項</button>
+      </div>
+
+      <!-- 事項列表 -->
+      <div class="task-list-section" id="taskListContainer"></div>
+
+      <!-- 登記人身分確認與修改條 -->
+      <div class="date-guide-bar" style="background: #fafafa; border: 1px dashed #000; display: flex; justify-content: space-between; align-items: center;">
+        <div><strong>登記發布人：</strong><span id="authorPreviewText" style="font-weight: bold; cursor: pointer; text-decoration: underline;" onclick="editSeatNumber()">載入中...</span></div>
+        <button type="button" class="btn-main-white" style="padding: 2px 6px; font-size: 11px;" onclick="editSeatNumber()">修改座號/稱呼</button>
+      </div>
+
+      <!-- 底部送出欄 -->
+      <div class="footer-bar">
+        <a href="/" class="btn-main-white">返回課表首頁</a>
+        <button type="button" class="btn-main-black" id="submitConfirmBtn" onclick="submitTasks()">確認將選取項目寫入課表</button>
+      </div>
+    </div>
+  </main>
+
+  <!-- 課表選擇彈窗 (首頁課表格子復刻) -->
+  <div class="modal-overlay" id="schedulePickerModal" style="display: none;" onclick="handlePickerOverlayClick(event)">
+    <div class="modal-content">
+      <div class="modal-header-row">
+        <div class="modal-title-text">點選課表格子選擇課程</div>
+        <button type="button" class="btn-main-white" style="padding: 1px 6px; font-size: 13px;" onclick="closeSchedulePicker()">&times;</button>
+      </div>
+
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px;">
+        <div>
+          <strong>週次：</strong>
+          <select id="pickerWeekSelect" class="todo-input" style="width: auto; display: inline-block; padding: 2px 6px; font-size: 12.5px;" onchange="onPickerWeekChange(Number(this.value))">
+            <!-- 1~20 週 -->
+          </select>
+        </div>
+        <div style="font-size: 12px; color: #555;">點擊任意課表格子即可選定</div>
+      </div>
+
+      <div class="schedule-viewport">
+        <table class="schedule-table">
+          <colgroup>
+            <col style="width: 14%;">
+            <col style="width: 17.2%;">
+            <col style="width: 17.2%;">
+            <col style="width: 17.2%;">
+            <col style="width: 17.2%;">
+            <col style="width: 17.2%;">
+          </colgroup>
+          <thead>
+            <tr>
+              <th class="period-header">節次</th>
+              <th class="day-header">一</th>
+              <th class="day-header">二</th>
+              <th class="day-header">三</th>
+              <th class="day-header">四</th>
+              <th class="day-header">五</th>
+            </tr>
+          </thead>
+          <tbody id="pickerTableBody">
+            <!-- 第一節至第七節與其他事項 -->
+          </tbody>
+        </table>
+      </div>
+
+      <div style="display: flex; justify-content: flex-end; margin-top: 4px;">
+        <button type="button" class="btn-main-white" style="padding: 3px 10px; font-size: 12px;" onclick="closeSchedulePicker()">關閉</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // 高二10班標準課表
+    const CLASS_SCHEDULE_GRID = {
+      1: { 1: '選修化學-物質與能', 2: '選修物理-力學一', 3: '音樂', 4: '物理', 5: '美術' },
+      2: { 1: '選修化學-物質與能', 2: '選修物理-力學一', 3: '英語文', 4: '物理(雙)/化學(單)', 5: '美術' },
+      3: { 1: '體育', 2: '英語文', 3: '體育', 4: '化學', 5: '彈性學習' },
+      4: { 1: '國語文', 2: '英語文', 3: '新媒體藝術', 4: '英語文', 5: '彈性學習' },
+      5: { 1: '數學', 2: '國語文', 3: '國語文', 4: '音樂', 5: '綜合活動' },
+      6: { 1: '數學', 2: '數學', 3: '國語文', 4: '地理', 5: '資料科學' },
+      7: { 1: '基本設計', 2: '數學', 3: '班會', 4: '地理', 5: '資料科學' },
+      9: { 1: '其他事項', 2: '其他事項', 3: '其他事項', 4: '其他事項', 5: '其他事項' }
+    };
+
+    const DAY_NAMES = { 1: '一', 2: '二', 3: '三', 4: '四', 5: '五' };
+    const PERIOD_LABELS = {
+      1: '第<br>一<br>節',
+      2: '第<br>二<br>節',
+      3: '第<br>三<br>節',
+      4: '第<br>四<br>節',
+      5: '第<br>五<br>節',
+      6: '第<br>六<br>節',
+      7: '第<br>七<br>節',
+      9: '其<br>他'
+    };
+    const PERIOD_TEXT = {
+      1: '第一節', 2: '第二節', 3: '第三節', 4: '第四節',
+      5: '第五節', 6: '第六節', 7: '第七節', 9: '其他事項'
+    };
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const taskId = urlParams.get('id');
+
+    let currentLiffId = '';
+    let currentUser = null;
+    let items = [];
+    let activePickerIdx = null;
+
+    // --- 1. 身分與 LIFF 初始化 ---
+    async function initAuth() {
+      // 1. 優先直接從本地儲存恢復身分 (不依賴 sessionToken，確保新分頁即刻就緒)
+      const cachedUserStr = localStorage.getItem('ckhs_line_user') || sessionStorage.getItem('ckhs_line_user');
+      if (cachedUserStr) {
+        try {
+          currentUser = JSON.parse(cachedUserStr);
+        } catch (e) {}
+      }
+
+      updateUserDisplay();
+
+      // 2. 獲取 public config
+      try {
+        const cfgRes = await fetch('/api/public-config');
+        const cfgJson = await cfgRes.json();
+        if (cfgJson.success && cfgJson.data && cfgJson.data.line_liff_id) {
+          currentLiffId = cfgJson.data.line_liff_id.trim();
+        }
+      } catch (e) {}
+
+      // 3. 等待 LIFF SDK
+      if (!window.liff) {
+        await new Promise(r => {
+          let t = 0;
+          const iv = setInterval(() => {
+            t += 100;
+            if (window.liff || t >= 5000) { clearInterval(iv); r(); }
+          }, 100);
+        });
+      }
+
+      if (window.liff && currentLiffId) {
+        try {
+          await window.liff.init({ liffId: currentLiffId });
+          if (window.liff.isLoggedIn()) {
+            let profile = await window.liff.getProfile().catch(() => null);
+            if (!profile) {
+              const decoded = window.liff.getDecodedIDToken();
+              if (decoded) {
+                profile = { displayName: decoded.name || 'LINE 使用者', pictureUrl: decoded.picture || '', userId: decoded.sub };
+              }
+            }
+            if (profile) {
+              currentUser = {
+                name: profile.displayName || 'LINE 使用者',
+                displayName: profile.displayName || 'LINE 使用者',
+                pictureUrl: profile.pictureUrl || '',
+                userId: profile.userId
+              };
+              localStorage.setItem('ckhs_line_user', JSON.stringify(currentUser));
+
+              if (!sessionStorage.getItem('ckhs_session_token')) {
+                const idToken = window.liff.getIDToken ? window.liff.getIDToken() : null;
+                const sRes = await fetch('/api/auth/session', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ ...currentUser, idToken })
+                });
+                const sJson = await sRes.json();
+                if (sJson.success && sJson.sessionToken) {
+                  sessionStorage.setItem('ckhs_session_token', sJson.sessionToken);
+                  localStorage.setItem('ckhs_session_token', sJson.sessionToken);
+                }
+              }
+            }
+          }
+        } catch (err) {
+          console.warn('LIFF 初始化警告:', err);
+        }
+      }
+
+      updateUserDisplay();
+    }
+
+    function updateUserDisplay() {
+      const seat = localStorage.getItem('class_seat_no');
+      const rawName = (currentUser && (currentUser.displayName || currentUser.name)) || '同學';
+      const authorFormatted = seat ? `${seat}號 ${rawName}` : rawName;
+
+      const seatBadge = document.getElementById('seatBadge');
+      if (seatBadge) {
+        seatBadge.textContent = seat ? `${seat}號` : '未登記座號';
+      }
+
+      const nameText = document.getElementById('userNameText');
+      if (nameText) {
+        nameText.textContent = rawName;
+      }
+
+      const previewEl = document.getElementById('authorPreviewText');
+      if (previewEl) {
+        previewEl.textContent = authorFormatted;
+      }
+
+      const avatarEl = document.getElementById('userAvatarImg');
+      if (avatarEl && currentUser?.pictureUrl) {
+        avatarEl.src = currentUser.pictureUrl;
+        avatarEl.style.display = 'block';
+      }
+
+      const guideBar = document.getElementById('loginGuideBar');
+      if (guideBar) {
+        guideBar.style.display = (currentUser ? 'none' : 'flex');
+      }
+
+      const submitBtn = document.getElementById('submitConfirmBtn');
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        updateSummary();
+      }
+    }
+
+    function editSeatNumber() {
+      const current = localStorage.getItem('class_seat_no') || '';
+      const input = prompt('請輸入您的班級座號 (1 ~ 60)：', current);
+      if (input !== null) {
+        const num = parseInt(input.trim(), 10);
+        if (!isNaN(num) && num >= 1 && num <= 60) {
+          localStorage.setItem('class_seat_no', String(num));
+        } else if (input.trim() === '') {
+          localStorage.removeItem('class_seat_no');
+        } else {
+          alert('請輸入 1 到 60 之間的數字座號');
+        }
+        updateUserDisplay();
+      }
+    }
+
+    function editUserName() {
+      const current = (currentUser && (currentUser.displayName || currentUser.name)) || '';
+      const input = prompt('請輸入您的登記姓名或稱呼：', current);
+      if (input !== null && input.trim()) {
+        if (!currentUser) currentUser = {};
+        currentUser.displayName = input.trim();
+        currentUser.name = input.trim();
+        try {
+          localStorage.setItem('ckhs_line_user', JSON.stringify(currentUser));
+        } catch (e) {}
+        updateUserDisplay();
+      }
+    }
+
+    function triggerLineLogin() {
+      if (window.liff && currentLiffId) {
+        try {
+          window.liff.login({ redirectUri: window.location.href });
+          return;
+        } catch (e) {}
+      }
+      alert('請在班級群組或 LINE MINI App 內開啟此頁面，或檢查網路連線');
+    }
+
+    // --- 2. 事項讀取與渲染 (純用課表改課，無冗餘下拉選單) ---
+    async function loadTaskData() {
+      if (!taskId) {
+        showError('缺少識別碼', '未指定要核對的事項 ID，請從 LINE 卡片連結重新開啟。');
+        return;
+      }
+
+      try {
+        const res = await fetch(`/api/pending-task/${encodeURIComponent(taskId)}`);
+        const json = await res.json();
+
+        if (!res.ok || !json.success || !json.data || !json.data.tasks || json.data.tasks.length === 0) {
+          showError('事項已失效', json.error || '此確認項目已過期或已處理完畢。');
+          return;
+        }
+
+        items = json.data.tasks.map((t, idx) => ({
+          id: `item_${Date.now()}_${idx}`,
+          checked: true,
+          week_num: Number(t.week_num) || 1,
+          day_of_week: Number(t.day_of_week) || 1,
+          period_num: Number(t.period_num) || 1,
+          category: t.category || 'exam',
+          subject: t.subject || '課程',
+          content: t.content || ''
+        }));
+
+        document.getElementById('loadingPanel').style.display = 'none';
+        document.getElementById('contentPanel').style.display = 'flex';
+        renderItems();
+      } catch (err) {
+        showError('連線異常', '無法連接伺服器，請檢查網路連線。');
+      }
+    }
+
+    function renderItems() {
+      const container = document.getElementById('taskListContainer');
+      container.innerHTML = '';
+
+      if (items.length === 0) {
+        container.innerHTML = '<div style="padding: 24px; text-align: center; border: 1px dashed #000; font-size: 13px;">清單中無任何事項，可點擊上方「+ 新增一筆事項」。</div>';
+        updateSummary();
+        return;
+      }
+
+      items.forEach((item, idx) => {
+        const card = document.createElement('div');
+        card.className = `ai-task-card ${item.checked ? '' : 'is-unchecked'}`;
+        card.id = item.id;
+
+        const dayChar = DAY_NAMES[item.day_of_week] || '一';
+        const periodText = PERIOD_TEXT[item.period_num] || '第一節';
+
+        card.innerHTML = `
+          <div class="ai-task-top-bar">
+            <div class="task-header-left">
+              <input type="checkbox" class="task-check-input" ${item.checked ? 'checked' : ''} onchange="handleItemCheck(${idx}, this.checked)">
+              <span class="task-index-label">事項 #${idx + 1}</span>
+            </div>
+            <button type="button" class="btn-main-danger" onclick="removeItem(${idx})">刪除此項</button>
+          </div>
+
+          <!-- 課堂選擇槽位 (純課表點選切換) -->
+          <div class="slot-display-box" onclick="openSchedulePicker(${idx})">
+            <div class="slot-info-group">
+              <span class="slot-pill-week">第 ${item.week_num} 週</span>
+              <span class="slot-pill-time">星期${dayChar} ${periodText}</span>
+              <span class="slot-pill-subject">${escapeHtml(item.subject)}</span>
+            </div>
+            <button type="button" class="btn-pick-schedule" onclick="event.stopPropagation(); openSchedulePicker(${idx})">用課表更換課程</button>
+          </div>
+
+          <!-- 類別快速按鈕 (首頁 quick-tags 風格) -->
+          <div class="quick-tags">
+            <span class="quick-tag-label">類別：</span>
+            <button type="button" class="quick-tag-btn tag-exam ${item.category === 'exam' ? 'active' : ''}" onclick="setItemCategory(${idx}, 'exam')">考試</button>
+            <button type="button" class="quick-tag-btn tag-homework ${item.category === 'homework' ? 'active' : ''}" onclick="setItemCategory(${idx}, 'homework')">作業</button>
+            <button type="button" class="quick-tag-btn tag-bring ${item.category === 'bring' ? 'active' : ''}" onclick="setItemCategory(${idx}, 'bring')">帶東西</button>
+            <button type="button" class="quick-tag-btn tag-report ${item.category === 'other' ? 'active' : ''}" onclick="setItemCategory(${idx}, 'other')">事項</button>
+          </div>
+
+          <!-- 事項內容輸入框 -->
+          <div>
+            <input type="text" class="todo-input" value="${escapeHtml(item.content)}" placeholder="輸入事項名稱與範圍（例：1-1、第一單元小考、帶課本）..." oninput="updateItemContent(${idx}, this.value)">
+          </div>
+        `;
+
+        container.appendChild(card);
+      });
+
+      updateSummary();
+    }
+
+    function handleItemCheck(idx, checked) {
+      if (items[idx]) {
+        items[idx].checked = checked;
+        const card = document.getElementById(items[idx].id);
+        if (card) {
+          if (checked) card.classList.remove('is-unchecked');
+          else card.classList.add('is-unchecked');
+        }
+        updateSummary();
+      }
+    }
+
+    function setItemCategory(idx, cat) {
+      if (items[idx]) {
+        items[idx].category = cat;
+        renderItems();
+      }
+    }
+
+    function updateItemContent(idx, text) {
+      if (items[idx]) {
+        items[idx].content = text;
+      }
+    }
+
+    function removeItem(idx) {
+      items.splice(idx, 1);
+      renderItems();
+    }
+
+    function addNewItem() {
+      items.push({
+        id: `item_${Date.now()}_${items.length}`,
+        checked: true,
+        week_num: 2,
+        day_of_week: 1,
+        period_num: 1,
+        category: 'exam',
+        subject: '選修化學-物質與能',
+        content: ''
+      });
+      renderItems();
+    }
+
+    function toggleSelectAll(checked) {
+      items.forEach(it => it.checked = checked);
+      renderItems();
+    }
+
+    function updateSummary() {
+      const selected = items.filter(it => it.checked);
+      document.getElementById('selectionSummary').textContent = `已選擇 ${selected.length} / ${items.length} 筆`;
+      const btn = document.getElementById('submitConfirmBtn');
+      const token = sessionStorage.getItem('ckhs_session_token');
+
+      if (!token || !currentUser) {
+        btn.disabled = true;
+        btn.textContent = '請先登入 LINE 帳號';
+      } else if (selected.length === 0) {
+        btn.disabled = true;
+        btn.textContent = '請至少勾選一項';
+      } else {
+        btn.disabled = false;
+        btn.textContent = `確認將 (${selected.length}) 項寫入課表`;
+      }
+    }
+
+    // --- 3. 首頁風格課表選擇器 (Schedule Picker Modal) ---
+    function openSchedulePicker(idx) {
+      activePickerIdx = idx;
+      const targetItem = items[idx];
+      if (!targetItem) return;
+
+      const weekSelect = document.getElementById('pickerWeekSelect');
+      weekSelect.innerHTML = Array.from({ length: 20 }, (_, i) => i + 1).map(w =>
+        `<option value="${w}" ${w === targetItem.week_num ? 'selected' : ''}>第 ${w} 週</option>`
+      ).join('');
+
+      renderPickerSchedule(targetItem.day_of_week, targetItem.period_num);
+      document.getElementById('schedulePickerModal').style.display = 'flex';
+    }
+
+    function closeSchedulePicker() {
+      document.getElementById('schedulePickerModal').style.display = 'none';
+      activePickerIdx = null;
+    }
+
+    function handlePickerOverlayClick(e) {
+      if (e.target && e.target.id === 'schedulePickerModal') {
+        closeSchedulePicker();
+      }
+    }
+
+    function onPickerWeekChange(newWeek) {
+      if (activePickerIdx !== null && items[activePickerIdx]) {
+        items[activePickerIdx].week_num = newWeek;
+      }
+    }
+
+    function renderPickerSchedule(selectedDay, selectedPeriod) {
+      const tbody = document.getElementById('pickerTableBody');
+      tbody.innerHTML = '';
+
+      const periods = [1, 2, 3, 4, 5, 6, 7, 9];
+
+      periods.forEach(p => {
+        const tr = document.createElement('tr');
+        const pLabel = PERIOD_LABELS[p] || '第<br>一<br>節';
+
+        tr.innerHTML = `<td class="cell-period">${pLabel}</td>`;
+
+        for (let d = 1; d <= 5; d++) {
+          const sub = (CLASS_SCHEDULE_GRID[p] && CLASS_SCHEDULE_GRID[p][d]) || '';
+          const isSelected = selectedDay === d && selectedPeriod === p;
+          const td = document.createElement('td');
+          td.className = `slot-cell ${isSelected ? 'is-current-selected' : ''}`;
+          td.innerHTML = `<div class="slot-content">${escapeHtml(sub)}</div>`;
+          td.onclick = () => selectSlotFromPicker(d, p, sub);
+          tr.appendChild(td);
+        }
+
+        tbody.appendChild(tr);
+      });
+    }
+
+    function selectSlotFromPicker(day, period, subject) {
+      if (activePickerIdx !== null && items[activePickerIdx]) {
+        const item = items[activePickerIdx];
+        item.day_of_week = day;
+        item.period_num = period;
+        item.subject = subject || '課程';
+        closeSchedulePicker();
+        renderItems();
+      }
+    }
+
+    // --- 4. 提交寫入課表 ---
+    async function submitTasks() {
+      const selected = items.filter(it => it.checked);
+      if (selected.length === 0) {
+        alert('請至少勾選一項事項');
+        return;
+      }
+
+      for (let i = 0; i < selected.length; i++) {
+        const item = selected[i];
+        if (!item.content || !item.content.trim()) {
+          alert(`事項 #${i + 1} 的內容不可為空`);
+          return;
+        }
+      }
+
+      const btn = document.getElementById('submitConfirmBtn');
+      btn.disabled = true;
+      btn.textContent = '寫入課表中...';
+
+      const token = sessionStorage.getItem('ckhs_session_token') || localStorage.getItem('ckhs_session_token');
+      const seat = localStorage.getItem('class_seat_no');
+      const rawName = (currentUser && (currentUser.displayName || currentUser.name)) || '同學';
+      const authorName = seat ? `${seat}號 ${rawName}` : rawName;
+      const authorObj = {
+        name: authorName,
+        displayName: authorName,
+        pictureUrl: currentUser?.pictureUrl || '',
+        userId: currentUser?.userId || '',
+        seatNumber: seat ? parseInt(seat, 10) : null
+      };
+
+      const tasksToPost = selected.map(it => {
+        const dayNames = { 1: '星期一', 2: '星期二', 3: '星期三', 4: '星期四', 5: '星期五' };
+        return {
+          week_num: it.week_num,
+          day_of_week: it.day_of_week,
+          day_name: dayNames[it.day_of_week] || '星期一',
+          period_num: it.period_num,
+          period_name: PERIOD_TEXT[it.period_num] || '第一節',
+          category: it.category,
+          subject: (it.subject || '').trim(),
+          content: (it.content || '').trim(),
+          // 首頁 slotKey 規範為 period_num - day_of_week
+          full_key: `w${it.week_num}_${it.period_num}-${it.day_of_week}`
+        };
+      });
+
+      const headers = { 'Content-Type': 'application/json' };
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+
+      try {
+        const res = await fetch('/api/confirm-pending-task', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            taskId,
+            authorName,
+            author: authorObj,
+            authorInfo: authorObj,
+            selectedTasks: tasksToPost
+          })
+        });
+
+        const json = await res.json();
+        if (res.ok && json.success) {
+          // 同步嘗試更新本地 localStorage 待辦，避免回首頁時快取競態
+          try {
+            const localKey = 'ckhs_todos_v1';
+            const localRaw = localStorage.getItem(localKey);
+            const localTodos = localRaw ? JSON.parse(localRaw) : {};
+            tasksToPost.forEach(t => {
+              const fk = t.full_key;
+              if (!localTodos[fk]) localTodos[fk] = [];
+              const prefixes = { exam: '[考試] ', homework: '[作業] ', bring: '[帶東西] ', other: '[事項] ' };
+              const prefix = prefixes[t.category] || '';
+              localTodos[fk].push({
+                text: prefix + (t.subject ? `${t.subject}：` : '') + t.content,
+                category: t.category,
+                done: false,
+                author: authorObj,
+                createdAt: new Date().toISOString()
+              });
+            });
+            localStorage.setItem(localKey, JSON.stringify(localTodos));
+          } catch (e) {}
+
+          showSuccess(tasksToPost.length, authorName);
+        } else {
+          alert(json.error || '寫入失敗，請重試');
+          btn.disabled = false;
+          updateSummary();
+        }
+      } catch (err) {
+        alert('網路請求失敗，請稍後重試');
+        btn.disabled = false;
+        updateSummary();
+      }
+    }
+
+    function showSuccess(count, confirmedAuthor) {
+      const container = document.getElementById('mainContainer');
+      const authorText = confirmedAuthor || '同學';
+      container.innerHTML = `
+        <div class="state-panel">
+          <div class="state-title">事項已成功登記至課表</div>
+          <div class="state-desc">共 ${count} 筆課堂排程已寫入資料庫，並由「${escapeHtml(authorText)}」完成登記。<br>系統將於 2 秒後自動導向課表首頁。</div>
+          <div style="margin-top: 10px;">
+            <a href="/?refresh=${Date.now()}" class="btn-main-black">立即前往課表</a>
+          </div>
+        </div>
+      `;
+      setTimeout(() => { window.location.href = '/?refresh=' + Date.now(); }, 1800);
+    }
+
+    function showError(title, desc) {
+      document.getElementById('loadingPanel').style.display = 'none';
+      const container = document.getElementById('mainContainer');
+      container.innerHTML = `
+        <div class="state-panel">
+          <div class="state-title">${escapeHtml(title)}</div>
+          <div class="state-desc">${escapeHtml(desc)}</div>
+          <div style="margin-top: 10px;">
+            <a href="/" class="btn-main-white">返回課表首頁</a>
+          </div>
+        </div>
+      `;
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    (async function init() {
+      await initAuth();
+      await loadTaskData();
+    })();
+  </script>
+</body>
+</html>

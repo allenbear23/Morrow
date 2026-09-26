@@ -26,14 +26,21 @@ async function runTest() {
   ];
 
   const flexCard = createAiTaskConfirmationCard(mockTasks, 'mock_task_123', 'http://localhost:3001');
+  const cardJson = JSON.stringify(flexCard);
+  // 表情符號 Regex 檢查
+  const emojiRegex = /[\u{1F300}-\u{1F6FF}\u{1F900}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
+  const hasEmoji = emojiRegex.test(cardJson);
+
   if (
     flexCard.type === 'flex' &&
     flexCard.contents.body.contents.length === 2 &&
-    flexCard.contents.footer.contents[0].action.data.includes('confirm_ai_task')
+    flexCard.contents.footer.contents[0].action.type === 'uri' &&
+    flexCard.contents.footer.contents[0].action.uri.includes('confirm-task.html?id=mock_task_123') &&
+    !hasEmoji
   ) {
-    console.log('PASS: Flex 確認卡片結構正確，附帶防呆確認與忽略按鈕');
+    console.log('PASS: Flex 確認卡片結構正確：無表情符號、純跳轉核對頁面 URI，無聊天室發言干擾');
   } else {
-    console.error('FAIL: Flex 確認卡片結構異常', JSON.stringify(flexCard));
+    console.error('FAIL: Flex 確認卡片結構異常或包含表情符號', cardJson);
     process.exit(1);
   }
 

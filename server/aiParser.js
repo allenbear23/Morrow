@@ -298,9 +298,23 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null) {
     throw new Error('未設定 Gemini API Key。請至系統設定中填寫，或於伺服器環境變數配置 GEMINI_API_KEY。');
   }
 
+  const now = new Date();
+  const twOffset = 8 * 60; // 台灣時區 UTC+8 (分鐘)
+  const localOffset = now.getTimezoneOffset(); // 本機與 UTC 的偏差 (分鐘)
+  const twNow = new Date(now.getTime() + (twOffset + localOffset) * 60000);
+  const pad = n => String(n).padStart(2, '0');
+  const todayStr = `${twNow.getFullYear()}-${pad(twNow.getMonth() + 1)}-${pad(twNow.getDate())}`;
+  const todayDow = twNow.getDay();
+  const todayWeek = calcWeekNum(todayStr);
+  const todayDowName = DAY_NAMES[todayDow] || '星期六';
+
   const systemPrompt = `
 你是台灣建國中學高二10班的課表管理 AI 助理。
 當前基準年份為 2026 年（115學年度第一學期，學期開始日為 2026-08-31）。
+今天的精確日期是：${todayStr}（${todayDowName}），當前為第 ${todayWeek} 週。
+請根據今天 (${todayStr}) 進行精準相對時間推算：
+- 若訊息提及「明天」，日期即為 ${todayStr} 隔天。
+- 若訊息提及「下禮拜一」或「下週一」，請計算自今天 (${todayStr}, ${todayDowName}) 算起的下一個星期一正確日期。
 高二10班每週課表架構（第1至第7節為課堂課程；「其他事項」非課程/非課堂，代號 period: 9）：
 - 星期一 (Day 1): 1節 選修化學-物質與能, 2節 選修化學-物質與能, 3節 體育, 4節 國語文, 5節 數學, 6節 數學, 7節 基本設計
 - 星期二 (Day 2): 1節 選修物理-力學一, 2節 選修物理-力學一, 3節 英語文, 4節 英語文, 5節 國語文, 6節 數學, 7節 數學

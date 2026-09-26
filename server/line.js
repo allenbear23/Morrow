@@ -765,9 +765,12 @@ function createAiTaskConfirmationCard(tasks, taskId, siteUrl = 'https://smartrem
     };
   });
 
+  const cleanSiteUrl = (siteUrl || 'https://smartreminder-cwaw.onrender.com').replace(/\/+$/, '');
+  const confirmUrl = `${cleanSiteUrl}/confirm-task.html?id=${encodeURIComponent(taskId)}`;
+
   return {
     type: 'flex',
-    altText: `🤖 AI 偵測到 ${tasks.length} 筆課堂事項，請點擊確認加入課表`,
+    altText: `AI 課堂事項偵測：辨識到 ${tasks.length} 筆排程，請點擊連結至網頁核對確認`,
     contents: {
       type: 'bubble',
       size: 'mega',
@@ -779,14 +782,14 @@ function createAiTaskConfirmationCard(tasks, taskId, siteUrl = 'https://smartrem
         contents: [
           {
             type: 'text',
-            text: '🤖 AI 課堂事項偵測',
+            text: 'AI 課堂事項偵測',
             color: '#FFFFFF',
             weight: 'bold',
             size: 'md'
           },
           {
             type: 'text',
-            text: '已自群組訊息辨識出以下排程，請核對並確認：',
+            text: '已自群組訊息辨識出以下排程，請前往網頁核對確認：',
             color: '#94A3B8',
             size: 'xs',
             margin: 'xs',
@@ -812,21 +815,9 @@ function createAiTaskConfirmationCard(tasks, taskId, siteUrl = 'https://smartrem
             color: '#0F172A',
             height: 'sm',
             action: {
-              type: 'postback',
-              label: '✅ 確認加入課表',
-              data: `action=confirm_ai_task&taskId=${taskId}`,
-              displayText: '已確認將此事項加入課表'
-            }
-          },
-          {
-            type: 'button',
-            style: 'secondary',
-            height: 'sm',
-            action: {
-              type: 'postback',
-              label: '✕ 忽略',
-              data: `action=dismiss_ai_task&taskId=${taskId}`,
-              displayText: '忽略此事項'
+              type: 'uri',
+              label: '前往網頁核對並加入',
+              uri: confirmUrl
             }
           }
         ]
