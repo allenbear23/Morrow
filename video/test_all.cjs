@@ -91,6 +91,35 @@ async function testAll() {
       logs.push(`${condition ? 'PASS' : 'FAIL'}: ${message}`);
     };
 
+    // 0. 進入網站時要求輸入座號驗證
+    const seatOverlay = document.getElementById('seatModalOverlay');
+    assert(!!seatOverlay && seatOverlay.style.display !== 'none', '進入網站時自動彈出座號輸入彈窗');
+    
+    const seatInput = document.getElementById('seatNumberInput');
+    const seatSubmitBtn = document.getElementById('seatModalSubmitBtn');
+    assert(!!seatInput && !!seatSubmitBtn, '座號輸入框與確認進入按鈕存在');
+
+    if (seatInput && seatSubmitBtn) {
+      // 測試無效輸入 (例如 99)
+      seatInput.value = '99';
+      seatSubmitBtn.click();
+      await new Promise(r => setTimeout(r, 100));
+      const errEl = document.getElementById('seatInputError');
+      assert(errEl && errEl.style.display !== 'none', '輸入無效座號時顯示錯誤提示且彈窗保持開啟');
+
+      // 輸入有效座號 (例如 10 號)
+      seatInput.value = '10';
+      seatSubmitBtn.click();
+      await new Promise(r => setTimeout(r, 250));
+      assert(seatOverlay.style.display === 'none', '輸入有效座號後彈窗順利關閉');
+      assert(localStorage.getItem('ckhs_seat_number') === '10', '座號 10 號成功儲存至 localStorage');
+      
+      const badge = document.getElementById('seatNumberBadge');
+      assert(badge && badge.innerText.includes('10 號'), '頂部標籤即時更新為 10 號');
+      const userChip = document.getElementById('userProfileChip');
+      assert(userChip && userChip.innerText.includes('10號'), '個人資訊卡即時附帶 10號 前綴');
+    }
+
     // 1. 週次切換
     const prevBtn = document.getElementById('prevWeekBtn');
     const nextBtn = document.getElementById('nextWeekBtn');

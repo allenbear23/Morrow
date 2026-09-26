@@ -4,7 +4,16 @@ const cors = require('cors');
 const path = require('path');
 const db = require('./db');
 const { getSettings, getSetting } = require('./config');
-const { initScheduler, getTomorrowScheduleData, sendTomorrowReminder, getAllTodos } = require('./scheduler');
+const { initScheduler, initSeatRemindersScheduler, getTomorrowScheduleData, sendTomorrowReminder, getAllTodos } = require('./scheduler');
+const {
+  getAllSeatReminders,
+  getSeatReminderById,
+  createSeatReminder,
+  updateSeatReminder,
+  deleteSeatReminder,
+  resetSeatReminderState,
+  executeSeatReminder
+} = require('./seatReminders');
 const {
   sendLinePushMessage,
   sendLineReplyMessage,
@@ -15,7 +24,10 @@ const {
   exchangeLineAuthCode,
   createGroupWelcomeCard,
   createGroupBindCard,
-  createUserProfileCard
+  createGroupInfoCard,
+  createUserProfileCard,
+  createAiTaskConfirmationCard,
+  getLineUserProfile
 } = require('./line');
 const {
   createSession,
@@ -24,7 +36,10 @@ const {
   checkUserIsAdmin,
   checkRequestIsAdmin,
   recordUser,
+  getUser,
   setUserAdmin,
+  updateUserProfileByAdmin,
+  deleteUserByAdmin,
   getUsersList,
   authenticate,
   requireAuth,
@@ -343,6 +358,33 @@ app.post('/api/users/:userId/admin', requireAdmin, asyncHandler(async (req, res)
   }
 }));
 
+// 4.60 管理員編輯使用者 (座號、姓名，需管理員權限)
+app.put('/api/users/:userId', requireAdmin, asyncHandler(async (req, res) => {
+  try {
+    const { displayName, seatNumber } = req.body || {};
+    const result = await updateUserProfileByAdmin(req.params.userId, { displayName, seatNumber });
+    if (!result.success) {
+      return res.status(400).json({ success: false, error: result.error });
+    }
+    res.json({ success: true, data: await getUsersList() });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+}));
+
+// 4.61 管理員刪除使用者 (需管理員權限)
+app.delete('/api/users/:userId', requireAdmin, asyncHandler(async (req, res) => {
+  try {
+    const result = await deleteUserByAdmin(req.params.userId);
+    if (!result.success) {
+      return res.status(400).json({ success: false, error: result.error });
+    }
+    res.json({ success: true, data: await getUsersList() });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+}));
+
 // Cloudflare Turnstile 人機驗證驗證器
 async function verifyTurnstileToken(token, remoteIp) {
   const secretKey = (process.env.CLOUDFLARE_TURNSTILE_SECRET_KEY || process.env.TURNSTILE_SECRET_KEY || '1x00000000000000000000000000000000AA').trim();
@@ -407,7 +449,7 @@ app.all('/api/auth/check-admin', asyncHandler(async (req, res) => {
 // 4.8 安全 Session 簽發端點 (支援 LINE ID Token 官方驗證與 Session 持久化)
 app.post('/api/auth/session', async (req, res) => {
   try {
-    const { idToken, accessToken, userId, displayName, pictureUrl, refreshOnly } = req.body || {};
+    const { idToken, accessToken, userId, displayName, pictureUrl, seatNumber, refreshOnly } = req.body || {};
 
     // 0. refreshOnly：僅用現有 Bearer Token 回傳目前身分與管理員狀態，
     //    供前端在頁面重整後恢復登入狀態（不重新核發新 token）。
@@ -420,7 +462,9 @@ app.post('/api/auth/session', async (req, res) => {
         success: true,
         data: {
           userId: session.userId,
-          displayName: session.displayName
+          displayName: session.displayName,
+          seatNumber: session.seatNumber ?? null,
+          pictureUrl: session.pictureUrl ?? null
         },
         sessionToken: req.sessionToken,
         isAdmin: session.isAdmin
@@ -473,6 +517,12 @@ app.post('/api/auth/session', async (req, res) => {
     cleanUid = cleanUid || ('line_' + Date.now().toString(36));
     cleanName = cleanName || 'LINE 使用者';
 
+    // 若資料庫已有該使用者的座號記錄，在前端未傳入新座號時自動沿用
+    const existingUser = cleanUid ? await getUser(cleanUid) : null;
+    const parsedSeat = (seatNumber !== undefined && seatNumber !== null && seatNumber !== '' && !isNaN(parseInt(seatNumber, 10)))
+      ? parseInt(seatNumber, 10)
+      : (existingUser ? existingUser.seat_number : null);
+
     // 管理員判定：僅當通過 LINE 官方驗證且 userId 在管理員名單中才算管理員，
     // 完全不信任前端可偽造的 displayName。
     const isAdmin = await checkUserIsAdmin(cleanUid, cleanName, isLineVerified);
@@ -481,7 +531,8 @@ app.post('/api/auth/session', async (req, res) => {
       userId: cleanUid,
       displayName: cleanName,
       isAdmin,
-      pictureUrl: cleanPic
+      pictureUrl: cleanPic,
+      seatNumber: parsedSeat
     });
 
     res.json({
@@ -489,7 +540,8 @@ app.post('/api/auth/session', async (req, res) => {
       data: {
         userId: cleanUid,
         displayName: cleanName,
-        pictureUrl: cleanPic
+        pictureUrl: cleanPic,
+        seatNumber: parsedSeat
       },
       sessionToken,
       isAdmin,
@@ -499,6 +551,36 @@ app.post('/api/auth/session', async (req, res) => {
     res.status(500).json({ success: false, error: err.message });
   }
 });
+
+// 4.85 更新個人座號或名稱 (存入 users 資料庫)
+app.post('/api/user/profile', authenticate, asyncHandler(async (req, res) => {
+  const { seatNumber, displayName, userId } = req.body || {};
+  const uid = (req.user && req.user.userId) || userId || '';
+  if (!uid) {
+    return res.status(400).json({ success: false, error: '缺少用戶身分' });
+  }
+  const cleanName = displayName || (req.user && req.user.displayName) || '';
+  const pic = (req.user && req.user.pictureUrl) || '';
+  const parsedSeat = (seatNumber !== undefined && seatNumber !== null && seatNumber !== '' && !isNaN(parseInt(seatNumber, 10)))
+    ? parseInt(seatNumber, 10)
+    : null;
+
+  await recordUser({
+    userId: uid,
+    displayName: cleanName,
+    pictureUrl: pic,
+    seatNumber: parsedSeat
+  });
+
+  res.json({
+    success: true,
+    data: {
+      userId: uid,
+      displayName: cleanName,
+      seatNumber: parsedSeat
+    }
+  });
+}));
 
 // 4.9 伺服器端主動撤銷 Session (登出)
 app.post('/api/auth/logout', asyncHandler(async (req, res) => {
@@ -664,16 +746,53 @@ app.get('/api/preview-tomorrow', requireAdmin, asyncHandler(async (req, res) => 
 // 9. 手動發送測試訊息到 LINE (需管理員權限)
 app.post('/api/send-test', requireAdmin, asyncHandler(async (req, res) => {
   try {
-    const force = req.body && (req.body.force === true || req.body.force === 'true');
-    const result = await sendTomorrowReminder(new Date(), { forceSend: force });
-    if (result && result.skipped) {
-      res.json({ success: true, message: `明日 (${result.date} ${result.dayName}) 為週末假日，已依設定跳過發送卡片。`, result });
-    } else {
-      res.json({ success: true, message: '明日課表已成功推播至 LINE！', result });
-    }
+    // 手動測試發送一律強制發送 (forceSend: true)，不被週末略過限制攔截
+    const result = await sendTomorrowReminder(new Date(), { forceSend: true });
+    console.log('[Send-Test] 測試發送成功:', result);
+    res.json({ success: true, message: '明日課表與提醒已成功推播至 LINE 群組！', result });
   } catch (err) {
+    console.error('[Send-Test] 測試發送失敗:', err.message);
     res.status(400).json({ success: false, error: err.message });
   }
+}));
+
+// 9.1 客製化座號提醒系統 API (需管理員權限)
+app.get('/api/seat-reminders', requireAdmin, asyncHandler(async (req, res) => {
+  const items = await getAllSeatReminders();
+  res.json({ success: true, data: items });
+}));
+
+app.post('/api/seat-reminders', requireAdmin, asyncHandler(async (req, res) => {
+  const item = await createSeatReminder(req.body);
+  await initSeatRemindersScheduler();
+  res.json({ success: true, data: item, message: '客製化座號提醒已成功建立！' });
+}));
+
+app.put('/api/seat-reminders/:id', requireAdmin, asyncHandler(async (req, res) => {
+  const item = await updateSeatReminder(req.params.id, req.body);
+  await initSeatRemindersScheduler();
+  res.json({ success: true, data: item, message: '客製化座號提醒已更新！' });
+}));
+
+app.delete('/api/seat-reminders/:id', requireAdmin, asyncHandler(async (req, res) => {
+  await deleteSeatReminder(req.params.id);
+  await initSeatRemindersScheduler();
+  res.json({ success: true, message: '座號提醒已刪除' });
+}));
+
+app.post('/api/seat-reminders/:id/reset', requireAdmin, asyncHandler(async (req, res) => {
+  const item = await resetSeatReminderState(req.params.id);
+  res.json({ success: true, data: item, message: '已重設該提醒之進度紀錄' });
+}));
+
+app.post('/api/seat-reminders/:id/trigger', requireAdmin, asyncHandler(async (req, res) => {
+  const sendLine = req.body && (req.body.sendLine === true || req.body.sendLine === 'true');
+  const result = await executeSeatReminder(req.params.id, { sendLine, dryRun: false });
+  res.json({
+    success: true,
+    data: result,
+    message: sendLine ? `已排定號碼（${result.assignedList.map(a => a.label).join('、')}）並成功推播至 LINE 群組！` : `已排定號碼：${result.assignedList.map(a => a.label).join('、')}`
+  });
 }));
 
 // 輔助函式：記錄或更新已加入的 LINE 群組資訊
@@ -762,7 +881,181 @@ app.post('/api/groups/select', requireAdmin, asyncHandler(async (req, res) => {
   }
 }));
 
-// 10. LINE Webhook (接收並記錄 Group ID、進群自動綁定、支援群組查詢指令)
+// --- AI 課堂事項群組自動偵測與防呆確認機制 ---
+const pendingAiTasks = new Map();
+const groupAiCooldowns = new Map();
+
+// 定期清理超過 10 分鐘未確認之暫存任務
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, item] of pendingAiTasks.entries()) {
+    if (now - item.createdAt > 600000) {
+      pendingAiTasks.delete(id);
+    }
+  }
+}, 60000);
+
+async function appendTasksToTodos(tasks, authorInfo) {
+  const currentTodos = (await getAllTodos()) || {};
+  for (const t of tasks) {
+    const weekNum = t.week_num || 1;
+    const dayOfWeek = t.day_of_week || 1;
+    const periodNum = t.period_num || 1;
+    
+    // 首頁 slotKey 規範: ${periodNum}-${dayOfWeek} (節次-星期)
+    const standardKey = `w${weekNum}_${periodNum}-${dayOfWeek}`;
+
+    if (!currentTodos[standardKey]) {
+      currentTodos[standardKey] = [];
+    }
+    const cat = t.category || 'other';
+    const prefixes = {
+      exam: '[考試] ',
+      homework: '[作業] ',
+      bring: '[帶東西] ',
+      other: '[事項] '
+    };
+    const prefix = prefixes[cat] || '';
+    const cleanContent = String(t.content || '').trim();
+    const cleanSubject = String(t.subject || '').trim();
+    let textToStore = cleanContent;
+    if (cleanSubject && !cleanContent.includes(cleanSubject)) {
+      textToStore = `${cleanSubject}：${cleanContent}`;
+    }
+
+    const taskItem = {
+      text: prefix + textToStore,
+      category: cat,
+      done: false,
+      author: {
+        name: authorInfo?.name || '班級成員',
+        displayName: authorInfo?.displayName || authorInfo?.name || '班級成員',
+        pictureUrl: authorInfo?.pictureUrl || '',
+        userId: authorInfo?.userId || '',
+        seatNumber: authorInfo?.seatNumber || null
+      },
+      createdAt: new Date().toISOString()
+    };
+    currentTodos[standardKey].push(taskItem);
+
+    // 同步相容舊格式 key (防止不同版本讀取時漏失)
+    const legacyKey = `w${weekNum}_${dayOfWeek}-${periodNum}`;
+    if (legacyKey !== standardKey) {
+      if (!currentTodos[legacyKey]) currentTodos[legacyKey] = [];
+      currentTodos[legacyKey].push(taskItem);
+    }
+  }
+
+  const sanitized = {};
+  for (const [k, v] of Object.entries(currentTodos)) {
+    if (Array.isArray(v)) sanitized[k] = v;
+  }
+  const str = JSON.stringify(sanitized);
+  await db.run(`
+    INSERT INTO todos (key, data, updated_at) VALUES ('all', ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(key) DO UPDATE SET data = excluded.data, updated_at = CURRENT_TIMESTAMP
+  `, [str]);
+
+  // 同步將登記人的帳號、名稱與號碼存入 users 資料庫
+  if (authorInfo && authorInfo.userId) {
+    await recordUser({
+      userId: authorInfo.userId,
+      displayName: authorInfo.displayName || authorInfo.name,
+      pictureUrl: authorInfo.pictureUrl,
+      seatNumber: authorInfo.seatNumber
+    });
+  }
+}
+
+// 9.5 取得待確認 AI 任務資料 (網頁核對頁面使用)
+app.get('/api/pending-task/:id', asyncHandler(async (req, res) => {
+  const taskId = req.params.id;
+  const taskEntry = pendingAiTasks.get(taskId);
+  if (!taskEntry) {
+    return res.status(404).json({ success: false, error: '此事項已過期或已處理完畢' });
+  }
+  res.json({
+    success: true,
+    data: {
+      id: taskId,
+      tasks: taskEntry.tasks,
+      rawText: taskEntry.rawText,
+      createdAt: taskEntry.createdAt
+    }
+  });
+}));
+
+// 9.6 網頁確認加入課表 (憑有效 taskId 一次性 Token 授權核准寫入，完整保存登記人身分)
+app.post('/api/confirm-pending-task', asyncHandler(async (req, res) => {
+  const { taskId, authorName, author, authorInfo, selectedTasks } = req.body || {};
+  if (!taskId) {
+    return res.status(400).json({ success: false, error: '缺少 taskId 參數' });
+  }
+
+  const taskEntry = pendingAiTasks.get(taskId);
+  if (!taskEntry) {
+    return res.status(404).json({ success: false, error: '此事項已過期或已由其他成員處理完畢' });
+  }
+
+  // 確定要寫入的項目 (採納經使用者在核對網頁上編輯/勾選的 tasks)
+  const tasksToCommit = Array.isArray(selectedTasks) && selectedTasks.length > 0 
+    ? selectedTasks 
+    : taskEntry.tasks;
+
+  const authData = author || authorInfo || {};
+  const user = req.user || {};
+  const finalName = String(authData.name || authData.displayName || authorName || user.displayName || user.name || '同學').slice(0, 30).trim();
+  const finalPic = authData.pictureUrl || user.pictureUrl || '';
+  const finalUid = authData.userId || user.userId || '';
+  const finalSeat = (authData.seatNumber !== undefined && authData.seatNumber !== null && authData.seatNumber !== '' && !isNaN(parseInt(authData.seatNumber, 10)))
+    ? parseInt(authData.seatNumber, 10)
+    : (user.seatNumber || null);
+
+  // 確保帳號、名稱、號碼同步存入 users 資料庫
+  if (finalUid) {
+    await recordUser({
+      userId: finalUid,
+      displayName: finalName,
+      pictureUrl: finalPic,
+      seatNumber: finalSeat
+    });
+  }
+
+  await appendTasksToTodos(tasksToCommit, {
+    name: finalName,
+    displayName: finalName,
+    pictureUrl: finalPic,
+    userId: finalUid,
+    seatNumber: finalSeat
+  });
+
+  // 成功寫入後自記憶體移除，防止重複點擊
+  pendingAiTasks.delete(taskId);
+
+  res.json({
+    success: true,
+    message: '已成功將事項加入課表',
+    count: tasksToCommit.length,
+    author: finalName,
+    seatNumber: finalSeat
+  });
+}));
+
+// 9.7 網頁取消待確認任務
+app.post('/api/cancel-pending-task', asyncHandler(async (req, res) => {
+  const { taskId } = req.body || {};
+  if (taskId && pendingAiTasks.has(taskId)) {
+    pendingAiTasks.delete(taskId);
+  }
+  res.json({ success: true, message: '已取消' });
+}));
+
+// 網頁路由支援 /confirm-task 與 /confirm-task.html
+app.get('/confirm-task', (req, res) => {
+  res.sendFile(path.join(__dirname, '../public/confirm-task.html'));
+});
+
+// 10. LINE Webhook (接收並記錄 Group ID、進群自動綁定、支援群組查詢指令與 AI 偵測)
 app.post('/api/webhook', asyncHandler(async (req, res) => {
   const settings = await getSettings();
   const channelSecret = (settings.line_channel_secret || process.env.LINE_CHANNEL_SECRET || '').trim();
@@ -796,20 +1089,15 @@ app.post('/api/webhook', asyncHandler(async (req, res) => {
       if (groupId) {
         console.log(`[LINE Webhook] 偵測到群組 ID: ${groupId}`);
         await upsertSetting('last_detected_group_id', groupId);
-
         recordLineGroup(token, groupId).catch(() => {});
-
-        if (!settings.line_group_id) {
-          await upsertSetting('line_group_id', groupId);
-          console.log(`[LINE Webhook] 系統尚未綁定群組，已自動將此群組設為推播目標: ${groupId}`);
-        }
       }
 
       const siteUrl = (await getSetting('site_url')) || process.env.SITE_URL || 'https://smartreminder-cwaw.onrender.com';
 
+      // 1. 機器人進群歡迎卡片 (僅記錄群組資訊，不自動覆蓋推播目標)
       if (evt.type === 'join' && groupId && evt.replyToken && token) {
         try {
-          await upsertSetting('line_group_id', groupId);
+          await recordLineGroup(token, groupId).catch(() => {});
           const welcomeCard = createGroupWelcomeCard(groupId, settings.remind_time, siteUrl);
           await sendLineReplyMessage(token, evt.replyToken, welcomeCard);
         } catch (err) {
@@ -817,30 +1105,193 @@ app.post('/api/webhook', asyncHandler(async (req, res) => {
         }
       }
 
+      // 2. 文字訊息處理 (關鍵字查詢 + AI 課堂排程自動偵測)
       if (evt.type === 'message' && evt.message && evt.message.type === 'text' && evt.replyToken && token) {
         const text = evt.message.text.trim();
 
-        if (text === '課表' || text === '明日課表' || text === '明天課表') {
-          try {
-            const data = await getTomorrowScheduleData();
-            // 發送到群組一律發送卡片 (Flex Message)
-            await sendLineReplyMessage(token, evt.replyToken, data.flexMessage);
-          } catch (err) {
-            console.error('[LINE Webhook] 課表查詢卡片回覆失敗:', err.message);
-          }
-        } else if (text === '群組ID' || text === '群組id' || text === '綁定' || text === '綁定群組') {
-          try {
-            if (groupId) {
-              await upsertSetting('line_group_id', groupId);
-              const bindCard = createGroupBindCard(groupId, siteUrl);
-              await sendLineReplyMessage(token, evt.replyToken, bindCard);
-            } else {
-              const personalCard = createUserProfileCard(source.userId, siteUrl);
-              await sendLineReplyMessage(token, evt.replyToken, personalCard);
+        // 嚴格規範：所有查詢指令必須以 / 或 ／ 開頭，避免群組日常對話誤觸
+        const isSlashCmd = text.startsWith('/') || text.startsWith('／');
+
+        if (isSlashCmd) {
+          const cleanCmd = text.replace(/^[/／]/, '').trim();
+          const cleanCmdLower = cleanCmd.toLowerCase();
+
+          if (cleanCmd === '課表' || cleanCmd === '明日課表' || cleanCmd === '明天課表') {
+            try {
+              const data = await getTomorrowScheduleData();
+              await sendLineReplyMessage(token, evt.replyToken, data.flexMessage);
+            } catch (err) {
+              console.error('[LINE Webhook] 課表查詢卡片回覆失敗:', err.message);
             }
-          } catch (err) {
-            console.error('[LINE Webhook] 綁定卡片回覆失敗:', err.message);
+          } else if (cleanCmdLower === '群組id' || cleanCmdLower === 'groupid') {
+            // 純查詢群組 ID，不允許未經授權變更推播目標
+            try {
+              if (groupId) {
+                const infoCard = createGroupInfoCard(groupId, groupId === settings.line_group_id, siteUrl);
+                await sendLineReplyMessage(token, evt.replyToken, infoCard);
+              } else {
+                const personalCard = createUserProfileCard(source.userId, siteUrl);
+                await sendLineReplyMessage(token, evt.replyToken, personalCard);
+              }
+            } catch (err) {
+              console.error('[LINE Webhook] 群組資訊查詢失敗:', err.message);
+            }
+          } else if (cleanCmd === '綁定' || cleanCmd === '綁定群組' || cleanCmdLower === 'bind') {
+            // 嚴格防護：只有系統管理員可以修改推播目標群組
+            try {
+              if (!groupId) {
+                await sendLineReplyMessage(token, evt.replyToken, {
+                  type: 'text',
+                  text: 'ℹ️ 綁定指令僅限於 LINE 群組中使用。'
+                });
+              } else {
+                const isAdmin = await checkUserIsAdmin(source.userId, '', true);
+                if (!isAdmin) {
+                  await sendLineReplyMessage(token, evt.replyToken, {
+                    type: 'text',
+                    text: '⛔ 權限不足：推播群組設定僅限「系統管理員」操作。\n若需指定此群組為每日提醒推播目標，請由管理員登入網站後台設定。'
+                  });
+                } else {
+                  await upsertSetting('line_group_id', groupId);
+                  settings.line_group_id = groupId;
+                  const bindCard = createGroupBindCard(groupId, siteUrl);
+                  await sendLineReplyMessage(token, evt.replyToken, bindCard);
+                  console.log(`[LINE Webhook] 管理員 (${source.userId}) 成功將推播群組設定為: ${groupId}`);
+                }
+              }
+            } catch (err) {
+              console.error('[LINE Webhook] 綁定處理失敗:', err.message);
+            }
+          } else if (cleanCmd === '介紹' || cleanCmd === '使用說明' || cleanCmd === '功能' || cleanCmd === '說明' || cleanCmdLower === 'help' || cleanCmd === '?') {
+            try {
+              const welcomeCard = createGroupWelcomeCard(groupId || '個人頻道', settings.remind_time, siteUrl);
+              await sendLineReplyMessage(token, evt.replyToken, welcomeCard);
+            } catch (err) {
+              console.error('[LINE Webhook] 介紹卡片回覆失敗:', err.message);
+            }
           }
+        } else if (/[@＠]威寶/i.test(text)) {
+          // 嚴格限制：僅採納來自「官方推播群組」之 @威寶 訊息
+          const pushGroupId = (settings.line_group_id || '').trim();
+          const isFromPushGroup = !!(pushGroupId && groupId && groupId === pushGroupId);
+
+          if (!isFromPushGroup) {
+            // 若非推播群組訊息則不予採納 (私聊則給予溫馨引導提示)
+            if (!groupId && evt.replyToken) {
+              await sendLineReplyMessage(token, evt.replyToken, {
+                type: 'text',
+                text: '⚠️ @威寶 AI 課表排程功能僅限於「班級官方推播群組」內使用，請至班級群組中標註 @威寶。'
+              }).catch(() => {});
+            }
+            continue;
+          }
+
+          // 必須 @威寶 才丟 AI 解析排程
+          const cleanText = text.replace(/[@＠]威寶/gi, '').trim();
+
+          if (!cleanText || cleanText.length < 3) {
+            try {
+              await sendLineReplyMessage(token, evt.replyToken, {
+                type: 'text',
+                text: '👋 您好！請在 @威寶 後面附上要登記的課堂事項，例如：\n「@威寶 明天第三節數學要考第二單元」或貼上聯絡簿訊息。'
+              });
+            } catch (replyErr) {
+              console.error('[LINE Webhook] 提示回覆失敗:', replyErr.message);
+            }
+          } else {
+            const now = Date.now();
+            const cooldownKey = groupId || source.userId || 'global';
+            const lastTrigger = groupAiCooldowns.get(cooldownKey) || 0;
+
+            if (now - lastTrigger >= 4000) {
+              groupAiCooldowns.set(cooldownKey, now);
+              try {
+                const parsedResult = await parseTasksWithGemini(cleanText);
+                if (parsedResult && parsedResult.tasks && parsedResult.tasks.length > 0) {
+                  const taskId = `ai_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+                  pendingAiTasks.set(taskId, {
+                    tasks: parsedResult.tasks,
+                    createdAt: Date.now(),
+                    groupId,
+                    rawText: cleanText
+                  });
+                  const confirmCard = createAiTaskConfirmationCard(parsedResult.tasks, taskId, siteUrl);
+                  await sendLineReplyMessage(token, evt.replyToken, confirmCard);
+                } else {
+                  await sendLineReplyMessage(token, evt.replyToken, {
+                    type: 'text',
+                    text: '🤖 未在訊息中辨識出具體的課表事項。請確認包含星期、節次/科目或待辦內容（例如：明天第二節英文小考）。'
+                  });
+                }
+              } catch (aiErr) {
+                console.warn('[LINE Webhook] AI 自動解析略過或失敗:', aiErr.message);
+                await sendLineReplyMessage(token, evt.replyToken, {
+                  type: 'text',
+                  text: '⚠️ AI 解析服務暫時忙碌中，請稍後再試或直接至課表網站手動登記。'
+                }).catch(() => {});
+              }
+            }
+          }
+        }
+      }
+
+      // 3. Postback 事件處理 (防呆確認加入課表 / 忽略)
+      if (evt.type === 'postback' && evt.postback && evt.postback.data && token) {
+        try {
+          const params = new URLSearchParams(evt.postback.data);
+          const action = params.get('action');
+          const taskId = params.get('taskId');
+
+          if (action === 'confirm_ai_task' && taskId) {
+            const pushGroupId = (settings.line_group_id || '').trim();
+            if (pushGroupId && groupId && groupId !== pushGroupId) {
+              if (evt.replyToken) {
+                await sendLineReplyMessage(token, evt.replyToken, {
+                  type: 'text',
+                  text: '⚠️ 僅限班級官方推播群組成員可執行此確認操作。'
+                });
+              }
+              continue;
+            }
+
+            const taskEntry = pendingAiTasks.get(taskId);
+            if (!taskEntry) {
+              if (evt.replyToken) {
+                await sendLineReplyMessage(token, evt.replyToken, {
+                  type: 'text',
+                  text: '⚠️ 此確認卡片已過期或已處理完畢。'
+                });
+              }
+            } else {
+              pendingAiTasks.delete(taskId);
+              const userProfile = await getLineUserProfile(token, source.userId, groupId).catch(() => null);
+              const authorName = userProfile ? (userProfile.displayName || '同學') : '同學';
+
+              await appendTasksToTodos(taskEntry.tasks, {
+                name: `${authorName}`,
+                pictureUrl: userProfile ? (userProfile.pictureUrl || '') : '',
+                userId: source.userId || ''
+              });
+
+              const itemsDesc = taskEntry.tasks.map(t => `• ${t.day_name} ${t.period_name} (${t.subject})：${t.content}`).join('\n');
+              if (evt.replyToken) {
+                await sendLineReplyMessage(token, evt.replyToken, {
+                  type: 'text',
+                  text: `✅ 已由「${authorName}」確認將事項登記至課表！\n\n${itemsDesc}\n\n👉 開啟課表：${siteUrl}`
+                });
+              }
+            }
+          } else if (action === 'dismiss_ai_task' && taskId) {
+            pendingAiTasks.delete(taskId);
+            if (evt.replyToken) {
+              await sendLineReplyMessage(token, evt.replyToken, {
+                type: 'text',
+                text: '👌 已忽略該排程項目，未寫入課表。'
+              });
+            }
+          }
+        } catch (postbackErr) {
+          console.error('[LINE Webhook] Postback 處理例外:', postbackErr.message);
         }
       }
     }
@@ -856,6 +1307,10 @@ app.get('/privacy', (req, res) => {
 
 app.get('/terms', (req, res) => {
   res.sendFile(path.join(publicDir, 'terms.html'));
+});
+
+app.get(['/guide', '/tutorial'], (req, res) => {
+  res.sendFile(path.join(publicDir, 'guide.html'));
 });
 
 // SPA fallback 路由

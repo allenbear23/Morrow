@@ -311,37 +311,6 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
           }
         ];
 
-        if (t.author && (t.author.displayName || t.author.name)) {
-          const authorName = t.author.displayName || t.author.name;
-          const authorBoxContents = [];
-          if (t.author.pictureUrl && t.author.pictureUrl.startsWith('https://')) {
-            authorBoxContents.push({
-              type: 'image',
-              url: t.author.pictureUrl,
-              size: 'xxs',
-              aspectMode: 'cover',
-              aspectRatio: '1:1'
-            });
-          }
-          authorBoxContents.push({
-            type: 'text',
-            text: authorName,
-            size: 'xxs',
-            color: '#64748B',
-            align: 'end',
-            gravity: 'center'
-          });
-          rowContents.push({
-            type: 'box',
-            layout: 'horizontal',
-            flex: 0,
-            alignItems: 'center',
-            spacing: 'xs',
-            margin: 'sm',
-            contents: authorBoxContents
-          });
-        }
-
         return {
           type: 'box',
           layout: 'horizontal',
@@ -487,11 +456,75 @@ async function sendTomorrowReminder(referenceDate = new Date(), options = {}) {
   }
 }
 
+let activeSeatReminderJobs = [];
+
+async function initSeatRemindersScheduler() {
+  activeSeatReminderJobs.forEach(job => {
+    try { job.stop(); } catch (e) {}
+  });
+  activeSeatReminderJobs = [];
+
+  try {
+    const { getAllSeatReminders, executeSeatReminder } = require('./seatReminders');
+    const reminders = await getAllSeatReminders();
+    const activeReminders = reminders.filter(r => r.is_active === 1);
+
+    if (activeReminders.length === 0) {
+      console.log('[SeatScheduler] 目前無啟用的座號提醒排程');
+      return;
+    }
+
+    activeReminders.forEach(reminder => {
+      const time = reminder.schedule_time || '07:30';
+      const [hourStr, minStr] = time.split(':');
+      const hour = parseInt(hourStr, 10);
+      const minute = parseInt(minStr, 10);
+
+      if (isNaN(hour) || isNaN(minute)) {
+        console.error(`[SeatScheduler] 提醒「${reminder.title}」時間格式錯誤: ${time}`);
+        return;
+      }
+
+      let days = (reminder.schedule_days || '1,2,3,4,5')
+        .split(',')
+        .map(d => parseInt(d.trim(), 10))
+        .filter(d => !isNaN(d) && d >= 0 && d <= 6);
+      if (days.length === 0) days = [1, 2, 3, 4, 5];
+
+      const daysCron = days.join(',');
+      const cronExpression = `${minute} ${hour} * * ${daysCron}`;
+
+      console.log(`[SeatScheduler] 已排定座號提醒「${reminder.title}」(${reminder.mode_label || reminder.mode})：${time} 星期(${daysCron})`);
+
+      const job = cron.schedule(
+        cronExpression,
+        async () => {
+          console.log(`[SeatScheduler] 觸發座號提醒「${reminder.title}」(${new Date().toISOString()})...`);
+          try {
+            const res = await executeSeatReminder(reminder.id, { sendLine: true, dryRun: false });
+            console.log(`[SeatScheduler] 座號提醒「${reminder.title}」推播成功:`, res.assignedList.map(a => a.label).join('、'));
+          } catch (err) {
+            console.error(`[SeatScheduler] 座號提醒「${reminder.title}」執行失敗:`, err.message);
+          }
+        },
+        { timezone: process.env.TZ || 'Asia/Taipei' }
+      );
+
+      activeSeatReminderJobs.push(job);
+    });
+  } catch (err) {
+    console.error('[SeatScheduler] 初始化座號排程錯誤:', err.message);
+  }
+}
+
 async function initScheduler() {
   if (activeCronJob) {
     activeCronJob.stop();
     activeCronJob = null;
   }
+
+  // 初始化座號提醒排程
+  await initSeatRemindersScheduler();
 
   const isActive = await getSetting('is_active') === '1';
   if (!isActive) {
@@ -532,8 +565,10 @@ async function initScheduler() {
 
 module.exports = {
   initScheduler,
+  initSeatRemindersScheduler,
   getTomorrowScheduleData,
   sendTomorrowReminder,
   getSetting,
   getAllTodos
 };
+

@@ -465,82 +465,125 @@ function validateSignature(rawBody, channelSecret, signature) {
 }
 
 function createGroupWelcomeCard(groupId, remindTime, siteUrl = 'https://smartreminder-cwaw.onrender.com') {
+  const cleanSiteUrl = (siteUrl || 'https://smartreminder-cwaw.onrender.com').replace(/\/+$/, '');
+
   return {
     type: 'flex',
-    altText: '【建中高二10 課表提醒系統】已成功加入群組',
+    altText: '【班級智慧課表系統】已成功加入群組！點此查看完整功能介紹',
     contents: {
       type: 'bubble',
       size: 'mega',
-      action: { type: 'uri', uri: siteUrl },
-      body: {
+      header: {
         type: 'box',
         layout: 'vertical',
-        paddingAll: 'xl',
-        action: { type: 'uri', uri: siteUrl },
+        backgroundColor: '#0F172A',
+        paddingAll: 'lg',
         contents: [
           {
-            type: 'text',
-            text: '建中高二10 課表提醒系統',
-            weight: 'bold',
-            size: 'xl',
-            color: '#0F172A'
-          },
-          {
-            type: 'text',
-            text: '已成功加入群組並設定為推播目標',
-            size: 'xs',
-            color: '#64748B',
-            margin: 'xs'
-          },
-          {
-            type: 'separator',
-            margin: 'md',
-            color: '#0F172A'
-          },
-          {
             type: 'box',
-            layout: 'vertical',
-            margin: 'lg',
-            spacing: 'sm',
+            layout: 'horizontal',
+            backgroundColor: '#1E293B',
+            cornerRadius: 'sm',
+            paddingStart: 'sm',
+            paddingEnd: 'sm',
+            paddingTop: 'xs',
+            paddingBottom: 'xs',
+            width: '175px',
             contents: [
               {
                 type: 'text',
-                text: `推播時間：每日 ${remindTime || '20:30'} 自動提醒`,
-                size: 'sm',
-                color: '#334155'
-              },
+                text: '高二10 · 班級課業智慧助理',
+                size: 'xxs',
+                color: '#38BDF8',
+                weight: 'bold'
+              }
+            ]
+          },
+          {
+            type: 'text',
+            text: '班級智慧課表系統',
+            weight: 'bold',
+            size: 'xl',
+            color: '#FFFFFF',
+            margin: 'sm'
+          },
+          {
+            type: 'text',
+            text: '已成功加入本群組並就緒！',
+            size: 'xs',
+            color: '#94A3B8',
+            margin: 'xs',
+            wrap: true
+          }
+        ]
+      },
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: 'lg',
+        spacing: 'sm',
+        contents: [
+          {
+            type: 'box',
+            layout: 'vertical',
+            backgroundColor: '#F1F5F9',
+            cornerRadius: 'sm',
+            paddingAll: 'md',
+            contents: [
               {
                 type: 'text',
-                text: '查詢指令：在群組輸入「課表」即可隨時取得',
-                size: 'sm',
-                color: '#334155'
+                text: `推播設定：每日 ${remindTime || '18:00'} 自動向本群組推播`,
+                size: 'xs',
+                color: '#334155',
+                weight: 'bold'
               },
               {
                 type: 'text',
                 text: `群組識別碼：${groupId}`,
                 size: 'xxs',
-                color: '#94A3B8',
-                wrap: true
+                color: '#64748B',
+                wrap: true,
+                margin: 'xs'
               }
             ]
+          },
+          {
+            type: 'text',
+            text: '系統完整功能與操作手冊請點擊下方按鈕前往網頁查看。',
+            size: 'xs',
+            color: '#64748B',
+            wrap: true,
+            margin: 'md'
           }
         ]
       },
       footer: {
         type: 'box',
         layout: 'vertical',
+        spacing: 'sm',
         paddingAll: 'md',
         contents: [
           {
             type: 'button',
-            action: {
-              type: 'uri',
-              label: '開啟課表與待辦事項',
-              uri: siteUrl
-            },
             style: 'primary',
             color: '#0F172A',
-            height: 'sm'
+            height: 'sm',
+            action: {
+              type: 'uri',
+              label: '開啟班級課表網站',
+              uri: cleanSiteUrl
+            }
+          },
+          {
+            type: 'button',
+            style: 'secondary',
+            color: '#E2E8F0',
+            height: 'sm',
+            action: {
+              type: 'uri',
+              label: '📖 查看完整圖文教學手冊',
+              uri: `${cleanSiteUrl}/guide`
+            }
           }
         ]
       }
@@ -698,6 +741,261 @@ function createUserProfileCard(userId, siteUrl = 'https://smartreminder-cwaw.onr
   };
 }
 
+/**
+ * 建立 AI 課堂事項防呆確認 Flex 卡片
+ */
+function createAiTaskConfirmationCard(tasks, taskId, siteUrl = 'https://smartreminder-cwaw.onrender.com') {
+  const contents = (tasks || []).slice(0, 6).map(t => {
+    const isExam = t.category === 'exam';
+    const isHw = t.category === 'homework';
+    const isBring = t.category === 'bring';
+    const badgeBg = isExam ? '#FEE2E2' : isHw ? '#FEF3C7' : isBring ? '#D1FAE5' : '#F1F5F9';
+    const badgeColor = isExam ? '#DC2626' : isHw ? '#D97706' : isBring ? '#059669' : '#475569';
+    const label = isExam ? '考試' : isHw ? '作業' : isBring ? '帶東西' : '事項';
+
+    return {
+      type: 'box',
+      layout: 'vertical',
+      backgroundColor: '#F8FAFC',
+      cornerRadius: 'md',
+      paddingAll: 'md',
+      margin: 'md',
+      contents: [
+        {
+          type: 'box',
+          layout: 'horizontal',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          contents: [
+            {
+              type: 'text',
+              text: `第${t.week_num}週 ${t.day_name} ${t.period_name}`,
+              size: 'xs',
+              color: '#64748B',
+              weight: 'bold'
+            },
+            {
+              type: 'box',
+              layout: 'horizontal',
+              backgroundColor: badgeBg,
+              cornerRadius: 'sm',
+              paddingStart: 'sm',
+              paddingEnd: 'sm',
+              paddingTop: 'xs',
+              paddingBottom: 'xs',
+              contents: [
+                {
+                  type: 'text',
+                  text: label,
+                  size: 'xxs',
+                  color: badgeColor,
+                  weight: 'bold'
+                }
+              ]
+            }
+          ]
+        },
+        {
+          type: 'text',
+          text: `${t.subject}：${t.content}`,
+          size: 'sm',
+          weight: 'bold',
+          color: '#0F172A',
+          wrap: true,
+          margin: 'sm'
+        }
+      ]
+    };
+  });
+
+  const cleanSiteUrl = (siteUrl || 'https://smartreminder-cwaw.onrender.com').replace(/\/+$/, '');
+  const confirmUrl = `${cleanSiteUrl}/confirm-task.html?id=${encodeURIComponent(taskId)}`;
+
+  return {
+    type: 'flex',
+    altText: `AI 課堂事項偵測：辨識到 ${tasks.length} 筆排程，請點擊連結至網頁核對確認`,
+    contents: {
+      type: 'bubble',
+      size: 'mega',
+      header: {
+        type: 'box',
+        layout: 'vertical',
+        backgroundColor: '#0F172A',
+        paddingAll: 'lg',
+        contents: [
+          {
+            type: 'text',
+            text: 'AI 課堂事項偵測',
+            color: '#FFFFFF',
+            weight: 'bold',
+            size: 'md'
+          },
+          {
+            type: 'text',
+            text: '已自群組訊息辨識出以下排程，請前往網頁核對確認：',
+            color: '#94A3B8',
+            size: 'xs',
+            margin: 'xs',
+            wrap: true
+          }
+        ]
+      },
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: 'md',
+        contents: contents
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        spacing: 'sm',
+        paddingAll: 'md',
+        contents: [
+          {
+            type: 'button',
+            style: 'primary',
+            color: '#0F172A',
+            height: 'sm',
+            action: {
+              type: 'uri',
+              label: '前往網頁核對並加入',
+              uri: confirmUrl
+            }
+          }
+        ]
+      }
+    }
+  };
+}
+
+async function getLineUserProfile(token, userId, groupId = null) {
+  if (!token || !userId) return null;
+  try {
+    let url = `https://api.line.me/v2/bot/profile/${userId}`;
+    if (groupId) {
+      url = `https://api.line.me/v2/bot/group/${groupId}/member/${userId}`;
+    }
+    const res = await fetch(url, {
+      headers: { 'Authorization': `Bearer ${token.trim()}` }
+    });
+    if (res.ok) {
+      return await res.json();
+    }
+  } catch (e) {}
+  return null;
+}
+
+function createGroupInfoCard(groupId, isCurrentPushTarget = false, siteUrl = 'https://smartreminder-cwaw.onrender.com') {
+  const cleanSiteUrl = (siteUrl || 'https://smartreminder-cwaw.onrender.com').replace(/\/+$/, '');
+  const statusBadgeBg = isCurrentPushTarget ? '#D1FAE5' : '#F1F5F9';
+  const statusBadgeColor = isCurrentPushTarget ? '#059669' : '#64748B';
+  const statusText = isCurrentPushTarget ? '目前推播目標' : '未設為推播目標';
+
+  return {
+    type: 'flex',
+    altText: `群組識別碼：${groupId}`,
+    contents: {
+      type: 'bubble',
+      size: 'mega',
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: 'xl',
+        contents: [
+          {
+            type: 'box',
+            layout: 'horizontal',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            contents: [
+              {
+                type: 'text',
+                text: '群組識別資訊',
+                weight: 'bold',
+                size: 'xl',
+                color: '#0F172A'
+              },
+              {
+                type: 'box',
+                layout: 'horizontal',
+                backgroundColor: statusBadgeBg,
+                cornerRadius: 'sm',
+                paddingStart: 'sm',
+                paddingEnd: 'sm',
+                paddingTop: 'xs',
+                paddingBottom: 'xs',
+                contents: [
+                  {
+                    type: 'text',
+                    text: statusText,
+                    size: 'xxs',
+                    color: statusBadgeColor,
+                    weight: 'bold'
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            type: 'separator',
+            margin: 'md',
+            color: '#0F172A'
+          },
+          {
+            type: 'box',
+            layout: 'vertical',
+            margin: 'lg',
+            spacing: 'sm',
+            contents: [
+              {
+                type: 'text',
+                text: '群組 Group ID：',
+                size: 'sm',
+                color: '#334155',
+                weight: 'bold'
+              },
+              {
+                type: 'text',
+                text: groupId || '未知',
+                size: 'xs',
+                color: '#64748B',
+                wrap: true
+              },
+              {
+                type: 'text',
+                text: 'ℹ️ 提示：為保護班級課表安全，推播群組設定僅限「系統管理員」操作。',
+                size: 'xxs',
+                color: '#94A3B8',
+                wrap: true,
+                margin: 'sm'
+              }
+            ]
+          }
+        ]
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: 'md',
+        contents: [
+          {
+            type: 'button',
+            action: {
+              type: 'uri',
+              label: '開啟班級課表網站',
+              uri: cleanSiteUrl
+            },
+            style: 'primary',
+            color: '#0F172A',
+            height: 'sm'
+          }
+        ]
+      }
+    }
+  };
+}
+
 module.exports = {
   CATEGORY_META,
   verifyLineIdToken,
@@ -711,5 +1009,8 @@ module.exports = {
   formatScheduleMessage,
   createGroupWelcomeCard,
   createGroupBindCard,
-  createUserProfileCard
+  createGroupInfoCard,
+  createUserProfileCard,
+  createAiTaskConfirmationCard,
+  getLineUserProfile
 };
