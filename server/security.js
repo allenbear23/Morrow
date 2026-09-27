@@ -367,6 +367,21 @@ async function checkRequestIsAdmin(req) {
     }
   }
 
+  // 3. 如果 session 檢查失敗，但請求有 userId，則直接查詢資料庫中的最新 admin 狀態
+  // 這可以處理 session 中的 is_admin 值過時的問題（例如在管理員權限授予後但未重新登入的情況）
+  if (req.user && req.user.userId) {
+    try {
+      const row = await db.get('SELECT is_admin FROM users WHERE user_id = ?', [req.user.userId]);
+      if (row && row.is_admin === 1) {
+        // 更新 req.user 以反映最新狀態，避免後續檢查再次查詢資料庫
+        req.user.isAdmin = 1;
+        return true;
+      }
+    } catch (e) {
+      // 查詢失敗時保持原行為，不影響現有功能
+    }
+  }
+
   return false;
 }
 

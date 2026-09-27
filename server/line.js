@@ -43,7 +43,7 @@ async function verifyLineIdToken(idToken, clientId) {
   for (const cid of candidateClientIds) {
     try {
       const form = new URLSearchParams({
-        id_token: idToken,
+        id_token: idToken.trim(),
         client_id: cid
       });
 

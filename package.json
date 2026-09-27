@@ -9,7 +9,9 @@
     "build": "npm --prefix client run build",
     "video:dev": "npm --prefix video run dev",
     "video:render": "npx --prefix video remotion render SmartReminderPromo out/smartreminder_intro.mp4",
-    "start": "node server/index.js"
+    "start": "node server/index.js",
+    "ui": "tsx ui/index.ts",
+    "post": "tsx src/flight-article-threads.ts --post"
   },
   "keywords": [],
   "author": "",

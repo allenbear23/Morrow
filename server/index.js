@@ -17,6 +17,7 @@ const APP_VERSION = (() => {
   }
 })();
 const { initScheduler, initSeatRemindersScheduler, getTomorrowScheduleData, sendTomorrowReminder, getAllTodos } = require('./scheduler');
+const { renderPreviewCardPage, getPreviewCardData, getPreviewCardJson } = require('./ui.js');
 const {
   getAllSeatReminders,
   getSeatReminderById,
@@ -232,6 +233,65 @@ function staticCacheHeaders(res, filePath) {
 }
 app.use(express.static(publicDir, { setHeaders: staticCacheHeaders }));
 app.use(express.static(clientDist, { setHeaders: staticCacheHeaders }));
+
+// 7. 伺服器端頁面：預覽卡片日期選擇與發送（Server-side HTML template）
+app.get('/ui', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, must-revalidate');
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  try {
+    await renderPreviewCardPage(req, res);
+  } catch (err) {
+    res.status(500).send('<p>預覽卡片載入失敗：' + String(err.message) + '</p><a href="/">返回首頁</a>');
+  }
+}));
+
+app.get('/ui/preview-card', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, must-revalidate');
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  try {
+    await renderPreviewCardPage(req, res);
+  } catch (err) {
+    res.status(500).send('<p>預覽卡片載入失敗：' + String(err.message) + '</p><a href="/">返回首頁</a>');
+  }
+}));
+
+app.get('/api/ui/preview-card', requireAdmin, asyncHandler(async (req, res) => {
+  try {
+    const json = await getPreviewCardJson(req.query.referenceDate || req.body?.referenceDate || new Date().toISOString().slice(0, 10));
+    res.json({ success: true, ...json });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+}));
+
+// 7.1 手動發送「預覽卡片」到 LINE 群組（需管理員權限，防洗版與限額保護）
+app.post('/api/ui/send-preview', pushMessageLimiter, requireAdmin, asyncHandler(async (req, res) => {
+  try {
+    const { referenceDate } = req.body || {};
+    if (!referenceDate) {
+      return res.status(400).json({ success: false, error: '缺少 referenceDate' });
+    }
+
+    // 為了避免把「假日當天」誤發送成假日本身，先把代表發送日曆對準到假日後第一個平日。
+    const raw = String(referenceDate);
+    const d = new Date(raw);
+    const parts = raw.split('-').map(Number);
+    const date = isNaN(parts[0]) || isNaN(parts[1]) || isNaN(parts[2]) ? new Date() : d;
+
+    const holidays = {};
+    Object.keys(require('./scheduler').HOLIDAYS).forEach((k) => {
+      holidays[k] = require('./scheduler').HOLIDAYS[k];
+    });
+
+    const { date: sendDate, iso: sendIso } = require('./scheduler').nextBusinessDayForSend(raw, holidays);
+
+    const result = await sendTomorrowReminder(sendDate, { forceSend: true });
+    res.json({ success: true, message: '已手動發送預覽卡片到 LINE 群組', result, referenceDate: raw, sendDate: sendIso, sendDateTitle: result ? '已送出' : '未送出' });
+  } catch (err) {
+    console.error('[Send-Preview] 發送預覽卡片失敗:', err.message);
+    res.status(400).json({ success: false, error: err.message });
+  }
+}));
 
 // 統一的 async 路由包裝器 (Express 4 不自動捕捉 async rejection)
 function asyncHandler(fn) {
@@ -590,6 +650,8 @@ app.post('/api/auth/session', async (req, res) => {
       try {
         const settings = getSettings();
         const liffId = (settings.line_liff_id || '2011704805-ONtwaq84').trim();
+        // Extract client ID from LIFF ID: format is "{channel_id}-{liff_id}"
+        // If no '-' is present, assume the whole string is the channel ID
         const clientId = liffId ? liffId.split('-')[0] : '2011704805';
         const verified = await verifyLineIdToken(idToken, clientId);
         if (verified && verified.userId) {

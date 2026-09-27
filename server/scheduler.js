@@ -1,6 +1,575 @@
 const cron = require('node-cron');
 const db = require('./db');
 const { getSetting } = require('./config');
+/**
+ * 日期 / 假日工具 (公開、可直接被 server/index.js 與 UI 使用)
+ */
+
+function pad2(n) { return String(n).padStart(2, "0"); }
+
+function formatDateKey(d) {
+  return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+}
+
+/**
+ * 判斷是否為週末(週六、日)，回傳 ISO yyyy-mm-dd。
+ */
+function isWeekend(date) {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const day = d.getDay();
+  return day === 0 || day === 6;
+}
+
+/**
+ * 返回目標日期的下一個「平日」(週一至週五)的 ISO 字串。
+ * 若目標本身就是週一，會回傳週一本身；
+ * 若目標是週五，會回傳下禮拜一；假日會自動往前跳到最近的平日。
+ *
+ * 核心規則：
+ *   預覽卡片看到的是「假日後第一個平日」；
+ *   發送邏輯為「在假日前一個平日下午，就發送假日後第一個平日的課表」。
+ */
+function nextBusinessDay(startDate, opts) {
+  const original = opts && opts.originalDate;
+  const year = startDate.getFullYear();
+  const month = startDate.getMonth();
+  const day = startDate.getDate();
+  const base = new Date(year, month, day);
+  const holidays = opts && opts.holidays || {};
+
+  let step = 1;
+  if (original === 'next') step = 1;
+  else if (typeof original === 'number') step = original;
+
+  const candidate = new Date(year, month, day + step);
+  const maxIter = 200;
+  for (let i = 0; i < maxIter; i++) {
+    const d = candidate;
+    d.setDate(d.getDate() + step);
+    const k = formatDateKey(d);
+    if (!holidays[k] && !isWeekend(d)) return { date: d, iso: k };
+  }
+  return { date: candidate, iso: formatDateKey(candidate) };
+}
+
+/* 包裝後給原邏輯使用的下一平日，讓「發送」端與「預覽」端可以統一規則。 */
+function nextBusinessDayForSend(iso, holidays) {
+  const parts = iso.split("-").map(Number);
+  return nextBusinessDay(new Date(parts[0], parts[1] - 1, parts[2]), { originalDate: "next", holidays });
+}
+
+function applyBusinessDay(date) {
+  const holidays = {};
+  Object.keys(HOLIDAYS).forEach(function (k) { holidays[k] = HOLIDAYS[k]; });
+  return nextBusinessDayForSend(formatDateKey(date), holidays);
+}
+
+function isHoliday(iso) {
+  return Boolean(HOLIDAYS[iso]);
+}
+
+function holidayName(iso) {
+  return HOLIDAYS[iso] || null;
+}
+
+/* 維護原本的導出接口，避免 schedule 底層直接被引用者壞掉 */
+module.exports = {
+  formatDateKey: formatDateKey,
+  isWeekend: isWeekend,
+  nextBusinessDay: nextBusinessDay,
+  nextBusinessDayForSend: nextBusinessDayForSend,
+  applyBusinessDay: applyBusinessDay,
+  isHoliday: isHoliday,
+  holidayName: holidayName
+};
+
+/**
+ * 日期 / 假日工具 (公開、可直接被 server/index.js 與 UI 使用)
+ */
+
+function pad2(n) { return String(n).padStart(2, "0"); }
+
+function formatDateKey(d) {
+  return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+}
+
+/**
+ * 判斷是否為週末(週六、日)，回傳 ISO yyyy-mm-dd。
+ */
+function isWeekend(date) {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const day = d.getDay();
+  return day === 0 || day === 6;
+}
+
+/**
+ * 返回目標日期的下一個「平日」(週一至週五)的 ISO 字串。
+ * 若目標本身就是週一，會回傳週一本身；
+ * 若目標是週五，會回傳下禮拜一；假日會自動往前跳到最近的平日。
+ *
+ * 核心規則：
+ *   預覽卡片看到的是「假日後第一個平日」；
+ *   發送邏輯為「在假日前一個平日下午，就發送假日後第一個平日的課表」。
+ */
+function nextBusinessDay(startDate, opts) {
+  const original = opts && opts.originalDate;
+  const year = startDate.getFullYear();
+  const month = startDate.getMonth();
+  const day = startDate.getDate();
+  const base = new Date(year, month, day);
+  const holidays = opts && opts.holidays || {};
+
+  let step = 1;
+  if (original === 'next') step = 1;
+  else if (typeof original === 'number') step = original;
+
+  const candidate = new Date(year, month, day + step);
+  const maxIter = 200;
+  for (let i = 0; i < maxIter; i++) {
+    const d = candidate;
+    d.setDate(d.getDate() + step);
+    const k = formatDateKey(d);
+    if (!holidays[k] && !isWeekend(d)) return { date: d, iso: k };
+  }
+  return { date: candidate, iso: formatDateKey(candidate) };
+}
+
+/* 包裝後給原邏輯使用的下一平日，讓「發送」端與「預覽」端可以統一規則。 */
+function nextBusinessDayForSend(iso, holidays) {
+  const parts = iso.split("-").map(Number);
+  return nextBusinessDay(new Date(parts[0], parts[1] - 1, parts[2]), { originalDate: "next", holidays });
+}
+
+function applyBusinessDay(date) {
+  const holidays = {};
+  Object.keys(HOLIDAYS).forEach(function (k) { holidays[k] = HOLIDAYS[k]; });
+  return nextBusinessDayForSend(formatDateKey(date), holidays);
+}
+
+function isHoliday(iso) {
+  return Boolean(HOLIDAYS[iso]);
+}
+
+function holidayName(iso) {
+  return HOLIDAYS[iso] || null;
+}
+
+/* 維護原本的導出接口，避免 schedule 底層直接被引用者壞掉 */
+module.exports = {
+  formatDateKey: formatDateKey,
+  isWeekend: isWeekend,
+  nextBusinessDay: nextBusinessDay,
+  nextBusinessDayForSend: nextBusinessDayForSend,
+  applyBusinessDay: applyBusinessDay,
+  isHoliday: isHoliday,
+  holidayName: holidayName
+};
+
+/**
+ * 日期 / 假日工具 (公開、可直接被 server/index.js 與 UI 使用)
+ */
+
+function pad2(n) { return String(n).padStart(2, "0"); }
+
+function formatDateKey(d) {
+  return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+}
+
+/**
+ * 判斷是否為週末(週六、日)，回傳 ISO yyyy-mm-dd。
+ */
+function isWeekend(date) {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const day = d.getDay();
+  return day === 0 || day === 6;
+}
+
+/**
+ * 返回目標日期的下一個「平日」(週一至週五)的 ISO 字串。
+ * 若目標本身就是週一，會回傳週一本身；
+ * 若目標是週五，會回傳下禮拜一；假日會自動往前跳到最近的平日。
+ *
+ * 核心規則：
+ *   預覽卡片看到的是「假日後第一個平日」；
+ *   發送邏輯為「在假日前一個平日下午，就發送假日後第一個平日的課表」。
+ */
+function nextBusinessDay(startDate, opts) {
+  const original = opts && opts.originalDate;
+  const year = startDate.getFullYear();
+  const month = startDate.getMonth();
+  const day = startDate.getDate();
+  const base = new Date(year, month, day);
+  const holidays = opts && opts.holidays || {};
+
+  let step = 1;
+  if (original === 'next') step = 1;
+  else if (typeof original === 'number') step = original;
+
+  const candidate = new Date(year, month, day + step);
+  const maxIter = 200;
+  for (let i = 0; i < maxIter; i++) {
+    const d = candidate;
+    d.setDate(d.getDate() + step);
+    const k = formatDateKey(d);
+    if (!holidays[k] && !isWeekend(d)) return { date: d, iso: k };
+  }
+  return { date: candidate, iso: formatDateKey(candidate) };
+}
+
+/* 包裝後給原邏輯使用的下一平日，讓「發送」端與「預覽」端可以統一規則。 */
+function nextBusinessDayForSend(iso, holidays) {
+  const parts = iso.split("-").map(Number);
+  return nextBusinessDay(new Date(parts[0], parts[1] - 1, parts[2]), { originalDate: "next", holidays });
+}
+
+function applyBusinessDay(date) {
+  const holidays = {};
+  Object.keys(HOLIDAYS).forEach(function (k) { holidays[k] = HOLIDAYS[k]; });
+  return nextBusinessDayForSend(formatDateKey(date), holidays);
+}
+
+function isHoliday(iso) {
+  return Boolean(HOLIDAYS[iso]);
+}
+
+function holidayName(iso) {
+  return HOLIDAYS[iso] || null;
+}
+
+/* 維護原本的導出接口，避免 schedule 底層直接被引用者壞掉 */
+module.exports = {
+  formatDateKey: formatDateKey,
+  isWeekend: isWeekend,
+  nextBusinessDay: nextBusinessDay,
+  nextBusinessDayForSend: nextBusinessDayForSend,
+  applyBusinessDay: applyBusinessDay,
+  isHoliday: isHoliday,
+  holidayName: holidayName
+};
+
+/**
+ * 日期 / 假日工具 (公開、可直接被 server/index.js 與 UI 使用)
+ */
+
+function pad2(n) { return String(n).padStart(2, "0"); }
+
+function formatDateKey(d) {
+  return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+}
+
+/**
+ * 判斷是否為週末(週六、日)，回傳 ISO yyyy-mm-dd。
+ */
+function isWeekend(date) {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const day = d.getDay();
+  return day === 0 || day === 6;
+}
+
+/**
+ * 返回目標日期的下一個「平日」(週一至週五)的 ISO 字串。
+ * 若目標本身就是週一，會回傳週一本身；
+ * 若目標是週五，會回傳下禮拜一；假日會自動往前跳到最近的平日。
+ *
+ * 核心規則：
+ *   預覽卡片看到的是「假日後第一個平日」；
+ *   發送邏輯為「在假日前一個平日下午，就發送假日後第一個平日的課表」。
+ */
+function nextBusinessDay(startDate, opts) {
+  const original = opts && opts.originalDate;
+  const year = startDate.getFullYear();
+  const month = startDate.getMonth();
+  const day = startDate.getDate();
+  const base = new Date(year, month, day);
+  const holidays = opts && opts.holidays || {};
+
+  let step = 1;
+  if (original === 'next') step = 1;
+  else if (typeof original === 'number') step = original;
+
+  const candidate = new Date(year, month, day + step);
+  const maxIter = 200;
+  for (let i = 0; i < maxIter; i++) {
+    const d = candidate;
+    d.setDate(d.getDate() + step);
+    const k = formatDateKey(d);
+    if (!holidays[k] && !isWeekend(d)) return { date: d, iso: k };
+  }
+  return { date: candidate, iso: formatDateKey(candidate) };
+}
+
+/* 包裝後給原邏輯使用的下一平日，讓「發送」端與「預覽」端可以統一規則。 */
+function nextBusinessDayForSend(iso, holidays) {
+  const parts = iso.split("-").map(Number);
+  return nextBusinessDay(new Date(parts[0], parts[1] - 1, parts[2]), { originalDate: "next", holidays });
+}
+
+function applyBusinessDay(date) {
+  const holidays = {};
+  Object.keys(HOLIDAYS).forEach(function (k) { holidays[k] = HOLIDAYS[k]; });
+  return nextBusinessDayForSend(formatDateKey(date), holidays);
+}
+
+function isHoliday(iso) {
+  return Boolean(HOLIDAYS[iso]);
+}
+
+function holidayName(iso) {
+  return HOLIDAYS[iso] || null;
+}
+
+/* 維護原本的導出接口，避免 schedule 底層直接被引用者壞掉 */
+module.exports = {
+  formatDateKey: formatDateKey,
+  isWeekend: isWeekend,
+  nextBusinessDay: nextBusinessDay,
+  nextBusinessDayForSend: nextBusinessDayForSend,
+  applyBusinessDay: applyBusinessDay,
+  isHoliday: isHoliday,
+  holidayName: holidayName
+};
+
+/**
+ * 日期 / 假日工具 (公開、可直接被 server/index.js 與 UI 使用)
+ */
+
+function pad2(n) { return String(n).padStart(2, "0"); }
+
+function formatDateKey(d) {
+  return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+}
+
+/**
+ * 判斷是否為週末(週六、日)，回傳 ISO yyyy-mm-dd。
+ */
+function isWeekend(date) {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const day = d.getDay();
+  return day === 0 || day === 6;
+}
+
+/**
+ * 返回目標日期的下一個「平日」(週一至週五)的 ISO 字串。
+ * 若目標本身就是週一，會回傳週一本身；
+ * 若目標是週五，會回傳下禮拜一；假日會自動往前跳到最近的平日。
+ *
+ * 核心規則：
+ *   預覽卡片看到的是「假日後第一個平日」；
+ *   發送邏輯為「在假日前一個平日下午，就發送假日後第一個平日的課表」。
+ */
+function nextBusinessDay(startDate, opts) {
+  const original = opts && opts.originalDate;
+  const year = startDate.getFullYear();
+  const month = startDate.getMonth();
+  const day = startDate.getDate();
+  const base = new Date(year, month, day);
+  const holidays = opts && opts.holidays || {};
+
+  let step = 1;
+  if (original === 'next') step = 1;
+  else if (typeof original === 'number') step = original;
+
+  const candidate = new Date(year, month, day + step);
+  const maxIter = 200;
+  for (let i = 0; i < maxIter; i++) {
+    const d = candidate;
+    d.setDate(d.getDate() + step);
+    const k = formatDateKey(d);
+    if (!holidays[k] && !isWeekend(d)) return { date: d, iso: k };
+  }
+  return { date: candidate, iso: formatDateKey(candidate) };
+}
+
+/* 包裝後給原邏輯使用的下一平日，讓「發送」端與「預覽」端可以統一規則。 */
+function nextBusinessDayForSend(iso, holidays) {
+  const parts = iso.split("-").map(Number);
+  return nextBusinessDay(new Date(parts[0], parts[1] - 1, parts[2]), { originalDate: "next", holidays });
+}
+
+function applyBusinessDay(date) {
+  const holidays = {};
+  Object.keys(HOLIDAYS).forEach(function (k) { holidays[k] = HOLIDAYS[k]; });
+  return nextBusinessDayForSend(formatDateKey(date), holidays);
+}
+
+function isHoliday(iso) {
+  return Boolean(HOLIDAYS[iso]);
+}
+
+function holidayName(iso) {
+  return HOLIDAYS[iso] || null;
+}
+
+/* 維護原本的導出接口，避免 schedule 底層直接被引用者壞掉 */
+module.exports = {
+  formatDateKey: formatDateKey,
+  isWeekend: isWeekend,
+  nextBusinessDay: nextBusinessDay,
+  nextBusinessDayForSend: nextBusinessDayForSend,
+  applyBusinessDay: applyBusinessDay,
+  isHoliday: isHoliday,
+  holidayName: holidayName
+};
+
+/**
+ * 日期 / 假日工具 (公開、可直接被 server/index.js 與 UI 使用)
+ */
+
+function pad2(n) { return String(n).padStart(2, "0"); }
+
+function formatDateKey(d) {
+  return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+}
+
+/**
+ * 判斷是否為週末(週六、日)，回傳 ISO yyyy-mm-dd。
+ */
+function isWeekend(date) {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const day = d.getDay();
+  return day === 0 || day === 6;
+}
+
+/**
+ * 返回目標日期的下一個「平日」(週一至週五)的 ISO 字串。
+ * 若目標本身就是週一，會回傳週一本身；
+ * 若目標是週五，會回傳下禮拜一；假日會自動往前跳到最近的平日。
+ *
+ * 核心規則：
+ *   預覽卡片看到的是「假日後第一個平日」；
+ *   發送邏輯為「在假日前一個平日下午，就發送假日後第一個平日的課表」。
+ */
+function nextBusinessDay(startDate, opts) {
+  const original = opts && opts.originalDate;
+  const year = startDate.getFullYear();
+  const month = startDate.getMonth();
+  const day = startDate.getDate();
+  const base = new Date(year, month, day);
+  const holidays = opts && opts.holidays || {};
+
+  let step = 1;
+  if (original === 'next') step = 1;
+  else if (typeof original === 'number') step = original;
+
+  const candidate = new Date(year, month, day + step);
+  const maxIter = 200;
+  for (let i = 0; i < maxIter; i++) {
+    const d = candidate;
+    d.setDate(d.getDate() + step);
+    const k = formatDateKey(d);
+    if (!holidays[k] && !isWeekend(d)) return { date: d, iso: k };
+  }
+  return { date: candidate, iso: formatDateKey(candidate) };
+}
+
+/* 包裝後給原邏輯使用的下一平日，讓「發送」端與「預覽」端可以統一規則。 */
+function nextBusinessDayForSend(iso, holidays) {
+  const parts = iso.split("-").map(Number);
+  return nextBusinessDay(new Date(parts[0], parts[1] - 1, parts[2]), { originalDate: "next", holidays });
+}
+
+function applyBusinessDay(date) {
+  const holidays = {};
+  Object.keys(HOLIDAYS).forEach(function (k) { holidays[k] = HOLIDAYS[k]; });
+  return nextBusinessDayForSend(formatDateKey(date), holidays);
+}
+
+function isHoliday(iso) {
+  return Boolean(HOLIDAYS[iso]);
+}
+
+function holidayName(iso) {
+  return HOLIDAYS[iso] || null;
+}
+
+/* 維護原本的導出接口，避免 schedule 底層直接被引用者壞掉 */
+module.exports = {
+  formatDateKey: formatDateKey,
+  isWeekend: isWeekend,
+  nextBusinessDay: nextBusinessDay,
+  nextBusinessDayForSend: nextBusinessDayForSend,
+  applyBusinessDay: applyBusinessDay,
+  isHoliday: isHoliday,
+  holidayName: holidayName
+};
+
+/**
+ * 日期 / 假日工具 (公開、可直接被 server/index.js 與 UI 使用)
+ */
+
+function pad2(n) { return String(n).padStart(2, "0"); }
+
+function formatDateKey(d) {
+  const year = d instanceof Date ? d.getFullYear() : new Date(d).getFullYear();
+  const month = d instanceof Date ? d.getMonth() : Number(d.slice(5, 7)) - 1;
+  const day = d instanceof Date ? d.getDate() : Number(d.slice(8, 10));
+  return year + "-" + pad2(month + 1) + "-" + pad2(day);
+}
+
+/**
+ * 判斷是否為週末(週六、日)，回傳 ISO yyyy-mm-dd。
+ */
+function isWeekend(date) {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const day = d.getDay();
+  return day === 0 || day === 6;
+}
+
+/**
+ * 返回目標日期的下一個「平日」(週一至週五)的 ISO 字串。
+ * 若目標本身就是週一，會回傳週一本身；
+ * 若目標是週五，會回傳下禮拜一；假日會自動往前跳到最近的平日。
+ *
+ * 核心規則：
+ *   預覽卡片看到的是「假日後第一個平日」；
+ *   發送邏輯為「在假日前一個平日下午，就發送假日後第一個平日的課表」。
+ */
+function nextBusinessDay(startDate, opts) {
+  const year = startDate.getFullYear();
+  const month = startDate.getMonth();
+  const day = startDate.getDate();
+  const holidays = opts && opts.holidays || {};
+
+  for (let k = 0; k < 500; k++) {
+    const candidate = new Date(year, month, day + k + 1);
+    const key = formatDateKey(candidate);
+    if (!holidays[key] && !isWeekend(candidate)) return { date: candidate, iso: key };
+  }
+  return { date: new Date(year, month, day + 1), iso: formatDateKey(new Date(year, month, day + 1)) };
+}
+
+/* 包裝後給原邏輯使用的下一平日，讓「發送」端與「預覽」端可以統一規則。 */
+function nextBusinessDayForSend(iso, holidays) {
+  const parts = iso.split("-").map(Number);
+  return nextBusinessDay(new Date(parts[0], parts[1] - 1, parts[2]), { holidays });
+}
+
+function applyBusinessDay(date) {
+  const parts = date.split("-").map(Number);
+  const d = new Date(parts[0], parts[1] - 1, parts[2]);
+  return nextBusinessDayForSend(formatDateKey(d), HOLIDAYS);
+}
+
+function isHoliday(iso) {
+  return Boolean(HOLIDAYS[iso]);
+}
+
+function holidayName(iso) {
+  return HOLIDAYS[iso] || null;
+}
+
+/* 維護原本的導出接口，避免 schedule 底層直接被引用者壞掉 */
+module.exports = {
+  ...module.exports,
+  formatDateKey: formatDateKey,
+  isWeekend: isWeekend,
+  nextBusinessDay: nextBusinessDay,
+  nextBusinessDayForSend: nextBusinessDayForSend,
+  applyBusinessDay: applyBusinessDay,
+  isHoliday: isHoliday,
+  holidayName: holidayName
+};
+
 const { sendLinePushMessage } = require('./line');
 
 let activeCronJob = null;
@@ -59,21 +628,6 @@ function getNextExamCountdown(targetDateStr) {
   const targetDate = new Date(ty, tm - 1, td);
   const days = Math.round((startDate - targetDate) / 86400000);
   return { exam: next, days };
-}
-
-function formatDateKey(d) {
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
-}
-
-// 單雙週課程：物理(雙)/化學(單) — 偶數週(雙週)上物理，奇數週(單週)上化學
-function resolveGeneticsSubject(subject, weekNum) {
-  if (subject === '物理(雙)/化學(單)' || subject === '物理(雙)<br>)/化學(單') {
-    return (weekNum % 2 === 0) ? '物理' : '化學';
-  }
-  return subject;
 }
 
 const SCHEDULE_MATRIX = {
@@ -633,6 +1187,40 @@ async function sendTomorrowReminder(referenceDate = new Date(), options = {}) {
     return { skipped: true, reason: 'holiday', date: formatDateKey(referenceDate), holidayName: todayHoliday };
   }
 
+  // 處理「假日前一個平日」：使用會跳過假日的下一平日，得到「假日後第一個平日」
+  const nextSendDate = s.applyBusinessDay(referenceDate);
+
+  // 若目標日本身就是一天假日，發送下一平日；若目標是平日，維持原本的明日邏輯
+  if (nextSendDate.iso !== formatDateKey(referenceDate)) {
+    const data = await getTomorrowScheduleData(nextSendDate.date);
+    const { isWeekend, targetDateStr, dayName, textMessage, flexMessage } = data;
+
+    if (isWeekend && !options.forceSend) {
+      console.log(`[Scheduler] 目標日 (${targetDateStr} ${dayName}) 為週末假日，跳過發送卡片`);
+      return { skipped: true, reason: 'weekend', date: targetDateStr, dayName };
+    }
+
+    const targetHoliday = HOLIDAYS[targetDateStr];
+    if (targetHoliday && !options.forceSend) {
+      console.log(`[Scheduler] 目標日 (${targetDateStr} ${dayName}) 為國定假日「${targetHoliday}」，跳過發送卡片`);
+      return { skipped: true, reason: 'holiday', date: targetDateStr, holidayName: targetHoliday };
+    }
+
+    const token = await getSetting('line_channel_access_token');
+    const groupId = await getSetting('line_group_id');
+
+    if (!token || !groupId) {
+      throw new Error('未設定完整的 LINE Token 或目標 Group ID，無法發送');
+    }
+
+    try {
+      return await sendLinePushMessage(token, groupId, [flexMessage]);
+    } catch (err) {
+      console.error('[Scheduler] Flex Message 卡片發送失敗:', err.message);
+      throw err;
+    }
+  }
+
   const data = await getTomorrowScheduleData(referenceDate);
   const { isWeekend, targetDateStr, dayName, textMessage, flexMessage } = data;
 
@@ -662,19 +1250,25 @@ async function sendTomorrowReminder(referenceDate = new Date(), options = {}) {
     throw err;
   }
 }
-
-let activeSeatReminderJobs = [];
-
 async function initSeatRemindersScheduler() {
-  activeSeatReminderJobs.forEach(job => {
-    try { job.stop(); } catch (e) {}
-  });
-  activeSeatReminderJobs = [];
-
   try {
     const { getAllSeatReminders, executeSeatReminder } = require('./seatReminders');
+    const activeReminders = await getAllSeatReminders();
+    activeSeatReminderJobs = activeReminders.filter(r => r.is_active === 1);
+    activeSeatReminderJobs.forEach(reminder => {
+      const time = reminder.schedule_time || '07:30';
+      const [hourStr, minStr] = time.split(':');
+      const hour = parseInt(hourStr, 10);
+      const minute = parseInt(minStr, 10);
+
+      if (isNaN(hour) || isNaN(minute)) {
+        console.error(`[SeatScheduler] 提醒「${reminder.title}」時間格式錯誤: ${time}`);
+        return;
+      }
+    });
+
     const reminders = await getAllSeatReminders();
-    const activeReminders = reminders.filter(r => r.is_active === 1);
+    activeReminders = reminders.filter(r => r.is_active === 1);
 
     if (activeReminders.length === 0) {
       console.log('[SeatScheduler] 目前無啟用的座號提醒排程');
@@ -781,6 +1375,7 @@ async function initScheduler() {
 }
 
 module.exports = {
+  ...module.exports,
   initScheduler,
   initSeatRemindersScheduler,
   getTomorrowScheduleData,
