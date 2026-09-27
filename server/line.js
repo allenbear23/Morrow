@@ -189,6 +189,8 @@ async function sendLinePushMessage(token, targetId, messages) {
     messages: Array.isArray(messages) ? messages : [messages]
   };
 
+  console.log('[LINE Push] payload:', JSON.stringify(payload, null, 2));
+
   const response = await fetch('https://api.line.me/v2/bot/message/push', {
     method: 'POST',
     headers: {
@@ -200,6 +202,7 @@ async function sendLinePushMessage(token, targetId, messages) {
 
   if (!response.ok) {
     const errorText = await response.text();
+    console.error('[LINE Push] ERROR response:', errorText);
     let parsed;
     try {
       parsed = JSON.parse(errorText);
@@ -212,7 +215,9 @@ async function sendLinePushMessage(token, targetId, messages) {
     throw new Error(`LINE API 錯誤 (${response.status}): ${parsed.message || errorText}${detailsStr}`);
   }
 
-  return await response.json().catch(() => ({ success: true }));
+  const responseBody = await response.json().catch(() => ({ success: true }));
+  console.log('[LINE Push] OK response:', JSON.stringify(responseBody));
+  return responseBody;
 }
 
 async function sendLineReplyMessage(token, replyToken, messages) {

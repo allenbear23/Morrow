@@ -9,7 +9,13 @@
   <meta property="og:title" content="建中班級課表提醒系統">
   <meta property="og:description" content="高二10班課表與待辦事項">
   <title>班級課表提醒系統</title>
-  <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js" async></script>
+  <link rel="preconnect" href="https://static.line-scdn.net">
+  <link rel="preconnect" href="https://api.line.me">
+  <link rel="preconnect" href="https://challenges.cloudflare.com">
+  <link rel="dns-prefetch" href="https://static.line-scdn.net">
+  <link rel="dns-prefetch" href="https://api.line.me">
+  <link rel="dns-prefetch" href="https://challenges.cloudflare.com">
+  <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js" async defer></script>
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
   <style>
     :root {
@@ -4016,9 +4022,13 @@
 
     let isServerSynced = false;
     let lastLocalSaveTime = 0;
+    let syncInFlight = false;
 
     // 與伺服器同步 (公開讀取，全班資料即時統一)
     async function syncWithServer() {
+      // 去重：同時間僅允許一個同步請求在進行，避免頁面初始化時多次呼叫重複 fetch
+      if (syncInFlight) return;
+      syncInFlight = true;
       try {
         const isForceRefresh = new URLSearchParams(window.location.search).has('refresh');
         if (isForceRefresh) {
@@ -4103,15 +4113,16 @@
         }
       } catch (e) {
         console.warn('同步待辦事項失敗:', e);
+      } finally {
+        try {
+          const res = await fetch('/api/settings');
+          const json = await res.json();
+          if (json.success && json.data) {
+            systemSettings = json.data;
+          }
+        } catch (e) { }
+        syncInFlight = false;
       }
-
-      try {
-        const res = await fetch('/api/settings');
-        const json = await res.json();
-        if (json.success && json.data) {
-          systemSettings = json.data;
-        }
-      } catch (e) { }
     }
 
     let saveTodosTimer = null;

@@ -202,8 +202,25 @@ app.use(authenticate);
 // 6. 靜態檔案託管 (優先託管 public 目錄)
 const publicDir = path.resolve(__dirname, '../public');
 const clientDist = path.resolve(__dirname, '../client/dist');
-app.use(express.static(publicDir));
-app.use(express.static(clientDist));
+
+// 快取策略：
+// - public/ 的主 HTML 頁面 → 短快取 (5 分鐘) 讓 CDN/瀏覽器可快取但不至於卡更新
+// - client/dist 編譯產物 (檔名含內容 hash) → 長期快取 immutable
+// - 圖片類 → 1 天快取
+// - /api/ 動態資料另行由路由控制，不含於此
+function staticCacheHeaders(res, filePath) {
+  if (filePath && filePath.includes(`${path.sep}client${path.sep}dist${path.sep}`)) {
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  } else if (filePath && /\.(png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot)(\?.*)?$/i.test(filePath)) {
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+  } else if (filePath && /\.html?$/i.test(filePath)) {
+    res.setHeader('Cache-Control', 'public, max-age=300, must-revalidate');
+  } else {
+    res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+  }
+}
+app.use(express.static(publicDir, { setHeaders: staticCacheHeaders }));
+app.use(express.static(clientDist, { setHeaders: staticCacheHeaders }));
 
 // 統一的 async 路由包裝器 (Express 4 不自動捕捉 async rejection)
 function asyncHandler(fn) {
