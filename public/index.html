@@ -2567,7 +2567,7 @@
               <div class="slot-content">英語文</div>
             </td>
             <td class="slot-cell" data-slot="2-4">
-              <div class="slot-content">物理(雙)<br>)/化學(單</div>
+              <div class="slot-content" data-genetics>物理(雙)<br>)/化學(單</div>
             </td>
             <td class="slot-cell" data-slot="2-5">
               <div class="slot-content">美術</div>
@@ -4046,6 +4046,18 @@
     const SEMESTER_START = new Date(2026, 7, 31); // 2026-08-31 Monday = Week 1
     const TOTAL_WEEKS = 21;
 
+    // 單雙週課程：物理(雙)/化學(單) — 偶數週(雙週)上物理，奇數週(單週)上化學
+    function resolveGeneticsSubject(weekNum) {
+      return (weekNum % 2 === 0) ? "物理" : "化學";
+    }
+
+    // 依當前週次更新課表中「單雙週交替」的課程內容
+    function updateGeneticsSubject() {
+      document.querySelectorAll(".slot-content[data-genetics]").forEach(el => {
+        el.innerText = resolveGeneticsSubject(currentWeek);
+      });
+    }
+
     // 國定假日 (115學年度上學期 2026-08-31 ~ 2027-01 期間之放假日)
     // 與週末同樣視為無排定課程，並在課表欄位標示放假
     const HOLIDAYS = {
@@ -4422,6 +4434,7 @@
       document.getElementById("weekDateRange").innerText = `(${getWeekRange(currentWeek)})`;
       document.getElementById("prevWeekBtn").disabled = (currentWeek <= 1);
       document.getElementById("nextWeekBtn").disabled = (currentWeek >= TOTAL_WEEKS);
+      updateGeneticsSubject();
       updateDateOrientation();
       updateCellBadges();
     }

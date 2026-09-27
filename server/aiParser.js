@@ -67,6 +67,14 @@ const SCHEDULE_MATRIX = {
 const DAY_NAMES = ['', '星期一', '星期二', '星期三', '星期四', '星期五'];
 const SEMESTER_START = new Date(2026, 7, 31); // 2026-08-31 第一週週一
 
+// 單雙週課程：物理(雙)/化學(單) — 偶數週(雙週)上物理，奇數週(單週)上化學
+function resolveGeneticsSubject(subject, weekNum) {
+  if (subject === '物理(雙)/化學(單)' || subject === '物理(雙)<br>)/化學(單') {
+    return (weekNum % 2 === 0) ? '物理' : '化學';
+  }
+  return subject;
+}
+
 function calcWeekNum(dateStr) {
   try {
     const parts = dateStr.split('-');
@@ -328,6 +336,7 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null) {
 - 星期三 (Day 3): 1節 音樂, 2節 英語文, 3節 體育, 4節 新媒體藝術, 5節 國語文, 6節 國語文, 7節 班會
 - 星期四 (Day 4): 1節 物理, 2節 物理(雙)/化學(單), 3節 化學, 4節 英語文, 5節 音樂, 6節 地理, 7節 地理
 - 星期五 (Day 5): 1節 美術, 2節 美術, 3節 彈性學習, 4節 彈性學習, 5節 綜合活動, 6節 資料科學, 7節 資料科學
+注意單雙週交替課程：星期四第 2 節為「物理(雙)/化學(單)」——雙數週(該週次為偶數，如第2、4週…)上物理；單數週(該週次為奇數，如第1、3週…)上化學。週次由事項日期推算（第1週為 2026-08-31 週一）。
 注意：每日最下方皆提供「其他事項」（非課堂，代號 period: 9），收錄非特定課程事項、放學後待辦、行政通知與生活雜項等。
 
 任務要求：
@@ -507,7 +516,9 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null) {
         const fullKey = `w${weekNum}_${slotKey}`;
         const dayName = DAY_NAMES[dow] || `星期${dow}`;
         const periodInfo = PERIOD_INFOS.find(p => p.period === period) || { name: (period === 9 ? '其他事項' : `第${period}節`) };
-        const subjectName = period === 9 ? '其他事項' : (SCHEDULE_MATRIX[dow]?.[period] || task.subject || '課程');
+        const subjectName = period === 9
+          ? '其他事項'
+          : resolveGeneticsSubject(SCHEDULE_MATRIX[dow]?.[period] || '', weekNum) || task.subject || '課程';
 
         const category = ['exam', 'homework', 'bring', 'course'].includes(task.category) ? task.category : 'other';
         const categoryTag = task.category_tag || (category === 'exam' ? '[考]' : category === 'homework' ? '[作]' : category === 'bring' ? '[帶]' : '[事]');

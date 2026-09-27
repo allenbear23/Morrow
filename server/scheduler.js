@@ -36,6 +36,14 @@ function formatDateKey(d) {
   return `${yyyy}-${mm}-${dd}`;
 }
 
+// 單雙週課程：物理(雙)/化學(單) — 偶數週(雙週)上物理，奇數週(單週)上化學
+function resolveGeneticsSubject(subject, weekNum) {
+  if (subject === '物理(雙)/化學(單)' || subject === '物理(雙)<br>)/化學(單') {
+    return (weekNum % 2 === 0) ? '物理' : '化學';
+  }
+  return subject;
+}
+
 const SCHEDULE_MATRIX = {
   1: { // 星期一
     1: '選修化學-物質與能',
@@ -217,7 +225,9 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
     const daySubjects = SCHEDULE_MATRIX[dayOfWeek] || {};
 
     PERIOD_INFOS.forEach(p => {
-      const subject = daySubjects[p.period] || '';
+      const rawSubject = daySubjects[p.period] || '';
+      // 單雙週交替課程依目標週次解析 (物理(雙)/化學(單) → 依週次決定)
+      const subject = resolveGeneticsSubject(rawSubject, weekNum);
       const slotKey = `w${weekNum}_${p.period}-${dayOfWeek}`;
       const slotTodos = (todosAll[slotKey] || []).filter(t => !t.done);
 
