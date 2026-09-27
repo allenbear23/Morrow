@@ -28,22 +28,22 @@ function decodeJwtPayload(token) {
 async function verifyLineIdToken(idToken, clientId) {
   if (!idToken) throw new Error('缺少 ID Token');
 
+  // 資安強化：僅接受本專案已知的 LINE Channel ID（白名單），
+  // 絕不採納 ID Token 內任意 aud（惡意者可發自己的 Channel token 試圖通過驗證）。
   const candidateClientIds = [];
-  if (clientId) candidateClientIds.push(clientId);
-
-  const payload = decodeJwtPayload(idToken);
-  if (payload && payload.aud && !candidateClientIds.includes(payload.aud)) {
-    candidateClientIds.unshift(payload.aud);
-  }
   ['2011709555', '2011704805'].forEach(id => {
     if (!candidateClientIds.includes(id)) candidateClientIds.push(id);
   });
+  if (clientId) {
+    const cid = String(clientId).trim();
+    if (!candidateClientIds.includes(cid)) candidateClientIds.push(cid);
+  }
 
   let lastError = null;
   for (const cid of candidateClientIds) {
     try {
       const form = new URLSearchParams({
-        id_token: idToken,
+        id_token: idToken.trim(),
         client_id: cid
       });
 
@@ -189,6 +189,8 @@ async function sendLinePushMessage(token, targetId, messages) {
     messages: Array.isArray(messages) ? messages : [messages]
   };
 
+  console.log('[LINE Push] payload:', JSON.stringify(payload, null, 2));
+
   const response = await fetch('https://api.line.me/v2/bot/message/push', {
     method: 'POST',
     headers: {
@@ -200,6 +202,7 @@ async function sendLinePushMessage(token, targetId, messages) {
 
   if (!response.ok) {
     const errorText = await response.text();
+    console.error('[LINE Push] ERROR response:', errorText);
     let parsed;
     try {
       parsed = JSON.parse(errorText);
@@ -212,7 +215,9 @@ async function sendLinePushMessage(token, targetId, messages) {
     throw new Error(`LINE API 錯誤 (${response.status}): ${parsed.message || errorText}${detailsStr}`);
   }
 
-  return await response.json().catch(() => ({ success: true }));
+  const responseBody = await response.json().catch(() => ({ success: true }));
+  console.log('[LINE Push] OK response:', JSON.stringify(responseBody));
+  return responseBody;
 }
 
 async function sendLineReplyMessage(token, replyToken, messages) {
