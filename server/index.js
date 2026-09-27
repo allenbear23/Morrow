@@ -2,9 +2,22 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
+const crypto = require('crypto');
+const fs = require('fs');
 const db = require('./db');
 const { getSettings, getSetting } = require('./config');
+
+// 網站版本號：取自 package.json version，用於前端頁尾顯示與除錯確認更新
+const APP_VERSION = (() => {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
+    return pkg.version || '0.0.0';
+  } catch (e) {
+    return '0.0.0';
+  }
+})();
 const { initScheduler, initSeatRemindersScheduler, getTomorrowScheduleData, sendTomorrowReminder, getAllTodos } = require('./scheduler');
+const { renderPreviewCardPage, getPreviewCardData, getPreviewCardJson } = require('./ui.js');
 const {
   getAllSeatReminders,
   getSeatReminderById,
@@ -45,12 +58,16 @@ const {
   requireAuth,
   requireAdmin,
   createRateLimiter,
-  safeEqual
+  safeEqual,
+  getClientIp
 } = require('./security');
-const { parseTasksWithGemini } = require('./aiParser');
+const { parseTasksWithGemini, MAX_AI_INPUT_CHARS } = require('./aiParser');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
+
+// 啟用反向代理信任 (Render / Cloudflare 等 PaaS 環境需信任上游 Proxy 以正確取得 Client IP)
+app.set('trust proxy', 1);
 
 // 1. CORS 配置 (僅允許已知前端來源，避免任意網站讀取 API)
 const SITE_URL = process.env.SITE_URL || 'https://smartreminder-cwaw.onrender.com';
@@ -91,6 +108,25 @@ app.use((req, res, next) => {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  // CSP：本專案大量使用 inline script/style 與 LIFF/turnstile 外部 SDK，
+  // 故 script-src/style-src 允許 'unsafe-inline'；同時封鎖 flash/object、frame
+  // 嵌入來源、並限制默認來源與父層嵌入 (frame-ancestors) 以降低注入風險。
+  res.setHeader(
+    'Content-Security-Policy',
+    [
+      "default-src 'self'",
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://static.line-scdn.net https://challenges.cloudflare.com https://access.line.me https://liff.line.me",
+      "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data: blob: https:",
+      "font-src 'self' data:",
+      "connect-src 'self' https://api.line.me https://access.line.me https://liff.line.me https://static.line-scdn.net",
+      "object-src 'none'",
+      "frame-src 'self' https://challenges.cloudflare.com https://access.line.me https://liff.line.me",
+      "frame-ancestors 'self' https://access.line.me https://liff.line.me",
+      "base-uri 'self'",
+      "form-action 'self'"
+    ].join('; ')
+  );
   next();
 });
 
@@ -102,19 +138,75 @@ app.use(express.json({
   }
 }));
 
-// 4. 速率限制防護 (Rate Limiting)
+// 4. 速率限制防護 (Rate Limiting) - 針對各類型端點分級防護
+// 4.1 全站靜態頁面防爬防刷 (非 /api/ 請求)
+const globalPageLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 600,
+  message: '頁面請求過於頻繁，請稍後再試'
+});
+app.use((req, res, next) => {
+  if (req.path.startsWith('/api/')) return next();
+  return globalPageLimiter(req, res, next);
+});
+
+// 4.2 全域 API 基礎保護 (1 分鐘 300 次)
 const generalApiLimiter = createRateLimiter({
   windowMs: 60 * 1000,
   maxRequests: 300,
   message: '請求過於頻繁，請稍後再試'
 });
+app.use('/api/', generalApiLimiter);
+
+// 4.3 認證相關端點防護 (1 分鐘 30 次)
 const authLimiter = createRateLimiter({
   windowMs: 60 * 1000,
   maxRequests: 30,
   message: '認證請求次數過多，請稍後再試'
 });
-app.use('/api/', generalApiLimiter);
 app.use('/api/auth/', authLimiter);
+
+// 4.4 管理員密鑰防暴力破解 (15 分鐘最多 10 次)
+const adminLoginLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 10,
+  message: '管理員登入嘗試次數過多，為保障安全請 15 分鐘後再試'
+});
+
+// 4.5 AI 智慧解析端點防護 (高運算/耗能端點，1 分鐘最多 10 次)
+const aiTaskLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 10,
+  message: 'AI 任務解析請求過於頻繁，每分鐘上限 10 次，請稍後再試'
+});
+
+// 4.6 LINE 訊息推播端點防護 (防群組洗版與消耗 API 額度，1 分鐘最多 6 次)
+const pushMessageLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 6,
+  message: '推播發送過於頻繁，為保護群組並節省推播額度，請稍後再試'
+});
+
+// 4.7 資料庫寫入/變更端點防護 (防腳本高頻寫入，1 分鐘最多 60 次)
+const writeMutationLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 60,
+  message: '資料變更操作過於頻繁，請稍後再試'
+});
+
+// 4.8 待確認任務操作端點防護 (防暴力枚舉或重放，1 分鐘最多 30 次)
+const pendingTaskLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 30,
+  message: '任務確認操作過於頻繁，請稍後再試'
+});
+
+// 4.9 LINE Webhook 端點防護 (防惡意流量洪水，1 分鐘最多 300 次)
+const webhookLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 300,
+  message: 'Webhook 請求量過大，請稍後再試'
+});
 
 // 5. 全域認證中間件 (自動解析 Bearer Token 並掛載 req.user)
 app.use(authenticate);
@@ -122,8 +214,84 @@ app.use(authenticate);
 // 6. 靜態檔案託管 (優先託管 public 目錄)
 const publicDir = path.resolve(__dirname, '../public');
 const clientDist = path.resolve(__dirname, '../client/dist');
-app.use(express.static(publicDir));
-app.use(express.static(clientDist));
+
+// 快取策略：
+// - public/ 的主 HTML 頁面 → no-cache (每次需向源站驗證)，確保改版立即生效、版本號即時更新
+// - client/dist 編譯產物 (檔名含內容 hash) → 長期快取 immutable
+// - 圖片類 → 1 天快取
+// - /api/ 動態資料另行由路由控制，不含於此
+function staticCacheHeaders(res, filePath) {
+  if (filePath && filePath.includes(`${path.sep}client${path.sep}dist${path.sep}`)) {
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  } else if (filePath && /\.(png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot)(\?.*)?$/i.test(filePath)) {
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+  } else if (filePath && /\.html?$/i.test(filePath)) {
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  } else {
+    res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+  }
+}
+app.use(express.static(publicDir, { setHeaders: staticCacheHeaders }));
+app.use(express.static(clientDist, { setHeaders: staticCacheHeaders }));
+
+// 7. 伺服器端頁面：預覽卡片日期選擇與發送（Server-side HTML template）
+app.get('/ui', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, must-revalidate');
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  try {
+    await renderPreviewCardPage(req, res);
+  } catch (err) {
+    res.status(500).send('<p>預覽卡片載入失敗：' + String(err.message) + '</p><a href="/">返回首頁</a>');
+  }
+}));
+
+app.get('/ui/preview-card', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, must-revalidate');
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  try {
+    await renderPreviewCardPage(req, res);
+  } catch (err) {
+    res.status(500).send('<p>預覽卡片載入失敗：' + String(err.message) + '</p><a href="/">返回首頁</a>');
+  }
+}));
+
+app.get('/api/ui/preview-card', requireAdmin, asyncHandler(async (req, res) => {
+  try {
+    const json = await getPreviewCardJson(req.query.referenceDate || req.body?.referenceDate || new Date().toISOString().slice(0, 10));
+    res.json({ success: true, ...json });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+}));
+
+// 7.1 手動發送「預覽卡片」到 LINE 群組（需管理員權限，防洗版與限額保護）
+app.post('/api/ui/send-preview', pushMessageLimiter, requireAdmin, asyncHandler(async (req, res) => {
+  try {
+    const { referenceDate } = req.body || {};
+    if (!referenceDate) {
+      return res.status(400).json({ success: false, error: '缺少 referenceDate' });
+    }
+
+    // 為了避免把「假日當天」誤發送成假日本身，先把代表發送日曆對準到假日後第一個平日。
+    const raw = String(referenceDate);
+    const d = new Date(raw);
+    const parts = raw.split('-').map(Number);
+    const date = isNaN(parts[0]) || isNaN(parts[1]) || isNaN(parts[2]) ? new Date() : d;
+
+    const holidays = {};
+    Object.keys(require('./scheduler').HOLIDAYS).forEach((k) => {
+      holidays[k] = require('./scheduler').HOLIDAYS[k];
+    });
+
+    const { date: sendDate, iso: sendIso } = require('./scheduler').nextBusinessDayForSend(raw, holidays);
+
+    const result = await sendTomorrowReminder(sendDate, { forceSend: true });
+    res.json({ success: true, message: '已手動發送預覽卡片到 LINE 群組', result, referenceDate: raw, sendDate: sendIso, sendDateTitle: result ? '已送出' : '未送出' });
+  } catch (err) {
+    console.error('[Send-Preview] 發送預覽卡片失敗:', err.message);
+    res.status(400).json({ success: false, error: err.message });
+  }
+}));
 
 // 統一的 async 路由包裝器 (Express 4 不自動捕捉 async rejection)
 function asyncHandler(fn) {
@@ -157,8 +325,8 @@ app.get('/api/schedules', asyncHandler(async (req, res) => {
   }
 }));
 
-// 2. 新增行程 (需登入)
-app.post('/api/schedules', requireAuth, asyncHandler(async (req, res) => {
+// 2. 新增行程 (需登入，防高頻寫入)
+app.post('/api/schedules', writeMutationLimiter, requireAuth, asyncHandler(async (req, res) => {
   try {
     const {
       title,
@@ -210,8 +378,8 @@ app.post('/api/schedules', requireAuth, asyncHandler(async (req, res) => {
   }
 }));
 
-// 3. 更新行程 (需登入)
-app.put('/api/schedules/:id', requireAuth, asyncHandler(async (req, res) => {
+// 3. 更新行程 (需登入，防高頻寫入)
+app.put('/api/schedules/:id', writeMutationLimiter, requireAuth, asyncHandler(async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
     if (isNaN(id)) {
@@ -274,8 +442,8 @@ app.put('/api/schedules/:id', requireAuth, asyncHandler(async (req, res) => {
   }
 }));
 
-// 4. 刪除行程 (需登入)
-app.delete('/api/schedules/:id', requireAuth, asyncHandler(async (req, res) => {
+// 4. 刪除行程 (需登入，防高頻寫入)
+app.delete('/api/schedules/:id', writeMutationLimiter, requireAuth, asyncHandler(async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
     if (isNaN(id)) {
@@ -289,7 +457,7 @@ app.delete('/api/schedules/:id', requireAuth, asyncHandler(async (req, res) => {
 }));
 
 // 4.5 管理員密鑰直接登入 (具備 IP 防暴力破解防護)
-app.post('/api/auth/login-admin', asyncHandler(async (req, res) => {
+app.post('/api/auth/login-admin', adminLoginLimiter, asyncHandler(async (req, res) => {
   const { adminKey, customName } = req.body || {};
   const configuredAdminKey = process.env.ADMIN_KEY;
 
@@ -345,8 +513,8 @@ app.get('/api/users', requireAdmin, asyncHandler(async (req, res) => {
   }
 }));
 
-// 4.59 調整使用者管理員權限 (需管理員權限)
-app.post('/api/users/:userId/admin', requireAdmin, asyncHandler(async (req, res) => {
+// 4.59 調整使用者管理員權限 (需管理員權限，防高頻寫入)
+app.post('/api/users/:userId/admin', writeMutationLimiter, requireAdmin, asyncHandler(async (req, res) => {
   try {
     const result = await setUserAdmin(req.params.userId, !!req.body.isAdmin);
     if (!result.success) {
@@ -358,8 +526,8 @@ app.post('/api/users/:userId/admin', requireAdmin, asyncHandler(async (req, res)
   }
 }));
 
-// 4.60 管理員編輯使用者 (座號、姓名，需管理員權限)
-app.put('/api/users/:userId', requireAdmin, asyncHandler(async (req, res) => {
+// 4.60 管理員編輯使用者 (座號、姓名，需管理員權限，防高頻寫入)
+app.put('/api/users/:userId', writeMutationLimiter, requireAdmin, asyncHandler(async (req, res) => {
   try {
     const { displayName, seatNumber } = req.body || {};
     const result = await updateUserProfileByAdmin(req.params.userId, { displayName, seatNumber });
@@ -372,8 +540,8 @@ app.put('/api/users/:userId', requireAdmin, asyncHandler(async (req, res) => {
   }
 }));
 
-// 4.61 管理員刪除使用者 (需管理員權限)
-app.delete('/api/users/:userId', requireAdmin, asyncHandler(async (req, res) => {
+// 4.61 管理員刪除使用者 (需管理員權限，防高頻寫入)
+app.delete('/api/users/:userId', writeMutationLimiter, requireAdmin, asyncHandler(async (req, res) => {
   try {
     const result = await deleteUserByAdmin(req.params.userId);
     if (!result.success) {
@@ -429,6 +597,7 @@ app.get('/api/public-config', asyncHandler(async (req, res) => {
     res.json({
       success: true,
       data: {
+        app_version: APP_VERSION,
         line_liff_id: (settings.line_liff_id || '2011704805-ONtwaq84').trim(),
         line_channel_id: (settings.line_channel_id || process.env.LINE_CHANNEL_ID || '2011709555').trim(),
         turnstile_site_key: (process.env.CLOUDFLARE_TURNSTILE_SITE_KEY || process.env.TURNSTILE_SITE_KEY || '1x00000000000000000000AA').trim(),
@@ -481,6 +650,8 @@ app.post('/api/auth/session', async (req, res) => {
       try {
         const settings = getSettings();
         const liffId = (settings.line_liff_id || '2011704805-ONtwaq84').trim();
+        // Extract client ID from LIFF ID: format is "{channel_id}-{liff_id}"
+        // If no '-' is present, assume the whole string is the channel ID
         const clientId = liffId ? liffId.split('-')[0] : '2011704805';
         const verified = await verifyLineIdToken(idToken, clientId);
         if (verified && verified.userId) {
@@ -512,6 +683,17 @@ app.post('/api/auth/session', async (req, res) => {
 
     if (!cleanUid && !cleanName) {
       return res.status(400).json({ success: false, error: '缺少用戶身分資訊' });
+    }
+
+    // 資安強化：拒絕為未通過 LINE 官方驗證的請求建立受信任 Session。
+    // 僅允許「LINE ID Token 官方驗證」或「LINE Access Token(/v2/profile) 驗證」取得之身分。
+    // 任何由 client 直接提供的 userId/displayName 一律不可作為身分依據。
+    if (!isLineVerified) {
+      return res.status(401).json({
+        success: false,
+        error: 'LINE 身分驗證失敗：請使用 LINE 帳號重新登入',
+        code: 'LINE_VERIFY_REQUIRED'
+      });
     }
 
     cleanUid = cleanUid || ('line_' + Date.now().toString(36));
@@ -552,10 +734,12 @@ app.post('/api/auth/session', async (req, res) => {
   }
 });
 
-// 4.85 更新個人座號或名稱 (存入 users 資料庫)
-app.post('/api/user/profile', authenticate, asyncHandler(async (req, res) => {
-  const { seatNumber, displayName, userId } = req.body || {};
-  const uid = (req.user && req.user.userId) || userId || '';
+// 4.85 更新個人座號或名稱 (存入 users 資料庫，防高頻寫入)
+// 資安強化：僅允許已登入使用者更新自己的資料，uid 一律取自 session，
+// 不接受 client 提供的 userId 以免跨帳號覆寫。
+app.post('/api/user/profile', writeMutationLimiter, requireAuth, asyncHandler(async (req, res) => {
+  const { seatNumber, displayName } = req.body || {};
+  const uid = req.user.userId;
   if (!uid) {
     return res.status(400).json({ success: false, error: '缺少用戶身分' });
   }
@@ -623,8 +807,8 @@ app.get('/api/settings', asyncHandler(async (req, res) => {
   }
 }));
 
-// 6. 更新系統設定 (嚴格限制需管理員權限)
-app.post('/api/settings', requireAdmin, asyncHandler(async (req, res) => {
+// 6. 更新系統設定 (嚴格限制需管理員權限，防高頻寫入)
+app.post('/api/settings', writeMutationLimiter, requireAdmin, asyncHandler(async (req, res) => {
   try {
     const updates = req.body || {};
 
@@ -649,11 +833,11 @@ app.post('/api/settings', requireAdmin, asyncHandler(async (req, res) => {
   }
 }));
 
-// 6.5 AI 課堂事項智慧解析 (需登入與 Cloudflare Turnstile 驗證)
-app.post('/api/ai/parse-tasks', requireAuth, asyncHandler(async (req, res) => {
+// 6.5 AI 課堂事項智慧解析 (需登入、人機驗證與高耗能 AI Rate Limiter)
+app.post('/api/ai/parse-tasks', aiTaskLimiter, requireAuth, asyncHandler(async (req, res) => {
   try {
     const turnstileToken = req.body?.turnstileToken || req.body?.['cf-turnstile-response'];
-    const clientIp = req.headers['cf-connecting-ip'] || (req.headers['x-forwarded-for'] ? String(req.headers['x-forwarded-for']).split(',')[0].trim() : req.ip);
+    const clientIp = getClientIp(req);
     const verification = await verifyTurnstileToken(turnstileToken, clientIp);
     if (!verification.success) {
       return res.status(403).json({
@@ -662,14 +846,17 @@ app.post('/api/ai/parse-tasks', requireAuth, asyncHandler(async (req, res) => {
       });
     }
 
-    let rawMsg = (req.body?.message || req.body?.text || '').trim();
-    if (rawMsg.length > 500) {
-      rawMsg = rawMsg.substring(0, 500);
-    }
-    const apiKey = req.body?.apiKey || req.body?.geminiApiKey;
+    const rawMsg = String(req.body?.message || req.body?.text || '').trim();
     if (!rawMsg) {
       return res.status(400).json({ success: false, error: '請提供欲解析的通知訊息文字' });
     }
+    if (rawMsg.length > MAX_AI_INPUT_CHARS) {
+      return res.status(400).json({
+        success: false,
+        error: `輸入文字過長，字數限制為 ${MAX_AI_INPUT_CHARS} 字以內 (目前 ${rawMsg.length} 字)`
+      });
+    }
+    const apiKey = req.body?.apiKey || req.body?.geminiApiKey;
     const result = await parseTasksWithGemini(rawMsg, apiKey);
     res.json(result);
   } catch (err) {
@@ -677,7 +864,7 @@ app.post('/api/ai/parse-tasks', requireAuth, asyncHandler(async (req, res) => {
   }
 }));
 
-// 7. 課表待辦事項持久化 (公開讀取，寫入需登入)
+// 7. 課表待辦事項持久化 (公開讀取，寫入需登入與防刷保護)
 app.get('/api/todos', asyncHandler(async (req, res) => {
   try {
     const data = await getAllTodos();
@@ -687,7 +874,7 @@ app.get('/api/todos', asyncHandler(async (req, res) => {
   }
 }));
 
-app.post('/api/todos', requireAuth, asyncHandler(async (req, res) => {
+app.post('/api/todos', writeMutationLimiter, requireAuth, asyncHandler(async (req, res) => {
   try {
     const payload = req.body;
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
@@ -725,6 +912,7 @@ app.post('/api/todos', requireAuth, asyncHandler(async (req, res) => {
 
 // 8. 預覽明日課表推播內容 (需管理員權限)
 app.get('/api/preview-tomorrow', requireAdmin, asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   try {
     const data = await getTomorrowScheduleData();
     res.json({
@@ -736,15 +924,19 @@ app.get('/api/preview-tomorrow', requireAdmin, asyncHandler(async (req, res) => 
       previewText: data.textMessage.text,
       flexMessage: data.flexMessage,
       classes: data.classes,
-      importantTasks: data.importantTasks
+      importantTasks: data.importantTasks,
+      isHoliday: data.isHoliday || false,
+      holidayName: data.holidayName || null,
+      exam: data.exam || null,
+      examCountdown: data.examCountdown || null
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
 }));
 
-// 9. 手動發送測試訊息到 LINE (需管理員權限)
-app.post('/api/send-test', requireAdmin, asyncHandler(async (req, res) => {
+// 9. 手動發送測試訊息到 LINE (需管理員權限，防洗版與限額保護)
+app.post('/api/send-test', pushMessageLimiter, requireAdmin, asyncHandler(async (req, res) => {
   try {
     // 手動測試發送一律強制發送 (forceSend: true)，不被週末略過限制攔截
     const result = await sendTomorrowReminder(new Date(), { forceSend: true });
@@ -762,30 +954,30 @@ app.get('/api/seat-reminders', requireAdmin, asyncHandler(async (req, res) => {
   res.json({ success: true, data: items });
 }));
 
-app.post('/api/seat-reminders', requireAdmin, asyncHandler(async (req, res) => {
+app.post('/api/seat-reminders', writeMutationLimiter, requireAdmin, asyncHandler(async (req, res) => {
   const item = await createSeatReminder(req.body);
   await initSeatRemindersScheduler();
   res.json({ success: true, data: item, message: '客製化座號提醒已成功建立！' });
 }));
 
-app.put('/api/seat-reminders/:id', requireAdmin, asyncHandler(async (req, res) => {
+app.put('/api/seat-reminders/:id', writeMutationLimiter, requireAdmin, asyncHandler(async (req, res) => {
   const item = await updateSeatReminder(req.params.id, req.body);
   await initSeatRemindersScheduler();
   res.json({ success: true, data: item, message: '客製化座號提醒已更新！' });
 }));
 
-app.delete('/api/seat-reminders/:id', requireAdmin, asyncHandler(async (req, res) => {
+app.delete('/api/seat-reminders/:id', writeMutationLimiter, requireAdmin, asyncHandler(async (req, res) => {
   await deleteSeatReminder(req.params.id);
   await initSeatRemindersScheduler();
   res.json({ success: true, message: '座號提醒已刪除' });
 }));
 
-app.post('/api/seat-reminders/:id/reset', requireAdmin, asyncHandler(async (req, res) => {
+app.post('/api/seat-reminders/:id/reset', writeMutationLimiter, requireAdmin, asyncHandler(async (req, res) => {
   const item = await resetSeatReminderState(req.params.id);
   res.json({ success: true, data: item, message: '已重設該提醒之進度紀錄' });
 }));
 
-app.post('/api/seat-reminders/:id/trigger', requireAdmin, asyncHandler(async (req, res) => {
+app.post('/api/seat-reminders/:id/trigger', pushMessageLimiter, requireAdmin, asyncHandler(async (req, res) => {
   const sendLine = req.body && (req.body.sendLine === true || req.body.sendLine === 'true');
   const result = await executeSeatReminder(req.params.id, { sendLine, dryRun: false });
   res.json({
@@ -862,8 +1054,8 @@ app.get('/api/groups', requireAdmin, asyncHandler(async (req, res) => {
   }
 }));
 
-// 9.6 選擇推播目標群組 (需管理員權限)
-app.post('/api/groups/select', requireAdmin, asyncHandler(async (req, res) => {
+// 9.6 選擇推播目標群組 (需管理員權限，防高頻寫入)
+app.post('/api/groups/select', writeMutationLimiter, requireAdmin, asyncHandler(async (req, res) => {
   try {
     const { groupId } = req.body || {};
     if (!groupId) {
@@ -967,8 +1159,8 @@ async function appendTasksToTodos(tasks, authorInfo) {
   }
 }
 
-// 9.5 取得待確認 AI 任務資料 (網頁核對頁面使用)
-app.get('/api/pending-task/:id', asyncHandler(async (req, res) => {
+// 9.5 取得待確認 AI 任務資料 (網頁核對頁面使用，防暴力枚舉)
+app.get('/api/pending-task/:id', pendingTaskLimiter, asyncHandler(async (req, res) => {
   const taskId = req.params.id;
   const taskEntry = pendingAiTasks.get(taskId);
   if (!taskEntry) {
@@ -985,8 +1177,8 @@ app.get('/api/pending-task/:id', asyncHandler(async (req, res) => {
   });
 }));
 
-// 9.6 網頁確認加入課表 (憑有效 taskId 一次性 Token 授權核准寫入，完整保存登記人身分)
-app.post('/api/confirm-pending-task', asyncHandler(async (req, res) => {
+// 9.6 網頁確認加入課表 (憑有效 taskId 一次性 Token 授權核准寫入，防重放與限流)
+app.post('/api/confirm-pending-task', pendingTaskLimiter, asyncHandler(async (req, res) => {
   const { taskId, authorName, author, authorInfo, selectedTasks } = req.body || {};
   if (!taskId) {
     return res.status(400).json({ success: false, error: '缺少 taskId 參數' });
@@ -1002,14 +1194,26 @@ app.post('/api/confirm-pending-task', asyncHandler(async (req, res) => {
     ? selectedTasks 
     : taskEntry.tasks;
 
-  const authData = author || authorInfo || {};
-  const user = req.user || {};
-  const finalName = String(authData.name || authData.displayName || authorName || user.displayName || user.name || '同學').slice(0, 30).trim();
-  const finalPic = authData.pictureUrl || user.pictureUrl || '';
-  const finalUid = authData.userId || user.userId || '';
-  const finalSeat = (authData.seatNumber !== undefined && authData.seatNumber !== null && authData.seatNumber !== '' && !isNaN(parseInt(authData.seatNumber, 10)))
-    ? parseInt(authData.seatNumber, 10)
-    : (user.seatNumber || null);
+  // 身分判定：若請求帶有已驗證 session，則強制以 session 身分為準，
+  // 忽略 client 於 body 提供的 authorName/author/authorInfo，杜絕冒名寫入。
+  const user = req.user || null;
+  let finalName, finalPic, finalUid, finalSeat;
+  if (user && user.userId) {
+    finalName = String(user.displayName || user.name || '同學').slice(0, 30).trim();
+    finalPic = user.pictureUrl || '';
+    finalUid = user.userId;
+    finalSeat = (user.seatNumber !== undefined && user.seatNumber !== null)
+      ? parseInt(user.seatNumber, 10)
+      : null;
+  } else {
+    const authData = author || authorInfo || {};
+    finalName = String(authData.name || authData.displayName || authorName || '同學').slice(0, 30).trim();
+    finalPic = authData.pictureUrl || '';
+    finalUid = authData.userId || '';
+    finalSeat = (authData.seatNumber !== undefined && authData.seatNumber !== null && authData.seatNumber !== '' && !isNaN(parseInt(authData.seatNumber, 10)))
+      ? parseInt(authData.seatNumber, 10)
+      : null;
+  }
 
   // 確保帳號、名稱、號碼同步存入 users 資料庫
   if (finalUid) {
@@ -1041,8 +1245,8 @@ app.post('/api/confirm-pending-task', asyncHandler(async (req, res) => {
   });
 }));
 
-// 9.7 網頁取消待確認任務
-app.post('/api/cancel-pending-task', asyncHandler(async (req, res) => {
+// 9.7 網頁取消待確認任務 (防重放與限流)
+app.post('/api/cancel-pending-task', pendingTaskLimiter, asyncHandler(async (req, res) => {
   const { taskId } = req.body || {};
   if (taskId && pendingAiTasks.has(taskId)) {
     pendingAiTasks.delete(taskId);
@@ -1055,8 +1259,8 @@ app.get('/confirm-task', (req, res) => {
   res.sendFile(path.join(__dirname, '../public/confirm-task.html'));
 });
 
-// 10. LINE Webhook (接收並記錄 Group ID、進群自動綁定、支援群組查詢指令與 AI 偵測)
-app.post('/api/webhook', asyncHandler(async (req, res) => {
+// 10. LINE Webhook (防惡意洪水攻擊限流，支援群組查詢指令與 AI 偵測)
+app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
   const settings = await getSettings();
   const channelSecret = (settings.line_channel_secret || process.env.LINE_CHANNEL_SECRET || '').trim();
   const signature = req.headers['x-line-signature'];
@@ -1198,6 +1402,15 @@ app.post('/api/webhook', asyncHandler(async (req, res) => {
             } catch (replyErr) {
               console.error('[LINE Webhook] 提示回覆失敗:', replyErr.message);
             }
+          } else if (cleanText.length > MAX_AI_INPUT_CHARS) {
+            try {
+              await sendLineReplyMessage(token, evt.replyToken, {
+                type: 'text',
+                text: `⚠️ 訊息內容過長（目前 ${cleanText.length} 字，限制 ${MAX_AI_INPUT_CHARS} 字以內）。\n請精簡通知內容後再標註 @威寶。`
+              });
+            } catch (replyErr) {
+              console.error('[LINE Webhook] 字數超限回覆失敗:', replyErr.message);
+            }
           } else {
             const now = Date.now();
             const cooldownKey = groupId || source.userId || 'global';
@@ -1208,7 +1421,7 @@ app.post('/api/webhook', asyncHandler(async (req, res) => {
               try {
                 const parsedResult = await parseTasksWithGemini(cleanText);
                 if (parsedResult && parsedResult.tasks && parsedResult.tasks.length > 0) {
-                  const taskId = `ai_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+                  const taskId = `ai_${Date.now()}_${crypto.randomBytes(8).toString('hex')}`;
                   pendingAiTasks.set(taskId, {
                     tasks: parsedResult.tasks,
                     createdAt: Date.now(),

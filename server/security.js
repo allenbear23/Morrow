@@ -367,6 +367,21 @@ async function checkRequestIsAdmin(req) {
     }
   }
 
+  // 3. 如果 session 檢查失敗，但請求有 userId，則直接查詢資料庫中的最新 admin 狀態
+  // 這可以處理 session 中的 is_admin 值過時的問題（例如在管理員權限授予後但未重新登入的情況）
+  if (req.user && req.user.userId) {
+    try {
+      const row = await db.get('SELECT is_admin FROM users WHERE user_id = ?', [req.user.userId]);
+      if (row && row.is_admin === 1) {
+        // 更新 req.user 以反映最新狀態，避免後續檢查再次查詢資料庫
+        req.user.isAdmin = 1;
+        return true;
+      }
+    } catch (e) {
+      // 查詢失敗時保持原行為，不影響現有功能
+    }
+  }
+
   return false;
 }
 
@@ -427,39 +442,53 @@ function safeEqual(a, b) {
 
 /**
  * 取得用於 rate-limit 的用戶身分鍵。
- * 信任 X-Forwarded-For 的「最後一個」值 (由上游 proxy 附加，用戶無法偽造)；
- * 若無則退回 socket 位址。
+ * 取得用於 rate-limit 的用戶身分鍵。
+ * 支援 Cloudflare、反向代理、express trust proxy 及直連位址。
  */
 function getClientIp(req) {
-  const xff = req.headers['x-forwarded-for'];
-  if (typeof xff === 'string' && xff.trim()) {
-    const parts = xff.split(',').map(s => s.trim()).filter(Boolean);
-    const last = parts[parts.length - 1];
-    if (last) return last;
+  // 安全原則：永遠不直接信任 client 可自由偽造的 cf-connecting-ip / x-real-ip / x-forwarded-for。
+  // 僅在「明確部署於 Cloudflare/反向代理之後」且由環境變數 TRUST_CLOUDFLARE=1 啟用時
+  // 才採納 Edge 替換過的 cf-connecting-ip（Cloudflare 會覆寫為真實對端 IP）。
+  if ((process.env.TRUST_CLOUDFLARE || '').trim() === '1') {
+    const cfIp = req.headers['cf-connecting-ip'];
+    if (typeof cfIp === 'string' && cfIp.trim()) return cfIp.trim();
   }
-  return req.socket.remoteAddress || 'unknown-ip';
+
+  // 1. Express req.ip：在 app.set('trust proxy', 1) 下由 Express 依信任的代理層
+  //    正確解析出真實 Client IP，不會被單一 request header 偽造。
+  if (req.ip && String(req.ip).trim()) return String(req.ip).trim();
+
+  // 2. 僅在完全直連 (無代理) 時才回傳 socket 對端位址
+  return (req.socket && req.socket.remoteAddress) ? String(req.socket.remoteAddress).trim() : 'unknown-ip';
 }
 
 /**
  * 簡易高效率滑動視窗 Rate Limiter
+ * 包含標準 RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset 與 Retry-After 標頭
  */
-function createRateLimiter({ windowMs = 60000, maxRequests = 100, message = '請求過於頻繁，請稍後再試' } = {}) {
+function createRateLimiter({
+  windowMs = 60000,
+  maxRequests = 100,
+  message = '請求過於頻繁，請稍後再試',
+  keyGenerator = null
+} = {}) {
   const hits = new Map();
 
-  // 定期清除過期紀錄避免內存洩漏
-  setInterval(() => {
+  // 定期清除過期紀錄避免記憶體洩漏
+  const cleanupTimer = setInterval(() => {
     const now = Date.now();
-    for (const [ip, record] of hits.entries()) {
+    for (const [key, record] of hits.entries()) {
       if (now - record.startTime > windowMs) {
-        hits.delete(ip);
+        hits.delete(key);
       }
     }
-  }, windowMs);
+  }, Math.min(windowMs, 60000));
+  if (cleanupTimer.unref) cleanupTimer.unref();
 
   return (req, res, next) => {
-    const ip = getClientIp(req);
+    const key = typeof keyGenerator === 'function' ? keyGenerator(req) : getClientIp(req);
     const now = Date.now();
-    const record = hits.get(ip) || { count: 0, startTime: now };
+    const record = hits.get(key) || { count: 0, startTime: now };
 
     if (now - record.startTime > windowMs) {
       record.count = 1;
@@ -468,10 +497,17 @@ function createRateLimiter({ windowMs = 60000, maxRequests = 100, message = '請
       record.count++;
     }
 
-    hits.set(ip, record);
+    hits.set(key, record);
+
+    const remaining = Math.max(0, maxRequests - record.count);
+    const resetTimeSec = Math.ceil((record.startTime + windowMs - now) / 1000);
+
+    res.setHeader('RateLimit-Limit', maxRequests);
+    res.setHeader('RateLimit-Remaining', remaining);
+    res.setHeader('RateLimit-Reset', resetTimeSec);
 
     if (record.count > maxRequests) {
-      res.setHeader('Retry-After', Math.ceil((record.startTime + windowMs - now) / 1000));
+      res.setHeader('Retry-After', resetTimeSec);
       return res.status(429).json({
         success: false,
         error: message,
