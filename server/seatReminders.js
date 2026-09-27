@@ -233,11 +233,14 @@ async function pickSeatsAndMatchUsers(reminder) {
   const users = await db.all('SELECT user_id, seat_number, display_name FROM users WHERE seat_number IS NOT NULL');
   const userMap = new Map();
   users.forEach(u => {
-    if (u.seat_number) {
-      userMap.set(u.seat_number, {
-        userId: u.user_id || null,
-        displayName: u.display_name || ''
-      });
+    if (u.seat_number != null) {
+      const seatKey = parseInt(u.seat_number, 10);
+      if (!isNaN(seatKey)) {
+        userMap.set(seatKey, {
+          userId: u.user_id || null,
+          displayName: u.display_name || ''
+        });
+      }
     }
   });
 
@@ -260,29 +263,31 @@ async function pickSeatsAndMatchUsers(reminder) {
  * 建立以文字發送並包含 LINE @座號使用者的文字訊息 (支援 LINE 官方 mention 規範)
  */
 function buildSeatReminderTextMessage(reminder, assignedList) {
-  const mentionees = [];
+  const substitution = {};
   let text = `【${reminder.title}】\n排定同學：`;
 
   assignedList.forEach((item, idx) => {
     if (idx > 0) {
       text += '、';
     }
-    const tag = item.name ? `@${item.name}` : `@${item.seat}號`;
-    const startIndex = text.length;
-    const mentionLength = tag.length;
 
-    text += tag;
-    if (item.name) {
-      text += ` (${item.seat}號)`;
-    }
-
-    // 只有具有合法 LINE userId (U 開頭) 的同學才加入 mentionees
+    // 具有合法 LINE userId (U 開頭) 的同學使用 Text Message v2 substitution mention
     if (item.userId && String(item.userId).startsWith('U')) {
-      mentionees.push({
-        index: startIndex,
-        length: mentionLength,
-        userId: String(item.userId).trim()
-      });
+      const placeholder = `mentionUser${idx}`;
+      text += `{${placeholder}}`;
+      if (item.name) {
+        text += ` (${item.seat}號)`;
+      }
+      substitution[placeholder] = {
+        type: 'mention',
+        mentionee: {
+          type: 'user',
+          userId: String(item.userId).trim()
+        }
+      };
+    } else {
+      // 無 userId 的同學僅顯示純文字
+      text += item.name ? `@${item.name} (${item.seat}號)` : `@${item.seat}號`;
     }
   });
 
@@ -291,12 +296,12 @@ function buildSeatReminderTextMessage(reminder, assignedList) {
   }
 
   const message = {
-    type: 'text',
+    type: 'textV2',
     text
   };
 
-  if (mentionees.length > 0) {
-    message.mention = { mentionees };
+  if (Object.keys(substitution).length > 0) {
+    message.substitution = substitution;
   }
 
   return message;
@@ -531,6 +536,9 @@ async function executeSeatReminder(id, options = { sendLine: true, dryRun: false
     if (!token || !groupId) {
       throw new Error('未設定完整的 LINE Token 或目標 Group ID，無法推播');
     }
+
+    console.log('[SeatReminder] 推播 payload debug:');
+    console.log(JSON.stringify(messagesToSend, null, 2));
 
     linePushResult = await sendLinePushMessage(token, groupId, messagesToSend);
   }

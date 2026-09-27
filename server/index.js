@@ -45,7 +45,8 @@ const {
   requireAuth,
   requireAdmin,
   createRateLimiter,
-  safeEqual
+  safeEqual,
+  getClientIp
 } = require('./security');
 const { parseTasksWithGemini, MAX_AI_INPUT_CHARS } = require('./aiParser');
 
@@ -573,6 +574,17 @@ app.post('/api/auth/session', async (req, res) => {
       return res.status(400).json({ success: false, error: '缺少用戶身分資訊' });
     }
 
+    // 資安強化：拒絕為未通過 LINE 官方驗證的請求建立受信任 Session。
+    // 僅允許「LINE ID Token 官方驗證」或「LINE Access Token(/v2/profile) 驗證」取得之身分。
+    // 任何由 client 直接提供的 userId/displayName 一律不可作為身分依據。
+    if (!isLineVerified) {
+      return res.status(401).json({
+        success: false,
+        error: 'LINE 身分驗證失敗：請使用 LINE 帳號重新登入',
+        code: 'LINE_VERIFY_REQUIRED'
+      });
+    }
+
     cleanUid = cleanUid || ('line_' + Date.now().toString(36));
     cleanName = cleanName || 'LINE 使用者';
 
@@ -712,7 +724,7 @@ app.post('/api/settings', writeMutationLimiter, requireAdmin, asyncHandler(async
 app.post('/api/ai/parse-tasks', aiTaskLimiter, requireAuth, asyncHandler(async (req, res) => {
   try {
     const turnstileToken = req.body?.turnstileToken || req.body?.['cf-turnstile-response'];
-    const clientIp = req.headers['cf-connecting-ip'] || (req.headers['x-forwarded-for'] ? String(req.headers['x-forwarded-for']).split(',')[0].trim() : req.ip);
+    const clientIp = getClientIp(req);
     const verification = await verifyTurnstileToken(turnstileToken, clientIp);
     if (!verification.success) {
       return res.status(403).json({

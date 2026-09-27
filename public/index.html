@@ -3604,38 +3604,6 @@
         }
         updateUserUI();
 
-        // 1.5 舊使用者快速換證/建立 Session Token：
-        //     若本地有身分但分頁 session token 尚未建立，向伺服器同步開通 session
-        if (currentUser && !sessionStorage.getItem("ckhs_session_token")) {
-          try {
-            const sRes = await fetch('/api/auth/session', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                ...currentUser,
-                seatNumber: getSeatNumber()
-              })
-            });
-            const sJson = await sRes.json();
-            if (sJson.success && sJson.sessionToken) {
-              sessionStorage.setItem("ckhs_session_token", sJson.sessionToken);
-              if (sJson.data && sJson.data.seatNumber && !getSeatNumber()) {
-                localStorage.setItem(SEAT_STORAGE_KEY, String(sJson.data.seatNumber));
-                localStorage.setItem("class_seat_no", String(sJson.data.seatNumber));
-                updateSeatUI();
-              }
-              if (sJson.isAdmin) {
-                sessionStorage.setItem("ckhs_is_admin", "true");
-              } else {
-                sessionStorage.removeItem("ckhs_is_admin");
-              }
-              hideLoginGate();
-              updateUserUI();
-              syncWithServer();
-            }
-          } catch (e) { }
-        }
-
         // 2. 獲取公共站點設定 (LIFF ID 與 Channel ID)
         try {
           const res = await fetch('/api/public-config');

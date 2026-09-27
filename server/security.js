@@ -431,25 +431,20 @@ function safeEqual(a, b) {
  * 支援 Cloudflare、反向代理、express trust proxy 及直連位址。
  */
 function getClientIp(req) {
-  // 1. Cloudflare 標頭
-  const cfIp = req.headers['cf-connecting-ip'];
-  if (typeof cfIp === 'string' && cfIp.trim()) return cfIp.trim();
-
-  // 2. 標準反向代理標頭
-  const realIp = req.headers['x-real-ip'];
-  if (typeof realIp === 'string' && realIp.trim()) return realIp.trim();
-
-  // 3. Express req.ip (在 trust proxy 下會自動解析最前緣 Client IP)
-  if (req.ip) return req.ip;
-
-  // 4. X-Forwarded-For 標頭 (取第一個值作為用戶端真實 IP)
-  const xff = req.headers['x-forwarded-for'];
-  if (typeof xff === 'string' && xff.trim()) {
-    const parts = xff.split(',').map(s => s.trim()).filter(Boolean);
-    if (parts.length > 0) return parts[0];
+  // 安全原則：永遠不直接信任 client 可自由偽造的 cf-connecting-ip / x-real-ip / x-forwarded-for。
+  // 僅在「明確部署於 Cloudflare/反向代理之後」且由環境變數 TRUST_CLOUDFLARE=1 啟用時
+  // 才採納 Edge 替換過的 cf-connecting-ip（Cloudflare 會覆寫為真實對端 IP）。
+  if ((process.env.TRUST_CLOUDFLARE || '').trim() === '1') {
+    const cfIp = req.headers['cf-connecting-ip'];
+    if (typeof cfIp === 'string' && cfIp.trim()) return cfIp.trim();
   }
 
-  return (req.socket && req.socket.remoteAddress) ? req.socket.remoteAddress : 'unknown-ip';
+  // 1. Express req.ip：在 app.set('trust proxy', 1) 下由 Express 依信任的代理層
+  //    正確解析出真實 Client IP，不會被單一 request header 偽造。
+  if (req.ip && String(req.ip).trim()) return String(req.ip).trim();
+
+  // 2. 僅在完全直連 (無代理) 時才回傳 socket 對端位址
+  return (req.socket && req.socket.remoteAddress) ? String(req.socket.remoteAddress).trim() : 'unknown-ip';
 }
 
 /**
