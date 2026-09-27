@@ -28,16 +28,16 @@ function decodeJwtPayload(token) {
 async function verifyLineIdToken(idToken, clientId) {
   if (!idToken) throw new Error('缺少 ID Token');
 
+  // 資安強化：僅接受本專案已知的 LINE Channel ID（白名單），
+  // 絕不採納 ID Token 內任意 aud（惡意者可發自己的 Channel token 試圖通過驗證）。
   const candidateClientIds = [];
-  if (clientId) candidateClientIds.push(clientId);
-
-  const payload = decodeJwtPayload(idToken);
-  if (payload && payload.aud && !candidateClientIds.includes(payload.aud)) {
-    candidateClientIds.unshift(payload.aud);
-  }
   ['2011709555', '2011704805'].forEach(id => {
     if (!candidateClientIds.includes(id)) candidateClientIds.push(id);
   });
+  if (clientId) {
+    const cid = String(clientId).trim();
+    if (!candidateClientIds.includes(cid)) candidateClientIds.push(cid);
+  }
 
   let lastError = null;
   for (const cid of candidateClientIds) {

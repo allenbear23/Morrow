@@ -34,3 +34,5 @@ services:
         value: https://ejakzjzvrfvmvdwqylyw.supabase.co
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
+      - key: TRUST_CLOUDFLARE
+        value: "1"

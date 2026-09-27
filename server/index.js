@@ -2,6 +2,7 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
+const crypto = require('crypto');
 const db = require('./db');
 const { getSettings, getSetting } = require('./config');
 const { initScheduler, initSeatRemindersScheduler, getTomorrowScheduleData, sendTomorrowReminder, getAllTodos } = require('./scheduler');
@@ -95,6 +96,25 @@ app.use((req, res, next) => {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  // CSP：本專案大量使用 inline script/style 與 LIFF/turnstile 外部 SDK，
+  // 故 script-src/style-src 允許 'unsafe-inline'；同時封鎖 flash/object、frame
+  // 嵌入來源、並限制默認來源與父層嵌入 (frame-ancestors) 以降低注入風險。
+  res.setHeader(
+    'Content-Security-Policy',
+    [
+      "default-src 'self'",
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://static.line-scdn.net https://challenges.cloudflare.com https://access.line.me https://liff.line.me",
+      "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data: blob: https:",
+      "font-src 'self' data:",
+      "connect-src 'self' https://api.line.me https://access.line.me https://liff.line.me https://static.line-scdn.net",
+      "object-src 'none'",
+      "frame-src 'self' https://challenges.cloudflare.com https://access.line.me https://liff.line.me",
+      "frame-ancestors 'self' https://access.line.me https://liff.line.me",
+      "base-uri 'self'",
+      "form-action 'self'"
+    ].join('; ')
+  );
   next();
 });
 
@@ -624,9 +644,11 @@ app.post('/api/auth/session', async (req, res) => {
 });
 
 // 4.85 更新個人座號或名稱 (存入 users 資料庫，防高頻寫入)
-app.post('/api/user/profile', writeMutationLimiter, authenticate, asyncHandler(async (req, res) => {
-  const { seatNumber, displayName, userId } = req.body || {};
-  const uid = (req.user && req.user.userId) || userId || '';
+// 資安強化：僅允許已登入使用者更新自己的資料，uid 一律取自 session，
+// 不接受 client 提供的 userId 以免跨帳號覆寫。
+app.post('/api/user/profile', writeMutationLimiter, requireAuth, asyncHandler(async (req, res) => {
+  const { seatNumber, displayName } = req.body || {};
+  const uid = req.user.userId;
   if (!uid) {
     return res.status(400).json({ success: false, error: '缺少用戶身分' });
   }
@@ -1076,14 +1098,26 @@ app.post('/api/confirm-pending-task', pendingTaskLimiter, asyncHandler(async (re
     ? selectedTasks 
     : taskEntry.tasks;
 
-  const authData = author || authorInfo || {};
-  const user = req.user || {};
-  const finalName = String(authData.name || authData.displayName || authorName || user.displayName || user.name || '同學').slice(0, 30).trim();
-  const finalPic = authData.pictureUrl || user.pictureUrl || '';
-  const finalUid = authData.userId || user.userId || '';
-  const finalSeat = (authData.seatNumber !== undefined && authData.seatNumber !== null && authData.seatNumber !== '' && !isNaN(parseInt(authData.seatNumber, 10)))
-    ? parseInt(authData.seatNumber, 10)
-    : (user.seatNumber || null);
+  // 身分判定：若請求帶有已驗證 session，則強制以 session 身分為準，
+  // 忽略 client 於 body 提供的 authorName/author/authorInfo，杜絕冒名寫入。
+  const user = req.user || null;
+  let finalName, finalPic, finalUid, finalSeat;
+  if (user && user.userId) {
+    finalName = String(user.displayName || user.name || '同學').slice(0, 30).trim();
+    finalPic = user.pictureUrl || '';
+    finalUid = user.userId;
+    finalSeat = (user.seatNumber !== undefined && user.seatNumber !== null)
+      ? parseInt(user.seatNumber, 10)
+      : null;
+  } else {
+    const authData = author || authorInfo || {};
+    finalName = String(authData.name || authData.displayName || authorName || '同學').slice(0, 30).trim();
+    finalPic = authData.pictureUrl || '';
+    finalUid = authData.userId || '';
+    finalSeat = (authData.seatNumber !== undefined && authData.seatNumber !== null && authData.seatNumber !== '' && !isNaN(parseInt(authData.seatNumber, 10)))
+      ? parseInt(authData.seatNumber, 10)
+      : null;
+  }
 
   // 確保帳號、名稱、號碼同步存入 users 資料庫
   if (finalUid) {
@@ -1291,7 +1325,7 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
               try {
                 const parsedResult = await parseTasksWithGemini(cleanText);
                 if (parsedResult && parsedResult.tasks && parsedResult.tasks.length > 0) {
-                  const taskId = `ai_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+                  const taskId = `ai_${Date.now()}_${crypto.randomBytes(8).toString('hex')}`;
                   pendingAiTasks.set(taskId, {
                     tasks: parsedResult.tasks,
                     createdAt: Date.now(),
