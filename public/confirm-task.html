@@ -548,6 +548,26 @@
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
 
+    .day-header.is-holiday {
+      background: #f3f4f6 !important;
+      color: #dc2626 !important;
+    }
+
+    .day-header.is-holiday .day-header-date {
+      color: #dc2626;
+    }
+
+    .slot-cell.is-holiday {
+      background-color: #f9fafb;
+      color: #9ca3af;
+      cursor: not-allowed;
+    }
+
+    .slot-cell.is-holiday .slot-content {
+      color: #9ca3af;
+      font-weight: normal;
+    }
+
     /* 週次切換器 (首頁同款樣式) */
     .week-switcher {
       display: flex;
@@ -886,6 +906,15 @@
     // 學期與週次設定 (與首頁完全一致)
     const SEMESTER_START = new Date(2026, 7, 31); // 2026-08-31 Monday = Week 1
     const TOTAL_WEEKS = 21;
+
+    // 國定假日 (115學年度上學期 2026-08-31 ~ 2027-01 期間之放假日)
+    const HOLIDAYS = {
+      "2026-09-25": "中秋節",
+      "2026-09-28": "教師節",
+      "2026-10-09": "國慶補假",
+      "2026-10-26": "光復紀念補假",
+      "2026-12-25": "行憲紀念日"
+    };
 
     function getWeekRange(weekNum) {
       const start = new Date(SEMESTER_START.getTime() + (weekNum - 1) * 7 * 86400000);
@@ -1425,17 +1454,23 @@
 
     function renderPickerSchedule() {
       // 1. 高亮選中的星期表頭，並顯示該週每天的具體日期（切換週次時亮起的星期保持不變）
+      const pad2 = n => String(n).padStart(2, '0');
       for (let d = 1; d <= 5; d++) {
         const th = document.getElementById(`pickerThDay${d}`);
         if (th) {
           const slotDate = new Date(SEMESTER_START.getTime() + (pickerCurrentWeek - 1) * 7 * 86400000 + (d - 1) * 86400000);
-          const dateStr = `${String(slotDate.getMonth() + 1).padStart(2, '0')}/${String(slotDate.getDate()).padStart(2, '0')}`;
+          const dateStr = `${pad2(slotDate.getMonth() + 1)}/${pad2(slotDate.getDate())}`;
+          const holidayKey = `${slotDate.getFullYear()}-${pad2(slotDate.getMonth() + 1)}-${pad2(slotDate.getDate())}`;
+          const holidayName = HOLIDAYS[holidayKey] || '';
+          const isHoliday = !!holidayName;
+          th.classList.toggle('is-holiday', isHoliday);
+          th.setAttribute('data-holiday', holidayName);
           th.innerHTML = `
-            <div style="line-height: 1.1;">${DAY_NAMES[d] || ''}</div>
-            <div class="day-header-date">${dateStr}</div>
+            <div style="line-height: 1.1;">${DAY_NAMES[d] || ''}${isHoliday ? ' 放假' : ''}</div>
+            <div class="day-header-date">${dateStr}${isHoliday ? ` · ${holidayName}` : ''}</div>
           `;
 
-          if (d === pickerSelectedDay) {
+          if (d === pickerSelectedDay && !isHoliday) {
             th.classList.add('col-selected-day');
           } else {
             th.classList.remove('col-selected-day');
@@ -1457,14 +1492,18 @@
         tr.innerHTML = `<td class="cell-period">${pLabel}</td>`;
 
         for (let d = 1; d <= 5; d++) {
+          const thEl = document.getElementById(`pickerThDay${d}`);
+          const holidayName = thEl ? (thEl.getAttribute('data-holiday') || '') : '';
+          const isHoliday = !!holidayName;
           const sub = (CLASS_SCHEDULE_GRID[p] && CLASS_SCHEDULE_GRID[p][d]) || '';
           const isSelected = (d === pickerSelectedDay && p === pickerSelectedPeriod);
           const td = document.createElement('td');
-          td.className = `slot-cell ${isSelected ? 'is-current-selected' : ''}`;
-          td.innerHTML = `<div class="slot-content">${escapeHtml(sub)}</div>`;
+          td.className = `slot-cell ${isSelected && !isHoliday ? 'is-current-selected' : ''} ${isHoliday ? 'is-holiday' : ''}`;
+          td.innerHTML = `<div class="slot-content">${isHoliday ? holidayName : escapeHtml(sub)}</div>`;
           td.onclick = (e) => {
             e.stopPropagation();
             if (window.__pickerJustSwiped || pickerIsAnimating) return;
+            if (isHoliday) return; // 國定假日與週末同視為無課程，不可選
             selectSlotFromPicker(d, p, sub);
           };
           tr.appendChild(td);

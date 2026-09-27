@@ -19,6 +19,23 @@ const PERIOD_INFOS = [
   { period: 9, name: '其他事項', time: '' }
 ];
 
+// 國定假日 (115學年度上學期 2026-08-31 ~ 2027-01 期間之放假日)
+// 與週末等同處理：推播跳過，不發送課表卡片
+const HOLIDAYS = {
+  '2026-09-25': '中秋節',
+  '2026-09-28': '教師節',
+  '2026-10-09': '國慶補假',
+  '2026-10-26': '光復紀念補假',
+  '2026-12-25': '行憲紀念日'
+};
+
+function formatDateKey(d) {
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
 const SCHEDULE_MATRIX = {
   1: { // 星期一
     1: '選修化學-物質與能',
@@ -192,9 +209,11 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
   const importantTasks = [];
 
   const isWeekend = dayOfWeek === 6 || dayOfWeek === 7;
+  // 國定假日與週末同視為無排定課程 (推播內容一致)
+  const isHoliday = !!HOLIDAYS[targetDateStr];
   const isFromFriday = (refDay === 5);
 
-  if (!isWeekend) {
+  if (!isWeekend && !isHoliday) {
     const daySubjects = SCHEDULE_MATRIX[dayOfWeek] || {};
 
     PERIOD_INFOS.forEach(p => {
@@ -233,7 +252,9 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
   let text = `${displayDateTitle}\n`;
   text += `━━━━━━━━━━━━━━━\n`;
 
-  if (isWeekend) {
+  if (isHoliday) {
+    text += `明日為${HOLIDAYS[targetDateStr]}，國定假日放假。\n`;
+  } else if (isWeekend) {
     text += `明日為週末無排定課程。\n`;
   } else if (classesWithTodos.length === 0) {
     text += `明日無排定事項。\n`;
@@ -253,7 +274,16 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
   // 大字清晰版 Flex Message 卡片 (無多餘贅字，大字日期與星期，直接列出事項)
   const flexClassItems = [];
 
-  if (isWeekend) {
+  if (isHoliday) {
+    flexClassItems.push({
+      type: 'text',
+      text: `明日為${HOLIDAYS[targetDateStr]}，國定假日放假`,
+      color: '#DC2626',
+      size: 'md',
+      align: 'center',
+      margin: 'xl'
+    });
+  } else if (isWeekend) {
     flexClassItems.push({
       type: 'text',
       text: '明日為週末無排定課程',
@@ -433,12 +463,26 @@ async function sendTomorrowReminder(referenceDate = new Date(), options = {}) {
     return { skipped: true, reason: 'weekend', refDay, dayName: DAY_NAMES[refDay] };
   }
 
+  // 國定假日：與週末同等處理，今日為國定假日時不發送卡片
+  const todayHoliday = HOLIDAYS[formatDateKey(referenceDate)];
+  if (todayHoliday && !options.forceSend) {
+    console.log(`[Scheduler] 今日 (${formatDateKey(referenceDate)}) 為國定假日「${todayHoliday}」，跳過發送卡片`);
+    return { skipped: true, reason: 'holiday', date: formatDateKey(referenceDate), holidayName: todayHoliday };
+  }
+
   const data = await getTomorrowScheduleData(referenceDate);
   const { isWeekend, targetDateStr, dayName, textMessage, flexMessage } = data;
 
   if (isWeekend && !options.forceSend) {
     console.log(`[Scheduler] 目標日 (${targetDateStr} ${dayName}) 為週末假日，跳過發送卡片`);
     return { skipped: true, reason: 'weekend', date: targetDateStr, dayName };
+  }
+
+  // 國定假日：目標日（明日）為國定假日時跳過推播
+  const targetHoliday = HOLIDAYS[targetDateStr];
+  if (targetHoliday && !options.forceSend) {
+    console.log(`[Scheduler] 目標日 (${targetDateStr} ${dayName}) 為國定假日「${targetHoliday}」，跳過發送卡片`);
+    return { skipped: true, reason: 'holiday', date: targetDateStr, holidayName: targetHoliday };
   }
 
   const token = await getSetting('line_channel_access_token');

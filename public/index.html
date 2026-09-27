@@ -447,6 +447,62 @@
       font-family: -apple-system, sans-serif;
     }
 
+    /* 國定假日：表頭整欄灰底並標示放假 */
+    .day-header.is-holiday {
+      background-color: #f3f4f6;
+      color: #dc2626;
+    }
+
+    .day-badge-holiday {
+      display: block;
+      font-size: 9.5px;
+      background: #dc2626;
+      color: #fff;
+      border-radius: 2px;
+      padding: 0 2px;
+      margin-top: 1px;
+      font-weight: normal;
+      line-height: 1.2;
+      font-family: -apple-system, sans-serif;
+    }
+
+    .day-date {
+      font-size: clamp(9px, 2.4vw, 12px);
+      font-weight: normal;
+      color: #64748b;
+    }
+
+    .slot-holiday-label {
+      font-size: clamp(9px, 2.2vw, 11px);
+      font-weight: bold;
+      color: #dc2626;
+      line-height: 1.1;
+      margin-bottom: 2px;
+    }
+
+    /* 國定假日格子：套用週末邏輯，視為無排定課程 */
+    .slot-cell.is-holiday {
+      background-color: #f9fafb;
+      color: #9ca3af;
+      cursor: not-allowed;
+      pointer-events: auto;
+    }
+
+    .slot-cell.is-holiday:hover {
+      background-color: #f9fafb;
+    }
+
+    .slot-cell.is-holiday:active {
+      background-color: #f9fafb;
+      transform: none;
+    }
+
+    .slot-cell.is-holiday .slot-content {
+      font-size: clamp(11px, 2.8vw, 15px);
+      font-weight: normal;
+      color: #9ca3af;
+    }
+
     /* 左側時段與節次 */
     .cell-ampm {
       font-size: clamp(11px, 2.8vw, 15px);
@@ -3990,6 +4046,16 @@
     const SEMESTER_START = new Date(2026, 7, 31); // 2026-08-31 Monday = Week 1
     const TOTAL_WEEKS = 21;
 
+    // 國定假日 (115學年度上學期 2026-08-31 ~ 2027-01 期間之放假日)
+    // 與週末同樣視為無排定課程，並在課表欄位標示放假
+    const HOLIDAYS = {
+      "2026-09-25": "中秋節",
+      "2026-09-28": "教師節",
+      "2026-10-09": "國慶補假",
+      "2026-10-26": "光復紀念補假",
+      "2026-12-25": "行憲紀念日"
+    };
+
     function getWeekRange(weekNum) {
       const start = new Date(SEMESTER_START.getTime() + (weekNum - 1) * 7 * 86400000);
       const end = new Date(start.getTime() + 4 * 86400000);
@@ -4193,15 +4259,36 @@
       const todayDayIdx = todayJs === 0 ? 7 : todayJs;
       const tomorrowDayIdx = todayDayIdx === 5 ? 1 : todayDayIdx + 1;
 
+      // 前端樣式沿用 HOLIDAYS：供格子打樣式的查詢輔助
       for (let d = 1; d <= 5; d++) {
         const th = document.getElementById(`thDay${d}`);
         if (!th) continue;
-        // 清空原有 badge
-        const existingBadge = th.querySelector(".day-badge-today, .day-badge-tomorrow");
-        if (existingBadge) existingBadge.remove();
-        th.classList.remove("col-today", "col-tomorrow");
 
-        if (currentWeek === ACTUAL_CURRENT_WEEK) {
+        // 計算此欄在當前週次的實際日期 (d=1 為週一)
+        const slotDate = new Date(SEMESTER_START.getTime() + (currentWeek - 1) * 7 * 86400000 + (d - 1) * 86400000);
+        const dateStr = `${slotDate.getFullYear()}-${pad(slotDate.getMonth() + 1)}-${pad(slotDate.getDate())}`;
+        const holidayName = HOLIDAYS[dateStr] || '';
+        const isHoliday = !!holidayName;
+
+        // 表頭文字：星期 + 月/日 (e.g. 一 12/25)
+        const shortDayName = dayNames[d].replace('星期', '');
+        const dateLabel = `${slotDate.getMonth() + 1}/${slotDate.getDate()}`;
+        th.setAttribute("data-date", dateStr);
+        th.setAttribute("data-holiday", isHoliday ? holidayName : '');
+        th.innerHTML = `${shortDayName}<span class="day-date">&nbsp;${dateLabel}</span>`;
+
+        // 清空原有 badge
+        th.classList.remove("col-today", "col-tomorrow", "is-holiday");
+        const existingBadge = th.querySelector(".day-badge-today, .day-badge-tomorrow, .day-badge-holiday");
+        if (existingBadge) existingBadge.remove();
+
+        if (isHoliday) {
+          th.classList.add("is-holiday");
+          const b = document.createElement("span");
+          b.className = "day-badge-holiday";
+          b.innerText = `放假 · ${holidayName}`;
+          th.appendChild(b);
+        } else if (currentWeek === ACTUAL_CURRENT_WEEK) {
           if (d === todayDayIdx) {
             th.classList.add("col-today");
             const b = document.createElement("span");
@@ -4218,14 +4305,32 @@
         }
       }
 
-      // 更新各格子是否屬於今天欄位
+      // 更新各格子是否屬於今天欄位，並套用國定假日放假樣式 (與週末同視為無排定課程)
       document.querySelectorAll(".slot-cell").forEach(cell => {
         const slot = cell.getAttribute("data-slot");
         const day = parseInt(slot.split("-")[1], 10);
-        if (currentWeek === ACTUAL_CURRENT_WEEK && day === todayDayIdx) {
-          cell.classList.add("col-today-cell");
-        } else {
+        const thHoliday = day >= 1 && day <= 5 ? (document.getElementById(`thDay${day}`).getAttribute("data-holiday") || '') : '';
+        if (thHoliday) {
+          cell.classList.add("is-holiday");
           cell.classList.remove("col-today-cell");
+          cell.setAttribute("data-holiday", thHoliday);
+          const contentEl = cell.querySelector(".slot-content");
+          if (contentEl && !cell.querySelector(".slot-holiday-label")) {
+            const label = document.createElement("div");
+            label.className = "slot-holiday-label";
+            label.innerText = thHoliday;
+            contentEl.prepend(label);
+          }
+        } else {
+          cell.classList.remove("is-holiday", "slot-holiday-label");
+          cell.removeAttribute("data-holiday");
+          const label = cell.querySelector(".slot-holiday-label");
+          if (label) label.remove();
+          if (currentWeek === ACTUAL_CURRENT_WEEK && day === todayDayIdx) {
+            cell.classList.add("col-today-cell");
+          } else {
+            cell.classList.remove("col-today-cell");
+          }
         }
       });
     }
@@ -5267,6 +5372,13 @@
         const dayIdx = parseInt(dayStr, 10);
         const contentEl = cell.querySelector(".slot-content");
         const subjectName = contentEl ? contentEl.innerText.replace(/\n/g, "") : "";
+
+        // 國定假日：與週末同樣視為無排定課程，不開放查閱事項
+        const holidayName = cell.getAttribute("data-holiday");
+        if (holidayName) {
+          showUndoToast(`此日為${holidayName}（國定假日），未排定課程。`);
+          return;
+        }
 
         const fullKey = getFullKey(slot);
         if (!isUserLoggedIn()) {
