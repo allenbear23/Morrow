@@ -568,6 +568,25 @@
       font-weight: normal;
     }
 
+    /* 定期考：表頭與格子標示段考 (課程照常可選) */
+    .day-header.is-exam-day {
+      background: #ede9fe !important;
+      color: #6d28d9 !important;
+    }
+
+    .day-header.is-exam-day .day-header-date {
+      color: #6d28d9;
+    }
+
+    .slot-cell.is-exam-cell {
+      background-color: #f5f3ff;
+    }
+
+    .slot-cell.is-exam-cell .slot-content {
+      color: #6d28d9;
+      font-weight: normal;
+    }
+
     /* 週次切換器 (首頁同款樣式) */
     .week-switcher {
       display: flex;
@@ -838,6 +857,7 @@
       <div class="footer-bar">
         <a href="/" class="btn-main-white">返回課表首頁</a>
         <button type="button" class="btn-main-black" id="submitConfirmBtn" onclick="submitTasks()">確認將選取項目寫入課表</button>
+        <span id="appVersion" class="footer-version" style="margin:0 10px; font-size:11px; color:#cbd5e1; white-space:nowrap;"></span>
       </div>
     </div>
   </main>
@@ -913,8 +933,20 @@
       "2026-09-28": "教師節",
       "2026-10-09": "國慶補假",
       "2026-10-26": "光復紀念補假",
-      "2026-12-25": "行憲紀念日"
+      "2026-12-25": "行憲紀念日",
+      "2027-01-01": "元旦"
     };
+
+    // 定期考試日期：段考日課程暫停，挑選器標示段考
+    const EXAMS = [
+      { start: "2026-10-13", end: "2026-10-14", name: "第1次定期考" },
+      { start: "2026-12-01", end: "2026-12-02", name: "第2次定期考" },
+      { start: "2027-01-18", end: "2027-01-20", name: "第3次定期考" }
+    ];
+
+    function getExamByDate(dateStr) {
+      return EXAMS.find(e => dateStr >= e.start && dateStr <= e.end) || null;
+    }
 
     function getWeekRange(weekNum) {
       const start = new Date(SEMESTER_START.getTime() + (weekNum - 1) * 7 * 86400000);
@@ -1028,6 +1060,10 @@
         const cfgJson = await cfgRes.json();
         if (cfgJson.success && cfgJson.data && cfgJson.data.line_liff_id) {
           currentLiffId = cfgJson.data.line_liff_id.trim();
+        }
+        if (cfgJson.success && cfgJson.data && cfgJson.data.app_version) {
+          const vEl = document.getElementById("appVersion");
+          if (vEl) vEl.innerText = `v${cfgJson.data.app_version}`;
         }
       } catch (e) {}
 
@@ -1477,11 +1513,15 @@
           const holidayKey = `${slotDate.getFullYear()}-${pad2(slotDate.getMonth() + 1)}-${pad2(slotDate.getDate())}`;
           const holidayName = HOLIDAYS[holidayKey] || '';
           const isHoliday = !!holidayName;
+          const exam = getExamByDate(holidayKey);
+          const isExam = !!exam;
           th.classList.toggle('is-holiday', isHoliday);
+          th.classList.toggle('is-exam-day', isExam && !isHoliday);
           th.setAttribute('data-holiday', holidayName);
+          th.setAttribute('data-exam', isExam ? exam.name : '');
           th.innerHTML = `
-            <div style="line-height: 1.1;">${DAY_NAMES[d] || ''}${isHoliday ? ' 放假' : ''}</div>
-            <div class="day-header-date">${dateStr}${isHoliday ? ` · ${holidayName}` : ''}</div>
+            <div style="line-height: 1.1;">${DAY_NAMES[d] || ''}${isHoliday ? ' 放假' : ''}${isExam && !isHoliday ? ' 段考' : ''}</div>
+            <div class="day-header-date">${dateStr}${isHoliday ? ` · ${holidayName}` : ''}${isExam && !isHoliday ? ` · ${exam.name}` : ''}</div>
           `;
 
           if (d === pickerSelectedDay && !isHoliday) {
@@ -1509,13 +1549,15 @@
           const thEl = document.getElementById(`pickerThDay${d}`);
           const holidayName = thEl ? (thEl.getAttribute('data-holiday') || '') : '';
           const isHoliday = !!holidayName;
+          const examName = thEl ? (thEl.getAttribute('data-exam') || '') : '';
+          const isExam = !!examName;
           const sub = resolveGeneticsSubject(
             (CLASS_SCHEDULE_GRID[p] && CLASS_SCHEDULE_GRID[p][d]) || '',
             pickerCurrentWeek
           );
           const isSelected = (d === pickerSelectedDay && p === pickerSelectedPeriod);
           const td = document.createElement('td');
-          td.className = `slot-cell ${isSelected && !isHoliday ? 'is-current-selected' : ''} ${isHoliday ? 'is-holiday' : ''}`;
+          td.className = `slot-cell ${isSelected && !isHoliday ? 'is-current-selected' : ''} ${isHoliday ? 'is-holiday' : ''} ${isExam && !isHoliday ? 'is-exam-cell' : ''}`;
           td.innerHTML = `<div class="slot-content">${isHoliday ? holidayName : escapeHtml(sub)}</div>`;
           td.onclick = (e) => {
             e.stopPropagation();

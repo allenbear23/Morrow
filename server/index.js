@@ -3,8 +3,19 @@ const express = require('express');
 const cors = require('cors');
 const path = require('path');
 const crypto = require('crypto');
+const fs = require('fs');
 const db = require('./db');
 const { getSettings, getSetting } = require('./config');
+
+// 網站版本號：取自 package.json version，用於前端頁尾顯示與除錯確認更新
+const APP_VERSION = (() => {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
+    return pkg.version || '0.0.0';
+  } catch (e) {
+    return '0.0.0';
+  }
+})();
 const { initScheduler, initSeatRemindersScheduler, getTomorrowScheduleData, sendTomorrowReminder, getAllTodos } = require('./scheduler');
 const {
   getAllSeatReminders,
@@ -204,7 +215,7 @@ const publicDir = path.resolve(__dirname, '../public');
 const clientDist = path.resolve(__dirname, '../client/dist');
 
 // 快取策略：
-// - public/ 的主 HTML 頁面 → 短快取 (5 分鐘) 讓 CDN/瀏覽器可快取但不至於卡更新
+// - public/ 的主 HTML 頁面 → no-cache (每次需向源站驗證)，確保改版立即生效、版本號即時更新
 // - client/dist 編譯產物 (檔名含內容 hash) → 長期快取 immutable
 // - 圖片類 → 1 天快取
 // - /api/ 動態資料另行由路由控制，不含於此
@@ -214,7 +225,7 @@ function staticCacheHeaders(res, filePath) {
   } else if (filePath && /\.(png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot)(\?.*)?$/i.test(filePath)) {
     res.setHeader('Cache-Control', 'public, max-age=86400');
   } else if (filePath && /\.html?$/i.test(filePath)) {
-    res.setHeader('Cache-Control', 'public, max-age=300, must-revalidate');
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
   } else {
     res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
   }
@@ -526,6 +537,7 @@ app.get('/api/public-config', asyncHandler(async (req, res) => {
     res.json({
       success: true,
       data: {
+        app_version: APP_VERSION,
         line_liff_id: (settings.line_liff_id || '2011704805-ONtwaq84').trim(),
         line_channel_id: (settings.line_channel_id || process.env.LINE_CHANNEL_ID || '2011709555').trim(),
         turnstile_site_key: (process.env.CLOUDFLARE_TURNSTILE_SITE_KEY || process.env.TURNSTILE_SITE_KEY || '1x00000000000000000000AA').trim(),
@@ -838,6 +850,7 @@ app.post('/api/todos', writeMutationLimiter, requireAuth, asyncHandler(async (re
 
 // 8. 預覽明日課表推播內容 (需管理員權限)
 app.get('/api/preview-tomorrow', requireAdmin, asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   try {
     const data = await getTomorrowScheduleData();
     res.json({
@@ -849,7 +862,11 @@ app.get('/api/preview-tomorrow', requireAdmin, asyncHandler(async (req, res) => 
       previewText: data.textMessage.text,
       flexMessage: data.flexMessage,
       classes: data.classes,
-      importantTasks: data.importantTasks
+      importantTasks: data.importantTasks,
+      isHoliday: data.isHoliday || false,
+      holidayName: data.holidayName || null,
+      exam: data.exam || null,
+      examCountdown: data.examCountdown || null
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });

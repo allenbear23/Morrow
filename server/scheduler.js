@@ -26,8 +26,40 @@ const HOLIDAYS = {
   '2026-09-28': '教師節',
   '2026-10-09': '國慶補假',
   '2026-10-26': '光復紀念補假',
-  '2026-12-25': '行憲紀念日'
+  '2026-12-25': '行憲紀念日',
+  '2027-01-01': '元旦'
 };
+
+// 定期考試日期 (115學年度上學期，本班高二 10 班參與之次數)
+// 段考日：課程暫停，卡片改顯示「明日為第X次定期考」，其他事項照常列出
+const EXAMS = [
+  { key: '2026-10-13', end: '2026-10-14', name: '第1次定期考' },
+  { key: '2026-12-01', end: '2026-12-02', name: '第2次定期考' },
+  { key: '2027-01-18', end: '2027-01-20', name: '第3次定期考' }
+];
+
+// 查詢指定日期所屬之段考 (若無回傳 null)
+function findExamByDate(dateStr) {
+  for (const exam of EXAMS) {
+    if (dateStr >= exam.key && dateStr <= exam.end) return exam;
+  }
+  return null;
+}
+
+// 計算距離下一個段考開始日的天數 (以目標日為主角，>=0)
+function getNextExamCountdown(targetDateStr) {
+  let next = null;
+  for (const exam of EXAMS) {
+    if (exam.key >= targetDateStr && (!next || exam.key < next.key)) next = exam;
+  }
+  if (!next) return null;
+  const [y, m, d] = next.key.split('-').map(Number);
+  const startDate = new Date(y, m - 1, d);
+  const [ty, tm, td] = targetDateStr.split('-').map(Number);
+  const targetDate = new Date(ty, tm - 1, td);
+  const days = Math.round((startDate - targetDate) / 86400000);
+  return { exam: next, days };
+}
 
 function formatDateKey(d) {
   const yyyy = d.getFullYear();
@@ -219,12 +251,16 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
   const isWeekend = dayOfWeek === 6 || dayOfWeek === 7;
   // 國定假日與週末同視為無排定課程 (推播內容一致)
   const isHoliday = !!HOLIDAYS[targetDateStr];
+  // 定期考日：課程暫停，但保留「其他事項」並照常發送卡片
+  const exam = findExamByDate(targetDateStr);
   const isFromFriday = (refDay === 5);
 
   if (!isWeekend && !isHoliday) {
     const daySubjects = SCHEDULE_MATRIX[dayOfWeek] || {};
 
     PERIOD_INFOS.forEach(p => {
+      // 段考日：課程暫停，僅保留「其他事項」待辦
+      if (exam && p.period !== 9) return;
       const rawSubject = daySubjects[p.period] || '';
       // 單雙週交替課程依目標週次解析 (物理(雙)/化學(單) → 依週次決定)
       const subject = resolveGeneticsSubject(rawSubject, weekNum);
@@ -259,11 +295,25 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
   const displayDateTitle = `${targetMonth}月${targetDateNum}日 ${fullDayName}`;
 
   // 格式化為純文字 (清晰、無贅字，直接列出堂次與事項)
+  const examCountdown = getNextExamCountdown(targetDateStr);
   let text = `${displayDateTitle}\n`;
   text += `━━━━━━━━━━━━━━━\n`;
 
   if (isHoliday) {
     text += `明日為${HOLIDAYS[targetDateStr]}，國定假日放假。\n`;
+  } else if (exam) {
+    text += `明日為 ${exam.name}。\n`;
+    // 段考日照常列出「其他事項」待辦
+    classesWithTodos.forEach((c, idx) => {
+      text += c.period === 9 ? `【其他事項】\n` : `【${c.periodName} ${c.subject}】\n`;
+      c.todos.forEach(t => {
+        const cat = categorizeTodoItem(t.text);
+        const cleanText = cleanTaskText(t.text, cat.type);
+        const authorSuffix = t.author && (t.author.displayName || t.author.name) ? ` (${t.author.displayName || t.author.name})` : '';
+        text += `[${cat.label}] ${cleanText}${authorSuffix}\n`;
+      });
+      if (idx < classesWithTodos.length - 1) text += `\n`;
+    });
   } else if (isWeekend) {
     text += `明日為週末無排定課程。\n`;
   } else if (classesWithTodos.length === 0) {
@@ -281,6 +331,12 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
     });
   }
 
+  // 段考倒數 (以明日為主角)：非段考日顯示距下一次段考還有多少天
+  if (!exam && examCountdown) {
+    const { exam: nextExam, days } = examCountdown;
+    text += `\n距 ${nextExam.name} 還有 ${days} 天\n`;
+  }
+
   // 大字清晰版 Flex Message 卡片 (無多餘贅字，大字日期與星期，直接列出事項)
   const flexClassItems = [];
 
@@ -292,6 +348,78 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
       size: 'md',
       align: 'center',
       margin: 'xl'
+    });
+  } else if (exam) {
+    flexClassItems.push({
+      type: 'text',
+      text: `明日為 ${exam.name}`,
+      color: '#DC2626',
+      size: 'md',
+      weight: 'bold',
+      align: 'center',
+      margin: 'xl'
+    });
+    classesWithTodos.forEach((c) => {
+      const todoItems = c.todos.map((t) => {
+        const cat = categorizeTodoItem(t.text);
+        const rowContents = [
+          {
+            type: 'box',
+            layout: 'horizontal',
+            backgroundColor: cat.tagBg,
+            cornerRadius: 'sm',
+            width: '54px',
+            paddingTop: 'xs',
+            paddingBottom: 'xs',
+            justifyContent: 'center',
+            alignItems: 'center',
+            flex: 0,
+            contents: [
+              {
+                type: 'text',
+                text: cat.label,
+                size: 'xs',
+                color: cat.textColor,
+                weight: 'bold',
+                align: 'center',
+                flex: 0
+              }
+            ]
+          },
+          {
+            type: 'text',
+            text: cleanTaskText(t.text, cat.type),
+            size: 'md',
+            color: '#1E293B',
+            weight: 'bold',
+            margin: 'md',
+            flex: 1,
+            wrap: true
+          }
+        ];
+        return {
+          type: 'box',
+          layout: 'horizontal',
+          margin: 'sm',
+          alignItems: 'center',
+          contents: rowContents
+        };
+      });
+      flexClassItems.push({
+        type: 'box',
+        layout: 'vertical',
+        margin: 'lg',
+        contents: [
+          {
+            type: 'text',
+            text: c.period === 9 ? '其他事項' : `${c.periodName} ${c.subject}`,
+            size: 'lg',
+            weight: 'bold',
+            color: '#0F172A'
+          },
+          ...todoItems
+        ]
+      });
     });
   } else if (isWeekend) {
     flexClassItems.push({
@@ -386,6 +514,27 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
     });
   }
 
+  // 段考倒數：非段考日，於卡片底部顯示距離下一次段考的天數
+  if (!exam && examCountdown) {
+    const { exam: nextExam, days } = examCountdown;
+    flexClassItems.push(
+      {
+        type: 'separator',
+        margin: 'lg',
+        color: '#E2E8F0'
+      },
+      {
+        type: 'text',
+        text: `距 ${nextExam.name} 還有 ${days} 天`,
+        size: 'md',
+        weight: 'bold',
+        color: '#7C3AED',
+        align: 'center',
+        margin: 'lg'
+      }
+    );
+  }
+
   const siteUrl = await getSetting('site_url') || 'https://smartreminder-cwaw.onrender.com';
 
   const flexMessage = {
@@ -456,8 +605,12 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
     isWeekend,
     isFromFriday,
     displayDateTitle,
+    isHoliday,
+    holidayName: isHoliday ? HOLIDAYS[targetDateStr] : null,
     classes: classesWithTodos,
     importantTasks,
+    exam: exam || null,
+    examCountdown: (!exam && examCountdown) ? examCountdown : null,
     textMessage: { type: 'text', text },
     flexMessage
   };
@@ -553,7 +706,17 @@ async function initSeatRemindersScheduler() {
       const job = cron.schedule(
         cronExpression,
         async () => {
-          console.log(`[SeatScheduler] 觸發座號提醒「${reminder.title}」(${new Date().toISOString()})...`);
+          const now = new Date();
+          const todayKey = formatDateKey(now);
+          const refDay = now.getDay();
+
+          // 國定假日與週末不發座號卡片（與每日課表提醒一致）
+          const isWeekendNow = (refDay === 0 || refDay === 6);
+          if (isWeekendNow || HOLIDAYS[todayKey]) {
+            console.log(`[SeatScheduler] 跳過座號提醒「${reminder.title}」(${todayKey}${isWeekendNow ? ' 週末' : ' 國定假日'})：${new Date().toISOString()}`);
+            return;
+          }
+
           try {
             const res = await executeSeatReminder(reminder.id, { sendLine: true, dryRun: false });
             console.log(`[SeatScheduler] 座號提醒「${reminder.title}」推播成功:`, res.assignedList.map(a => a.label).join('、'));

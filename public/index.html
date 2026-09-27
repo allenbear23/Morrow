@@ -480,6 +480,42 @@
       margin-bottom: 2px;
     }
 
+    /* 定期考：表頭整欄標示段考 (課程照常可點擊) */
+    .day-header.is-exam-day {
+      background-color: #ede9fe;
+      color: #6d28d9;
+    }
+
+    .day-badge-exam {
+      display: block;
+      font-size: 9.5px;
+      background: #7c3aed;
+      color: #fff;
+      border-radius: 2px;
+      padding: 0 2px;
+      margin-top: 1px;
+      font-weight: normal;
+      line-height: 1.2;
+      font-family: -apple-system, sans-serif;
+    }
+
+    .slot-exam-label {
+      font-size: clamp(9px, 2.2vw, 11px);
+      font-weight: bold;
+      color: #7c3aed;
+      line-height: 1.1;
+      margin-bottom: 2px;
+    }
+
+    .slot-cell.is-exam-cell {
+      background-color: #f5f3ff;
+    }
+
+    .slot-cell.is-exam-cell .slot-content {
+      font-weight: normal;
+      color: #6d28d9;
+    }
+
     /* 國定假日格子：套用週末邏輯，視為無排定課程 */
     .slot-cell.is-holiday {
       background-color: #f9fafb;
@@ -1773,6 +1809,24 @@
       padding: 24px 0;
     }
 
+    .line-flex-exam-banner {
+      text-align: center;
+      color: #dc2626;
+      font-size: 15px;
+      font-weight: 700;
+      padding: 10px 0 14px;
+    }
+
+    .line-flex-countdown {
+      text-align: center;
+      color: #7c3aed;
+      font-size: 14px;
+      font-weight: 700;
+      padding: 16px 0 0;
+      margin-top: 12px;
+      border-top: 1px solid #e2e8f0;
+    }
+
     /* Form Input */
     .form-row {
       margin-bottom: 10px;
@@ -2234,6 +2288,13 @@
     .footer-copy {
       font-size: 11.5px;
       color: #94a3b8;
+    }
+
+    .footer-version {
+      margin-left: 8px;
+      font-size: 10.5px;
+      color: #cbd5e1;
+      font-variant-numeric: tabular-nums;
     }
 
     .login-gate-legal {
@@ -2710,6 +2771,7 @@
       </div>
       <div class="footer-copy">
         © 2026 班級智慧提醒系統 ｜ 依中華民國《個人資料保護法》及 LINE Developers 規範合規建置
+        <span id="appVersion" class="footer-version"></span>
       </div>
     </footer>
   </div>
@@ -3674,6 +3736,10 @@
             if (json.data.line_liff_id) currentLiffId = json.data.line_liff_id.trim();
             if (json.data.line_channel_id) currentLineChannelId = json.data.line_channel_id.trim();
             if (json.data.turnstile_site_key) currentTurnstileSiteKey = json.data.turnstile_site_key.trim();
+            if (json.data.app_version) {
+              const vEl = document.getElementById("appVersion");
+              if (vEl) vEl.innerText = `v${json.data.app_version}`;
+            }
           }
         } catch (e) { }
 
@@ -4065,8 +4131,25 @@
       "2026-09-28": "教師節",
       "2026-10-09": "國慶補假",
       "2026-10-26": "光復紀念補假",
-      "2026-12-25": "行憲紀念日"
+      "2026-12-25": "行憲紀念日",
+      "2027-01-01": "元旦"
     };
+
+    // 定期考試日期：段考日課程暫停，課表欄位標示段考
+    const EXAMS = [
+      { start: "2026-10-13", end: "2026-10-14", name: "第1次定期考" },
+      { start: "2026-12-01", end: "2026-12-02", name: "第2次定期考" },
+      { start: "2027-01-18", end: "2027-01-20", name: "第3次定期考" }
+    ];
+
+    function getExamByDate(dateStr) {
+      return EXAMS.find(e => dateStr >= e.start && dateStr <= e.end) || null;
+    }
+
+    function formatKeyDate(dObj) {
+      const p = (n) => String(n).padStart(2, '0');
+      return `${dObj.getFullYear()}-${p(dObj.getMonth() + 1)}-${p(dObj.getDate())}`;
+    }
 
     function getWeekRange(weekNum) {
       const start = new Date(SEMESTER_START.getTime() + (weekNum - 1) * 7 * 86400000);
@@ -4281,17 +4364,20 @@
         const dateStr = `${slotDate.getFullYear()}-${pad(slotDate.getMonth() + 1)}-${pad(slotDate.getDate())}`;
         const holidayName = HOLIDAYS[dateStr] || '';
         const isHoliday = !!holidayName;
+        const exam = getExamByDate(dateStr);
+        const isExam = !!exam;
 
         // 表頭文字：星期 + 月/日 (e.g. 一 12/25)
         const shortDayName = dayNames[d].replace('星期', '');
         const dateLabel = `${slotDate.getMonth() + 1}/${slotDate.getDate()}`;
         th.setAttribute("data-date", dateStr);
         th.setAttribute("data-holiday", isHoliday ? holidayName : '');
+        th.setAttribute("data-exam", isExam ? exam.name : '');
         th.innerHTML = `${shortDayName}<span class="day-date">&nbsp;${dateLabel}</span>`;
 
         // 清空原有 badge
-        th.classList.remove("col-today", "col-tomorrow", "is-holiday");
-        const existingBadge = th.querySelector(".day-badge-today, .day-badge-tomorrow, .day-badge-holiday");
+        th.classList.remove("col-today", "col-tomorrow", "is-holiday", "is-exam-day");
+        const existingBadge = th.querySelector(".day-badge-today, .day-badge-tomorrow, .day-badge-holiday, .day-badge-exam");
         if (existingBadge) existingBadge.remove();
 
         if (isHoliday) {
@@ -4299,6 +4385,12 @@
           const b = document.createElement("span");
           b.className = "day-badge-holiday";
           b.innerText = `放假 · ${holidayName}`;
+          th.appendChild(b);
+        } else if (isExam) {
+          th.classList.add("is-exam-day");
+          const b = document.createElement("span");
+          b.className = "day-badge-exam";
+          b.innerText = `段考 · ${exam.name}`;
           th.appendChild(b);
         } else if (currentWeek === ACTUAL_CURRENT_WEEK) {
           if (d === todayDayIdx) {
@@ -4317,11 +4409,12 @@
         }
       }
 
-      // 更新各格子是否屬於今天欄位，並套用國定假日放假樣式 (與週末同視為無排定課程)
+      // 更新各格子：國定假日整欄放假樣式；段考日整欄標示但課程照常可點擊
       document.querySelectorAll(".slot-cell").forEach(cell => {
         const slot = cell.getAttribute("data-slot");
         const day = parseInt(slot.split("-")[1], 10);
         const thHoliday = day >= 1 && day <= 5 ? (document.getElementById(`thDay${day}`).getAttribute("data-holiday") || '') : '';
+        const thExam = day >= 1 && day <= 5 ? (document.getElementById(`thDay${day}`).getAttribute("data-exam") || '') : '';
         if (thHoliday) {
           cell.classList.add("is-holiday");
           cell.classList.remove("col-today-cell");
@@ -4343,6 +4436,23 @@
           } else {
             cell.classList.remove("col-today-cell");
           }
+        }
+        // 段考日：整欄標示段考底色樣式 (課程文字保留，可正常點擊)
+        if (thExam) {
+          cell.classList.add("is-exam-cell");
+          cell.setAttribute("data-exam", thExam);
+          const contentEl = cell.querySelector(".slot-content");
+          if (contentEl && !cell.querySelector(".slot-exam-label")) {
+            const label = document.createElement("div");
+            label.className = "slot-exam-label";
+            label.innerText = thExam;
+            contentEl.prepend(label);
+          }
+        } else {
+          cell.classList.remove("is-exam-cell");
+          cell.removeAttribute("data-exam");
+          const label = cell.querySelector(".slot-exam-label");
+          if (label) label.remove();
         }
       });
     }
@@ -5969,7 +6079,20 @@
           document.getElementById("flexCardLargeDate").innerText = dateTitle;
 
           let bodyHtml = "";
-          if (data.classes && data.classes.length > 0) {
+          if (data.isHoliday) {
+            bodyHtml += `
+            <div class="line-flex-exam-banner">
+              明日為 ${escapeHtml(data.holidayName || '國定假日')}，國定假日放假
+            </div>
+          `;
+          } else if (data.exam) {
+            bodyHtml += `
+            <div class="line-flex-exam-banner">
+              明日為 ${escapeHtml(data.exam.name)}
+            </div>
+          `;
+          }
+          if (!data.isHoliday && data.classes && data.classes.length > 0) {
             data.classes.forEach((c, idx) => {
               const classTitle = c.period === 9 ? '其他事項' : `${c.periodName} ${c.subject}`;
               let todosHtml = "";
@@ -6027,10 +6150,19 @@
               ${separatorHtml}
             `;
             });
-          } else {
+          } else if (!data.isHoliday) {
             bodyHtml = `
             <div class="line-flex-empty-notice">
               明日無排定事項
+            </div>
+          `;
+          }
+
+          // 段考倒數：非段考日且非假日，卡片底部顯示距下一次段考天數
+          if (!data.isHoliday && !data.exam && data.examCountdown) {
+            bodyHtml += `
+            <div class="line-flex-countdown">
+              距 ${escapeHtml(data.examCountdown.exam.name)} 還有 ${data.examCountdown.days} 天
             </div>
           `;
           }
