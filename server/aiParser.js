@@ -282,16 +282,23 @@ function trySplitCompoundTask(task) {
   return [task];
 }
 
+const MAX_AI_INPUT_CHARS = 500;
+
 /**
  * 使用 Gemini AI 將群組訊息解析為課表待辦事項
+ * 限制傳入 AI 的文字長度（上限 500 字元，超過即阻擋）
  */
 async function parseTasksWithGemini(rawMessage, customApiKey = null) {
   if (!rawMessage || typeof rawMessage !== 'string' || !rawMessage.trim()) {
     throw new Error('請提供欲解析的訊息文字');
   }
 
-  // 限制傳給 AI 的文字長度（上限 500 字元，避免超長導致解析異常或字數過多無法顯示）
-  const sanitizedMessage = rawMessage.trim().substring(0, 500);
+  const trimmed = rawMessage.trim();
+  if (trimmed.length > MAX_AI_INPUT_CHARS) {
+    throw new Error(`輸入文字超出長度限制，上限為 ${MAX_AI_INPUT_CHARS} 字元 (目前 ${trimmed.length} 字)`);
+  }
+
+  const sanitizedMessage = trimmed;
 
   const apiKey = (customApiKey && customApiKey.trim()) || (await getGeminiApiKey());
   if (!apiKey) {
@@ -562,6 +569,7 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null) {
 module.exports = {
   getGeminiApiKey,
   parseTasksWithGemini,
+  MAX_AI_INPUT_CHARS,
   calcWeekNum,
   SCHEDULE_MATRIX,
   PERIOD_INFOS

@@ -427,39 +427,58 @@ function safeEqual(a, b) {
 
 /**
  * 取得用於 rate-limit 的用戶身分鍵。
- * 信任 X-Forwarded-For 的「最後一個」值 (由上游 proxy 附加，用戶無法偽造)；
- * 若無則退回 socket 位址。
+ * 取得用於 rate-limit 的用戶身分鍵。
+ * 支援 Cloudflare、反向代理、express trust proxy 及直連位址。
  */
 function getClientIp(req) {
+  // 1. Cloudflare 標頭
+  const cfIp = req.headers['cf-connecting-ip'];
+  if (typeof cfIp === 'string' && cfIp.trim()) return cfIp.trim();
+
+  // 2. 標準反向代理標頭
+  const realIp = req.headers['x-real-ip'];
+  if (typeof realIp === 'string' && realIp.trim()) return realIp.trim();
+
+  // 3. Express req.ip (在 trust proxy 下會自動解析最前緣 Client IP)
+  if (req.ip) return req.ip;
+
+  // 4. X-Forwarded-For 標頭 (取第一個值作為用戶端真實 IP)
   const xff = req.headers['x-forwarded-for'];
   if (typeof xff === 'string' && xff.trim()) {
     const parts = xff.split(',').map(s => s.trim()).filter(Boolean);
-    const last = parts[parts.length - 1];
-    if (last) return last;
+    if (parts.length > 0) return parts[0];
   }
-  return req.socket.remoteAddress || 'unknown-ip';
+
+  return (req.socket && req.socket.remoteAddress) ? req.socket.remoteAddress : 'unknown-ip';
 }
 
 /**
  * 簡易高效率滑動視窗 Rate Limiter
+ * 包含標準 RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset 與 Retry-After 標頭
  */
-function createRateLimiter({ windowMs = 60000, maxRequests = 100, message = '請求過於頻繁，請稍後再試' } = {}) {
+function createRateLimiter({
+  windowMs = 60000,
+  maxRequests = 100,
+  message = '請求過於頻繁，請稍後再試',
+  keyGenerator = null
+} = {}) {
   const hits = new Map();
 
-  // 定期清除過期紀錄避免內存洩漏
-  setInterval(() => {
+  // 定期清除過期紀錄避免記憶體洩漏
+  const cleanupTimer = setInterval(() => {
     const now = Date.now();
-    for (const [ip, record] of hits.entries()) {
+    for (const [key, record] of hits.entries()) {
       if (now - record.startTime > windowMs) {
-        hits.delete(ip);
+        hits.delete(key);
       }
     }
-  }, windowMs);
+  }, Math.min(windowMs, 60000));
+  if (cleanupTimer.unref) cleanupTimer.unref();
 
   return (req, res, next) => {
-    const ip = getClientIp(req);
+    const key = typeof keyGenerator === 'function' ? keyGenerator(req) : getClientIp(req);
     const now = Date.now();
-    const record = hits.get(ip) || { count: 0, startTime: now };
+    const record = hits.get(key) || { count: 0, startTime: now };
 
     if (now - record.startTime > windowMs) {
       record.count = 1;
@@ -468,10 +487,17 @@ function createRateLimiter({ windowMs = 60000, maxRequests = 100, message = '請
       record.count++;
     }
 
-    hits.set(ip, record);
+    hits.set(key, record);
+
+    const remaining = Math.max(0, maxRequests - record.count);
+    const resetTimeSec = Math.ceil((record.startTime + windowMs - now) / 1000);
+
+    res.setHeader('RateLimit-Limit', maxRequests);
+    res.setHeader('RateLimit-Remaining', remaining);
+    res.setHeader('RateLimit-Reset', resetTimeSec);
 
     if (record.count > maxRequests) {
-      res.setHeader('Retry-After', Math.ceil((record.startTime + windowMs - now) / 1000));
+      res.setHeader('Retry-After', resetTimeSec);
       return res.status(429).json({
         success: false,
         error: message,
