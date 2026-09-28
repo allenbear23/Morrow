@@ -62,7 +62,7 @@ const {
   getClientIp
 } = require('./security');
 const { parseTasksWithGemini, MAX_AI_INPUT_CHARS } = require('./aiParser');
-const { recordContributions, backfillContributions, getLeaderboard } = require('./contributions');
+const { recordContributions, revokeContributions, backfillContributions, getLeaderboard } = require('./contributions');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -250,6 +250,26 @@ app.get('/api/leaderboard', asyncHandler(async (req, res) => {
   } catch (err) {
     console.error('[Leaderboard] 讀取失敗:', err.message);
     res.status(500).json({ success: false, error: '排行榜讀取失敗' });
+  }
+}));
+
+// 6.2 回收貢獻分數 API：事項被刪除時收回該筆貢獻
+// 伺服器端自行以 makeTaskKey 推導 key，客戶端無法指定任意 key 來刪除他人紀錄。
+app.post('/api/contributions/revoke', writeMutationLimiter, requireAuth, asyncHandler(async (req, res) => {
+  try {
+    const body = req.body || {};
+    const items = Array.isArray(body.items) ? body.items : (body.item ? [body.item] : []);
+    if (items.length === 0) {
+      return res.status(400).json({ success: false, error: '缺少要回收的事項資料' });
+    }
+    const result = await revokeContributions(items);
+    if (result.removed > 0) {
+      console.log(`[Contributions] 刪除事項：回收 ${result.removed} 筆貢獻紀錄`);
+    }
+    res.json({ success: true, data: { removed: result.removed, total: result.total } });
+  } catch (err) {
+    console.warn('[Contributions] 回收貢獻失敗:', err.message);
+    res.status(500).json({ success: false, error: '回收貢獻失敗' });
   }
 }));
 

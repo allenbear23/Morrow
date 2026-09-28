@@ -64,22 +64,15 @@
       overflow: hidden;
     }
 
-    /* 頂部資訊列：班級與使用者資訊 (Flex 佈局，自然對齊不重疊) */
+    /* 頂部資訊列：使用者資訊與功能按鈕 (Flex 佈局，內容靠右) */
     .meta-header {
       display: flex;
-      justify-content: space-between;
+      justify-content: flex-end;
       align-items: center;
       margin-bottom: 6px;
       padding: 0 2px;
       flex-wrap: wrap;
       gap: 6px;
-    }
-
-    .class-title {
-      font-size: clamp(14px, 3.8vw, 18px);
-      font-weight: bold;
-      white-space: nowrap;
-      letter-spacing: 1px;
     }
 
     .user-auth-bar {
@@ -109,6 +102,35 @@
 
     .user-profile-chip:active {
       background: #e2e8f0;
+    }
+
+    /* 頭像內的座號區塊：點擊修改座號 (不觸發切換帳號) */
+    .user-chip-seat {
+      display: inline-flex;
+      align-items: center;
+      padding: 0 4px;
+      border: 1px solid #000;
+      background: #000;
+      color: #fff;
+      font-size: 11px;
+      font-weight: bold;
+      line-height: 1.5;
+      cursor: pointer;
+      flex: none;
+    }
+
+    .user-chip-seat.is-unset {
+      background: #fff;
+      color: #000;
+    }
+
+    .user-chip-seat:hover {
+      background: #fff;
+      color: #000;
+    }
+
+    .user-chip-seat:active {
+      transform: scale(0.94);
     }
 
     .seat-badge {
@@ -2928,12 +2950,8 @@
   </script>
 
   <div class="schedule-wrapper">
-    <!-- 頂部資訊列：班級名稱與使用者登入身分、設定按鈕 -->
+    <!-- 頂部資訊列：使用者登入身分與功能按鈕 -->
     <div class="meta-header">
-      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-        <span class="class-title">班級：高二10</span>
-        <span class="seat-badge" id="seatNumberBadge" onclick="promptSeatNumber(true)" title="點選修改座號">座號：--</span>
-      </div>
       <div class="user-auth-bar">
         <div class="user-profile-chip" id="userProfileChip"
           onclick="if(typeof handleUserChipClick==='function'){handleUserChipClick()}else{var o=document.getElementById('loginGateOverlay');if(o){o.style.display='flex';o.style.zIndex='10005'}}">
@@ -3895,17 +3913,7 @@
     window.getSeatNumber = getSeatNumber;
 
     function updateSeatUI() {
-      const seat = getSeatNumber();
-      const badge = document.getElementById("seatNumberBadge");
-      if (badge) {
-        if (seat) {
-          badge.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:-1px;"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> <span>${seat} 號</span>`;
-          badge.title = `目前座號：${seat} 號 (點選可修改)`;
-        } else {
-          badge.innerHTML = `<span>未設座號</span>`;
-          badge.title = "點選設定您的班級座號";
-        }
-      }
+      // 座號顯示於使用者頭像內的 .user-chip-seat，由 updateUserUI 統一重繪
       updateUserUI();
     }
     window.updateSeatUI = updateSeatUI;
@@ -4015,7 +4023,7 @@
       const seatPrefix = seatNum ? `${seatNum}號 ` : "";
 
       if (isUserLoggedIn()) {
-        const rawName = currentUser.displayName || currentUser.name || "班級成員";
+        const rawName = stripSeatPrefix(currentUser.displayName || currentUser.name) || "班級成員";
         const name = escapeHtml(seatPrefix + rawName);
         const admin = isCurrentUserAdmin();
         const badgeText = admin ? "管理員" : "已登入";
@@ -4025,12 +4033,24 @@
         } else {
           avatarHtml = `<span class="user-chip-fallback">${DEFAULT_USER_SVG}</span>`;
         }
+        // 座號獨立成可點擊區塊 (點擊修改座號，不觸發切換帳號/登出)
+        const seatChipHtml = seatNum
+          ? `<span class="user-chip-seat" id="userChipSeat" title="目前座號：${escapeHtml(seatNum)} 號 (點選修改)">${escapeHtml(seatNum)} 號</span>`
+          : `<span class="user-chip-seat is-unset" id="userChipSeat" title="點選設定您的座號">未設座號</span>`;
         chip.innerHTML = `
         ${avatarHtml}
+        ${seatChipHtml}
         <span class="user-chip-name">${name}</span>
         <span class="user-chip-tag" style="${admin ? 'background:#000; color:#fff; border:1px solid #000;' : ''}">${badgeText}</span>
       `;
         chip.title = `目前登入身分: ${name} [${badgeText}] (點選切換或登出)`;
+        const seatChip = document.getElementById("userChipSeat");
+        if (seatChip) {
+          seatChip.addEventListener("click", (e) => {
+            e.stopPropagation();
+            promptSeatNumber(true);
+          });
+        }
       } else if (document.getElementById("authLoadingOverlay") && document.getElementById("authLoadingOverlay").style.display !== "none") {
         chip.innerHTML = `
         <span class="user-chip-fallback">${DEFAULT_USER_SVG}</span>
@@ -4743,6 +4763,33 @@
     }
 
     let saveTodosTimer = null;
+
+    // 實際送出待辦事項到伺服器（回傳 Promise，供需要等待寫入完成的流程使用）
+    function pushTodosToServer() {
+      return fetch('/api/todos', {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(todosData)
+      }).then(r => r.json()).then(resJson => {
+        if (resJson && resJson.success) {
+          isServerSynced = true;
+        }
+        return resJson;
+      });
+    }
+
+    // 立即送出待辦事項（略過防抖），確保伺服器已收到最新狀態
+    function flushTodos() {
+      if (saveTodosTimer) {
+        clearTimeout(saveTodosTimer);
+        saveTodosTimer = null;
+      }
+      return pushTodosToServer().catch(err => {
+        console.error(err);
+        return null;
+      });
+    }
+
     function saveTodos() {
       lastLocalSaveTime = Date.now();
       // 寫入前清理非陣列的髒 key
@@ -4762,15 +4809,8 @@
 
       if (saveTodosTimer) clearTimeout(saveTodosTimer);
       saveTodosTimer = setTimeout(() => {
-        fetch('/api/todos', {
-          method: 'POST',
-          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify(todosData)
-        }).then(r => r.json()).then(resJson => {
-          if (resJson && resJson.success) {
-            isServerSynced = true;
-          }
-        }).catch(err => console.error(err));
+        saveTodosTimer = null;
+        pushTodosToServer().catch(err => console.error(err));
       }, 200);
     }
 
@@ -5758,8 +5798,10 @@
         right.className = "todo-item-right";
 
         const author = item.author || null;
+        // 座號只顯示一次：姓名中若已含「NN號 」前綴則先去除，避免與座位前綴重複
+        const pureName = author ? stripSeatPrefix(author.displayName || author.name) : '';
         const seatStr = (author && author.seatNumber) ? `(${author.seatNumber}號) ` : '';
-        const authorName = author ? (seatStr + (author.displayName || author.name || "班級成員")) : "系統";
+        const authorName = author ? (seatStr + (pureName || "班級成員")) : "系統";
         const authorBadge = document.createElement("div");
         authorBadge.className = "todo-author-badge";
         authorBadge.title = `發布者: ${authorName}`;
@@ -5814,9 +5856,21 @@
             listEl.innerHTML = '<li class="empty-msg">本週此堂課尚無事項</li>';
           }
 
+          // 刪除事項即收回該筆貢獻分數
+          const revokedPts = contribPointsFor(item.category);
+          revokeContribScores([item]).then(removedCount => {
+            if (removedCount > 0) {
+              showActionDone(`已刪除事項，貢獻分數 -${revokedPts}`, {
+                label: "回收分數",
+                icon: '<polyline points="20 6 9 17 4 12"/><line x1="4" y1="4" x2="20" y2="20"/>'
+              });
+            }
+          });
+
           showUndoToast(`已刪除「${displayText || item.text}」`, () => {
             if (!todosData[fullKey]) todosData[fullKey] = [];
             todosData[fullKey].splice(itemIdx, 0, item);
+            // 復原後分數會在下次存檔時自動補回
             saveTodos();
             renderTodoList();
             updateSingleCellBadge(currentSlotKey);
@@ -6003,10 +6057,11 @@
         todosData[fullKey] = [];
       }
       const seatNum = getSeatNumber();
-      const rawName = currentUser.displayName || currentUser.name || "班級成員";
+      // 姓名只存純姓名，座號另外放在 seatNumber 欄位 (顯示時才組「(座號) 姓名」)
+      const rawName = stripSeatPrefix(currentUser.displayName || currentUser.name) || "班級成員";
       const authorName = seatNum ? `${seatNum}號 ${rawName}` : rawName;
       const authorObj = {
-        name: authorName,
+        name: rawName,
         pictureUrl: currentUser.pictureUrl || "",
         userId: currentUser.userId || "",
         seatNumber: seatNum || null
@@ -6582,7 +6637,7 @@
 
                 let authorChipHtml = "";
                 if (t.author && (t.author.displayName || t.author.name)) {
-                  const aName = escapeHtml(t.author.displayName || t.author.name);
+                  const aName = escapeHtml(stripSeatPrefix(t.author.displayName || t.author.name));
                   let aAvatar = "";
                   if (t.author.pictureUrl) {
                     aAvatar = `<img src="${escapeHtml(t.author.pictureUrl)}" class="line-flex-author-avatar" alt="${aName}" onerror="this.style.display='none';" />`;
@@ -7095,6 +7150,13 @@
       return CONTRIB_POINTS[category] || 1;
     }
 
+    // 去除姓名中既有的座號前綴 (如「13號 林祺倫」)
+    // 舊資料把座號寫進了 author.name，顯示時又會另外加上座號，造成座號重複出現兩次。
+    function stripSeatPrefix(name) {
+      return String(name || '').replace(/^\s*\d{1,3}\s*號\s*/, '').trim();
+    }
+    window.stripSeatPrefix = stripSeatPrefix;
+
     // 貢獻分數增加動畫：黑底白字卡片 + 分數滾動 + 飛出星芒 (首頁風格)
     let contribBurstLock = false;
     function showContribBurst(points, opts) {
@@ -7226,6 +7288,24 @@
       });
     }
     window.showContribBurst = showContribBurst;
+
+    // 回收貢獻分數：事項刪除後收回該筆積分。
+    // 必須在待辦事項存檔完成「之後」才送出，否則存檔時的自動記分會先把分數補回來。
+    function revokeContribScores(items) {
+      const list = (Array.isArray(items) ? items : [items]).filter(it => it && it.author && String(it.author.userId || '').trim());
+      if (!list.length) return Promise.resolve(0);
+      return flushTodos().then(() => fetch('/api/contributions/revoke', {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ items: list })
+      }).then(r => r.json()).then(json => {
+        return (json && json.data && json.data.removed) || 0;
+      }).catch(err => {
+        console.warn('回收貢獻分數失敗:', err);
+        return 0;
+      }));
+    }
+    window.revokeContribScores = revokeContribScores;
 
     // 一般動作完成回饋：黑框卡片彈入 + 勾選圖示 (首頁風格)，取代成功類 alert/toast 的視覺回饋
     let actionDoneLock = false;

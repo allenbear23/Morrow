@@ -17,7 +17,10 @@ function pointsFor(category) {
 }
 
 function cleanName(name) {
-  return String(name || '').trim().slice(0, 30);
+  // 前端寫入時會把座號併進姓名（如「13號 林祺倫」），
+  // 排行榜另有座號欄位顯示，故去掉前綴避免重複。
+  const raw = String(name || '').trim().replace(/^\d{1,3}\s*號\s*/, '');
+  return raw.slice(0, 30) || '班級成員';
 }
 
 // 去重 key：同一筆事項 (同作者、同建立時間、同文字、同類別) 只算一次。
@@ -76,6 +79,42 @@ async function recordContributions(taskItems) {
     }
   }
   return { inserted, total: withUid.length };
+}
+
+/**
+ * 回收貢獻分數：事項被刪除時移除對應的貢獻紀錄。
+ * 以 makeTaskKey 精確比對（同一筆事項在 todos 中的殘留副本不算），
+ * 因此刪除時不會誤傷其他人的紀錄，也不受全量覆寫影響。
+ * 回傳 { removed, total }。
+ */
+async function revokeContributions(taskItems) {
+  const list = Array.isArray(taskItems) ? taskItems : (taskItems ? [taskItems] : []);
+  if (list.length === 0) return { removed: 0, total: 0 };
+
+  const keys = [];
+  const seen = new Set();
+  for (const item of list) {
+    if (!item) continue;
+    const key = makeTaskKey(item);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    keys.push(key);
+  }
+  if (keys.length === 0) return { removed: 0, total: 0 };
+
+  let removed = 0;
+  // 分批處理，避免佔位符數量過多
+  const CHUNK = 50;
+  for (let i = 0; i < keys.length; i += CHUNK) {
+    const chunk = keys.slice(i, i + CHUNK);
+    const placeholders = chunk.map(() => '?').join(',');
+    const res = await db.run(
+      `DELETE FROM contributions WHERE task_key IN (${placeholders})`,
+      chunk
+    );
+    removed += Number(res && res.changes) || 0;
+  }
+  return { removed, total: keys.length };
 }
 
 let backfillStarted = false;
@@ -206,6 +245,7 @@ module.exports = {
   pointsFor,
   makeTaskKey,
   recordContributions,
+  revokeContributions,
   backfillContributions,
   getLeaderboard
 };

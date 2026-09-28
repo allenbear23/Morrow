@@ -1137,6 +1137,11 @@
       return localStorage.getItem('ckhs_seat_number') || localStorage.getItem('class_seat_no') || '';
     }
 
+    // 去除姓名中既有的座號前綴 (如「13號 林祺倫」)，避免座號重複顯示
+    function stripSeatPrefix(name) {
+      return String(name || '').replace(/^\s*\d{1,3}\s*號\s*/, '').trim();
+    }
+
     function setSeatNumber(num) {
       if (num) {
         localStorage.setItem('ckhs_seat_number', String(num));
@@ -1731,10 +1736,11 @@
 
       const token = sessionStorage.getItem('ckhs_session_token') || localStorage.getItem('ckhs_session_token');
       const seat = getSeatNumber();
-      const rawName = (currentUser && (currentUser.displayName || currentUser.name)) || '同學';
+      // 姓名只存純姓名，座號另外放在 seatNumber 欄位 (顯示時才組「(座號) 姓名」)
+      const rawName = stripSeatPrefix((currentUser && (currentUser.displayName || currentUser.name)) || '同學') || '同學';
       const authorName = seat ? `${seat}號 ${rawName}` : rawName;
       const authorObj = {
-        name: authorName,
+        name: rawName,
         displayName: rawName,
         pictureUrl: currentUser?.pictureUrl || '',
         userId: currentUser?.userId || '',
