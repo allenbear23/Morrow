@@ -62,6 +62,7 @@ const {
   getClientIp
 } = require('./security');
 const { parseTasksWithGemini, MAX_AI_INPUT_CHARS } = require('./aiParser');
+const { recordContributions, backfillContributions, getLeaderboard } = require('./contributions');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -233,6 +234,24 @@ function staticCacheHeaders(res, filePath) {
 }
 app.use(express.static(publicDir, { setHeaders: staticCacheHeaders }));
 app.use(express.static(clientDist, { setHeaders: staticCacheHeaders }));
+
+// anime.js 動畫函式庫 (npm 安裝版 UMD bundle，供前台排行榜等動畫使用)
+app.get('/vendor/anime.min.js', (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.sendFile(path.join(__dirname, '../node_modules/animejs/dist/bundles/anime.umd.min.js'));
+});
+
+// 6.1 貢獻分數排行榜 API (公開讀取，與 /api/todos 屬性一致)
+app.get('/api/leaderboard', asyncHandler(async (req, res) => {
+  try {
+    const data = await getLeaderboard();
+    res.json({ success: true, data });
+  } catch (err) {
+    console.error('[Leaderboard] 讀取失敗:', err.message);
+    res.status(500).json({ success: false, error: '排行榜讀取失敗' });
+  }
+}));
 
 // 7. 伺服器端頁面：預覽卡片日期選擇與發送（Server-side HTML template）
 app.get('/ui', asyncHandler(async (req, res) => {
@@ -916,6 +935,21 @@ app.post('/api/todos', writeMutationLimiter, requireAuth, asyncHandler(async (re
       INSERT INTO todos (key, data, updated_at) VALUES ('all', ?, CURRENT_TIMESTAMP)
       ON CONFLICT(key) DO UPDATE SET data = excluded.data, updated_at = CURRENT_TIMESTAMP
     `, [str]);
+
+    // 同步記錄貢獻分數：掃描所有帶 author.userId 的事項補登（task_key 去重，重複上傳不會重複計分）
+    try {
+      const allItems = [];
+      for (const arr of Object.values(sanitized)) {
+        if (Array.isArray(arr)) allItems.push(...arr);
+      }
+      const result = await recordContributions(allItems);
+      if (result.inserted > 0) {
+        console.log(`[Contributions] 網站儲存事項：新增 ${result.inserted} 筆貢獻紀錄`);
+      }
+    } catch (err) {
+      console.warn('[Contributions] 網站儲存事項記分失敗:', err.message);
+    }
+
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -1101,6 +1135,7 @@ setInterval(() => {
 
 async function appendTasksToTodos(tasks, authorInfo) {
   const currentTodos = (await getAllTodos()) || {};
+  const committedTaskItems = [];
   for (const t of tasks) {
     const weekNum = t.week_num || 1;
     const dayOfWeek = t.day_of_week || 1;
@@ -1141,6 +1176,7 @@ async function appendTasksToTodos(tasks, authorInfo) {
       createdAt: new Date().toISOString()
     };
     currentTodos[standardKey].push(taskItem);
+    committedTaskItems.push(taskItem);
 
     // 同步相容舊格式 key (防止不同版本讀取時漏失)
     const legacyKey = `w${weekNum}_${dayOfWeek}-${periodNum}`;
@@ -1148,6 +1184,13 @@ async function appendTasksToTodos(tasks, authorInfo) {
       if (!currentTodos[legacyKey]) currentTodos[legacyKey] = [];
       currentTodos[legacyKey].push(taskItem);
     }
+  }
+
+  // 登錄貢獻分數 (同一批會依 task_key 去重，legacy 關鍵字副本不會重複計分)
+  if (committedTaskItems.length > 0) {
+    recordContributions(committedTaskItems).catch(err => {
+      console.warn('[Contributions] 登錄分數失敗:', err.message);
+    });
   }
 
   const sanitized = {};
@@ -1553,4 +1596,6 @@ app.get(/^(?!\/api).*/, (req, res) => {
 app.listen(PORT, async () => {
   console.log(`[Server] 安全強化後端服務已啟動於 http://localhost:${PORT}`);
   await initScheduler();
+  // 開機回填既有 todos 的貢獻分數 (不阻塞啟動)
+  backfillContributions().catch(err => console.warn('[Contributions] 回填失敗:', err.message));
 });

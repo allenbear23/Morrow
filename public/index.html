@@ -876,6 +876,297 @@
       animation: modalSlideDown 0.18s cubic-bezier(0.4, 0, 0.2, 1) forwards;
     }
 
+    /* ===== 貢獻分數排行榜 ===== */
+    .lb-header-badge {
+      background: #000;
+      color: #fff;
+      border-color: #000;
+    }
+
+    .lb-subtitle {
+      color: #555;
+    }
+
+    .lb-body {
+      padding-top: 4px;
+      overflow-y: auto;
+    }
+
+    .lb-loading,
+    .lb-error {
+      padding: 26px 8px;
+      text-align: center;
+      font-size: 13px;
+      color: #000;
+    }
+
+    .lb-error {
+      color: #dc2626;
+    }
+
+    .lb-tabs {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 6px 0 10px;
+    }
+
+    .lb-tab {
+      border: 1px solid #000;
+      background: #fff;
+      color: #000;
+      font-size: 13px;
+      font-weight: bold;
+      padding: 4px 16px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      border-radius: 0;
+      font-family: inherit;
+      line-height: 1.2;
+    }
+
+    .lb-tab:hover {
+      background: #000;
+      color: #fff;
+    }
+
+    .lb-tab.is-active {
+      background: #000;
+      color: #fff;
+      border-color: #000;
+    }
+
+    .lb-meta {
+      margin-left: auto;
+      font-size: 12px;
+      color: #555;
+      white-space: nowrap;
+    }
+
+    /* 前三名頒獎台 */
+    .lb-podium {
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      gap: 6px;
+      padding: 6px 2px 12px;
+      border-bottom: 1px solid #000;
+      margin-bottom: 10px;
+    }
+
+    .lb-podium-col {
+      flex: 1 1 0;
+      max-width: 140px;
+      text-align: center;
+    }
+
+    .lb-podium-card {
+      border: 1px solid #000;
+      background: #fff;
+      padding: 8px 6px 6px;
+      border-radius: 0;
+      position: relative;
+    }
+
+    .lb-podium-rank {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: bold;
+      letter-spacing: 0.5px;
+      color: #fff;
+      padding: 1px 6px;
+      border-radius: 0;
+      margin-bottom: 5px;
+      border: 1px solid #000;
+    }
+
+    .lb-podium-card.r1 .lb-podium-rank { background: #000; }
+    .lb-podium-card.r2 .lb-podium-rank { background: #000; }
+    .lb-podium-card.r3 .lb-podium-rank { background: #000; }
+
+    .lb-podium-name {
+      font-size: 12.5px;
+      font-weight: bold;
+      color: #000;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .lb-podium-seat {
+      font-size: 10.5px;
+      color: #000;
+      margin-top: 1px;
+    }
+
+    .lb-podium-pts {
+      font-size: 18px;
+      font-weight: bold;
+      color: #000;
+      margin-top: 4px;
+      font-family: "Times New Roman", Times, serif;
+    }
+
+    .lb-podium-pts-label {
+      font-size: 10px;
+      color: #000;
+    }
+
+    .lb-first {
+      background: #fff;
+      border-width: 2px;
+      padding-top: 12px;
+    }
+
+    .lb-podium-col.order-1 { order: 2; }
+    .lb-podium-col.order-2 { order: 1; }
+    .lb-podium-col.order-3 { order: 3; }
+    .lb-podium-col.is-me .lb-podium-name::after {
+      content: "（我）";
+      color: #000;
+      font-weight: bold;
+    }
+
+    /* 排名清單 */
+    .lb-list-wrap {
+      border: 1px solid #000;
+      border-radius: 0;
+      overflow: hidden;
+    }
+
+    .lb-list-header,
+    .lb-row {
+      display: grid;
+      grid-template-columns: 46px 1fr 74px;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      font-size: 13px;
+      font-family: inherit;
+    }
+
+    .lb-list-header {
+      background: #fff;
+      color: #000;
+      font-size: 11px;
+      font-weight: bold;
+      letter-spacing: 0.5px;
+      border-bottom: 1px solid #000;
+    }
+
+    .lb-row {
+      border-top: 1px solid #000;
+      background: #fff;
+    }
+
+    .lb-row:first-child {
+      border-top: none;
+    }
+
+    .lb-row.is-me {
+      background: #f6f6f6;
+    }
+
+    .lb-rank-badge {
+      min-width: 26px;
+      display: inline-block;
+      text-align: center;
+      font-weight: bold;
+      font-size: 12px;
+      color: #000;
+    }
+
+    .lb-row.is-top {
+      font-weight: bold;
+    }
+
+    .lb-p-col {
+      text-align: right;
+    }
+
+    .lb-pts {
+      text-align: right;
+      font-weight: bold;
+      color: #000;
+      font-family: "Times New Roman", Times, serif;
+    }
+
+    .lb-pts-unit {
+      font-size: 10px;
+      color: #000;
+      font-weight: bold;
+      font-family: inherit;
+    }
+
+    .lb-user {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .lb-seat {
+      flex: none;
+      font-size: 10.5px;
+      font-weight: bold;
+      color: #fff;
+      background: #000;
+      border-radius: 0;
+      padding: 0 5px;
+      border: 1px solid #000;
+      line-height: 1.2;
+    }
+
+    .lb-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: #000;
+    }
+
+    .lb-bar-wrap {
+      grid-column: 1 / -1;
+      padding: 2px 0 3px;
+    }
+
+    .lb-bar {
+      height: 4px;
+      background: #f6f6f6;
+      border: 1px solid #000;
+      border-radius: 0;
+      overflow: hidden;
+    }
+
+    .lb-bar-fill {
+      height: 100%;
+      width: 0;
+      background: #000;
+      border-radius: 0;
+    }
+
+    .lb-empty {
+      padding: 24px 0;
+      text-align: center;
+      color: #000;
+      font-size: 13px;
+    }
+
+    /* 我的排名 */
+    .lb-myrank {
+      margin-top: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: #fff;
+      border: 1px solid #000;
+      border-radius: 0;
+      padding: 8px 10px;
+      font-size: 13px;
+      font-weight: bold;
+      color: #000;
+    }
+
     /* AI 智慧匯入相關樣式 */
     .ai-magic-btn {
       background: #000;
@@ -1566,6 +1857,108 @@
       border-radius: 2px;
       box-shadow: 1.5px 1.5px 0 #000;
       transition: transform 0.1s ease;
+    }
+
+    /* ===== 貢獻分數增加動畫 (首頁黑白直角風格) ===== */
+    #contribBurstLayer {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      height: var(--vvh, 100dvh);
+      z-index: 100200;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      pointer-events: none;
+      font-family: inherit;
+    }
+
+    .contrib-burst {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      background: #000;
+      color: #fff;
+      border: 3px solid #000;
+      box-shadow: 5px 5px 0 rgba(0, 0, 0, 0.35);
+      border-radius: 2px;
+      padding: 12px 20px 12px 16px;
+      opacity: 0;
+      max-width: 88vw;
+    }
+
+    .contrib-burst-icon {
+      flex: none;
+      width: 30px;
+      height: 30px;
+      display: block;
+      color: #fff;
+    }
+
+    .contrib-burst-icon path,
+    .contrib-burst-icon polygon,
+    .contrib-burst-icon circle {
+      vector-effect: non-scaling-stroke;
+    }
+
+    .contrib-burst-text {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      min-width: 0;
+    }
+
+    .contrib-burst-label {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 1px;
+      opacity: 0.9;
+    }
+
+    .contrib-burst-value {
+      font-size: 26px;
+      font-weight: 800;
+      line-height: 1.1;
+      font-family: "Times New Roman", Times, serif;
+      letter-spacing: 0.5px;
+    }
+
+    .contrib-burst-name {
+      font-size: 11.5px;
+      font-weight: 600;
+      opacity: 0.85;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* 從卡片飛出的星芒 */
+    .contrib-spark {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 8px;
+      height: 8px;
+      margin: -4px 0 0 -4px;
+      background: #fff;
+      border: 1px solid #000;
+      pointer-events: none;
+      opacity: 0;
+    }
+
+    /* 貢獻動畫遮罩微光 */
+    .contrib-flash {
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(circle at center, rgba(255, 255, 255, 0.28), rgba(0, 0, 0, 0) 70%);
+      pointer-events: none;
+      opacity: 0;
     }
 
     .undo-toast-btn:active {
@@ -2555,6 +2948,20 @@
           </svg>
           <span>AI 貼上</span>
         </button>
+        <button class="small-settings-btn" id="openLeaderboardBtn" onclick="openLeaderboardModal()"
+          title="貢獻分數與排行榜（依登記事項計算）">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"
+            stroke-linecap="round" stroke-linejoin="round"
+            style="display:inline-block; vertical-align:-1px; margin-right:2px;">
+            <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
+            <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+            <path d="M4 22h16" />
+            <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
+            <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
+            <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
+          </svg>
+          <span>排行榜</span>
+        </button>
         <button class="small-settings-btn" id="shareMiniAppBtn" onclick="shareMiniApp()" style="display:none;"
           title="分享課表至 LINE 好友或群組">分享</button>
         <a href="/guide" class="small-settings-btn" style="text-decoration:none; display:inline-flex; align-items:center;" title="完整使用教學與功能圖文介紹">教學</a>
@@ -3152,6 +3559,52 @@
     </div>
   </div>
 
+  <!-- 貢獻分數排行榜 (anime.js 動畫) -->
+  <div class="modal-overlay" id="leaderboardModal" style="display:none; z-index:10003;">
+    <div class="modal-content lb-modal-content" id="leaderboardModalContent" style="max-width:540px; text-align:left;">
+      <div class="modal-header lb-header">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span class="confirm-card-badge lb-header-badge">貢獻排名</span>
+          <div>
+            <div class="modal-title" style="font-size:16px;">貢獻分數與排行榜</div>
+            <div class="modal-week-indicator lb-subtitle" id="lbSubtitle">統計班級成員登記事項的貢獻</div>
+          </div>
+        </div>
+        <button class="close-btn" onclick="closeLeaderboardModal()">&times;</button>
+      </div>
+
+      <div class="lb-body">
+        <!-- 加載中 -->
+        <div id="lbLoading" class="lb-loading">排行榜載入中...</div>
+        <!-- 錯誤 -->
+        <div id="lbError" class="lb-error" style="display:none;"></div>
+        <!-- 內容 -->
+        <div id="lbContent" style="display:none;">
+          <!-- 切換：本週 / 累計 -->
+          <div class="lb-tabs">
+            <button type="button" class="lb-tab is-active" id="lbTabWeek" onclick="setLbTab('week')">本週</button>
+            <button type="button" class="lb-tab" id="lbTabAll" onclick="setLbTab('all')">累計</button>
+            <span class="lb-meta" id="lbMetaHint"></span>
+          </div>
+
+          <!-- 前三名頒獎台 -->
+          <div class="lb-podium" id="lbPodium"></div>
+
+          <!-- 其餘排行清單 -->
+          <div class="lb-list-wrap">
+            <div class="lb-list-header">
+              <span>排名</span><span>成員</span><span class="lb-p-col">分數</span>
+            </div>
+            <div class="lb-list" id="lbList"></div>
+          </div>
+
+          <!-- 我的排名 -->
+          <div class="lb-myrank" id="lbMyRank" style="display:none;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 自訂確認與通知卡片 (取代系統原生彈窗) -->
   <div class="confirm-card-overlay" id="customConfirmOverlay">
     <div class="confirm-card" id="customConfirmCard">
@@ -3223,6 +3676,9 @@
       </div>
     </div>
   </div>
+
+  <!-- anime.js 動畫函式庫 (由伺服器 /vendor/anime.min.js 提供) -->
+  <script src="/vendor/anime.min.js"></script>
 
   <script>
     // 自訂確認與通知卡片邏輯 (完全取代瀏覽器預設 alert / confirm)
@@ -3530,7 +3986,7 @@
       syncSeatNumberToDb(num);
       closeSeatModal();
       updateSeatUI();
-      showUndoToast(`已設定座號：${num} 號`);
+      showActionDone(`已設定座號：${num} 號`, { label: "座號設定" });
     }
     window.handleSeatSubmit = handleSeatSubmit;
 
@@ -5570,6 +6026,14 @@
       updateSingleCellBadge(currentSlotKey);
       updateCellBadges();
       showUndoToast(`已新增：「${cleanTaskText(val, itemCat) || val}」`);
+      // 貢獻分數增加動畫（依事項類別給分；無 userId 時後端不計分，故不顯示）
+      if (String(authorObj.userId || "").trim()) {
+        try {
+          showContribBurst(contribPointsFor(itemCat), { name: authorName });
+        } catch (e) {
+          // 動畫失敗不影響主要流程
+        }
+      }
       if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
         input.focus();
       }
@@ -5854,7 +6318,7 @@
                 const json = await res.json();
                 if (json.success) {
                   await loadUserList();
-                  await customAlert("使用者資料已成功更新。", "設定完成");
+                  showActionDone("使用者資料已成功更新。", { label: "設定完成" });
                 } else {
                   saveBtn.disabled = false;
                   saveBtn.innerText = "儲存";
@@ -5902,7 +6366,7 @@
         const json = await res.json();
         if (json.success) {
           await loadUserList();
-          await customAlert(`已成功刪除使用者「${userName}」。`, "刪除成功");
+          showActionDone(`已刪除使用者「${userName}」。`, { label: "刪除成功" });
         } else {
           if (btnEl) {
             btnEl.disabled = false;
@@ -5939,7 +6403,7 @@
         const json = await res.json();
         if (json.success) {
           await loadUserList();
-          await customAlert(label + "成功。", "設定完成");
+          showActionDone(label + "成功。", { label: "設定完成" });
         } else {
           if (json.code === 'FORBIDDEN' || res.status === 403) {
             handleAdminAuthBlocked(json.error || "需要管理員權限才能執行此操作");
@@ -6195,7 +6659,7 @@
         });
         const json = await res.json();
         if (json.success) {
-          await customAlert(json.message || "明日課表與提醒已成功推播至 LINE 群組。", "發送成功");
+          showActionDone(json.message || "明日課表與提醒已成功推播至 LINE 群組。", { label: "發送成功" });
         } else {
           await customAlert("發送失敗：" + (json.error || "未知錯誤"), "發送失敗");
         }
@@ -6230,7 +6694,7 @@
         });
         const json = await res.json();
         if (json.success) {
-          await customAlert("LINE 設定已儲存。", "設定成功");
+          showActionDone("LINE 設定已儲存。", { label: "設定成功" });
           closeSettingsModal();
         } else {
           await customAlert("儲存失敗：" + json.error, "儲存失敗");
@@ -6452,7 +6916,7 @@
         if (json.success) {
           closeSeatReminderFormModal();
           await loadSeatRemindersList();
-          await customAlert(json.message || "座號提醒設定已儲存。", "設定成功");
+          showActionDone(json.message || "座號提醒設定已儲存。", { label: "設定成功" });
         } else {
           await customAlert("儲存失敗：" + (json.error || "未知錯誤"), "儲存失敗");
         }
@@ -6484,7 +6948,10 @@
         if (json.success) {
           await loadSeatRemindersList();
           const assignedStr = json.data.assignedList.map(a => a.label).join('、');
-          await customAlert(`排定成功！\n\n📌 最新排定號碼：${assignedStr}${sendLine ? '\n\n已成功將通知推播至 LINE 群組。' : ''}`, "排定結果");
+          showActionDone(
+            `最新排定號碼：${assignedStr}${sendLine ? '（已推播至 LINE 群組）' : ''}`,
+            { label: "排定結果" }
+          );
         } else {
           await customAlert("排定失敗：" + (json.error || "未知錯誤"), "失敗");
         }
@@ -6508,7 +6975,7 @@
         const json = await res.json();
         if (json.success) {
           await loadSeatRemindersList();
-          await customAlert("進度已重置完成。", "重置成功");
+          showActionDone("進度已重置完成。", { label: "重置成功" });
         } else {
           await customAlert("重置失敗：" + (json.error || "未知錯誤"), "失敗");
         }
@@ -6530,7 +6997,7 @@
         const json = await res.json();
         if (json.success) {
           await loadSeatRemindersList();
-          await customAlert("已刪除該座號提醒。", "刪除成功");
+          showActionDone("已刪除該座號提醒。", { label: "刪除成功" });
         } else {
           await customAlert("刪除失敗：" + (json.error || "未知錯誤"), "失敗");
         }
@@ -6619,6 +7086,509 @@
     document.getElementById("aiImportModal").onclick = (e) => {
       if (e.target.id === "aiImportModal") closeAiImportModal();
     };
+
+    /* ===== 貢獻分數與排行榜 ===== */
+    // 貢獻分數對應的類別（與後端 CATEGORY_POINTS 一致）
+    const CONTRIB_POINTS = { exam: 3, homework: 2, bring: 2, course: 1, other: 1 };
+
+    function contribPointsFor(category) {
+      return CONTRIB_POINTS[category] || 1;
+    }
+
+    // 貢獻分數增加動畫：黑底白字卡片 + 分數滾動 + 飛出星芒 (首頁風格)
+    let contribBurstLock = false;
+    function showContribBurst(points, opts) {
+      opts = opts || {};
+      const pts = Number(points) || 0;
+      if (pts <= 0) return;
+      if (!window.anime || typeof anime.animate !== 'function') {
+        // 無動畫函式庫時退化為純提示
+        showUndoToast(`貢獻分數 +${pts}`);
+        return;
+      }
+      // 連續快速新增時避免動畫重疊過多
+      if (contribBurstLock) return;
+      contribBurstLock = true;
+
+      let layer = document.getElementById("contribBurstLayer");
+      if (!layer) {
+        layer = document.createElement("div");
+        layer.id = "contribBurstLayer";
+        document.body.appendChild(layer);
+      }
+
+      const burst = document.createElement("div");
+      burst.className = "contrib-burst";
+
+      const flash = document.createElement("div");
+      flash.className = "contrib-flash";
+      burst.appendChild(flash);
+
+      // 星芒圖示 (星形，無 emoji)
+      const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      icon.setAttribute("class", "contrib-burst-icon");
+      icon.setAttribute("viewBox", "0 0 24 24");
+      icon.setAttribute("fill", "currentColor");
+      icon.innerHTML = '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>';
+      burst.appendChild(icon);
+
+      const text = document.createElement("div");
+      text.className = "contrib-burst-text";
+
+      const label = document.createElement("div");
+      label.className = "contrib-burst-label";
+      label.textContent = opts.label || "貢獻分數增加";
+      text.appendChild(label);
+
+      const value = document.createElement("div");
+      value.className = "contrib-burst-value";
+      value.textContent = "+0";
+      text.appendChild(value);
+
+      if (opts.name) {
+        const nameEl = document.createElement("div");
+        nameEl.className = "contrib-burst-name";
+        nameEl.textContent = opts.name;
+        text.appendChild(nameEl);
+      }
+
+      burst.appendChild(text);
+      layer.appendChild(burst);
+
+      // 飛出星芒
+      const sparkCount = 10;
+      for (let i = 0; i < sparkCount; i++) {
+        const spark = document.createElement("div");
+        spark.className = "contrib-spark";
+        burst.appendChild(spark);
+        const angle = (Math.PI * 2 * i) / sparkCount + (Math.random() - 0.5) * 0.5;
+        const dist = 80 + Math.random() * 70;
+        const dx = Math.cos(angle) * dist;
+        const dy = Math.sin(angle) * dist * 0.55;
+        anime.animate(spark, {
+          translateX: [0, dx],
+          translateY: [0, dy],
+          scale: [0.5, 0],
+          rotate: [0, (Math.random() > 0.5 ? 1 : -1) * (90 + Math.random() * 120)],
+          opacity: [1, 0],
+          duration: 720,
+          delay: 90 + i * 8,
+          ease: 'outExpo',
+        });
+      }
+
+      // 卡片彈入
+      anime.animate(burst, {
+        scale: [0.7, 1],
+        opacity: [0, 1],
+        duration: 480,
+        ease: 'outBack',
+      });
+
+      // 微光閃爍
+      anime.animate(flash, {
+        opacity: [0, 1, 0],
+        duration: 620,
+        ease: 'inOutQuad',
+      });
+
+      // 星芒圖標跳動
+      anime.animate(icon, {
+        scale: [0.6, 1.25, 1],
+        rotate: ['0deg', '18deg', '0deg'],
+        duration: 620,
+        ease: 'outBack',
+      });
+
+      // 分數滾動計數
+      const counter = { v: 0 };
+      anime.animate(counter, {
+        v: pts,
+        duration: 900,
+        delay: 180,
+        ease: 'outExpo',
+        onUpdate: () => {
+          value.textContent = `+${Math.round(counter.v)}`;
+        },
+      });
+
+      // 自動消失
+      anime.animate(burst, {
+        opacity: [1, 0],
+        scale: [1, 0.92],
+        delay: 1500,
+        duration: 420,
+        ease: 'outQuad',
+        onComplete: () => {
+          burst.remove();
+          contribBurstLock = false;
+        },
+      });
+    }
+    window.showContribBurst = showContribBurst;
+
+    // 一般動作完成回饋：黑框卡片彈入 + 勾選圖示 (首頁風格)，取代成功類 alert/toast 的視覺回饋
+    let actionDoneLock = false;
+    function showActionDone(msg, opts) {
+      opts = opts || {};
+      if (!msg) return;
+      if (!window.anime || typeof anime.animate !== 'function') {
+        showUndoToast(msg);
+        return;
+      }
+      if (actionDoneLock) return;
+      actionDoneLock = true;
+
+      let layer = document.getElementById("contribBurstLayer");
+      if (!layer) {
+        layer = document.createElement("div");
+        layer.id = "contribBurstLayer";
+        document.body.appendChild(layer);
+      }
+
+      const card = document.createElement("div");
+      card.className = "contrib-burst";
+      // 成功以勾選圖示呈現
+      const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      icon.setAttribute("class", "contrib-burst-icon");
+      icon.setAttribute("viewBox", "0 0 24 24");
+      icon.setAttribute("fill", "none");
+      icon.setAttribute("stroke", "currentColor");
+      icon.setAttribute("stroke-width", "3");
+      icon.setAttribute("stroke-linecap", "round");
+      icon.setAttribute("stroke-linejoin", "round");
+      icon.innerHTML = opts.icon || '<polyline points="20 6 9 17 4 12"/>';
+      card.appendChild(icon);
+
+      const text = document.createElement("div");
+      text.className = "contrib-burst-text";
+      const label = document.createElement("div");
+      label.className = "contrib-burst-label";
+      label.textContent = opts.label || "完成";
+      text.appendChild(label);
+      const body = document.createElement("div");
+      body.className = "contrib-burst-name";
+      body.textContent = msg;
+      text.appendChild(body);
+      card.appendChild(text);
+      layer.appendChild(card);
+
+      // 勾選圖示描邊動畫
+      anime.animate(icon, {
+        scale: [0.4, 1.15, 1],
+        rotate: ['-20deg', '0deg'],
+        duration: 520,
+        ease: 'outBack',
+      });
+
+      // 卡片彈入
+      anime.animate(card, {
+        scale: [0.85, 1],
+        opacity: [0, 1],
+        duration: 420,
+        ease: 'outBack',
+      });
+
+      // 自動消失
+      anime.animate(card, {
+        opacity: [1, 0],
+        scale: [1, 0.94],
+        delay: 1300,
+        duration: 380,
+        ease: 'outQuad',
+        onComplete: () => {
+          card.remove();
+          actionDoneLock = false;
+        },
+      });
+    }
+    window.showActionDone = showActionDone;
+
+    /* ===== 貢獻分數排行榜 ===== */
+    const lbState = { data: null, tab: 'week', loading: false };
+
+    function lbEscape(s) {
+      return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function lbDisplayName(row) {
+      const base = row.name && String(row.name).trim() ? String(row.name).trim() : '班級成員';
+      return base.length > 8 ? base.slice(0, 8) + '…' : base;
+    }
+
+    function lbSeatHtml(row) {
+      return (row.seatNumber != null && row.seatNumber !== '')
+        ? `<span class="lb-seat">${lbEscape(row.seatNumber)}號</span>`
+        : '';
+    }
+
+    function LbAnim() {
+      return (typeof window !== 'undefined' && window.anime && typeof anime.animate === 'function');
+    }
+
+    // 數字滾動計數動畫 (anime.js)；無 anime 時直接寫入終值
+    function lbCountUp(el, endVal, dur) {
+      if (!el) return;
+      endVal = Number(endVal) || 0;
+      if (!LbAnim()) { el.textContent = String(endVal); return; }
+      const state = { v: 0 };
+      anime.animate(state, {
+        v: endVal,
+        duration: dur || 900,
+        ease: 'outExpo',
+        onUpdate: () => { el.textContent = String(Math.round(state.v)); }
+      });
+    }
+
+    function openLeaderboardModal() {
+      const modalEl = document.getElementById("leaderboardModal");
+      const contentEl = document.getElementById("leaderboardModalContent");
+      modalEl.classList.remove("is-closing");
+      contentEl.classList.remove("is-closing");
+      contentEl.style.animation = 'none';
+      modalEl.offsetHeight; // trigger reflow
+      contentEl.style.animation = '';
+      modalEl.style.display = "flex";
+      loadLeaderboard();
+    }
+    window.openLeaderboardModal = openLeaderboardModal;
+
+    function closeLeaderboardModal() {
+      const modalEl = document.getElementById("leaderboardModal");
+      const contentEl = document.getElementById("leaderboardModalContent");
+      modalEl.classList.add("is-closing");
+      contentEl.classList.add("is-closing");
+      setTimeout(() => {
+        modalEl.style.display = "none";
+        modalEl.classList.remove("is-closing");
+        contentEl.classList.remove("is-closing");
+      }, 180);
+    }
+    window.closeLeaderboardModal = closeLeaderboardModal;
+
+    document.getElementById("leaderboardModal").onclick = (e) => {
+      if (e.target.id === "leaderboardModal") closeLeaderboardModal();
+    };
+
+    async function loadLeaderboard() {
+      if (lbState.loading) return;
+      lbState.loading = true;
+      const loadingEl = document.getElementById("lbLoading");
+      const errorEl = document.getElementById("lbError");
+      const contentEl = document.getElementById("lbContent");
+      if (loadingEl) loadingEl.style.display = '';
+      if (errorEl) errorEl.style.display = 'none';
+      if (contentEl) contentEl.style.display = 'none';
+      try {
+        const res = await fetch('/api/leaderboard', { headers: { 'Cache-Control': 'no-cache' } });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        if (!json.success || !json.data) throw new Error('回傳格式錯誤');
+        lbState.data = json.data;
+        if (loadingEl) loadingEl.style.display = 'none';
+        if (contentEl) contentEl.style.display = '';
+        renderLeaderboard();
+      } catch (err) {
+        console.warn('[Leaderboard] 載入失敗:', err.message);
+        if (loadingEl) loadingEl.style.display = 'none';
+        if (contentEl) {
+          contentEl.style.display = '';
+          const errorEl2 = document.getElementById("lbError");
+          if (errorEl2) {
+            errorEl2.style.display = '';
+            errorEl2.textContent = '排行榜載入失敗，請稍後再試。';
+          }
+        }
+      } finally {
+        lbState.loading = false;
+      }
+    }
+
+    function setLbTab(tab) {
+      if (!lbState.data || (tab !== 'week' && tab !== 'all')) return;
+      if (lbState.tab === tab) return;
+      lbState.tab = tab;
+      document.getElementById("lbTabWeek").classList.toggle('is-active', tab === 'week');
+      document.getElementById("lbTabAll").classList.toggle('is-active', tab === 'all');
+      // 切換時先淡出再重繪，避免閃跳
+      const contentEl = document.getElementById("lbContent");
+      if (contentEl && LbAnim()) {
+        anime.animate(contentEl, { opacity: [0.25, 1], duration: 320, ease: 'outQuad' });
+      }
+      renderLeaderboard();
+    }
+    window.setLbTab = setLbTab;
+
+    function renderLeaderboard() {
+      const data = lbState.data;
+      if (!data) return;
+      const isWeek = lbState.tab === 'week';
+      const list = isWeek ? (data.week.list || []) : (data.all.list || []);
+      const meta = data.meta || {};
+
+      const subtitle = document.getElementById("lbSubtitle");
+      if (subtitle && data.week) {
+        subtitle.textContent = `${data.week.label}（${data.week.rangeLabel}）・全班共 ${meta.totalTasks} 筆事項`;
+      }
+
+      // 本週無資料時，仍保留統計資訊
+      renderLbPodium(list.slice(0, 3));
+      renderLbList(list);
+      renderLbMyRank(list, isWeek);
+    }
+
+    function renderLbPodium(podiumData) {
+      const podEl = document.getElementById("lbPodium");
+      if (!podEl) return;
+      if (podiumData.length === 0) {
+        podEl.innerHTML = '';
+        return;
+      }
+      const cards = podiumData.map((row) => {
+        const r = row.rank;
+        const orderCls = r === 1 ? 'order-1' : r === 2 ? 'order-2' : 'order-3';
+        const goldCls = r === 1 ? 'lb-first' : '';
+        const meCls = lbIsMe(row) ? 'is-me' : '';
+        return `
+          <div class="lb-podium-col ${orderCls} ${meCls}" data-podium>
+            <div class="lb-podium-card r${r} ${goldCls}">
+              <span class="lb-podium-rank">TOP ${r}</span>
+              <div class="lb-podium-name">${lbEscape(lbDisplayName(row))}</div>
+              <div class="lb-podium-seat">${row.seatNumber != null ? lbEscape(row.seatNumber) + '號' : ''}&nbsp;</div>
+              <div class="lb-podium-pts" data-countup>0</div>
+              <div class="lb-podium-pts-label">分數</div>
+            </div>
+          </div>`;
+      });
+      podEl.innerHTML = cards.join('');
+      lbAnimatePodium(podEl.querySelectorAll('[data-podium]'), podiumData);
+    }
+
+    function lbAnimatePodium(cols, list) {
+      if (!cols || !cols.length) return;
+      if (!LbAnim()) {
+        cols.forEach((col, i) => {
+          const cup = col.querySelector('[data-countup]');
+          const row = list[i];
+          if (cup && row) cup.textContent = String(row.points || 0);
+        });
+        return;
+      }
+      // 前三名依序彈出
+      anime.animate(cols, {
+        translateY: [26, 0],
+        opacity: [0, 1],
+        scale: [0.92, 1],
+        delay: anime.stagger(90),
+        duration: 520,
+        ease: 'outBack'
+      });
+      // 分數滾動計數
+      cols.forEach((col, i) => {
+        const row = list[i];
+        if (!row) return;
+        const cup = col.querySelector('[data-countup]');
+        if (cup) lbCountUp(cup, row.points, 800);
+      });
+    }
+
+    function renderLbList(fullList) {
+      const listEl = document.getElementById("lbList");
+      if (!listEl) return;
+      // 清單顯示全部名次（前 3 名也一併列出，方便一覽）
+      if (!fullList || fullList.length === 0) {
+        listEl.innerHTML = `<div class="lb-empty">本週尚無登記事項，快在群組 @威寶 貼訊息登記吧！</div>`;
+        return;
+      }
+      const maxPoints = Math.max.apply(null, fullList.map(r => Number(r.points) || 0)) || 1;
+      const html = fullList.map((row) => {
+        const meCls = lbIsMe(row) ? 'is-me' : '';
+        return `
+          <div class="lb-row ${meCls}" data-lbrow>
+            ${rankBadgeHtml(row.rank)}
+            <div class="lb-user">
+              ${lbSeatHtml(row)}
+              <span class="lb-name">${lbEscape(lbDisplayName(row))}${lbIsMe(row) ? '（我）' : ''}</span>
+            </div>
+            <span class="lb-pts"><span data-countup>0</span><span class="lb-pts-unit"> 分</span></span>
+            <div class="lb-bar-wrap">
+              <div class="lb-bar"><div class="lb-bar-fill" data-bar style="width:0%"></div></div>
+            </div>
+          </div>`;
+      }).join('');
+      listEl.innerHTML = html;
+      lbAnimateRows(listEl.querySelectorAll('[data-lbrow]'), fullList);
+    }
+
+    function rankBadgeHtml(rank) {
+      return `<span class="lb-rank-badge">${lbEscape(String(rank))}</span>`;
+    }
+
+    function lbAnimateRows(rows, list) {
+      if (!rows || !rows.length) return;
+      const maxPts = Math.max.apply(null, list.map(r => Number(r.points) || 0)) || 1;
+      if (!LbAnim()) {
+        rows.forEach((row, i) => {
+          const entry = list[i];
+          if (!entry) return;
+          const cup = row.querySelector('[data-countup]');
+          if (cup) cup.textContent = String(entry.points || 0);
+          const bar = row.querySelector('[data-bar]');
+          if (bar) bar.style.width = Math.round(((Number(entry.points) || 0) / maxPts) * 100) + '%';
+        });
+        return;
+      }
+      // 整列錯落滑入
+      anime.animate(rows, {
+        translateX: [18, 0],
+        opacity: [0, 1],
+        delay: anime.stagger(55),
+        duration: 450,
+        ease: 'outCubic'
+      });
+      // 分數與橫條動畫
+      rows.forEach((row, i) => {
+        const entry = list[i];
+        if (!entry) return;
+        const cup = row.querySelector('[data-countup]');
+        const bar = row.querySelector('[data-bar]');
+        const pts = Number(entry.points) || 0;
+        if (cup) lbCountUp(cup, pts, 700 + i * 30);
+        if (bar) {
+          anime.animate(bar, {
+            width: ['0%', Math.round((pts / maxPts) * 100) + '%'],
+            duration: 800 + i * 30,
+            delay: 120 + i * 40,
+            ease: 'outExpo'
+          });
+        }
+      });
+    }
+
+    function lbIsMe(row) {
+      const me = currentUser || {};
+      return !!(me.userId && row && String(row.userId) === String(me.userId));
+    }
+
+    function renderLbMyRank(list, isWeek) {
+      const el = document.getElementById("lbMyRank");
+      if (!el) return;
+      const me = currentUser || {};
+      if (!me.userId) { el.style.display = 'none'; el.innerHTML = ''; return; }
+      const myRow = (list || []).find(r => String(r.userId) === String(me.userId));
+      if (!myRow) {
+        el.style.display = '';
+        el.innerHTML = `<div style="display:flex; justify-content:space-between; width:100%;">
+          <span>你還沒有貢獻紀錄</span><span>在群組 @威寶 登記事項即可獲得分數</span></div>`;
+        return;
+      }
+      el.innerHTML = `<div style="display:flex; justify-content:space-between; width:100%;">
+        <span>我的排名：第 ${myRow.rank} 名</span>
+        <span>${lbEscape(myRow.name || '')} ・ ${myRow.points} 分（${myRow.taskCount} 筆）</span></div>`;
+      el.style.display = '';
+    }
 
     function backToAiInput() {
       const stepInput = document.getElementById("aiStepInput");
@@ -6976,6 +7946,7 @@
 
         let addedCount = 0;
         let skippedCount = 0;
+        let addedPoints = 0;
 
         chosen.forEach(item => {
           const fullKey = item.full_key || `w${item.week_num || item.week}_${item.slot_key}`;
@@ -7002,21 +7973,35 @@
 
           todosData[fullKey].push({
             text: finalTaskText,
+            category: item.category,
             done: false,
             author: authorObj,
             createdAt: nowIso
           });
           addedCount++;
+          addedPoints += contribPointsFor(item.category);
         });
 
         saveTodos();
         updateWeekView();
         closeAiImportModal();
 
+        // 貢獻分數增加動畫（累加本批所有事項的分數；無 userId 時後端不計分，故不顯示）
+        if (addedPoints > 0 && String(authorObj.userId || "").trim()) {
+          try {
+            showContribBurst(addedPoints, {
+              label: addedCount > 1 ? `貢獻分數增加（${addedCount} 項）` : "貢獻分數增加",
+              name: authorObj.name
+            });
+          } catch (e) {
+            // 動畫失敗不影響主要流程
+          }
+        }
+
         if (addedCount > 0 && skippedCount > 0) {
-          await customAlert(`已成功加入 ${addedCount} 項事項（已自動略過 ${skippedCount} 項重複事項）。`, "加入完成");
+          showUndoToast(`已加入 ${addedCount} 項事項（略過 ${skippedCount} 項重複）`);
         } else if (addedCount > 0) {
-          await customAlert(`已成功將 ${addedCount} 項事項加入課表！`, "加入完成");
+          showUndoToast(`已將 ${addedCount} 項事項加入課表`);
         } else {
           await customAlert(`所選事項在該時段/項目中皆已存在，未重複加入。`, "略過重複事項");
         }
