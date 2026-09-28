@@ -272,21 +272,33 @@ app.post('/api/ui/send-preview', pushMessageLimiter, requireAdmin, asyncHandler(
       return res.status(400).json({ success: false, error: '缺少 referenceDate' });
     }
 
-    // 為了避免把「假日當天」誤發送成假日本身，先把代表發送日曆對準到假日後第一個平日。
+    // 為了避免把「假日當天」誤發送成假日本身，先把目標日對準到假日後第一個平日。
     const raw = String(referenceDate);
-    const d = new Date(raw);
     const parts = raw.split('-').map(Number);
-    const date = isNaN(parts[0]) || isNaN(parts[1]) || isNaN(parts[2]) ? new Date() : d;
+    const holidayPartsOk = !isNaN(parts[0]) && !isNaN(parts[1]) && !isNaN(parts[2]);
 
     const holidays = {};
     Object.keys(require('./scheduler').HOLIDAYS).forEach((k) => {
       holidays[k] = require('./scheduler').HOLIDAYS[k];
     });
 
-    const { date: sendDate, iso: sendIso } = require('./scheduler').nextBusinessDayForSend(raw, holidays);
+    const { iso: sendIso } = require('./scheduler').nextBusinessDayForSend(raw, holidays);
+    const sendIsoParts = sendIso.split('-').map(Number);
+    const targetDate = new Date(sendIsoParts[0], sendIsoParts[1] - 1, sendIsoParts[2]);
 
-    const result = await sendTomorrowReminder(sendDate, { forceSend: true });
-    res.json({ success: true, message: '已手動發送預覽卡片到 LINE 群組', result, referenceDate: raw, sendDate: sendIso, sendDateTitle: result ? '已送出' : '未送出' });
+    // getTomorrowScheduleData(x) 語意為「x 的明日」，故以目標日前一天為參考日取得目標日課表
+    const refForData = new Date(targetDate);
+    refForData.setDate(refForData.getDate() - 1);
+    const data = await getTomorrowScheduleData(refForData);
+
+    const token = await getSetting('line_channel_access_token');
+    const groupId = await getSetting('line_group_id');
+    if (!token || !groupId) {
+      throw new Error('未設定完整的 LINE Token 或目標 Group ID，無法發送');
+    }
+    const result = await sendLinePushMessage(token, groupId, [data.flexMessage]);
+
+    res.json({ success: true, message: '已手動發送預覽卡片到 LINE 群組', result, referenceDate: raw, sendDate: sendIso, sendDateTitle: data.displayDateTitle });
   } catch (err) {
     console.error('[Send-Preview] 發送預覽卡片失敗:', err.message);
     res.status(400).json({ success: false, error: err.message });
