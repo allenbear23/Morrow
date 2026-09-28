@@ -528,7 +528,8 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null) {
           return (str || '').replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F700}-\u{1F77F}\u{1F780}-\u{1F7FF}\u{1F800}-\u{1F8FF}\u{1F900}-\u{1F9FF}\u{1FA00}-\u{1FA6F}\u{1FA70}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, '').trim();
         };
 
-        let content = cleanNoEmoji((task.content || task.text || '').replace(/^\[[^\]]+\]\s*/, '').trim());
+        // 清除中括號前綴（同時支援半形 [考] 與全形 ［考］，避免 Gemini 偶爾輸出全形括號殘留）
+        let content = cleanNoEmoji((task.content || task.text || '').replace(/^[\[［]\s*[^\]］]+[\]］]\s*/, '').trim());
         if (category === 'exam') {
           content = content.replace(/^(小考|測驗|段考|考試|考)[:：\s]*/i, '');
         } else if (category === 'homework') {
