@@ -61,7 +61,7 @@ const {
   safeEqual,
   getClientIp
 } = require('./security');
-const { parseTasksWithGemini, MAX_AI_INPUT_CHARS } = require('./aiParser');
+const { parseTasksWithGemini, normalizeAttachments, MAX_AI_INPUT_CHARS, MAX_ATTACHMENT_COUNT, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_TOTAL_BYTES } = require('./aiParser');
 const { recordContributions, revokeContributions, backfillContributions, getLeaderboard } = require('./contributions');
 
 const app = express();
@@ -131,7 +131,17 @@ app.use((req, res, next) => {
   next();
 });
 
-// 3. 限制 Payload 大小並記錄 Raw Body 供 LINE 簽章驗證
+// 3. AI 解析允許較大的 Payload（附件為 base64 JSON，會膨脹約 33%）
+//    必須註冊在「3.1 全域 1mb 限制」之前，否則會先被全域限制擋下。
+//    實際檔案大小仍由 normalizeAttachments 驗證：單檔 5MB、合計 10MB、最多 3 個。
+app.use('/api/ai/parse-tasks', express.json({
+  limit: '15mb',
+  verify: (req, res, buf) => {
+    req.rawBody = buf;
+  }
+}));
+
+// 3.1 限制 Payload 大小並記錄 Raw Body 供 LINE 簽章驗證
 app.use(express.json({
   limit: '1mb',
   verify: (req, res, buf) => {
@@ -885,7 +895,13 @@ app.post('/api/settings', writeMutationLimiter, requireAdmin, asyncHandler(async
 }));
 
 // 6.5 AI 課堂事項智慧解析 (需登入、人機驗證與高耗能 AI Rate Limiter)
-app.post('/api/ai/parse-tasks', aiTaskLimiter, requireAuth, asyncHandler(async (req, res) => {
+// 附件為 base64 JSON，body 會膨脹約 33%，故此路徑已在上方單獨放寬 body 上限（其他路由仍為全域 1mb）
+// 實際檔案限制：單檔 5MB、合計 10MB、最多 3 個，於 normalizeAttachments 驗證
+app.post(
+  '/api/ai/parse-tasks',
+  aiTaskLimiter,
+  requireAuth,
+  asyncHandler(async (req, res) => {
   try {
     const turnstileToken = req.body?.turnstileToken || req.body?.['cf-turnstile-response'];
     const clientIp = getClientIp(req);
@@ -898,8 +914,17 @@ app.post('/api/ai/parse-tasks', aiTaskLimiter, requireAuth, asyncHandler(async (
     }
 
     const rawMsg = String(req.body?.message || req.body?.text || '').trim();
-    if (!rawMsg) {
-      return res.status(400).json({ success: false, error: '請提供欲解析的通知訊息文字' });
+
+    // 先驗證附件（數量 / 單檔大小 / 總大小 / 格式），錯誤訊息直接回給使用者
+    let attachments = [];
+    try {
+      attachments = normalizeAttachments(req.body?.attachments);
+    } catch (attErr) {
+      return res.status(400).json({ success: false, error: attErr.message, code: 'INVALID_ATTACHMENT' });
+    }
+
+    if (!rawMsg && attachments.length === 0) {
+      return res.status(400).json({ success: false, error: '請提供欲解析的通知訊息文字，或上傳課表／聯絡簿照片。' });
     }
     if (rawMsg.length > MAX_AI_INPUT_CHARS) {
       return res.status(400).json({
@@ -908,7 +933,7 @@ app.post('/api/ai/parse-tasks', aiTaskLimiter, requireAuth, asyncHandler(async (
       });
     }
     const apiKey = req.body?.apiKey || req.body?.geminiApiKey;
-    const result = await parseTasksWithGemini(rawMsg, apiKey);
+    const result = await parseTasksWithGemini(rawMsg, apiKey, attachments);
     res.json(result);
   } catch (err) {
     res.status(400).json({ success: false, error: err.message, code: err.message.includes('API Key') ? 'MISSING_API_KEY' : undefined });

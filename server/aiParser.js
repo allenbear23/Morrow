@@ -292,21 +292,84 @@ function trySplitCompoundTask(task) {
 
 const MAX_AI_INPUT_CHARS = 500;
 
+// --- 附件（圖片 / PDF）限制 ---
+const MAX_ATTACHMENT_COUNT = 3;                 // 單次最多 3 個檔案
+const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;   // 單檔 5MB（以解碼後實際位元組計算）
+const MAX_ATTACHMENT_TOTAL_BYTES = 10 * 1024 * 1024; // 單次合計 10MB
+const ALLOWED_ATTACHMENT_MIME = new Set([
+  'image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'image/gif',
+  'application/pdf'
+]);
+
+/**
+ * 驗證並正規化前端上傳的附件。
+ * 前端傳入 { mimeType, data(base64) }，此處以解碼後長度重算真實大小，不信任前端回報的 bytes。
+ * 擲出 Error 代表驗證失敗（訊息可直接顯示給使用者）。
+ */
+function normalizeAttachments(rawAttachments) {
+  if (!rawAttachments) return [];
+  if (!Array.isArray(rawAttachments)) {
+    throw new Error('附件格式錯誤，請重新上傳。');
+  }
+  if (rawAttachments.length > MAX_ATTACHMENT_COUNT) {
+    throw new Error(`附件數量超出限制，單次最多 ${MAX_ATTACHMENT_COUNT} 個檔案（目前 ${rawAttachments.length} 個）。`);
+  }
+
+  const out = [];
+  let totalBytes = 0;
+
+  rawAttachments.forEach((att, i) => {
+    const mimeType = String((att && att.mimeType) || '').trim().toLowerCase();
+    const data = String((att && att.data) || '').trim();
+
+    if (!mimeType || !data) {
+      throw new Error(`第 ${i + 1} 個附件資料不完整，請重新上傳。`);
+    }
+    if (!ALLOWED_ATTACHMENT_MIME.has(mimeType)) {
+      throw new Error(`不支援的檔案類型：${mimeType}。請上傳 JPG、PNG、WebP、HEIC 或 PDF。`);
+    }
+
+    // 僅允許 base64 內容，擋掉 data URL 前綴與任意字串
+    const base64 = data.replace(/^data:[^;]+;base64,/, '');
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
+      throw new Error(`第 ${i + 1} 個附件格式錯誤，請重新上傳。`);
+    }
+
+    const bytes = Math.floor((base64.length * 3) / 4) - (base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0);
+    if (bytes > MAX_ATTACHMENT_BYTES) {
+      throw new Error(`第 ${i + 1} 個檔案超過大小限制（單檔上限 ${MAX_ATTACHMENT_BYTES / 1024 / 1024}MB）。`);
+    }
+
+    totalBytes += bytes;
+    if (totalBytes > MAX_ATTACHMENT_TOTAL_BYTES) {
+      throw new Error(`附件總大小超過限制（單次上限 ${MAX_ATTACHMENT_TOTAL_BYTES / 1024 / 1024}MB）。`);
+    }
+
+    out.push({ mimeType, data: base64, bytes });
+  });
+
+  return out;
+}
+
 /**
  * 使用 Gemini AI 將群組訊息解析為課表待辦事項
+ * @param {string} rawMessage 文字內容 (可為空字串，若有提供附件時)
+ * @param {string|null} customApiKey 自訂 API Key
+ * @param {Array<{mimeType:string, data:string}>} attachments 圖片 / PDF 附件 (base64)
  * 限制傳入 AI 的文字長度（上限 500 字元，超過即阻擋）
  */
-async function parseTasksWithGemini(rawMessage, customApiKey = null) {
-  if (!rawMessage || typeof rawMessage !== 'string' || !rawMessage.trim()) {
-    throw new Error('請提供欲解析的訊息文字');
+async function parseTasksWithGemini(rawMessage, customApiKey = null, attachments = []) {
+  const text = (typeof rawMessage === 'string' ? rawMessage : '').trim();
+  const files = normalizeAttachments(attachments);
+
+  if (!text && files.length === 0) {
+    throw new Error('請提供欲解析的訊息文字，或上傳課表／聯絡簿照片。');
+  }
+  if (text.length > MAX_AI_INPUT_CHARS) {
+    throw new Error(`輸入文字超出長度限制，上限為 ${MAX_AI_INPUT_CHARS} 字元 (目前 ${text.length} 字)`);
   }
 
-  const trimmed = rawMessage.trim();
-  if (trimmed.length > MAX_AI_INPUT_CHARS) {
-    throw new Error(`輸入文字超出長度限制，上限為 ${MAX_AI_INPUT_CHARS} 字元 (目前 ${trimmed.length} 字)`);
-  }
-
-  const sanitizedMessage = trimmed;
+  const sanitizedMessage = text;
 
   const apiKey = (customApiKey && customApiKey.trim()) || (await getGeminiApiKey());
   if (!apiKey) {
@@ -425,11 +488,39 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null) {
   const candidateModels = await discoverUsableGeminiModels(apiKey);
   let lastErr = null;
 
+  // 組出給模型看的「使用者輸入」描述：文字區塊 + 附件說明
+  const describeInput = () => {
+    const lines = [];
+    if (sanitizedMessage) {
+      lines.push(`文字訊息內容：\n"""\n${sanitizedMessage}\n"""`);
+    } else {
+      lines.push('（本次未提供文字，請直接解析後方的附件影像／文件）');
+    }
+    if (files.length > 0) {
+      lines.push(
+        `隨附 ${files.length} 個附件（依序）：${files.map((f, i) => `${i + 1}. ${f.mimeType}`).join('　')}。` +
+        `請仔細閱讀每個附件的內容（可能是課表、聯絡簿、公告或手寫便條照片），` +
+        '並把附件中出現的每一項待辦都完整解析出來。'
+      );
+    }
+    return lines.join('\n\n');
+  };
+
   for (const item of candidateModels) {
     const model = item.name;
     const apiVer = item.version || 'v1beta';
     try {
       const endpoint = `https://generativelanguage.googleapis.com/${apiVer}/models/${model}:generateContent?key=${apiKey}`;
+
+      // 組裝請求 parts：文字說明 + 附件 inline_data（支援圖片 / PDF 視覺解析）
+      const buildParts = (note) => {
+        const parts = [{ text: `${systemPrompt}\n\n${note}\n${describeInput()}` }];
+        files.forEach(f => {
+          parts.push({ inline_data: { mime_type: f.mimeType, data: f.data } });
+        });
+        return parts;
+      };
+
       let resp = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -437,7 +528,7 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null) {
           contents: [
             {
               role: 'user',
-              parts: [{ text: `${systemPrompt}\n\n待解析的訊息文字如下：\n\"\"\"\n${sanitizedMessage}\n\"\"\"` }]
+              parts: buildParts('待解析的訊息文字如下：')
             }
           ],
           generationConfig: {
@@ -456,7 +547,7 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null) {
             contents: [
               {
                 role: 'user',
-                parts: [{ text: `${systemPrompt}\n\n注意：請直接輸出合法且唯一的 JSON 物件，勿包含多餘註解或文字。\n\n待解析的訊息文字如下：\n\"\"\"\n${sanitizedMessage}\n\"\"\"` }]
+                parts: buildParts('注意：請直接輸出合法且唯一的 JSON 物件，勿包含多餘註解或文字。')
               }
             ],
             generationConfig: {
@@ -582,7 +673,11 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null) {
 module.exports = {
   getGeminiApiKey,
   parseTasksWithGemini,
+  normalizeAttachments,
   MAX_AI_INPUT_CHARS,
+  MAX_ATTACHMENT_COUNT,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENT_TOTAL_BYTES,
   calcWeekNum,
   SCHEDULE_MATRIX,
   PERIOD_INFOS

@@ -9,6 +9,7 @@
   <link rel="dns-prefetch" href="https://static.line-scdn.net">
   <link rel="dns-prefetch" href="https://api.line.me">
   <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js" async defer></script>
+  <script src="/vendor/anime.min.js"></script>
   <style>
     :root {
       --vvh: 100dvh;
@@ -345,78 +346,309 @@
       background: #333;
     }
 
-    /* 首頁 quick-tags 分類選擇按鈕體系 */
-    .quick-tags {
+    /* ===== 事項閱讀列 (首頁待辦列同款：類別徽章 + 文字) ===== */
+    .task-read-row {
       display: flex;
-      gap: 6px;
-      flex-wrap: wrap;
       align-items: center;
-    }
-
-    .quick-tag-label {
-      font-size: 12px;
-      font-weight: bold;
-      margin-right: 2px;
-    }
-
-    .quick-tag-btn {
-      border: 1px solid #000;
-      padding: 2px 8px;
-      font-size: 12px;
+      gap: 6px;
+      width: 100%;
+      padding: 7px 9px;
+      background: #fff;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 2px;
       cursor: pointer;
+      text-align: left;
       font-family: inherit;
-      font-weight: bold;
-      transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease;
+      font-size: 13.5px;
+      color: #0f172a;
+      box-sizing: border-box;
+      transition: border-color 0.1s ease, box-shadow 0.1s ease, transform 0.1s ease;
+    }
+
+    .task-read-row:hover {
+      border-color: #000;
+      box-shadow: 2px 2px 0 #000;
+    }
+
+    .task-read-row:active {
+      transform: translate(1.5px, 1.5px);
+      box-shadow: none;
+    }
+
+    .task-read-text {
+      flex: 1;
+      min-width: 0;
+      word-break: break-word;
+      white-space: normal;
+      line-height: 1.4;
+    }
+
+    .task-read-empty {
+      color: #94a3b8;
+      font-style: italic;
+    }
+
+    .task-read-hint {
+      flex: none;
+      font-size: 11px;
+      font-weight: 700;
+      color: #64748b;
+      border: 1px solid #e2e8f0;
+      padding: 1px 5px;
+      background: #f8fafc;
       user-select: none;
     }
 
-    .quick-tag-btn:hover {
-      transform: translateY(-1px);
+    /* ===== 首頁 todo-edit-wrapper 同款點擊編輯區 ===== */
+    .todo-edit-wrapper {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      width: 100%;
+      padding: 8px 10px;
+      background: #f8fafc;
+      border: 2px solid #000;
+      box-shadow: 2px 2px 0 #000;
+      border-radius: 2px;
+      box-sizing: border-box;
     }
 
-    .quick-tag-btn.active {
-      outline: 2px solid #000;
-      outline-offset: 1px;
+    .todo-edit-cat-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
     }
 
-    .tag-exam {
+    .todo-edit-cat-label {
+      font-size: 12px;
+      font-weight: 800;
+      color: #0f172a;
+      margin-right: 2px;
+    }
+
+    .todo-cat-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      font-size: 12px;
+      font-weight: 700;
+      border: 1.5px solid #cbd5e1;
+      background: #fff;
+      cursor: pointer;
+      border-radius: 2px;
+      transition: all 0.1s ease;
+      user-select: none;
+      color: #475569;
+    }
+
+    .todo-cat-chip:hover {
+      border-color: #000;
+      color: #000;
+    }
+
+    .todo-cat-chip.active {
+      border: 2px solid #000 !important;
+      box-shadow: 2px 2px 0 #000;
+      font-weight: 800;
+    }
+
+    .todo-cat-chip.active.cat-exam {
       background: #fee2e2;
       color: #b91c1c;
-      border-color: #ef4444;
     }
 
-    .tag-homework {
+    .todo-cat-chip.active.cat-homework {
       background: #fef3c7;
       color: #b45309;
-      border-color: #f59e0b;
     }
 
-    .tag-bring {
+    .todo-cat-chip.active.cat-bring {
       background: #d1fae5;
       color: #047857;
-      border-color: #10b981;
     }
 
-    .tag-report {
+    .todo-cat-chip.active.cat-other {
       background: #f1f5f9;
-      color: #334155;
-      border-color: #94a3b8;
+      color: #1e293b;
     }
 
-    /* 首頁 todo-input 輸入框風格 */
-    .todo-input {
+    .todo-edit-input-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
       width: 100%;
-      border: 1px solid #000;
-      padding: 7px 8px;
+    }
+
+    .todo-edit-input {
+      flex: 1;
+      min-width: 0;
+      padding: 6px 10px;
       font-size: 13.5px;
+      border: 1.5px solid #000;
+      border-radius: 2px;
+      box-sizing: border-box;
       font-family: inherit;
       outline: none;
       background: #fff;
+      color: #000;
     }
 
-    .todo-input:focus {
-      outline: 2px solid #000;
-      outline-offset: -1px;
+    .todo-edit-input:focus {
+      border-color: #000;
+      box-shadow: 2px 2px 0 #000;
+    }
+
+    .todo-edit-btns {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .todo-edit-save-btn {
+      padding: 5px 12px !important;
+      font-size: 12px !important;
+      font-weight: 800 !important;
+    }
+
+    .todo-edit-cancel-btn {
+      padding: 5px 10px !important;
+      font-size: 12px !important;
+    }
+
+    /* ===== 首頁 showActionDone / showUndoToast 同款回饋 ===== */
+    #contribBurstLayer {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100dvh;
+      z-index: 100200;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      pointer-events: none;
+    }
+
+    .contrib-burst {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      background: #000;
+      color: #fff;
+      border: 3px solid #000;
+      box-shadow: 5px 5px 0 rgba(0, 0, 0, 0.35);
+      border-radius: 2px;
+      padding: 12px 20px 12px 16px;
+      opacity: 0;
+      max-width: 88vw;
+    }
+
+    .contrib-burst-icon {
+      flex: none;
+      width: 30px;
+      height: 30px;
+      display: block;
+      color: #fff;
+    }
+
+    .contrib-burst-text {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      min-width: 0;
+    }
+
+    .contrib-burst-label {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 1px;
+      opacity: 0.9;
+    }
+
+    .contrib-burst-value {
+      font-size: 20px;
+      font-weight: 800;
+      line-height: 1.2;
+    }
+
+    /* 從卡片飛出的星芒 */
+    .contrib-spark {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 8px;
+      height: 8px;
+      margin: -4px 0 0 -4px;
+      background: #fff;
+      border: 1px solid #000;
+      pointer-events: none;
+      opacity: 0;
+    }
+
+    #undoToastContainer {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 100000;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: none;
+    }
+
+    .undo-toast {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      background: #000;
+      color: #fff;
+      padding: 8px 14px;
+      border: 2px solid #000;
+      box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.35);
+      font-size: 13px;
+      font-weight: 600;
+      pointer-events: auto;
+      animation: toastPopIn 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+      border-radius: 2px;
+      max-width: 90vw;
+    }
+
+    @keyframes toastPopIn {
+      from {
+        opacity: 0;
+        transform: translateY(12px) scale(0.96);
+      }
+
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+
+    .undo-toast-btn {
+      background: #fff;
+      color: #000;
+      border: 1.5px solid #000;
+      padding: 3px 8px;
+      font-size: 12px;
+      font-weight: 800;
+      cursor: pointer;
+      border-radius: 2px;
+      box-shadow: 1.5px 1.5px 0 #000;
+      transition: transform 0.1s ease;
+      white-space: nowrap;
+    }
+
+    .undo-toast-btn:active {
+      transform: translate(1.5px, 1.5px);
+      box-shadow: none;
     }
 
     /* 底部操作按鈕 */
@@ -855,6 +1087,7 @@
 
       <!-- 底部送出欄 -->
       <div class="footer-bar">
+        <button type="button" class="btn-main-danger" id="cancelConfirmBtn" onclick="cancelConfirm()">取消登記</button>
         <a href="/" class="btn-main-white">返回課表首頁</a>
         <button type="button" class="btn-main-black" id="submitConfirmBtn" onclick="submitTasks()">確認將選取項目寫入課表</button>
         <span id="appVersion" class="footer-version" style="margin:0 10px; font-size:11px; color:#cbd5e1; white-space:nowrap;"></span>
@@ -923,6 +1156,189 @@
   </div>
 
   <script>
+    /* ===== 與首頁共用的類別圖示 / 動畫輔助 ===== */
+    const CATEGORY_ICONS = {
+      exam: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><line x1="10" y1="9" x2="8" y2="9"></line></svg>',
+      homework: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>',
+      bring: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path></svg>',
+      other: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>'
+    };
+    const CATEGORY_LABELS = { exam: '考試', homework: '作業', bring: '帶東西', other: '事項' };
+    const CATEGORY_PREFIX = { exam: '[考試] ', homework: '[作業] ', bring: '[帶東西] ', other: '[事項] ' };
+
+    // 動畫輔助：有 anime 就用，沒有就安全退化成直接顯示
+    const hasAnime = () => window.anime && typeof anime.animate === 'function';
+    function animateIn(el, params) {
+      if (!el || !hasAnime()) return;
+      anime.animate(el, params);
+    }
+
+    /* ===== 首頁同款：回饋動畫 / 復原 toast ===== */
+    let actionDoneLock = false;
+
+    // 成功回饋：黑底白字勾選卡 + 星芒（首頁 showActionDone 同款）
+    function showActionDone(msg, opts) {
+      opts = opts || {};
+      if (!msg) return;
+      if (!hasAnime()) {
+        showUndoToast(msg);
+        return;
+      }
+      if (actionDoneLock) return;
+      actionDoneLock = true;
+
+      let layer = document.getElementById('contribBurstLayer');
+      if (!layer) {
+        layer = document.createElement('div');
+        layer.id = 'contribBurstLayer';
+        document.body.appendChild(layer);
+      }
+
+      const card = document.createElement('div');
+      card.className = 'contrib-burst';
+
+      const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      icon.setAttribute('class', 'contrib-burst-icon');
+      icon.setAttribute('viewBox', '0 0 24 24');
+      icon.setAttribute('fill', 'none');
+      icon.setAttribute('stroke', 'currentColor');
+      icon.setAttribute('stroke-width', '3');
+      icon.setAttribute('stroke-linecap', 'round');
+      icon.setAttribute('stroke-linejoin', 'round');
+      icon.innerHTML = opts.icon || '<polyline points="20 6 9 17 4 12"/>';
+      card.appendChild(icon);
+
+      const text = document.createElement('div');
+      text.className = 'contrib-burst-text';
+      const label = document.createElement('div');
+      label.className = 'contrib-burst-label';
+      label.textContent = opts.label || '已完成';
+      const value = document.createElement('div');
+      value.className = 'contrib-burst-value';
+      value.textContent = msg;
+      text.appendChild(label);
+      text.appendChild(value);
+      card.appendChild(text);
+
+      layer.appendChild(card);
+
+      // 星芒飛出
+      for (let i = 0; i < 8; i++) {
+        const spark = document.createElement('div');
+        spark.className = 'contrib-spark';
+        card.appendChild(spark);
+        const angle = (Math.PI * 2 * i) / 8 + Math.random() * 0.4;
+        const dist = 60 + Math.random() * 50;
+        anime.animate(spark, {
+          translateX: Math.cos(angle) * dist,
+          translateY: Math.sin(angle) * dist,
+          rotate: 45,
+          opacity: [1, 0],
+          duration: 620,
+          delay: i * 18,
+          ease: 'outQuad',
+        });
+      }
+
+      anime.animate(card, {
+        opacity: [0, 1],
+        scale: [0.86, 1],
+        duration: 340,
+        ease: 'outBack',
+      });
+
+      setTimeout(() => {
+        anime.animate(card, {
+          opacity: 0,
+          translateY: -14,
+          duration: 260,
+          ease: 'inQuad',
+          onComplete: () => {
+            card.remove();
+            actionDoneLock = false;
+          },
+        });
+      }, 1250);
+    }
+
+    let undoToastTimer = null;
+    function showUndoToast(msg, onUndo) {
+      let container = document.getElementById('undoToastContainer');
+      if (!container) {
+        container = document.createElement('div');
+        container.id = 'undoToastContainer';
+        document.body.appendChild(container);
+      }
+      container.innerHTML = '';
+
+      const toast = document.createElement('div');
+      toast.className = 'undo-toast';
+      const textSpan = document.createElement('span');
+      textSpan.textContent = msg;
+      toast.appendChild(textSpan);
+
+      if (typeof onUndo === 'function') {
+        const undoBtn = document.createElement('button');
+        undoBtn.type = 'button';
+        undoBtn.className = 'undo-toast-btn';
+        undoBtn.innerText = '復原';
+        undoBtn.onclick = () => {
+          clearTimeout(undoToastTimer);
+          toast.remove();
+          onUndo();
+        };
+        toast.appendChild(undoBtn);
+      }
+
+      container.appendChild(toast);
+
+      clearTimeout(undoToastTimer);
+      undoToastTimer = setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(8px)';
+        setTimeout(() => toast.remove(), 200);
+      }, 4500);
+    }
+
+    /* ===== 首頁同款：類別 / 文字清理 ===== */
+    function getItemCategory(target) {
+      if (!target) return 'other';
+      let txt = '';
+      if (typeof target === 'object') {
+        if (target.category) return target.category;
+        if (target.type) return target.type;
+        txt = target.text || target.content || '';
+      } else {
+        txt = String(target);
+      }
+      if (!txt) return 'other';
+
+      if (/^(\[考試\]|【考試】|\[考\]|【考】)/i.test(txt)) return 'exam';
+      if (/^(\[作業\]|【作業】|\[作\]|【作】)/i.test(txt)) return 'homework';
+      if (/^(\[帶東西\]|【帶東西】|\[帶\]|【帶】)/i.test(txt)) return 'bring';
+      return 'other';
+    }
+
+    // 去除文字中既有的類別前綴，避免送出時出現「[考試] [考試] ...」
+    // 注意：本頁的 content 是「純內容」（不會再補回前綴），因此只能剝明確的
+    // 方括號標籤或「標籤:」形式。不可像首頁那樣剝裸字「帶 / 考」，
+    // 否則使用者輸入的「帶紅筆」「考1-3」會被誤砍成「紅筆」「1-3」。
+    function cleanTaskText(text, cat) {
+      const original = String(text == null ? '' : text);
+      let cleaned = original.trim();
+      // 1. 方括號 / 書名號標籤：[考] [考試] 【作】 【帶東西】 [待辦] ...
+      const TAG_RE = /^(?:\[\s*(?:考|考試|作|作業|帶|帶東西|事|事項|待辦)\s*\]|【\s*(?:考|考試|作|作業|帶|帶東西|事|事項|待辦)\s*】)\s*/;
+      // 2. 明確的「標籤:」形式：考試: / 作業： / 帶東西: / 事項:
+      const LABEL_RE = /^(?:考試|作業|帶東西|帶來|事項|待辦)\s*[:：]\s*/;
+      // 迴圈直到不再變化，可一次剝掉堆疊的多層標籤（例：「[考試] [考] 考1-3」）
+      for (let guard = 0; guard < 5; guard++) {
+        const next = cleaned.replace(TAG_RE, '').replace(LABEL_RE, '');
+        if (next === cleaned) break;
+        cleaned = next;
+      }
+      return cleaned.trim() || original;
+    }
+
     // 學期與週次設定 (與首頁完全一致)
     const SEMESTER_START = new Date(2026, 7, 31); // 2026-08-31 Monday = Week 1
     const TOTAL_WEEKS = 21;
@@ -1197,7 +1613,7 @@
           return;
         } catch (e) {}
       }
-      alert('請在班級群組或 LINE MINI App 內開啟此頁面，或檢查網路連線');
+      showUndoToast('請在班級群組或 LINE MINI App 內開啟此頁面，或檢查網路連線');
     }
 
     // --- 2. 事項讀取與渲染 (純用課表改課，無冗餘下拉選單) ---
@@ -1250,9 +1666,14 @@
         const card = document.createElement('div');
         card.className = `ai-task-card ${item.checked ? '' : 'is-unchecked'}`;
         card.id = item.id;
+        // 供開機動畫逐一淡入
+        card.dataset.idx = String(idx);
 
         const dayChar = DAY_NAMES[item.day_of_week] || '一';
         const periodText = PERIOD_TEXT[item.period_num] || '第一節';
+
+        const cat = getItemCategory(item);
+        const catLabel = CATEGORY_LABELS[cat] || '事項';
 
         card.innerHTML = `
           <div class="ai-task-top-bar">
@@ -1273,25 +1694,186 @@
             <button type="button" class="btn-pick-schedule" onclick="event.stopPropagation(); openSchedulePicker(${idx})">用課表更換課程</button>
           </div>
 
-          <!-- 類別快速按鈕 (首頁 quick-tags 風格) -->
-          <div class="quick-tags">
-            <span class="quick-tag-label">類別：</span>
-            <button type="button" class="quick-tag-btn tag-exam ${item.category === 'exam' ? 'active' : ''}" onclick="setItemCategory(${idx}, 'exam')">考試</button>
-            <button type="button" class="quick-tag-btn tag-homework ${item.category === 'homework' ? 'active' : ''}" onclick="setItemCategory(${idx}, 'homework')">作業</button>
-            <button type="button" class="quick-tag-btn tag-bring ${item.category === 'bring' ? 'active' : ''}" onclick="setItemCategory(${idx}, 'bring')">帶東西</button>
-            <button type="button" class="quick-tag-btn tag-report ${item.category === 'other' ? 'active' : ''}" onclick="setItemCategory(${idx}, 'other')">事項</button>
-          </div>
-
-          <!-- 事項內容輸入框 -->
-          <div>
-            <input type="text" class="todo-input" value="${escapeHtml(item.content)}" placeholder="輸入事項名稱與範圍（例：1-1、第一單元小考、帶課本）..." oninput="updateItemContent(${idx}, this.value)">
-          </div>
+          <!-- 事項閱讀列 (首頁待辦同款)：顯示類別徽章 + 文字，點擊才展開編輯 -->
+          <button type="button" class="task-read-row" id="readRow_${idx}" onclick="startEditingItem(${idx})" title="點擊編輯">
+            <span class="todo-cat-chip active cat-${cat}" style="pointer-events:none;">${CATEGORY_ICONS[cat] || CATEGORY_ICONS.other}<span>${catLabel}</span></span>
+            <span class="task-read-text${item.content ? '' : ' task-read-empty'}" id="readText_${idx}">${item.content ? escapeHtml(item.content) : '（尚未填寫內容，點擊編輯）'}</span>
+            <span class="task-read-hint">編輯</span>
+          </button>
         `;
 
         container.appendChild(card);
       });
 
+      // 首頁同款進場動畫：逐筆淡入上移
+      if (hasAnime()) {
+        const cards = container.querySelectorAll('.ai-task-card');
+        anime.animate(cards, {
+          opacity: [0, 1],
+          translateY: [10, 0],
+          duration: 280,
+          delay: anime.stagger(45),
+          ease: 'outQuad',
+        });
+      }
+
       updateSummary();
+    }
+
+    /* ===== 首頁同款：點擊事項展開編輯 (類別晶片 + 輸入框 + 儲存/取消) ===== */
+    let editingIdx = null;
+
+    function startEditingItem(idx) {
+      if (editingIdx === idx) return;
+      // 先關掉其他正在編輯的項目
+      if (editingIdx !== null) closeEditingItem(editingIdx, false);
+      editingIdx = idx;
+
+      const item = items[idx];
+      const card = document.getElementById(item.id);
+      if (!card) return;
+
+      const readRow = card.querySelector('.task-read-row');
+      if (!readRow) return;
+      readRow.style.display = 'none';
+
+      let selectedCat = getItemCategory(item);
+
+      const editWrapper = document.createElement('div');
+      editWrapper.className = 'todo-edit-wrapper';
+      editWrapper.id = `editWrap_${idx}`;
+
+      // 1. 類別晶片列
+      const catRow = document.createElement('div');
+      catRow.className = 'todo-edit-cat-row';
+
+      const catLabel = document.createElement('span');
+      catLabel.className = 'todo-edit-cat-label';
+      catLabel.innerText = '類別：';
+      catRow.appendChild(catLabel);
+
+      const categories = [
+        { key: 'exam', label: '考試', cls: 'cat-exam', icon: CATEGORY_ICONS.exam },
+        { key: 'homework', label: '作業', cls: 'cat-homework', icon: CATEGORY_ICONS.homework },
+        { key: 'bring', label: '帶東西', cls: 'cat-bring', icon: CATEGORY_ICONS.bring },
+        { key: 'other', label: '事項', cls: 'cat-other', icon: CATEGORY_ICONS.other }
+      ];
+
+      const chipEls = [];
+      categories.forEach(c => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = `todo-cat-chip ${c.cls}` + (selectedCat === c.key ? ' active' : '');
+        chip.innerHTML = `${c.icon}<span>${c.label}</span>`;
+        chip.onclick = (e) => {
+          e.stopPropagation();
+          selectedCat = c.key;
+          chipEls.forEach(el => el.classList.remove('active'));
+          chip.classList.add('active');
+          if (hasAnime()) {
+            anime.animate(chip, { scale: [0.88, 1], duration: 220, ease: 'outBack' });
+          }
+          input.focus();
+        };
+        chipEls.push(chip);
+        catRow.appendChild(chip);
+      });
+
+      // 2. 文字輸入與按鈕列
+      const inputRow = document.createElement('div');
+      inputRow.className = 'todo-edit-input-row';
+
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'todo-edit-input';
+      input.value = item.content || '';
+      input.placeholder = '輸入事項名稱與範圍（例：1-1、第一單元小考、帶課本）';
+
+      const btnGroup = document.createElement('div');
+      btnGroup.className = 'todo-edit-btns';
+
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'add-btn todo-edit-save-btn';
+      saveBtn.innerText = '儲存';
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'sec-btn todo-edit-cancel-btn';
+      cancelBtn.innerText = '取消';
+
+      btnGroup.appendChild(saveBtn);
+      btnGroup.appendChild(cancelBtn);
+      inputRow.appendChild(input);
+      inputRow.appendChild(btnGroup);
+      editWrapper.appendChild(catRow);
+      editWrapper.appendChild(inputRow);
+
+      readRow.parentNode.insertBefore(editWrapper, readRow.nextSibling);
+      input.focus();
+      input.select();
+
+      const doSave = () => {
+        const val = input.value.trim();
+        if (!val) {
+          input.focus();
+          showUndoToast('內容不可為空，請先輸入事項內容。');
+          return;
+        }
+        item.content = cleanTaskText(val, selectedCat);
+        item.category = selectedCat;
+        closeEditingItem(idx, false);
+        renderItems();
+        showUndoToast(`事項 #${idx + 1} 已更新`);
+      };
+
+      const doCancel = () => closeEditingItem(idx, false);
+
+      saveBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); });
+      saveBtn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); doSave(); };
+      cancelBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); });
+      cancelBtn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); doCancel(); };
+      input.onkeydown = (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); doSave(); }
+        else if (e.key === 'Escape') { e.preventDefault(); doCancel(); }
+      };
+
+      // 展開動畫
+      if (hasAnime()) {
+        anime.animate(editWrapper, {
+          opacity: [0, 1],
+          translateY: [-6, 0],
+          duration: 220,
+          ease: 'outQuad',
+        });
+      }
+    }
+
+    function closeEditingItem(idx, animate) {
+      const item = items[idx];
+      if (!item) return;
+      const card = document.getElementById(item.id);
+      if (!card) return;
+      const editWrapper = document.getElementById(`editWrap_${idx}`);
+      const readRow = document.getElementById(`readRow_${idx}`);
+      if (!editWrapper || !readRow) return;
+
+      const restore = () => {
+        editWrapper.remove();
+        readRow.style.display = '';
+        if (editingIdx === idx) editingIdx = null;
+      };
+
+      if (animate !== false && hasAnime()) {
+        anime.animate(editWrapper, {
+          opacity: [1, 0],
+          duration: 140,
+          ease: 'inQuad',
+          onComplete: restore,
+        });
+      } else {
+        restore();
+      }
     }
 
     function handleItemCheck(idx, checked) {
@@ -1301,27 +1883,67 @@
         if (card) {
           if (checked) card.classList.remove('is-unchecked');
           else card.classList.add('is-unchecked');
+          // 首頁同款：勾選描邊 + 勾選記號描邊動畫
+          if (hasAnime()) {
+            if (checked) {
+              anime.animate(card, {
+                scale: [1, 1.02, 1],
+                duration: 260,
+                ease: 'outQuad',
+              });
+            } else {
+              anime.animate(card, {
+                opacity: [1, 0.45],
+                duration: 180,
+                ease: 'outQuad',
+              });
+            }
+          }
         }
         updateSummary();
       }
     }
 
     function setItemCategory(idx, cat) {
+      // 由 startEditingItem 的類別晶片直接更新項目類別 (保留為外部呼叫入口)
       if (items[idx]) {
         items[idx].category = cat;
-        renderItems();
       }
     }
+    window.setItemCategory = setItemCategory;
 
-    function updateItemContent(idx, text) {
-      if (items[idx]) {
-        items[idx].content = text;
-      }
-    }
-
+    // 刪除項目：動畫收合 + 可復原 toast（首頁同款回饋）
     function removeItem(idx) {
-      items.splice(idx, 1);
-      renderItems();
+      const item = items[idx];
+      if (!item) return;
+      const card = document.getElementById(item.id);
+
+      const doRemove = () => {
+        if (editingIdx === idx) editingIdx = null;
+        items.splice(idx, 1);
+        renderItems();
+      };
+
+      if (card && hasAnime()) {
+        anime.animate(card, {
+          opacity: [1, 0],
+          translateX: [0, 24],
+          height: [card.offsetHeight, 0],
+          paddingTop: [10, 0],
+          paddingBottom: [10, 0],
+          marginBottom: [0, -10],
+          duration: 260,
+          ease: 'inQuad',
+          onComplete: doRemove,
+        });
+      } else {
+        doRemove();
+      }
+
+      showUndoToast(`已刪除事項 #${idx + 1}`, () => {
+        items.splice(idx, 0, item);
+        renderItems();
+      });
     }
 
     function addNewItem() {
@@ -1336,6 +1958,8 @@
         content: ''
       });
       renderItems();
+      // 直接展開新項目，讓使用者立即輸入內容
+      startEditingItem(items.length - 1);
     }
 
     function toggleSelectAll(checked) {
@@ -1717,14 +2341,14 @@
     async function submitTasks() {
       const selected = items.filter(it => it.checked);
       if (selected.length === 0) {
-        alert('請至少勾選一項事項');
+        showUndoToast('請至少勾選一項事項');
         return;
       }
 
       for (let i = 0; i < selected.length; i++) {
         const item = selected[i];
         if (!item.content || !item.content.trim()) {
-          alert(`事項 #${i + 1} 的內容不可為空`);
+          showUndoToast(`事項 #${i + 1} 的內容不可為空，請點擊該事項補上內容`);
           return;
         }
       }
@@ -1807,24 +2431,56 @@
           showSuccess(tasksToPost.length, authorName);
         } else {
           hideAuthLoading();
-          alert(json.error || '寫入失敗，請重試');
+          showUndoToast(json.error || '寫入失敗，請重試');
           btn.disabled = false;
           updateSummary();
         }
       } catch (err) {
         hideAuthLoading();
-        alert('網路請求失敗，請稍後重試');
+        showUndoToast('網路請求失敗，請稍後重試');
         btn.disabled = false;
         updateSummary();
       }
     }
+
+    // --- 5. 取消登記 ---
+    let cancelConfirmTimer = null;
+    function cancelConfirm() {
+      const btn = document.getElementById('cancelConfirmBtn');
+      if (!btn) return;
+      if (btn.dataset.armed === '1') {
+        // 第二次點擊才真的離開，避免誤觸
+        clearTimeout(cancelConfirmTimer);
+        window.location.href = '/';
+        return;
+      }
+
+      btn.dataset.armed = '1';
+      const originalText = '取消登記';
+      btn.textContent = '再按一次確定取消';
+
+      // 取消按鈕呼吸提示動畫
+      if (hasAnime()) {
+        anime.animate(btn, {
+          translateX: [0, -3, 3, 0],
+          duration: 260,
+          ease: 'outQuad',
+        });
+      }
+
+      cancelConfirmTimer = setTimeout(() => {
+        btn.dataset.armed = '';
+        btn.textContent = originalText;
+      }, 3200);
+    }
+    window.cancelConfirm = cancelConfirm;
 
     function showSuccess(count, confirmedAuthor) {
       showAuthLoading('登記完成！', '即將為您返回課表首頁...');
       const container = document.getElementById('mainContainer');
       const authorText = confirmedAuthor || '同學';
       container.innerHTML = `
-        <div class="state-panel">
+        <div class="state-panel" id="successPanel">
           <div class="state-title">事項已成功登記至課表</div>
           <div class="state-desc">共 ${count} 筆課堂排程已寫入資料庫，並由「${escapeHtml(authorText)}」完成登記。<br>系統將於 2 秒後自動導向課表首頁。</div>
           <div style="margin-top: 10px;">
@@ -1832,6 +2488,20 @@
           </div>
         </div>
       `;
+
+      // 首頁同款：勾選星芒回饋 + 成功面板彈入
+      showActionDone(`已登記 ${count} 筆事項`, { label: '登記完成' });
+      const panel = document.getElementById('successPanel');
+      if (panel && hasAnime()) {
+        anime.animate(panel, {
+          opacity: [0, 1],
+          translateY: [16, 0],
+          scale: [0.96, 1],
+          duration: 360,
+          ease: 'outBack',
+        });
+      }
+
       setTimeout(() => { window.location.href = '/?refresh=' + Date.now(); }, 1800);
     }
 
@@ -1840,7 +2510,7 @@
       document.getElementById('loadingPanel').style.display = 'none';
       const container = document.getElementById('mainContainer');
       container.innerHTML = `
-        <div class="state-panel">
+        <div class="state-panel" id="errorPanel">
           <div class="state-title">${escapeHtml(title)}</div>
           <div class="state-desc">${escapeHtml(desc)}</div>
           <div style="margin-top: 10px;">
@@ -1848,6 +2518,15 @@
           </div>
         </div>
       `;
+      const panel = document.getElementById('errorPanel');
+      if (panel && hasAnime()) {
+        anime.animate(panel, {
+          opacity: [0, 1],
+          translateY: [12, 0],
+          duration: 300,
+          ease: 'outQuad',
+        });
+      }
     }
 
     function escapeHtml(str) {

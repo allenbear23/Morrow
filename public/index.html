@@ -1881,6 +1881,83 @@
       transition: transform 0.1s ease;
     }
 
+    /* ===== AI 附件上傳 (首頁黑白直角風格) ===== */
+    #aiAttachDropzone.is-dragover {
+      background: #f1f5f9;
+      border-style: solid;
+    }
+
+    .ai-attach-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 6px;
+      border: 1px solid #000;
+      background: #fff;
+      font-size: 12px;
+    }
+
+    .ai-attach-thumb {
+      flex: none;
+      width: 34px;
+      height: 34px;
+      object-fit: cover;
+      border: 1px solid #000;
+      background: #f6f6f6;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 9px;
+      font-weight: bold;
+      color: #000;
+    }
+
+    .ai-attach-info {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .ai-attach-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-weight: bold;
+      color: #000;
+    }
+
+    .ai-attach-meta {
+      font-size: 10.5px;
+      color: #64748b;
+    }
+
+    .ai-attach-remove {
+      flex: none;
+      width: 24px;
+      height: 24px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #fff;
+      border: 1px solid #000;
+      color: #000;
+      font-size: 15px;
+      line-height: 1;
+      cursor: pointer;
+      padding: 0;
+    }
+
+    .ai-attach-remove:hover {
+      background: #000;
+      color: #fff;
+    }
+
+    .ai-attach-remove:active {
+      transform: scale(0.92);
+    }
+
     /* ===== 貢獻分數增加動畫 (首頁黑白直角風格) ===== */
     #contribBurstLayer {
       position: fixed;
@@ -3523,9 +3600,33 @@
           <span style="font-size:13px; color:#334155; line-height:1.5;">貼上群組或聯絡簿訊息（AI 自動辨識日期、時段與待辦）：</span>
           <span id="aiCharCounter" style="font-size:12px; color:#64748b; font-weight:600;">0 / 500 字</span>
         </div>
-        <textarea id="aiRawMessageInput" maxlength="500" class="form-control" rows="10"
-          style="width:100%; min-height:220px; font-family:inherit; font-size:13.5px; line-height:1.6; padding:12px; resize:vertical; margin-bottom:10px; box-sizing:border-box;"
+        <textarea id="aiRawMessageInput" maxlength="500" class="form-control" rows="6"
+          style="width:100%; min-height:150px; font-family:inherit; font-size:13.5px; line-height:1.6; padding:12px; resize:vertical; margin-bottom:10px; box-sizing:border-box;"
           placeholder="在此貼上通知或聯絡簿訊息文字 (限制 500 字以內)..." oninput="updateAiCharCounter()"></textarea>
+
+        <!-- 附件上傳：圖片 / PDF (AI 可直接視覺解析) -->
+        <div style="margin-bottom:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+            <span style="font-size:13px; color:#334155; line-height:1.5;">或上傳課表／聯絡簿照片、PDF：</span>
+            <span id="aiAttachCounter" style="font-size:12px; color:#64748b; font-weight:600;">0 / 3 個</span>
+          </div>
+
+          <label id="aiAttachDropzone" for="aiAttachInput"
+            style="display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px; padding:16px 10px; border:1px dashed #000; background:#fafafa; cursor:pointer; text-align:center; transition:background 0.15s ease, border-color 0.15s ease;">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round" style="display:block;">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" y1="3" x2="12" y2="15" />
+            </svg>
+            <span style="font-size:12.5px; font-weight:bold; color:#000;">點擊選擇檔案</span>
+            <span style="font-size:11px; color:#64748b;">支援 JPG / PNG / WebP / HEIC / PDF，單檔 5MB、最多 3 個</span>
+          </label>
+          <input type="file" id="aiAttachInput" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/gif,application/pdf" multiple
+            style="display:none;" onchange="handleAiAttachChange(this.files)">
+
+          <div id="aiAttachList" style="display:flex; flex-direction:column; gap:6px; margin-top:8px;"></div>
+        </div>
 
         <!-- Cloudflare Turnstile 人機驗證 -->
         <div style="margin-bottom:12px;">
@@ -7130,6 +7231,8 @@
       const contentEl = document.getElementById("aiImportModalContent");
       modalEl.classList.add("is-closing");
       contentEl.classList.add("is-closing");
+      // 關閉時釋放附件的 base64，避免佔用記憶體
+      if (typeof clearAiAttachments === 'function') clearAiAttachments();
       setTimeout(() => {
         modalEl.style.display = "none";
         modalEl.classList.remove("is-closing");
@@ -7693,6 +7796,209 @@
     }
     window.updateAiCharCounter = updateAiCharCounter;
 
+    /* ===== AI 附件上傳 (圖片 / PDF) ===== */
+    // 限制值與後端 normalizeAttachments 一致；後端仍會重新驗證，前端僅為即時回饋
+    const AI_ATTACH_MAX_COUNT = 3;
+    const AI_ATTACH_MAX_BYTES = 5 * 1024 * 1024;
+    const AI_ATTACH_MAX_TOTAL = 10 * 1024 * 1024;
+    const AI_ATTACH_MIME = [
+      'image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'image/gif',
+      'application/pdf'
+    ];
+    // 待送出附件：{ id, file, mimeType, name, size, dataUrl }
+    let aiAttachments = [];
+
+    function formatBytes(n) {
+      if (n < 1024) return `${n} B`;
+      if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+      return `${(n / 1024 / 1024).toFixed(1)} MB`;
+    }
+
+    function aiAttachTotalBytes() {
+      return aiAttachments.reduce((sum, a) => sum + (a.size || 0), 0);
+    }
+
+    function updateAiAttachCounter() {
+      const counter = document.getElementById("aiAttachCounter");
+      if (!counter) return;
+      counter.innerText = `${aiAttachments.length} / ${AI_ATTACH_MAX_COUNT} 個`;
+      counter.style.color = aiAttachments.length >= AI_ATTACH_MAX_COUNT ? '#ef4444' : '#64748b';
+    }
+
+    function renderAiAttachList() {
+      const listEl = document.getElementById("aiAttachList");
+      if (!listEl) return;
+      listEl.innerHTML = '';
+      updateAiAttachCounter();
+
+      aiAttachments.forEach((att) => {
+        const row = document.createElement("div");
+        row.className = "ai-attach-item";
+
+        // 預覽縮圖 (PDF 顯示標籤)
+        let thumbHtml;
+        if (att.mimeType === 'application/pdf') {
+          thumbHtml = `<div class="ai-attach-thumb">PDF</div>`;
+        } else {
+          thumbHtml = `<img class="ai-attach-thumb" src="${att.dataUrl}" alt="${escapeHtml(att.name)}">`;
+        }
+
+        const info = document.createElement("div");
+        info.className = "ai-attach-info";
+        const nameEl = document.createElement("div");
+        nameEl.className = "ai-attach-name";
+        nameEl.textContent = att.name;
+        nameEl.title = att.name;
+        const metaEl = document.createElement("div");
+        metaEl.className = "ai-attach-meta";
+        metaEl.textContent = `${att.mimeType} ｜ ${formatBytes(att.size)}`;
+        info.appendChild(nameEl);
+        info.appendChild(metaEl);
+
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "ai-attach-remove";
+        removeBtn.innerHTML = "&times;";
+        removeBtn.title = "移除此附件";
+        removeBtn.setAttribute("aria-label", `移除 ${att.name}`);
+        removeBtn.onclick = () => removeAiAttachment(att.id);
+
+        row.innerHTML = thumbHtml;
+        row.appendChild(info);
+        row.appendChild(removeBtn);
+        listEl.appendChild(row);
+
+        // 逐張淡入滑入動畫
+        if (window.anime && typeof anime.animate === 'function') {
+          anime.animate(row, {
+            opacity: [0, 1],
+            translateX: [-12, 0],
+            duration: 260,
+            ease: 'outQuad',
+          });
+        }
+      });
+    }
+
+    function removeAiAttachment(id) {
+      aiAttachments = aiAttachments.filter(a => a.id !== id);
+      renderAiAttachList();
+    }
+
+    // 將 File 讀成 base64，帶入待送附件陣列
+    function acceptAiFiles(fileList) {
+      const files = Array.from(fileList || []);
+      if (!files.length) return;
+
+      const rejected = [];
+      const accepted = [];
+
+      for (const file of files) {
+        const mimeType = (file.type || '').toLowerCase();
+
+        if (!AI_ATTACH_MIME.includes(mimeType)) {
+          rejected.push(`${file.name}：不支援的格式`);
+          continue;
+        }
+        if (aiAttachments.length + accepted.length >= AI_ATTACH_MAX_COUNT) {
+          rejected.push(`${file.name}：超過 ${AI_ATTACH_MAX_COUNT} 個上限`);
+          continue;
+        }
+        if (file.size > AI_ATTACH_MAX_BYTES) {
+          rejected.push(`${file.name}：超過單檔 5MB`);
+          continue;
+        }
+        const projectedTotal = aiAttachTotalBytes()
+          + accepted.reduce((s, f) => s + f.size, 0) + file.size;
+        if (projectedTotal > AI_ATTACH_MAX_TOTAL) {
+          rejected.push(`${file.name}：附件總量超過 10MB`);
+          continue;
+        }
+        accepted.push(file);
+      }
+
+      if (!accepted.length) {
+        if (rejected.length) {
+          customAlert(`以下檔案無法加入：\n${rejected.join('\n')}`, "無法上傳");
+        }
+        return;
+      }
+
+      let remaining = accepted.length;
+      let failed = 0;
+      accepted.forEach((file) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result || '');
+          const base64 = dataUrl.split(',')[1] || '';
+          if (!base64) {
+            failed++;
+          } else {
+            aiAttachments.push({
+              id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+              name: file.name || '未命名檔案',
+              size: file.size,
+              mimeType: (file.type || '').toLowerCase(),
+              dataUrl,
+              base64,
+            });
+          }
+          remaining--;
+          if (remaining === 0) {
+            renderAiAttachList();
+            const msgs = [];
+            if (rejected.length) msgs.push(...rejected);
+            if (failed) msgs.push(`有 ${failed} 個檔案讀取失敗`);
+            if (msgs.length) customAlert(`以下檔案無法加入：\n${msgs.join('\n')}`, "無法上傳");
+          }
+        };
+        reader.onerror = () => {
+          failed++;
+          remaining--;
+          if (remaining === 0) {
+            renderAiAttachList();
+            const msgs = [...rejected];
+            if (failed) msgs.push(`有 ${failed} 個檔案讀取失敗`);
+            if (msgs.length) customAlert(`以下檔案無法加入：\n${msgs.join('\n')}`, "無法上傳");
+          }
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function handleAiAttachChange(fileList) {
+      acceptAiFiles(fileList);
+      // 清空 input，允許重複選同一個檔案
+      const input = document.getElementById("aiAttachInput");
+      if (input) input.value = '';
+    }
+    window.handleAiAttachChange = handleAiAttachChange;
+
+    function clearAiAttachments() {
+      aiAttachments = [];
+      renderAiAttachList();
+    }
+    window.clearAiAttachments = clearAiAttachments;
+
+    // 拖放上傳
+    (function initAiAttachDropzone() {
+      const dz = document.getElementById("aiAttachDropzone");
+      if (!dz) return;
+      ['dragenter', 'dragover'].forEach(ev => dz.addEventListener(ev, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dz.classList.add('is-dragover');
+      }));
+      ['dragleave', 'drop'].forEach(ev => dz.addEventListener(ev, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dz.classList.remove('is-dragover');
+      }));
+      dz.addEventListener('drop', (e) => {
+        if (e.dataTransfer && e.dataTransfer.files) acceptAiFiles(e.dataTransfer.files);
+      });
+    })();
+
     async function startAiParse() {
       if (!isUserLoggedIn()) {
         showLoginGate("請先使用 LINE 登入後再進行 AI 解析。");
@@ -7700,8 +8006,9 @@
       }
       const inputEl = document.getElementById("aiRawMessageInput") || document.getElementById("aiRawTextInput");
       const text = (inputEl ? inputEl.value : "").trim();
-      if (!text) {
-        await customAlert("請輸入或貼上要解析的通知或聯絡事項文字！", "提示");
+      // 文字與附件至少要有一項
+      if (!text && aiAttachments.length === 0) {
+        await customAlert("請貼上要解析的訊息文字，或上傳課表／聯絡簿照片！", "提示");
         return;
       }
       if (text.length > 500) {
@@ -7738,7 +8045,13 @@
         const res = await fetch('/api/ai/parse-tasks', {
           method: 'POST',
           headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ message: text, text: text, turnstileToken: token })
+          body: JSON.stringify({
+            message: text,
+            text: text,
+            turnstileToken: token,
+            // 只送出必要欄位，不傳 dataUrl 避免重複傳輸
+            attachments: aiAttachments.map(a => ({ mimeType: a.mimeType, data: a.base64 }))
+          })
         });
 
         if (res.status === 401 || res.status === 403) {
@@ -7771,7 +8084,12 @@
 
         const tasks = json.data?.tasks || json.tasks || [];
         if (!tasks.length) {
-          await customAlert("AI 未在該段文字中解析出具體的課堂待辦事項，請檢查文字內容或補充資訊。", "未解析出事項");
+          await customAlert(
+            aiAttachments.length
+              ? "AI 未從這些檔案中解析出具體的課堂待辦事項，請確認照片是否清晰、內容完整，或補充文字說明。"
+              : "AI 未在該段文字中解析出具體的課堂待辦事項，請檢查文字內容或補充資訊。",
+            "未解析出事項"
+          );
           if (window.turnstile && turnstileWidgetId !== null) {
             window.turnstile.reset(turnstileWidgetId);
             currentTurnstileToken = "";
@@ -7790,6 +8108,8 @@
         const stepConfirm = document.getElementById("aiStepConfirm");
         if (stepInput) stepInput.style.display = "none";
         if (stepConfirm) stepConfirm.style.display = "block";
+        // 附件僅供本次解析使用，解析完成後即釋放 base64 記憶體
+        clearAiAttachments();
       } catch (e) {
         console.error("AI parse error:", e);
         await customAlert("無法連線至伺服器或網路錯誤：" + (e.message || "請稍後再試"), "連線失敗");
