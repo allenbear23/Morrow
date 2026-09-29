@@ -3778,13 +3778,13 @@
 
       <div style="margin-bottom:16px;">
         <div style="position:relative; max-width:180px; margin:0 auto;">
-          <input type="number" id="seatNumberInput" min="1" max="60" placeholder="1 ~ 50" class="todo-input"
+          <input type="number" id="seatNumberInput" min="1" max="99" placeholder="1 ~ 99" class="todo-input"
             style="font-size:22px; font-weight:800; text-align:center; padding:8px 12px; width:100%; border:2px solid #000; border-radius:0;" />
           <span
             style="position:absolute; right:12px; top:50%; transform:translateY(-50%); font-size:14px; font-weight:700; color:#000;">號</span>
         </div>
         <div id="seatInputError" style="display:none; color:#ef4444; font-size:12px; margin-top:6px; font-weight:700;">
-          請輸入 1 到 60 之間的有效座號</div>
+          請輸入 1 到 99 之間的有效座號</div>
       </div>
 
       <div class="confirm-card-actions" style="display:flex; gap:8px; justify-content:center;">
@@ -4000,13 +4000,17 @@
 
     // --- 座號管理機制 (進入網站時要求輸入座號) ---
     const SEAT_STORAGE_KEY = "ckhs_seat_number";
+    // 座號範圍須與後端 (server/security.js SEAT_MIN / SEAT_MAX) 一致，
+    // 舊版前端用 1~60、後台用 1~99，導致後台設定 61~99 的座號學生看不到。
+    const SEAT_MIN = 1;
+    const SEAT_MAX = 99;
 
     function getSeatNumber() {
       try {
         const s = localStorage.getItem(SEAT_STORAGE_KEY);
         if (s && !isNaN(parseInt(s, 10))) {
           const num = parseInt(s, 10);
-          if (num >= 1 && num <= 60) return num;
+          if (num >= SEAT_MIN && num <= SEAT_MAX) return num;
         }
       } catch (e) { }
       return null;
@@ -4075,16 +4079,16 @@
     }
     window.closeSeatModal = closeSeatModal;
 
-    function handleSeatSubmit() {
+    async function handleSeatSubmit() {
       const input = document.getElementById("seatNumberInput");
       const errEl = document.getElementById("seatInputError");
       const raw = (input.value || "").trim();
       const num = parseInt(raw, 10);
 
-      if (!raw || isNaN(num) || num < 1 || num > 60) {
+      if (!raw || isNaN(num) || num < SEAT_MIN || num > SEAT_MAX) {
         if (errEl) {
           errEl.style.display = "block";
-          errEl.innerText = "請輸入 1 到 60 之間的有效座號";
+          errEl.innerText = `請輸入 ${SEAT_MIN} 到 ${SEAT_MAX} 之間的有效座號`;
         }
         input.focus();
         return;
@@ -4092,28 +4096,49 @@
 
       localStorage.setItem(SEAT_STORAGE_KEY, String(num));
       localStorage.setItem("class_seat_no", String(num));
-      syncSeatNumberToDb(num);
       closeSeatModal();
       updateSeatUI();
-      showActionDone(`已設定座號：${num} 號`, { label: "座號設定" });
+
+      // 等後端真的寫入完成再回報結果，不再無條件顯示成功。
+      const result = await syncSeatNumberToDb(num);
+      if (result.synced) {
+        showActionDone(`已設定座號：${num} 號`, { label: "座號設定" });
+      } else if (result.reason === "no-session") {
+        showUndoToast(`座號：${num} 號（尚未登入，會在登入 LINE 後自動同步）`);
+      } else {
+        showUndoToast(`座號已儲存於本機，但同步伺服器失敗（${result.reason}），請稍後再設定一次。`);
+      }
     }
     window.handleSeatSubmit = handleSeatSubmit;
 
     async function syncSeatNumberToDb(num) {
       const token = sessionStorage.getItem("ckhs_session_token");
       const user = window.currentUser;
-      if (!token && !user) return;
+      if (!token) {
+        // 尚未登入：沒有 session 就無法寫入，此時不可假裝已同步。
+        // 座號仍會保留在 localStorage，等 LINE 登入時由 /api/auth/session 帶回。
+        return { synced: false, reason: "no-session" };
+      }
       try {
-        await fetch("/api/user/profile", {
+        // 必須帶 Content-Type，否則 express.json() 不會解析 body，
+        // 後端讀到空物件 → 座號永遠存不進資料庫（API 卻仍回 success）。
+        const res = await fetch("/api/user/profile", {
           method: "POST",
-          headers: getAuthHeaders(),
+          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             userId: user?.userId || "",
             seatNumber: num,
             displayName: user?.displayName || user?.name || ""
           })
         });
-      } catch (e) {}
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json.success) {
+          return { synced: false, reason: json.error || `HTTP ${res.status}` };
+        }
+        return { synced: true };
+      } catch (e) {
+        return { synced: false, reason: (e && e.message) || "連線錯誤" };
+      }
     }
     window.syncSeatNumberToDb = syncSeatNumberToDb;
 

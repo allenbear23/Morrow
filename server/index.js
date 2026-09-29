@@ -59,7 +59,10 @@ const {
   requireAdmin,
   createRateLimiter,
   safeEqual,
-  getClientIp
+  getClientIp,
+  parseSeatNumber,
+  SEAT_MIN,
+  SEAT_MAX
 } = require('./security');
 const { parseTasksWithGemini, normalizeAttachments, MAX_AI_INPUT_CHARS, MAX_ATTACHMENT_COUNT, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_TOTAL_BYTES } = require('./aiParser');
 const { recordContributions, revokeContributions, backfillContributions, getLeaderboard } = require('./contributions');
@@ -762,9 +765,11 @@ app.post('/api/auth/session', async (req, res) => {
 
     // 若資料庫已有該使用者的座號記錄，在前端未傳入新座號時自動沿用
     const existingUser = cleanUid ? await getUser(cleanUid) : null;
-    const parsedSeat = (seatNumber !== undefined && seatNumber !== null && seatNumber !== '' && !isNaN(parseInt(seatNumber, 10)))
-      ? parseInt(seatNumber, 10)
-      : (existingUser ? existingUser.seat_number : null);
+    const seatInput = parseSeatNumber(seatNumber);
+    // 非法座號一律忽略並沿用既有值，不可讓髒值寫進 users
+    const parsedSeat = seatInput.invalid
+      ? (existingUser ? existingUser.seat_number : null)
+      : (seatInput.seat !== null ? seatInput.seat : (existingUser ? existingUser.seat_number : null));
 
     // 管理員判定：僅當通過 LINE 官方驗證且 userId 在管理員名單中才算管理員，
     // 完全不信任前端可偽造的 displayName。
@@ -806,16 +811,26 @@ app.post('/api/user/profile', writeMutationLimiter, requireAuth, asyncHandler(as
   }
   const cleanName = displayName || (req.user && req.user.displayName) || '';
   const pic = (req.user && req.user.pictureUrl) || '';
-  const parsedSeat = (seatNumber !== undefined && seatNumber !== null && seatNumber !== '' && !isNaN(parseInt(seatNumber, 10)))
-    ? parseInt(seatNumber, 10)
-    : null;
 
-  await recordUser({
+  // 與管理員編輯路徑 (updateUserProfileByAdmin) 共用同一套座號解析/驗證，
+  // 避免前端 60 / 後台 99 兩套標準造成「改了卻看不到」，也避免髒值寫進 users。
+  const seatInput = parseSeatNumber(seatNumber);
+  if (seatInput.invalid) {
+    return res.status(400).json({ success: false, error: `座號必須為 ${SEAT_MIN} 至 ${SEAT_MAX} 之間的數字` });
+  }
+  const parsedSeat = seatInput.seat;
+
+  const saved = await recordUser({
     userId: uid,
     displayName: cleanName,
     pictureUrl: pic,
     seatNumber: parsedSeat
   });
+
+  // recordUser 失敗不可仍回 success，否則前端會顯示「已設定」但資料庫沒動。
+  if (saved === false) {
+    return res.status(500).json({ success: false, error: '座號寫入資料庫失敗，請稍後再試' });
+  }
 
   res.json({
     success: true,

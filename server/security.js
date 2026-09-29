@@ -7,15 +7,29 @@ const db = require('./db');
 const SESSION_SECRET = (process.env.SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 天
 
+// 座號合法範圍：全站單一出處。
+// 過去前端「自行輸入」用 1~60、管理員「後台編輯」用 1~99，兩套標準不一致，
+// 導致後台設定 61~99 的座號在學生自己的畫面讀不到（顯示未設座號）。
+const SEAT_MIN = 1;
+const SEAT_MAX = 99;
+
+// 解析並驗證座號；空值/未提供回傳 null（代表「沿用既有值」），非法值回傳 { invalid: true }。
+function parseSeatNumber(value) {
+  if (value === undefined || value === null || value === '') return { seat: null };
+  const n = parseInt(value, 10);
+  if (isNaN(n) || n < SEAT_MIN || n > SEAT_MAX) return { invalid: true };
+  return { seat: n };
+}
+
 /**
  * 記錄/更新使用者主檔 (每個登入過網站的 LINE 身分)
  * admin 狀態：env 白名單優先，其次 DB admin_users / users.is_admin
  */
 async function recordUser({ userId, displayName, pictureUrl, seatNumber }) {
   const uid = String(userId || '').trim();
-  if (!uid) return;
+  if (!uid) return false;
   // 管理員金鑰登入的系統身分不列入「服務使用者」
-  if (uid.startsWith('admin_')) return;
+  if (uid.startsWith('admin_')) return true;
 
   const envAdmins = (process.env.ADMIN_USER_IDS || '')
     .split(',')
@@ -45,8 +59,12 @@ async function recordUser({ userId, displayName, pictureUrl, seatNumber }) {
         is_env_admin = excluded.is_env_admin,
         last_seen = CURRENT_TIMESTAMP
     `, [uid, String(displayName || '').trim(), parsedSeat, String(pictureUrl || '').trim(), dbAdmin, isEnvAdmin]);
+    return true;
   } catch (err) {
+    // 不可靜默吞掉：呼叫端（尤其 /api/user/profile）需要知道寫入是否真的成功，
+    // 否則會出現「API 回 success 但座號實際沒存進資料庫」。
     console.error('[Security] 記錄使用者失敗:', err.message);
+    return false;
   }
 }
 
@@ -91,14 +109,11 @@ async function updateUserProfileByAdmin(userId, { displayName, seatNumber }) {
   if (!uid) return { success: false, error: '缺少 userId' };
 
   let cleanSeat = null;
-  if (seatNumber !== undefined && seatNumber !== null && seatNumber !== '') {
-    const parsed = parseInt(seatNumber, 10);
-    if (!isNaN(parsed) && parsed >= 1 && parsed <= 99) {
-      cleanSeat = parsed;
-    } else {
-      return { success: false, error: '座號必須為 1 至 99 之間的數字' };
-    }
+  const parsedSeat = parseSeatNumber(seatNumber);
+  if (parsedSeat.invalid) {
+    return { success: false, error: `座號必須為 ${SEAT_MIN} 至 ${SEAT_MAX} 之間的數字` };
   }
+  cleanSeat = parsedSeat.seat;
 
   const cleanName = String(displayName || '').trim();
   if (!cleanName) {
@@ -106,11 +121,16 @@ async function updateUserProfileByAdmin(userId, { displayName, seatNumber }) {
   }
 
   try {
+    // 必須用 upsert：getUsersList() 會為 ADMIN_USER_IDS 白名單中「從未登入過」的人
+    // 合成一筆列出。若這裡用純 UPDATE，該 user_id 在 users 表不存在，
+    // UPDATE 命中 0 列卻仍回 success，造成「座號有時候無法儲存」（重新載入後消失）。
     await db.run(`
-      UPDATE users
-      SET display_name = ?, seat_number = ?
-      WHERE user_id = ?
-    `, [cleanName, cleanSeat, uid]);
+      INSERT INTO users (user_id, display_name, seat_number, last_seen)
+      VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+      ON CONFLICT(user_id) DO UPDATE SET
+        display_name = excluded.display_name,
+        seat_number = COALESCE(excluded.seat_number, users.seat_number)
+    `, [uid, cleanName, cleanSeat]);
 
     return { success: true };
   } catch (err) {
@@ -529,6 +549,9 @@ module.exports = {
   getUser,
   setUserAdmin,
   updateUserProfileByAdmin,
+  parseSeatNumber,
+  SEAT_MIN,
+  SEAT_MAX,
   deleteUserByAdmin,
   getUsersList,
   authenticate,
