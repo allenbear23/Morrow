@@ -59,9 +59,13 @@ const {
   requireAdmin,
   createRateLimiter,
   safeEqual,
-  getClientIp
+  getClientIp,
+  parseSeatNumber,
+  SEAT_MIN,
+  SEAT_MAX
 } = require('./security');
-const { parseTasksWithGemini, MAX_AI_INPUT_CHARS } = require('./aiParser');
+const { parseTasksWithGemini, normalizeAttachments, MAX_AI_INPUT_CHARS, MAX_ATTACHMENT_COUNT, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_TOTAL_BYTES } = require('./aiParser');
+const { recordContributions, revokeContributions, backfillContributions, getLeaderboard } = require('./contributions');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -130,7 +134,17 @@ app.use((req, res, next) => {
   next();
 });
 
-// 3. 限制 Payload 大小並記錄 Raw Body 供 LINE 簽章驗證
+// 3. AI 解析允許較大的 Payload（附件為 base64 JSON，會膨脹約 33%）
+//    必須註冊在「3.1 全域 1mb 限制」之前，否則會先被全域限制擋下。
+//    實際檔案大小仍由 normalizeAttachments 驗證：單檔 5MB、合計 10MB、最多 3 個。
+app.use('/api/ai/parse-tasks', express.json({
+  limit: '15mb',
+  verify: (req, res, buf) => {
+    req.rawBody = buf;
+  }
+}));
+
+// 3.1 限制 Payload 大小並記錄 Raw Body 供 LINE 簽章驗證
 app.use(express.json({
   limit: '1mb',
   verify: (req, res, buf) => {
@@ -234,6 +248,44 @@ function staticCacheHeaders(res, filePath) {
 app.use(express.static(publicDir, { setHeaders: staticCacheHeaders }));
 app.use(express.static(clientDist, { setHeaders: staticCacheHeaders }));
 
+// anime.js 動畫函式庫 (npm 安裝版 UMD bundle，供前台排行榜等動畫使用)
+app.get('/vendor/anime.min.js', (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.sendFile(path.join(__dirname, '../node_modules/animejs/dist/bundles/anime.umd.min.js'));
+});
+
+// 6.1 貢獻分數排行榜 API (公開讀取，與 /api/todos 屬性一致)
+app.get('/api/leaderboard', asyncHandler(async (req, res) => {
+  try {
+    const data = await getLeaderboard();
+    res.json({ success: true, data });
+  } catch (err) {
+    console.error('[Leaderboard] 讀取失敗:', err.message);
+    res.status(500).json({ success: false, error: '排行榜讀取失敗' });
+  }
+}));
+
+// 6.2 回收貢獻分數 API：事項被刪除時收回該筆貢獻
+// 伺服器端自行以 makeTaskKey 推導 key，客戶端無法指定任意 key 來刪除他人紀錄。
+app.post('/api/contributions/revoke', writeMutationLimiter, requireAuth, asyncHandler(async (req, res) => {
+  try {
+    const body = req.body || {};
+    const items = Array.isArray(body.items) ? body.items : (body.item ? [body.item] : []);
+    if (items.length === 0) {
+      return res.status(400).json({ success: false, error: '缺少要回收的事項資料' });
+    }
+    const result = await revokeContributions(items);
+    if (result.removed > 0) {
+      console.log(`[Contributions] 刪除事項：回收 ${result.removed} 筆貢獻紀錄`);
+    }
+    res.json({ success: true, data: { removed: result.removed, total: result.total } });
+  } catch (err) {
+    console.warn('[Contributions] 回收貢獻失敗:', err.message);
+    res.status(500).json({ success: false, error: '回收貢獻失敗' });
+  }
+}));
+
 // 7. 伺服器端頁面：預覽卡片日期選擇與發送（Server-side HTML template）
 app.get('/ui', asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store, must-revalidate');
@@ -272,21 +324,33 @@ app.post('/api/ui/send-preview', pushMessageLimiter, requireAdmin, asyncHandler(
       return res.status(400).json({ success: false, error: '缺少 referenceDate' });
     }
 
-    // 為了避免把「假日當天」誤發送成假日本身，先把代表發送日曆對準到假日後第一個平日。
+    // 為了避免把「假日當天」誤發送成假日本身，先把目標日對準到假日後第一個平日。
     const raw = String(referenceDate);
-    const d = new Date(raw);
     const parts = raw.split('-').map(Number);
-    const date = isNaN(parts[0]) || isNaN(parts[1]) || isNaN(parts[2]) ? new Date() : d;
+    const holidayPartsOk = !isNaN(parts[0]) && !isNaN(parts[1]) && !isNaN(parts[2]);
 
     const holidays = {};
     Object.keys(require('./scheduler').HOLIDAYS).forEach((k) => {
       holidays[k] = require('./scheduler').HOLIDAYS[k];
     });
 
-    const { date: sendDate, iso: sendIso } = require('./scheduler').nextBusinessDayForSend(raw, holidays);
+    const { iso: sendIso } = require('./scheduler').nextBusinessDayForSend(raw, holidays);
+    const sendIsoParts = sendIso.split('-').map(Number);
+    const targetDate = new Date(sendIsoParts[0], sendIsoParts[1] - 1, sendIsoParts[2]);
 
-    const result = await sendTomorrowReminder(sendDate, { forceSend: true });
-    res.json({ success: true, message: '已手動發送預覽卡片到 LINE 群組', result, referenceDate: raw, sendDate: sendIso, sendDateTitle: result ? '已送出' : '未送出' });
+    // getTomorrowScheduleData(x) 語意為「x 的明日」，故以目標日前一天為參考日取得目標日課表
+    const refForData = new Date(targetDate);
+    refForData.setDate(refForData.getDate() - 1);
+    const data = await getTomorrowScheduleData(refForData);
+
+    const token = await getSetting('line_channel_access_token');
+    const groupId = await getSetting('line_group_id');
+    if (!token || !groupId) {
+      throw new Error('未設定完整的 LINE Token 或目標 Group ID，無法發送');
+    }
+    const result = await sendLinePushMessage(token, groupId, [data.flexMessage]);
+
+    res.json({ success: true, message: '已手動發送預覽卡片到 LINE 群組', result, referenceDate: raw, sendDate: sendIso, sendDateTitle: data.displayDateTitle });
   } catch (err) {
     console.error('[Send-Preview] 發送預覽卡片失敗:', err.message);
     res.status(400).json({ success: false, error: err.message });
@@ -701,9 +765,11 @@ app.post('/api/auth/session', async (req, res) => {
 
     // 若資料庫已有該使用者的座號記錄，在前端未傳入新座號時自動沿用
     const existingUser = cleanUid ? await getUser(cleanUid) : null;
-    const parsedSeat = (seatNumber !== undefined && seatNumber !== null && seatNumber !== '' && !isNaN(parseInt(seatNumber, 10)))
-      ? parseInt(seatNumber, 10)
-      : (existingUser ? existingUser.seat_number : null);
+    const seatInput = parseSeatNumber(seatNumber);
+    // 非法座號一律忽略並沿用既有值，不可讓髒值寫進 users
+    const parsedSeat = seatInput.invalid
+      ? (existingUser ? existingUser.seat_number : null)
+      : (seatInput.seat !== null ? seatInput.seat : (existingUser ? existingUser.seat_number : null));
 
     // 管理員判定：僅當通過 LINE 官方驗證且 userId 在管理員名單中才算管理員，
     // 完全不信任前端可偽造的 displayName。
@@ -745,16 +811,26 @@ app.post('/api/user/profile', writeMutationLimiter, requireAuth, asyncHandler(as
   }
   const cleanName = displayName || (req.user && req.user.displayName) || '';
   const pic = (req.user && req.user.pictureUrl) || '';
-  const parsedSeat = (seatNumber !== undefined && seatNumber !== null && seatNumber !== '' && !isNaN(parseInt(seatNumber, 10)))
-    ? parseInt(seatNumber, 10)
-    : null;
 
-  await recordUser({
+  // 與管理員編輯路徑 (updateUserProfileByAdmin) 共用同一套座號解析/驗證，
+  // 避免前端 60 / 後台 99 兩套標準造成「改了卻看不到」，也避免髒值寫進 users。
+  const seatInput = parseSeatNumber(seatNumber);
+  if (seatInput.invalid) {
+    return res.status(400).json({ success: false, error: `座號必須為 ${SEAT_MIN} 至 ${SEAT_MAX} 之間的數字` });
+  }
+  const parsedSeat = seatInput.seat;
+
+  const saved = await recordUser({
     userId: uid,
     displayName: cleanName,
     pictureUrl: pic,
     seatNumber: parsedSeat
   });
+
+  // recordUser 失敗不可仍回 success，否則前端會顯示「已設定」但資料庫沒動。
+  if (saved === false) {
+    return res.status(500).json({ success: false, error: '座號寫入資料庫失敗，請稍後再試' });
+  }
 
   res.json({
     success: true,
@@ -834,7 +910,13 @@ app.post('/api/settings', writeMutationLimiter, requireAdmin, asyncHandler(async
 }));
 
 // 6.5 AI 課堂事項智慧解析 (需登入、人機驗證與高耗能 AI Rate Limiter)
-app.post('/api/ai/parse-tasks', aiTaskLimiter, requireAuth, asyncHandler(async (req, res) => {
+// 附件為 base64 JSON，body 會膨脹約 33%，故此路徑已在上方單獨放寬 body 上限（其他路由仍為全域 1mb）
+// 實際檔案限制：單檔 5MB、合計 10MB、最多 3 個，於 normalizeAttachments 驗證
+app.post(
+  '/api/ai/parse-tasks',
+  aiTaskLimiter,
+  requireAuth,
+  asyncHandler(async (req, res) => {
   try {
     const turnstileToken = req.body?.turnstileToken || req.body?.['cf-turnstile-response'];
     const clientIp = getClientIp(req);
@@ -847,8 +929,17 @@ app.post('/api/ai/parse-tasks', aiTaskLimiter, requireAuth, asyncHandler(async (
     }
 
     const rawMsg = String(req.body?.message || req.body?.text || '').trim();
-    if (!rawMsg) {
-      return res.status(400).json({ success: false, error: '請提供欲解析的通知訊息文字' });
+
+    // 先驗證附件（數量 / 單檔大小 / 總大小 / 格式），錯誤訊息直接回給使用者
+    let attachments = [];
+    try {
+      attachments = normalizeAttachments(req.body?.attachments);
+    } catch (attErr) {
+      return res.status(400).json({ success: false, error: attErr.message, code: 'INVALID_ATTACHMENT' });
+    }
+
+    if (!rawMsg && attachments.length === 0) {
+      return res.status(400).json({ success: false, error: '請提供欲解析的通知訊息文字，或上傳課表／聯絡簿照片。' });
     }
     if (rawMsg.length > MAX_AI_INPUT_CHARS) {
       return res.status(400).json({
@@ -857,7 +948,7 @@ app.post('/api/ai/parse-tasks', aiTaskLimiter, requireAuth, asyncHandler(async (
       });
     }
     const apiKey = req.body?.apiKey || req.body?.geminiApiKey;
-    const result = await parseTasksWithGemini(rawMsg, apiKey);
+    const result = await parseTasksWithGemini(rawMsg, apiKey, attachments);
     res.json(result);
   } catch (err) {
     res.status(400).json({ success: false, error: err.message, code: err.message.includes('API Key') ? 'MISSING_API_KEY' : undefined });
@@ -904,6 +995,21 @@ app.post('/api/todos', writeMutationLimiter, requireAuth, asyncHandler(async (re
       INSERT INTO todos (key, data, updated_at) VALUES ('all', ?, CURRENT_TIMESTAMP)
       ON CONFLICT(key) DO UPDATE SET data = excluded.data, updated_at = CURRENT_TIMESTAMP
     `, [str]);
+
+    // 同步記錄貢獻分數：掃描所有帶 author.userId 的事項補登（task_key 去重，重複上傳不會重複計分）
+    try {
+      const allItems = [];
+      for (const arr of Object.values(sanitized)) {
+        if (Array.isArray(arr)) allItems.push(...arr);
+      }
+      const result = await recordContributions(allItems);
+      if (result.inserted > 0) {
+        console.log(`[Contributions] 網站儲存事項：新增 ${result.inserted} 筆貢獻紀錄`);
+      }
+    } catch (err) {
+      console.warn('[Contributions] 網站儲存事項記分失敗:', err.message);
+    }
+
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -1089,6 +1195,7 @@ setInterval(() => {
 
 async function appendTasksToTodos(tasks, authorInfo) {
   const currentTodos = (await getAllTodos()) || {};
+  const committedTaskItems = [];
   for (const t of tasks) {
     const weekNum = t.week_num || 1;
     const dayOfWeek = t.day_of_week || 1;
@@ -1129,6 +1236,7 @@ async function appendTasksToTodos(tasks, authorInfo) {
       createdAt: new Date().toISOString()
     };
     currentTodos[standardKey].push(taskItem);
+    committedTaskItems.push(taskItem);
 
     // 同步相容舊格式 key (防止不同版本讀取時漏失)
     const legacyKey = `w${weekNum}_${dayOfWeek}-${periodNum}`;
@@ -1136,6 +1244,13 @@ async function appendTasksToTodos(tasks, authorInfo) {
       if (!currentTodos[legacyKey]) currentTodos[legacyKey] = [];
       currentTodos[legacyKey].push(taskItem);
     }
+  }
+
+  // 登錄貢獻分數 (同一批會依 task_key 去重，legacy 關鍵字副本不會重複計分)
+  if (committedTaskItems.length > 0) {
+    recordContributions(committedTaskItems).catch(err => {
+      console.warn('[Contributions] 登錄分數失敗:', err.message);
+    });
   }
 
   const sanitized = {};
@@ -1541,4 +1656,6 @@ app.get(/^(?!\/api).*/, (req, res) => {
 app.listen(PORT, async () => {
   console.log(`[Server] 安全強化後端服務已啟動於 http://localhost:${PORT}`);
   await initScheduler();
+  // 開機回填既有 todos 的貢獻分數 (不阻塞啟動)
+  backfillContributions().catch(err => console.warn('[Contributions] 回填失敗:', err.message));
 });

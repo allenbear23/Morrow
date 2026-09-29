@@ -110,6 +110,20 @@ if (mode === 'sqlite') {
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
       );
+
+      CREATE TABLE IF NOT EXISTS contributions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        display_name TEXT DEFAULT '',
+        seat_number INTEGER,
+        category TEXT DEFAULT 'other',
+        points INTEGER DEFAULT 1,
+        task_key TEXT NOT NULL,
+        created_at TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_contributions_user_id ON contributions(user_id);
+      CREATE INDEX IF NOT EXISTS idx_contributions_created_at ON contributions(created_at);
     `);
 
     try {
@@ -299,6 +313,20 @@ if (mode === 'sqlite') {
         created_at TIMESTAMPTZ DEFAULT now(),
         updated_at TIMESTAMPTZ DEFAULT now()
       );
+
+      CREATE TABLE IF NOT EXISTS contributions (
+        id BIGSERIAL PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        display_name TEXT DEFAULT '',
+        seat_number INTEGER,
+        category TEXT DEFAULT 'other',
+        points INTEGER DEFAULT 1,
+        task_key TEXT NOT NULL,
+        created_at TIMESTAMPTZ DEFAULT now()
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_contributions_user_id ON contributions(user_id);
+      CREATE INDEX IF NOT EXISTS idx_contributions_created_at ON contributions(created_at);
     `);
 
     try {

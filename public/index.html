@@ -64,22 +64,15 @@
       overflow: hidden;
     }
 
-    /* 頂部資訊列：班級與使用者資訊 (Flex 佈局，自然對齊不重疊) */
+    /* 頂部資訊列：使用者資訊與功能按鈕 (Flex 佈局，內容靠右) */
     .meta-header {
       display: flex;
-      justify-content: space-between;
+      justify-content: flex-end;
       align-items: center;
       margin-bottom: 6px;
       padding: 0 2px;
       flex-wrap: wrap;
       gap: 6px;
-    }
-
-    .class-title {
-      font-size: clamp(14px, 3.8vw, 18px);
-      font-weight: bold;
-      white-space: nowrap;
-      letter-spacing: 1px;
     }
 
     .user-auth-bar {
@@ -109,6 +102,35 @@
 
     .user-profile-chip:active {
       background: #e2e8f0;
+    }
+
+    /* 頭像內的座號區塊：點擊修改座號 (不觸發切換帳號) */
+    .user-chip-seat {
+      display: inline-flex;
+      align-items: center;
+      padding: 0 4px;
+      border: 1px solid #000;
+      background: #000;
+      color: #fff;
+      font-size: 11px;
+      font-weight: bold;
+      line-height: 1.5;
+      cursor: pointer;
+      flex: none;
+    }
+
+    .user-chip-seat.is-unset {
+      background: #fff;
+      color: #000;
+    }
+
+    .user-chip-seat:hover {
+      background: #fff;
+      color: #000;
+    }
+
+    .user-chip-seat:active {
+      transform: scale(0.94);
     }
 
     .seat-badge {
@@ -876,6 +898,297 @@
       animation: modalSlideDown 0.18s cubic-bezier(0.4, 0, 0.2, 1) forwards;
     }
 
+    /* ===== 貢獻分數排行榜 ===== */
+    .lb-header-badge {
+      background: #000;
+      color: #fff;
+      border-color: #000;
+    }
+
+    .lb-subtitle {
+      color: #555;
+    }
+
+    .lb-body {
+      padding-top: 4px;
+      overflow-y: auto;
+    }
+
+    .lb-loading,
+    .lb-error {
+      padding: 26px 8px;
+      text-align: center;
+      font-size: 13px;
+      color: #000;
+    }
+
+    .lb-error {
+      color: #dc2626;
+    }
+
+    .lb-tabs {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 6px 0 10px;
+    }
+
+    .lb-tab {
+      border: 1px solid #000;
+      background: #fff;
+      color: #000;
+      font-size: 13px;
+      font-weight: bold;
+      padding: 4px 16px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      border-radius: 0;
+      font-family: inherit;
+      line-height: 1.2;
+    }
+
+    .lb-tab:hover {
+      background: #000;
+      color: #fff;
+    }
+
+    .lb-tab.is-active {
+      background: #000;
+      color: #fff;
+      border-color: #000;
+    }
+
+    .lb-meta {
+      margin-left: auto;
+      font-size: 12px;
+      color: #555;
+      white-space: nowrap;
+    }
+
+    /* 前三名頒獎台 */
+    .lb-podium {
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      gap: 6px;
+      padding: 6px 2px 12px;
+      border-bottom: 1px solid #000;
+      margin-bottom: 10px;
+    }
+
+    .lb-podium-col {
+      flex: 1 1 0;
+      max-width: 140px;
+      text-align: center;
+    }
+
+    .lb-podium-card {
+      border: 1px solid #000;
+      background: #fff;
+      padding: 8px 6px 6px;
+      border-radius: 0;
+      position: relative;
+    }
+
+    .lb-podium-rank {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: bold;
+      letter-spacing: 0.5px;
+      color: #fff;
+      padding: 1px 6px;
+      border-radius: 0;
+      margin-bottom: 5px;
+      border: 1px solid #000;
+    }
+
+    .lb-podium-card.r1 .lb-podium-rank { background: #000; }
+    .lb-podium-card.r2 .lb-podium-rank { background: #000; }
+    .lb-podium-card.r3 .lb-podium-rank { background: #000; }
+
+    .lb-podium-name {
+      font-size: 12.5px;
+      font-weight: bold;
+      color: #000;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .lb-podium-seat {
+      font-size: 10.5px;
+      color: #000;
+      margin-top: 1px;
+    }
+
+    .lb-podium-pts {
+      font-size: 18px;
+      font-weight: bold;
+      color: #000;
+      margin-top: 4px;
+      font-family: "Times New Roman", Times, serif;
+    }
+
+    .lb-podium-pts-label {
+      font-size: 10px;
+      color: #000;
+    }
+
+    .lb-first {
+      background: #fff;
+      border-width: 2px;
+      padding-top: 12px;
+    }
+
+    .lb-podium-col.order-1 { order: 2; }
+    .lb-podium-col.order-2 { order: 1; }
+    .lb-podium-col.order-3 { order: 3; }
+    .lb-podium-col.is-me .lb-podium-name::after {
+      content: "（我）";
+      color: #000;
+      font-weight: bold;
+    }
+
+    /* 排名清單 */
+    .lb-list-wrap {
+      border: 1px solid #000;
+      border-radius: 0;
+      overflow: hidden;
+    }
+
+    .lb-list-header,
+    .lb-row {
+      display: grid;
+      grid-template-columns: 46px 1fr 74px;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      font-size: 13px;
+      font-family: inherit;
+    }
+
+    .lb-list-header {
+      background: #fff;
+      color: #000;
+      font-size: 11px;
+      font-weight: bold;
+      letter-spacing: 0.5px;
+      border-bottom: 1px solid #000;
+    }
+
+    .lb-row {
+      border-top: 1px solid #000;
+      background: #fff;
+    }
+
+    .lb-row:first-child {
+      border-top: none;
+    }
+
+    .lb-row.is-me {
+      background: #f6f6f6;
+    }
+
+    .lb-rank-badge {
+      min-width: 26px;
+      display: inline-block;
+      text-align: center;
+      font-weight: bold;
+      font-size: 12px;
+      color: #000;
+    }
+
+    .lb-row.is-top {
+      font-weight: bold;
+    }
+
+    .lb-p-col {
+      text-align: right;
+    }
+
+    .lb-pts {
+      text-align: right;
+      font-weight: bold;
+      color: #000;
+      font-family: "Times New Roman", Times, serif;
+    }
+
+    .lb-pts-unit {
+      font-size: 10px;
+      color: #000;
+      font-weight: bold;
+      font-family: inherit;
+    }
+
+    .lb-user {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .lb-seat {
+      flex: none;
+      font-size: 10.5px;
+      font-weight: bold;
+      color: #fff;
+      background: #000;
+      border-radius: 0;
+      padding: 0 5px;
+      border: 1px solid #000;
+      line-height: 1.2;
+    }
+
+    .lb-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: #000;
+    }
+
+    .lb-bar-wrap {
+      grid-column: 1 / -1;
+      padding: 2px 0 3px;
+    }
+
+    .lb-bar {
+      height: 4px;
+      background: #f6f6f6;
+      border: 1px solid #000;
+      border-radius: 0;
+      overflow: hidden;
+    }
+
+    .lb-bar-fill {
+      height: 100%;
+      width: 0;
+      background: #000;
+      border-radius: 0;
+    }
+
+    .lb-empty {
+      padding: 24px 0;
+      text-align: center;
+      color: #000;
+      font-size: 13px;
+    }
+
+    /* 我的排名 */
+    .lb-myrank {
+      margin-top: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: #fff;
+      border: 1px solid #000;
+      border-radius: 0;
+      padding: 8px 10px;
+      font-size: 13px;
+      font-weight: bold;
+      color: #000;
+    }
+
     /* AI 智慧匯入相關樣式 */
     .ai-magic-btn {
       background: #000;
@@ -1566,6 +1879,185 @@
       border-radius: 2px;
       box-shadow: 1.5px 1.5px 0 #000;
       transition: transform 0.1s ease;
+    }
+
+    /* ===== AI 附件上傳 (首頁黑白直角風格) ===== */
+    #aiAttachDropzone.is-dragover {
+      background: #f1f5f9;
+      border-style: solid;
+    }
+
+    .ai-attach-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 6px;
+      border: 1px solid #000;
+      background: #fff;
+      font-size: 12px;
+    }
+
+    .ai-attach-thumb {
+      flex: none;
+      width: 34px;
+      height: 34px;
+      object-fit: cover;
+      border: 1px solid #000;
+      background: #f6f6f6;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 9px;
+      font-weight: bold;
+      color: #000;
+    }
+
+    .ai-attach-info {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .ai-attach-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-weight: bold;
+      color: #000;
+    }
+
+    .ai-attach-meta {
+      font-size: 10.5px;
+      color: #64748b;
+    }
+
+    .ai-attach-remove {
+      flex: none;
+      width: 24px;
+      height: 24px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #fff;
+      border: 1px solid #000;
+      color: #000;
+      font-size: 15px;
+      line-height: 1;
+      cursor: pointer;
+      padding: 0;
+    }
+
+    .ai-attach-remove:hover {
+      background: #000;
+      color: #fff;
+    }
+
+    .ai-attach-remove:active {
+      transform: scale(0.92);
+    }
+
+    /* ===== 貢獻分數增加動畫 (首頁黑白直角風格) ===== */
+    #contribBurstLayer {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      height: var(--vvh, 100dvh);
+      z-index: 100200;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      pointer-events: none;
+      font-family: inherit;
+    }
+
+    .contrib-burst {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      background: #000;
+      color: #fff;
+      border: 3px solid #000;
+      box-shadow: 5px 5px 0 rgba(0, 0, 0, 0.35);
+      border-radius: 2px;
+      padding: 12px 20px 12px 16px;
+      opacity: 0;
+      max-width: 88vw;
+    }
+
+    .contrib-burst-icon {
+      flex: none;
+      width: 30px;
+      height: 30px;
+      display: block;
+      color: #fff;
+    }
+
+    .contrib-burst-icon path,
+    .contrib-burst-icon polygon,
+    .contrib-burst-icon circle {
+      vector-effect: non-scaling-stroke;
+    }
+
+    .contrib-burst-text {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      min-width: 0;
+    }
+
+    .contrib-burst-label {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 1px;
+      opacity: 0.9;
+    }
+
+    .contrib-burst-value {
+      font-size: 26px;
+      font-weight: 800;
+      line-height: 1.1;
+      font-family: "Times New Roman", Times, serif;
+      letter-spacing: 0.5px;
+    }
+
+    .contrib-burst-name {
+      font-size: 11.5px;
+      font-weight: 600;
+      opacity: 0.85;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* 從卡片飛出的星芒 */
+    .contrib-spark {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 8px;
+      height: 8px;
+      margin: -4px 0 0 -4px;
+      background: #fff;
+      border: 1px solid #000;
+      pointer-events: none;
+      opacity: 0;
+    }
+
+    /* 貢獻動畫遮罩微光 */
+    .contrib-flash {
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(circle at center, rgba(255, 255, 255, 0.28), rgba(0, 0, 0, 0) 70%);
+      pointer-events: none;
+      opacity: 0;
     }
 
     .undo-toast-btn:active {
@@ -2535,12 +3027,8 @@
   </script>
 
   <div class="schedule-wrapper">
-    <!-- 頂部資訊列：班級名稱與使用者登入身分、設定按鈕 -->
+    <!-- 頂部資訊列：使用者登入身分與功能按鈕 -->
     <div class="meta-header">
-      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-        <span class="class-title">班級：高二10</span>
-        <span class="seat-badge" id="seatNumberBadge" onclick="promptSeatNumber(true)" title="點選修改座號">座號：--</span>
-      </div>
       <div class="user-auth-bar">
         <div class="user-profile-chip" id="userProfileChip"
           onclick="if(typeof handleUserChipClick==='function'){handleUserChipClick()}else{var o=document.getElementById('loginGateOverlay');if(o){o.style.display='flex';o.style.zIndex='10005'}}">
@@ -2554,6 +3042,20 @@
               points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
           </svg>
           <span>AI 貼上</span>
+        </button>
+        <button class="small-settings-btn" id="openLeaderboardBtn" onclick="openLeaderboardModal()"
+          title="貢獻分數與排行榜（依登記事項計算）">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"
+            stroke-linecap="round" stroke-linejoin="round"
+            style="display:inline-block; vertical-align:-1px; margin-right:2px;">
+            <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
+            <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+            <path d="M4 22h16" />
+            <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
+            <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
+            <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
+          </svg>
+          <span>排行榜</span>
         </button>
         <button class="small-settings-btn" id="shareMiniAppBtn" onclick="shareMiniApp()" style="display:none;"
           title="分享課表至 LINE 好友或群組">分享</button>
@@ -3098,9 +3600,33 @@
           <span style="font-size:13px; color:#334155; line-height:1.5;">貼上群組或聯絡簿訊息（AI 自動辨識日期、時段與待辦）：</span>
           <span id="aiCharCounter" style="font-size:12px; color:#64748b; font-weight:600;">0 / 500 字</span>
         </div>
-        <textarea id="aiRawMessageInput" maxlength="500" class="form-control" rows="10"
-          style="width:100%; min-height:220px; font-family:inherit; font-size:13.5px; line-height:1.6; padding:12px; resize:vertical; margin-bottom:10px; box-sizing:border-box;"
+        <textarea id="aiRawMessageInput" maxlength="500" class="form-control" rows="6"
+          style="width:100%; min-height:150px; font-family:inherit; font-size:13.5px; line-height:1.6; padding:12px; resize:vertical; margin-bottom:10px; box-sizing:border-box;"
           placeholder="在此貼上通知或聯絡簿訊息文字 (限制 500 字以內)..." oninput="updateAiCharCounter()"></textarea>
+
+        <!-- 附件上傳：圖片 / PDF (AI 可直接視覺解析) -->
+        <div style="margin-bottom:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+            <span style="font-size:13px; color:#334155; line-height:1.5;">或上傳課表／聯絡簿照片、PDF：</span>
+            <span id="aiAttachCounter" style="font-size:12px; color:#64748b; font-weight:600;">0 / 3 個</span>
+          </div>
+
+          <label id="aiAttachDropzone" for="aiAttachInput"
+            style="display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px; padding:16px 10px; border:1px dashed #000; background:#fafafa; cursor:pointer; text-align:center; transition:background 0.15s ease, border-color 0.15s ease;">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round" style="display:block;">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" y1="3" x2="12" y2="15" />
+            </svg>
+            <span style="font-size:12.5px; font-weight:bold; color:#000;">點擊選擇檔案</span>
+            <span style="font-size:11px; color:#64748b;">支援 JPG / PNG / WebP / HEIC / PDF，單檔 5MB、最多 3 個</span>
+          </label>
+          <input type="file" id="aiAttachInput" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/gif,application/pdf" multiple
+            style="display:none;" onchange="handleAiAttachChange(this.files)">
+
+          <div id="aiAttachList" style="display:flex; flex-direction:column; gap:6px; margin-top:8px;"></div>
+        </div>
 
         <!-- Cloudflare Turnstile 人機驗證 -->
         <div style="margin-bottom:12px;">
@@ -3147,6 +3673,52 @@
               確認加入課表
             </button>
           </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 貢獻分數排行榜 (anime.js 動畫) -->
+  <div class="modal-overlay" id="leaderboardModal" style="display:none; z-index:10003;">
+    <div class="modal-content lb-modal-content" id="leaderboardModalContent" style="max-width:540px; text-align:left;">
+      <div class="modal-header lb-header">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span class="confirm-card-badge lb-header-badge">貢獻排名</span>
+          <div>
+            <div class="modal-title" style="font-size:16px;">貢獻分數與排行榜</div>
+            <div class="modal-week-indicator lb-subtitle" id="lbSubtitle">統計班級成員登記事項的貢獻</div>
+          </div>
+        </div>
+        <button class="close-btn" onclick="closeLeaderboardModal()">&times;</button>
+      </div>
+
+      <div class="lb-body">
+        <!-- 加載中 -->
+        <div id="lbLoading" class="lb-loading">排行榜載入中...</div>
+        <!-- 錯誤 -->
+        <div id="lbError" class="lb-error" style="display:none;"></div>
+        <!-- 內容 -->
+        <div id="lbContent" style="display:none;">
+          <!-- 切換：本週 / 累計 -->
+          <div class="lb-tabs">
+            <button type="button" class="lb-tab is-active" id="lbTabWeek" onclick="setLbTab('week')">本週</button>
+            <button type="button" class="lb-tab" id="lbTabAll" onclick="setLbTab('all')">累計</button>
+            <span class="lb-meta" id="lbMetaHint"></span>
+          </div>
+
+          <!-- 前三名頒獎台 -->
+          <div class="lb-podium" id="lbPodium"></div>
+
+          <!-- 其餘排行清單 -->
+          <div class="lb-list-wrap">
+            <div class="lb-list-header">
+              <span>排名</span><span>成員</span><span class="lb-p-col">分數</span>
+            </div>
+            <div class="lb-list" id="lbList"></div>
+          </div>
+
+          <!-- 我的排名 -->
+          <div class="lb-myrank" id="lbMyRank" style="display:none;"></div>
         </div>
       </div>
     </div>
@@ -3206,13 +3778,13 @@
 
       <div style="margin-bottom:16px;">
         <div style="position:relative; max-width:180px; margin:0 auto;">
-          <input type="number" id="seatNumberInput" min="1" max="60" placeholder="1 ~ 50" class="todo-input"
+          <input type="number" id="seatNumberInput" min="1" max="99" placeholder="1 ~ 99" class="todo-input"
             style="font-size:22px; font-weight:800; text-align:center; padding:8px 12px; width:100%; border:2px solid #000; border-radius:0;" />
           <span
             style="position:absolute; right:12px; top:50%; transform:translateY(-50%); font-size:14px; font-weight:700; color:#000;">號</span>
         </div>
         <div id="seatInputError" style="display:none; color:#ef4444; font-size:12px; margin-top:6px; font-weight:700;">
-          請輸入 1 到 60 之間的有效座號</div>
+          請輸入 1 到 99 之間的有效座號</div>
       </div>
 
       <div class="confirm-card-actions" style="display:flex; gap:8px; justify-content:center;">
@@ -3223,6 +3795,9 @@
       </div>
     </div>
   </div>
+
+  <!-- anime.js 動畫函式庫 (由伺服器 /vendor/anime.min.js 提供) -->
+  <script src="/vendor/anime.min.js"></script>
 
   <script>
     // 自訂確認與通知卡片邏輯 (完全取代瀏覽器預設 alert / confirm)
@@ -3425,13 +4000,17 @@
 
     // --- 座號管理機制 (進入網站時要求輸入座號) ---
     const SEAT_STORAGE_KEY = "ckhs_seat_number";
+    // 座號範圍須與後端 (server/security.js SEAT_MIN / SEAT_MAX) 一致，
+    // 舊版前端用 1~60、後台用 1~99，導致後台設定 61~99 的座號學生看不到。
+    const SEAT_MIN = 1;
+    const SEAT_MAX = 99;
 
     function getSeatNumber() {
       try {
         const s = localStorage.getItem(SEAT_STORAGE_KEY);
         if (s && !isNaN(parseInt(s, 10))) {
           const num = parseInt(s, 10);
-          if (num >= 1 && num <= 60) return num;
+          if (num >= SEAT_MIN && num <= SEAT_MAX) return num;
         }
       } catch (e) { }
       return null;
@@ -3439,17 +4018,7 @@
     window.getSeatNumber = getSeatNumber;
 
     function updateSeatUI() {
-      const seat = getSeatNumber();
-      const badge = document.getElementById("seatNumberBadge");
-      if (badge) {
-        if (seat) {
-          badge.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:-1px;"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> <span>${seat} 號</span>`;
-          badge.title = `目前座號：${seat} 號 (點選可修改)`;
-        } else {
-          badge.innerHTML = `<span>未設座號</span>`;
-          badge.title = "點選設定您的班級座號";
-        }
-      }
+      // 座號顯示於使用者頭像內的 .user-chip-seat，由 updateUserUI 統一重繪
       updateUserUI();
     }
     window.updateSeatUI = updateSeatUI;
@@ -3510,16 +4079,16 @@
     }
     window.closeSeatModal = closeSeatModal;
 
-    function handleSeatSubmit() {
+    async function handleSeatSubmit() {
       const input = document.getElementById("seatNumberInput");
       const errEl = document.getElementById("seatInputError");
       const raw = (input.value || "").trim();
       const num = parseInt(raw, 10);
 
-      if (!raw || isNaN(num) || num < 1 || num > 60) {
+      if (!raw || isNaN(num) || num < SEAT_MIN || num > SEAT_MAX) {
         if (errEl) {
           errEl.style.display = "block";
-          errEl.innerText = "請輸入 1 到 60 之間的有效座號";
+          errEl.innerText = `請輸入 ${SEAT_MIN} 到 ${SEAT_MAX} 之間的有效座號`;
         }
         input.focus();
         return;
@@ -3527,28 +4096,49 @@
 
       localStorage.setItem(SEAT_STORAGE_KEY, String(num));
       localStorage.setItem("class_seat_no", String(num));
-      syncSeatNumberToDb(num);
       closeSeatModal();
       updateSeatUI();
-      showUndoToast(`已設定座號：${num} 號`);
+
+      // 等後端真的寫入完成再回報結果，不再無條件顯示成功。
+      const result = await syncSeatNumberToDb(num);
+      if (result.synced) {
+        showActionDone(`已設定座號：${num} 號`, { label: "座號設定" });
+      } else if (result.reason === "no-session") {
+        showUndoToast(`座號：${num} 號（尚未登入，會在登入 LINE 後自動同步）`);
+      } else {
+        showUndoToast(`座號已儲存於本機，但同步伺服器失敗（${result.reason}），請稍後再設定一次。`);
+      }
     }
     window.handleSeatSubmit = handleSeatSubmit;
 
     async function syncSeatNumberToDb(num) {
       const token = sessionStorage.getItem("ckhs_session_token");
       const user = window.currentUser;
-      if (!token && !user) return;
+      if (!token) {
+        // 尚未登入：沒有 session 就無法寫入，此時不可假裝已同步。
+        // 座號仍會保留在 localStorage，等 LINE 登入時由 /api/auth/session 帶回。
+        return { synced: false, reason: "no-session" };
+      }
       try {
-        await fetch("/api/user/profile", {
+        // 必須帶 Content-Type，否則 express.json() 不會解析 body，
+        // 後端讀到空物件 → 座號永遠存不進資料庫（API 卻仍回 success）。
+        const res = await fetch("/api/user/profile", {
           method: "POST",
-          headers: getAuthHeaders(),
+          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             userId: user?.userId || "",
             seatNumber: num,
             displayName: user?.displayName || user?.name || ""
           })
         });
-      } catch (e) {}
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json.success) {
+          return { synced: false, reason: json.error || `HTTP ${res.status}` };
+        }
+        return { synced: true };
+      } catch (e) {
+        return { synced: false, reason: (e && e.message) || "連線錯誤" };
+      }
     }
     window.syncSeatNumberToDb = syncSeatNumberToDb;
 
@@ -3559,7 +4149,7 @@
       const seatPrefix = seatNum ? `${seatNum}號 ` : "";
 
       if (isUserLoggedIn()) {
-        const rawName = currentUser.displayName || currentUser.name || "班級成員";
+        const rawName = stripSeatPrefix(currentUser.displayName || currentUser.name) || "班級成員";
         const name = escapeHtml(seatPrefix + rawName);
         const admin = isCurrentUserAdmin();
         const badgeText = admin ? "管理員" : "已登入";
@@ -3569,12 +4159,24 @@
         } else {
           avatarHtml = `<span class="user-chip-fallback">${DEFAULT_USER_SVG}</span>`;
         }
+        // 座號獨立成可點擊區塊 (點擊修改座號，不觸發切換帳號/登出)
+        const seatChipHtml = seatNum
+          ? `<span class="user-chip-seat" id="userChipSeat" title="目前座號：${escapeHtml(seatNum)} 號 (點選修改)">${escapeHtml(seatNum)} 號</span>`
+          : `<span class="user-chip-seat is-unset" id="userChipSeat" title="點選設定您的座號">未設座號</span>`;
         chip.innerHTML = `
         ${avatarHtml}
+        ${seatChipHtml}
         <span class="user-chip-name">${name}</span>
         <span class="user-chip-tag" style="${admin ? 'background:#000; color:#fff; border:1px solid #000;' : ''}">${badgeText}</span>
       `;
         chip.title = `目前登入身分: ${name} [${badgeText}] (點選切換或登出)`;
+        const seatChip = document.getElementById("userChipSeat");
+        if (seatChip) {
+          seatChip.addEventListener("click", (e) => {
+            e.stopPropagation();
+            promptSeatNumber(true);
+          });
+        }
       } else if (document.getElementById("authLoadingOverlay") && document.getElementById("authLoadingOverlay").style.display !== "none") {
         chip.innerHTML = `
         <span class="user-chip-fallback">${DEFAULT_USER_SVG}</span>
@@ -4287,6 +4889,33 @@
     }
 
     let saveTodosTimer = null;
+
+    // 實際送出待辦事項到伺服器（回傳 Promise，供需要等待寫入完成的流程使用）
+    function pushTodosToServer() {
+      return fetch('/api/todos', {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(todosData)
+      }).then(r => r.json()).then(resJson => {
+        if (resJson && resJson.success) {
+          isServerSynced = true;
+        }
+        return resJson;
+      });
+    }
+
+    // 立即送出待辦事項（略過防抖），確保伺服器已收到最新狀態
+    function flushTodos() {
+      if (saveTodosTimer) {
+        clearTimeout(saveTodosTimer);
+        saveTodosTimer = null;
+      }
+      return pushTodosToServer().catch(err => {
+        console.error(err);
+        return null;
+      });
+    }
+
     function saveTodos() {
       lastLocalSaveTime = Date.now();
       // 寫入前清理非陣列的髒 key
@@ -4306,15 +4935,8 @@
 
       if (saveTodosTimer) clearTimeout(saveTodosTimer);
       saveTodosTimer = setTimeout(() => {
-        fetch('/api/todos', {
-          method: 'POST',
-          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify(todosData)
-        }).then(r => r.json()).then(resJson => {
-          if (resJson && resJson.success) {
-            isServerSynced = true;
-          }
-        }).catch(err => console.error(err));
+        saveTodosTimer = null;
+        pushTodosToServer().catch(err => console.error(err));
       }, 200);
     }
 
@@ -5302,8 +5924,10 @@
         right.className = "todo-item-right";
 
         const author = item.author || null;
+        // 座號只顯示一次：姓名中若已含「NN號 」前綴則先去除，避免與座位前綴重複
+        const pureName = author ? stripSeatPrefix(author.displayName || author.name) : '';
         const seatStr = (author && author.seatNumber) ? `(${author.seatNumber}號) ` : '';
-        const authorName = author ? (seatStr + (author.displayName || author.name || "班級成員")) : "系統";
+        const authorName = author ? (seatStr + (pureName || "班級成員")) : "系統";
         const authorBadge = document.createElement("div");
         authorBadge.className = "todo-author-badge";
         authorBadge.title = `發布者: ${authorName}`;
@@ -5358,9 +5982,21 @@
             listEl.innerHTML = '<li class="empty-msg">本週此堂課尚無事項</li>';
           }
 
+          // 刪除事項即收回該筆貢獻分數
+          const revokedPts = contribPointsFor(item.category);
+          revokeContribScores([item]).then(removedCount => {
+            if (removedCount > 0) {
+              showActionDone(`已刪除事項，貢獻分數 -${revokedPts}`, {
+                label: "回收分數",
+                icon: '<polyline points="20 6 9 17 4 12"/><line x1="4" y1="4" x2="20" y2="20"/>'
+              });
+            }
+          });
+
           showUndoToast(`已刪除「${displayText || item.text}」`, () => {
             if (!todosData[fullKey]) todosData[fullKey] = [];
             todosData[fullKey].splice(itemIdx, 0, item);
+            // 復原後分數會在下次存檔時自動補回
             saveTodos();
             renderTodoList();
             updateSingleCellBadge(currentSlotKey);
@@ -5547,10 +6183,11 @@
         todosData[fullKey] = [];
       }
       const seatNum = getSeatNumber();
-      const rawName = currentUser.displayName || currentUser.name || "班級成員";
+      // 姓名只存純姓名，座號另外放在 seatNumber 欄位 (顯示時才組「(座號) 姓名」)
+      const rawName = stripSeatPrefix(currentUser.displayName || currentUser.name) || "班級成員";
       const authorName = seatNum ? `${seatNum}號 ${rawName}` : rawName;
       const authorObj = {
-        name: authorName,
+        name: rawName,
         pictureUrl: currentUser.pictureUrl || "",
         userId: currentUser.userId || "",
         seatNumber: seatNum || null
@@ -5570,6 +6207,14 @@
       updateSingleCellBadge(currentSlotKey);
       updateCellBadges();
       showUndoToast(`已新增：「${cleanTaskText(val, itemCat) || val}」`);
+      // 貢獻分數增加動畫（依事項類別給分；無 userId 時後端不計分，故不顯示）
+      if (String(authorObj.userId || "").trim()) {
+        try {
+          showContribBurst(contribPointsFor(itemCat), { name: authorName });
+        } catch (e) {
+          // 動畫失敗不影響主要流程
+        }
+      }
       if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
         input.focus();
       }
@@ -5854,7 +6499,7 @@
                 const json = await res.json();
                 if (json.success) {
                   await loadUserList();
-                  await customAlert("使用者資料已成功更新。", "設定完成");
+                  showActionDone("使用者資料已成功更新。", { label: "設定完成" });
                 } else {
                   saveBtn.disabled = false;
                   saveBtn.innerText = "儲存";
@@ -5902,7 +6547,7 @@
         const json = await res.json();
         if (json.success) {
           await loadUserList();
-          await customAlert(`已成功刪除使用者「${userName}」。`, "刪除成功");
+          showActionDone(`已刪除使用者「${userName}」。`, { label: "刪除成功" });
         } else {
           if (btnEl) {
             btnEl.disabled = false;
@@ -5939,7 +6584,7 @@
         const json = await res.json();
         if (json.success) {
           await loadUserList();
-          await customAlert(label + "成功。", "設定完成");
+          showActionDone(label + "成功。", { label: "設定完成" });
         } else {
           if (json.code === 'FORBIDDEN' || res.status === 403) {
             handleAdminAuthBlocked(json.error || "需要管理員權限才能執行此操作");
@@ -6118,7 +6763,7 @@
 
                 let authorChipHtml = "";
                 if (t.author && (t.author.displayName || t.author.name)) {
-                  const aName = escapeHtml(t.author.displayName || t.author.name);
+                  const aName = escapeHtml(stripSeatPrefix(t.author.displayName || t.author.name));
                   let aAvatar = "";
                   if (t.author.pictureUrl) {
                     aAvatar = `<img src="${escapeHtml(t.author.pictureUrl)}" class="line-flex-author-avatar" alt="${aName}" onerror="this.style.display='none';" />`;
@@ -6195,7 +6840,7 @@
         });
         const json = await res.json();
         if (json.success) {
-          await customAlert(json.message || "明日課表與提醒已成功推播至 LINE 群組。", "發送成功");
+          showActionDone(json.message || "明日課表與提醒已成功推播至 LINE 群組。", { label: "發送成功" });
         } else {
           await customAlert("發送失敗：" + (json.error || "未知錯誤"), "發送失敗");
         }
@@ -6230,7 +6875,7 @@
         });
         const json = await res.json();
         if (json.success) {
-          await customAlert("LINE 設定已儲存。", "設定成功");
+          showActionDone("LINE 設定已儲存。", { label: "設定成功" });
           closeSettingsModal();
         } else {
           await customAlert("儲存失敗：" + json.error, "儲存失敗");
@@ -6452,7 +7097,7 @@
         if (json.success) {
           closeSeatReminderFormModal();
           await loadSeatRemindersList();
-          await customAlert(json.message || "座號提醒設定已儲存。", "設定成功");
+          showActionDone(json.message || "座號提醒設定已儲存。", { label: "設定成功" });
         } else {
           await customAlert("儲存失敗：" + (json.error || "未知錯誤"), "儲存失敗");
         }
@@ -6484,7 +7129,10 @@
         if (json.success) {
           await loadSeatRemindersList();
           const assignedStr = json.data.assignedList.map(a => a.label).join('、');
-          await customAlert(`排定成功！\n\n📌 最新排定號碼：${assignedStr}${sendLine ? '\n\n已成功將通知推播至 LINE 群組。' : ''}`, "排定結果");
+          showActionDone(
+            `最新排定號碼：${assignedStr}${sendLine ? '（已推播至 LINE 群組）' : ''}`,
+            { label: "排定結果" }
+          );
         } else {
           await customAlert("排定失敗：" + (json.error || "未知錯誤"), "失敗");
         }
@@ -6508,7 +7156,7 @@
         const json = await res.json();
         if (json.success) {
           await loadSeatRemindersList();
-          await customAlert("進度已重置完成。", "重置成功");
+          showActionDone("進度已重置完成。", { label: "重置成功" });
         } else {
           await customAlert("重置失敗：" + (json.error || "未知錯誤"), "失敗");
         }
@@ -6530,7 +7178,7 @@
         const json = await res.json();
         if (json.success) {
           await loadSeatRemindersList();
-          await customAlert("已刪除該座號提醒。", "刪除成功");
+          showActionDone("已刪除該座號提醒。", { label: "刪除成功" });
         } else {
           await customAlert("刪除失敗：" + (json.error || "未知錯誤"), "失敗");
         }
@@ -6608,6 +7256,8 @@
       const contentEl = document.getElementById("aiImportModalContent");
       modalEl.classList.add("is-closing");
       contentEl.classList.add("is-closing");
+      // 關閉時釋放附件的 base64，避免佔用記憶體
+      if (typeof clearAiAttachments === 'function') clearAiAttachments();
       setTimeout(() => {
         modalEl.style.display = "none";
         modalEl.classList.remove("is-closing");
@@ -6619,6 +7269,534 @@
     document.getElementById("aiImportModal").onclick = (e) => {
       if (e.target.id === "aiImportModal") closeAiImportModal();
     };
+
+    /* ===== 貢獻分數與排行榜 ===== */
+    // 貢獻分數對應的類別（與後端 CATEGORY_POINTS 一致）
+    const CONTRIB_POINTS = { exam: 3, homework: 2, bring: 2, course: 1, other: 1 };
+
+    function contribPointsFor(category) {
+      return CONTRIB_POINTS[category] || 1;
+    }
+
+    // 去除姓名中既有的座號前綴 (如「13號 林祺倫」)
+    // 舊資料把座號寫進了 author.name，顯示時又會另外加上座號，造成座號重複出現兩次。
+    function stripSeatPrefix(name) {
+      return String(name || '').replace(/^\s*\d{1,3}\s*號\s*/, '').trim();
+    }
+    window.stripSeatPrefix = stripSeatPrefix;
+
+    // 貢獻分數增加動畫：黑底白字卡片 + 分數滾動 + 飛出星芒 (首頁風格)
+    let contribBurstLock = false;
+    function showContribBurst(points, opts) {
+      opts = opts || {};
+      const pts = Number(points) || 0;
+      if (pts <= 0) return;
+      if (!window.anime || typeof anime.animate !== 'function') {
+        // 無動畫函式庫時退化為純提示
+        showUndoToast(`貢獻分數 +${pts}`);
+        return;
+      }
+      // 連續快速新增時避免動畫重疊過多
+      if (contribBurstLock) return;
+      contribBurstLock = true;
+
+      let layer = document.getElementById("contribBurstLayer");
+      if (!layer) {
+        layer = document.createElement("div");
+        layer.id = "contribBurstLayer";
+        document.body.appendChild(layer);
+      }
+
+      const burst = document.createElement("div");
+      burst.className = "contrib-burst";
+
+      const flash = document.createElement("div");
+      flash.className = "contrib-flash";
+      burst.appendChild(flash);
+
+      // 星芒圖示 (星形，無 emoji)
+      const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      icon.setAttribute("class", "contrib-burst-icon");
+      icon.setAttribute("viewBox", "0 0 24 24");
+      icon.setAttribute("fill", "currentColor");
+      icon.innerHTML = '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>';
+      burst.appendChild(icon);
+
+      const text = document.createElement("div");
+      text.className = "contrib-burst-text";
+
+      const label = document.createElement("div");
+      label.className = "contrib-burst-label";
+      label.textContent = opts.label || "貢獻分數增加";
+      text.appendChild(label);
+
+      const value = document.createElement("div");
+      value.className = "contrib-burst-value";
+      value.textContent = "+0";
+      text.appendChild(value);
+
+      if (opts.name) {
+        const nameEl = document.createElement("div");
+        nameEl.className = "contrib-burst-name";
+        nameEl.textContent = opts.name;
+        text.appendChild(nameEl);
+      }
+
+      burst.appendChild(text);
+      layer.appendChild(burst);
+
+      // 飛出星芒
+      const sparkCount = 10;
+      for (let i = 0; i < sparkCount; i++) {
+        const spark = document.createElement("div");
+        spark.className = "contrib-spark";
+        burst.appendChild(spark);
+        const angle = (Math.PI * 2 * i) / sparkCount + (Math.random() - 0.5) * 0.5;
+        const dist = 80 + Math.random() * 70;
+        const dx = Math.cos(angle) * dist;
+        const dy = Math.sin(angle) * dist * 0.55;
+        anime.animate(spark, {
+          translateX: [0, dx],
+          translateY: [0, dy],
+          scale: [0.5, 0],
+          rotate: [0, (Math.random() > 0.5 ? 1 : -1) * (90 + Math.random() * 120)],
+          opacity: [1, 0],
+          duration: 720,
+          delay: 90 + i * 8,
+          ease: 'outExpo',
+        });
+      }
+
+      // 卡片彈入
+      anime.animate(burst, {
+        scale: [0.7, 1],
+        opacity: [0, 1],
+        duration: 480,
+        ease: 'outBack',
+      });
+
+      // 微光閃爍
+      anime.animate(flash, {
+        opacity: [0, 1, 0],
+        duration: 620,
+        ease: 'inOutQuad',
+      });
+
+      // 星芒圖標跳動
+      anime.animate(icon, {
+        scale: [0.6, 1.25, 1],
+        rotate: ['0deg', '18deg', '0deg'],
+        duration: 620,
+        ease: 'outBack',
+      });
+
+      // 分數滾動計數
+      const counter = { v: 0 };
+      anime.animate(counter, {
+        v: pts,
+        duration: 900,
+        delay: 180,
+        ease: 'outExpo',
+        onUpdate: () => {
+          value.textContent = `+${Math.round(counter.v)}`;
+        },
+      });
+
+      // 自動消失
+      anime.animate(burst, {
+        opacity: [1, 0],
+        scale: [1, 0.92],
+        delay: 1500,
+        duration: 420,
+        ease: 'outQuad',
+        onComplete: () => {
+          burst.remove();
+          contribBurstLock = false;
+        },
+      });
+    }
+    window.showContribBurst = showContribBurst;
+
+    // 回收貢獻分數：事項刪除後收回該筆積分。
+    // 必須在待辦事項存檔完成「之後」才送出，否則存檔時的自動記分會先把分數補回來。
+    function revokeContribScores(items) {
+      const list = (Array.isArray(items) ? items : [items]).filter(it => it && it.author && String(it.author.userId || '').trim());
+      if (!list.length) return Promise.resolve(0);
+      return flushTodos().then(() => fetch('/api/contributions/revoke', {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ items: list })
+      }).then(r => r.json()).then(json => {
+        return (json && json.data && json.data.removed) || 0;
+      }).catch(err => {
+        console.warn('回收貢獻分數失敗:', err);
+        return 0;
+      }));
+    }
+    window.revokeContribScores = revokeContribScores;
+
+    // 一般動作完成回饋：黑框卡片彈入 + 勾選圖示 (首頁風格)，取代成功類 alert/toast 的視覺回饋
+    let actionDoneLock = false;
+    function showActionDone(msg, opts) {
+      opts = opts || {};
+      if (!msg) return;
+      if (!window.anime || typeof anime.animate !== 'function') {
+        showUndoToast(msg);
+        return;
+      }
+      if (actionDoneLock) return;
+      actionDoneLock = true;
+
+      let layer = document.getElementById("contribBurstLayer");
+      if (!layer) {
+        layer = document.createElement("div");
+        layer.id = "contribBurstLayer";
+        document.body.appendChild(layer);
+      }
+
+      const card = document.createElement("div");
+      card.className = "contrib-burst";
+      // 成功以勾選圖示呈現
+      const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      icon.setAttribute("class", "contrib-burst-icon");
+      icon.setAttribute("viewBox", "0 0 24 24");
+      icon.setAttribute("fill", "none");
+      icon.setAttribute("stroke", "currentColor");
+      icon.setAttribute("stroke-width", "3");
+      icon.setAttribute("stroke-linecap", "round");
+      icon.setAttribute("stroke-linejoin", "round");
+      icon.innerHTML = opts.icon || '<polyline points="20 6 9 17 4 12"/>';
+      card.appendChild(icon);
+
+      const text = document.createElement("div");
+      text.className = "contrib-burst-text";
+      const label = document.createElement("div");
+      label.className = "contrib-burst-label";
+      label.textContent = opts.label || "完成";
+      text.appendChild(label);
+      const body = document.createElement("div");
+      body.className = "contrib-burst-name";
+      body.textContent = msg;
+      text.appendChild(body);
+      card.appendChild(text);
+      layer.appendChild(card);
+
+      // 勾選圖示描邊動畫
+      anime.animate(icon, {
+        scale: [0.4, 1.15, 1],
+        rotate: ['-20deg', '0deg'],
+        duration: 520,
+        ease: 'outBack',
+      });
+
+      // 卡片彈入
+      anime.animate(card, {
+        scale: [0.85, 1],
+        opacity: [0, 1],
+        duration: 420,
+        ease: 'outBack',
+      });
+
+      // 自動消失
+      anime.animate(card, {
+        opacity: [1, 0],
+        scale: [1, 0.94],
+        delay: 1300,
+        duration: 380,
+        ease: 'outQuad',
+        onComplete: () => {
+          card.remove();
+          actionDoneLock = false;
+        },
+      });
+    }
+    window.showActionDone = showActionDone;
+
+    /* ===== 貢獻分數排行榜 ===== */
+    const lbState = { data: null, tab: 'week', loading: false };
+
+    function lbEscape(s) {
+      return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function lbDisplayName(row) {
+      const base = row.name && String(row.name).trim() ? String(row.name).trim() : '班級成員';
+      return base.length > 8 ? base.slice(0, 8) + '…' : base;
+    }
+
+    function lbSeatHtml(row) {
+      return (row.seatNumber != null && row.seatNumber !== '')
+        ? `<span class="lb-seat">${lbEscape(row.seatNumber)}號</span>`
+        : '';
+    }
+
+    function LbAnim() {
+      return (typeof window !== 'undefined' && window.anime && typeof anime.animate === 'function');
+    }
+
+    // 數字滾動計數動畫 (anime.js)；無 anime 時直接寫入終值
+    function lbCountUp(el, endVal, dur) {
+      if (!el) return;
+      endVal = Number(endVal) || 0;
+      if (!LbAnim()) { el.textContent = String(endVal); return; }
+      const state = { v: 0 };
+      anime.animate(state, {
+        v: endVal,
+        duration: dur || 900,
+        ease: 'outExpo',
+        onUpdate: () => { el.textContent = String(Math.round(state.v)); }
+      });
+    }
+
+    function openLeaderboardModal() {
+      const modalEl = document.getElementById("leaderboardModal");
+      const contentEl = document.getElementById("leaderboardModalContent");
+      modalEl.classList.remove("is-closing");
+      contentEl.classList.remove("is-closing");
+      contentEl.style.animation = 'none';
+      modalEl.offsetHeight; // trigger reflow
+      contentEl.style.animation = '';
+      modalEl.style.display = "flex";
+      loadLeaderboard();
+    }
+    window.openLeaderboardModal = openLeaderboardModal;
+
+    function closeLeaderboardModal() {
+      const modalEl = document.getElementById("leaderboardModal");
+      const contentEl = document.getElementById("leaderboardModalContent");
+      modalEl.classList.add("is-closing");
+      contentEl.classList.add("is-closing");
+      setTimeout(() => {
+        modalEl.style.display = "none";
+        modalEl.classList.remove("is-closing");
+        contentEl.classList.remove("is-closing");
+      }, 180);
+    }
+    window.closeLeaderboardModal = closeLeaderboardModal;
+
+    document.getElementById("leaderboardModal").onclick = (e) => {
+      if (e.target.id === "leaderboardModal") closeLeaderboardModal();
+    };
+
+    async function loadLeaderboard() {
+      if (lbState.loading) return;
+      lbState.loading = true;
+      const loadingEl = document.getElementById("lbLoading");
+      const errorEl = document.getElementById("lbError");
+      const contentEl = document.getElementById("lbContent");
+      if (loadingEl) loadingEl.style.display = '';
+      if (errorEl) errorEl.style.display = 'none';
+      if (contentEl) contentEl.style.display = 'none';
+      try {
+        const res = await fetch('/api/leaderboard', { headers: { 'Cache-Control': 'no-cache' } });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        if (!json.success || !json.data) throw new Error('回傳格式錯誤');
+        lbState.data = json.data;
+        if (loadingEl) loadingEl.style.display = 'none';
+        if (contentEl) contentEl.style.display = '';
+        renderLeaderboard();
+      } catch (err) {
+        console.warn('[Leaderboard] 載入失敗:', err.message);
+        if (loadingEl) loadingEl.style.display = 'none';
+        if (contentEl) {
+          contentEl.style.display = '';
+          const errorEl2 = document.getElementById("lbError");
+          if (errorEl2) {
+            errorEl2.style.display = '';
+            errorEl2.textContent = '排行榜載入失敗，請稍後再試。';
+          }
+        }
+      } finally {
+        lbState.loading = false;
+      }
+    }
+
+    function setLbTab(tab) {
+      if (!lbState.data || (tab !== 'week' && tab !== 'all')) return;
+      if (lbState.tab === tab) return;
+      lbState.tab = tab;
+      document.getElementById("lbTabWeek").classList.toggle('is-active', tab === 'week');
+      document.getElementById("lbTabAll").classList.toggle('is-active', tab === 'all');
+      // 切換時先淡出再重繪，避免閃跳
+      const contentEl = document.getElementById("lbContent");
+      if (contentEl && LbAnim()) {
+        anime.animate(contentEl, { opacity: [0.25, 1], duration: 320, ease: 'outQuad' });
+      }
+      renderLeaderboard();
+    }
+    window.setLbTab = setLbTab;
+
+    function renderLeaderboard() {
+      const data = lbState.data;
+      if (!data) return;
+      const isWeek = lbState.tab === 'week';
+      const list = isWeek ? (data.week.list || []) : (data.all.list || []);
+      const meta = data.meta || {};
+
+      const subtitle = document.getElementById("lbSubtitle");
+      if (subtitle && data.week) {
+        subtitle.textContent = `${data.week.label}（${data.week.rangeLabel}）・全班共 ${meta.totalTasks} 筆事項`;
+      }
+
+      // 本週無資料時，仍保留統計資訊
+      renderLbPodium(list.slice(0, 3));
+      renderLbList(list);
+      renderLbMyRank(list, isWeek);
+    }
+
+    function renderLbPodium(podiumData) {
+      const podEl = document.getElementById("lbPodium");
+      if (!podEl) return;
+      if (podiumData.length === 0) {
+        podEl.innerHTML = '';
+        return;
+      }
+      const cards = podiumData.map((row) => {
+        const r = row.rank;
+        const orderCls = r === 1 ? 'order-1' : r === 2 ? 'order-2' : 'order-3';
+        const goldCls = r === 1 ? 'lb-first' : '';
+        const meCls = lbIsMe(row) ? 'is-me' : '';
+        return `
+          <div class="lb-podium-col ${orderCls} ${meCls}" data-podium>
+            <div class="lb-podium-card r${r} ${goldCls}">
+              <span class="lb-podium-rank">TOP ${r}</span>
+              <div class="lb-podium-name">${lbEscape(lbDisplayName(row))}</div>
+              <div class="lb-podium-seat">${row.seatNumber != null ? lbEscape(row.seatNumber) + '號' : ''}&nbsp;</div>
+              <div class="lb-podium-pts" data-countup>0</div>
+              <div class="lb-podium-pts-label">分數</div>
+            </div>
+          </div>`;
+      });
+      podEl.innerHTML = cards.join('');
+      lbAnimatePodium(podEl.querySelectorAll('[data-podium]'), podiumData);
+    }
+
+    function lbAnimatePodium(cols, list) {
+      if (!cols || !cols.length) return;
+      if (!LbAnim()) {
+        cols.forEach((col, i) => {
+          const cup = col.querySelector('[data-countup]');
+          const row = list[i];
+          if (cup && row) cup.textContent = String(row.points || 0);
+        });
+        return;
+      }
+      // 前三名依序彈出
+      anime.animate(cols, {
+        translateY: [26, 0],
+        opacity: [0, 1],
+        scale: [0.92, 1],
+        delay: anime.stagger(90),
+        duration: 520,
+        ease: 'outBack'
+      });
+      // 分數滾動計數
+      cols.forEach((col, i) => {
+        const row = list[i];
+        if (!row) return;
+        const cup = col.querySelector('[data-countup]');
+        if (cup) lbCountUp(cup, row.points, 800);
+      });
+    }
+
+    function renderLbList(fullList) {
+      const listEl = document.getElementById("lbList");
+      if (!listEl) return;
+      // 清單顯示全部名次（前 3 名也一併列出，方便一覽）
+      if (!fullList || fullList.length === 0) {
+        listEl.innerHTML = `<div class="lb-empty">本週尚無登記事項，快在群組 @威寶 貼訊息登記吧！</div>`;
+        return;
+      }
+      const maxPoints = Math.max.apply(null, fullList.map(r => Number(r.points) || 0)) || 1;
+      const html = fullList.map((row) => {
+        const meCls = lbIsMe(row) ? 'is-me' : '';
+        return `
+          <div class="lb-row ${meCls}" data-lbrow>
+            ${rankBadgeHtml(row.rank)}
+            <div class="lb-user">
+              ${lbSeatHtml(row)}
+              <span class="lb-name">${lbEscape(lbDisplayName(row))}${lbIsMe(row) ? '（我）' : ''}</span>
+            </div>
+            <span class="lb-pts"><span data-countup>0</span><span class="lb-pts-unit"> 分</span></span>
+            <div class="lb-bar-wrap">
+              <div class="lb-bar"><div class="lb-bar-fill" data-bar style="width:0%"></div></div>
+            </div>
+          </div>`;
+      }).join('');
+      listEl.innerHTML = html;
+      lbAnimateRows(listEl.querySelectorAll('[data-lbrow]'), fullList);
+    }
+
+    function rankBadgeHtml(rank) {
+      return `<span class="lb-rank-badge">${lbEscape(String(rank))}</span>`;
+    }
+
+    function lbAnimateRows(rows, list) {
+      if (!rows || !rows.length) return;
+      const maxPts = Math.max.apply(null, list.map(r => Number(r.points) || 0)) || 1;
+      if (!LbAnim()) {
+        rows.forEach((row, i) => {
+          const entry = list[i];
+          if (!entry) return;
+          const cup = row.querySelector('[data-countup]');
+          if (cup) cup.textContent = String(entry.points || 0);
+          const bar = row.querySelector('[data-bar]');
+          if (bar) bar.style.width = Math.round(((Number(entry.points) || 0) / maxPts) * 100) + '%';
+        });
+        return;
+      }
+      // 整列錯落滑入
+      anime.animate(rows, {
+        translateX: [18, 0],
+        opacity: [0, 1],
+        delay: anime.stagger(55),
+        duration: 450,
+        ease: 'outCubic'
+      });
+      // 分數與橫條動畫
+      rows.forEach((row, i) => {
+        const entry = list[i];
+        if (!entry) return;
+        const cup = row.querySelector('[data-countup]');
+        const bar = row.querySelector('[data-bar]');
+        const pts = Number(entry.points) || 0;
+        if (cup) lbCountUp(cup, pts, 700 + i * 30);
+        if (bar) {
+          anime.animate(bar, {
+            width: ['0%', Math.round((pts / maxPts) * 100) + '%'],
+            duration: 800 + i * 30,
+            delay: 120 + i * 40,
+            ease: 'outExpo'
+          });
+        }
+      });
+    }
+
+    function lbIsMe(row) {
+      const me = currentUser || {};
+      return !!(me.userId && row && String(row.userId) === String(me.userId));
+    }
+
+    function renderLbMyRank(list, isWeek) {
+      const el = document.getElementById("lbMyRank");
+      if (!el) return;
+      const me = currentUser || {};
+      if (!me.userId) { el.style.display = 'none'; el.innerHTML = ''; return; }
+      const myRow = (list || []).find(r => String(r.userId) === String(me.userId));
+      if (!myRow) {
+        el.style.display = '';
+        el.innerHTML = `<div style="display:flex; justify-content:space-between; width:100%;">
+          <span>你還沒有貢獻紀錄</span><span>在群組 @威寶 登記事項即可獲得分數</span></div>`;
+        return;
+      }
+      el.innerHTML = `<div style="display:flex; justify-content:space-between; width:100%;">
+        <span>我的排名：第 ${myRow.rank} 名</span>
+        <span>${lbEscape(myRow.name || '')} ・ ${myRow.points} 分（${myRow.taskCount} 筆）</span></div>`;
+      el.style.display = '';
+    }
 
     function backToAiInput() {
       const stepInput = document.getElementById("aiStepInput");
@@ -6643,6 +7821,209 @@
     }
     window.updateAiCharCounter = updateAiCharCounter;
 
+    /* ===== AI 附件上傳 (圖片 / PDF) ===== */
+    // 限制值與後端 normalizeAttachments 一致；後端仍會重新驗證，前端僅為即時回饋
+    const AI_ATTACH_MAX_COUNT = 3;
+    const AI_ATTACH_MAX_BYTES = 5 * 1024 * 1024;
+    const AI_ATTACH_MAX_TOTAL = 10 * 1024 * 1024;
+    const AI_ATTACH_MIME = [
+      'image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'image/gif',
+      'application/pdf'
+    ];
+    // 待送出附件：{ id, file, mimeType, name, size, dataUrl }
+    let aiAttachments = [];
+
+    function formatBytes(n) {
+      if (n < 1024) return `${n} B`;
+      if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+      return `${(n / 1024 / 1024).toFixed(1)} MB`;
+    }
+
+    function aiAttachTotalBytes() {
+      return aiAttachments.reduce((sum, a) => sum + (a.size || 0), 0);
+    }
+
+    function updateAiAttachCounter() {
+      const counter = document.getElementById("aiAttachCounter");
+      if (!counter) return;
+      counter.innerText = `${aiAttachments.length} / ${AI_ATTACH_MAX_COUNT} 個`;
+      counter.style.color = aiAttachments.length >= AI_ATTACH_MAX_COUNT ? '#ef4444' : '#64748b';
+    }
+
+    function renderAiAttachList() {
+      const listEl = document.getElementById("aiAttachList");
+      if (!listEl) return;
+      listEl.innerHTML = '';
+      updateAiAttachCounter();
+
+      aiAttachments.forEach((att) => {
+        const row = document.createElement("div");
+        row.className = "ai-attach-item";
+
+        // 預覽縮圖 (PDF 顯示標籤)
+        let thumbHtml;
+        if (att.mimeType === 'application/pdf') {
+          thumbHtml = `<div class="ai-attach-thumb">PDF</div>`;
+        } else {
+          thumbHtml = `<img class="ai-attach-thumb" src="${att.dataUrl}" alt="${escapeHtml(att.name)}">`;
+        }
+
+        const info = document.createElement("div");
+        info.className = "ai-attach-info";
+        const nameEl = document.createElement("div");
+        nameEl.className = "ai-attach-name";
+        nameEl.textContent = att.name;
+        nameEl.title = att.name;
+        const metaEl = document.createElement("div");
+        metaEl.className = "ai-attach-meta";
+        metaEl.textContent = `${att.mimeType} ｜ ${formatBytes(att.size)}`;
+        info.appendChild(nameEl);
+        info.appendChild(metaEl);
+
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "ai-attach-remove";
+        removeBtn.innerHTML = "&times;";
+        removeBtn.title = "移除此附件";
+        removeBtn.setAttribute("aria-label", `移除 ${att.name}`);
+        removeBtn.onclick = () => removeAiAttachment(att.id);
+
+        row.innerHTML = thumbHtml;
+        row.appendChild(info);
+        row.appendChild(removeBtn);
+        listEl.appendChild(row);
+
+        // 逐張淡入滑入動畫
+        if (window.anime && typeof anime.animate === 'function') {
+          anime.animate(row, {
+            opacity: [0, 1],
+            translateX: [-12, 0],
+            duration: 260,
+            ease: 'outQuad',
+          });
+        }
+      });
+    }
+
+    function removeAiAttachment(id) {
+      aiAttachments = aiAttachments.filter(a => a.id !== id);
+      renderAiAttachList();
+    }
+
+    // 將 File 讀成 base64，帶入待送附件陣列
+    function acceptAiFiles(fileList) {
+      const files = Array.from(fileList || []);
+      if (!files.length) return;
+
+      const rejected = [];
+      const accepted = [];
+
+      for (const file of files) {
+        const mimeType = (file.type || '').toLowerCase();
+
+        if (!AI_ATTACH_MIME.includes(mimeType)) {
+          rejected.push(`${file.name}：不支援的格式`);
+          continue;
+        }
+        if (aiAttachments.length + accepted.length >= AI_ATTACH_MAX_COUNT) {
+          rejected.push(`${file.name}：超過 ${AI_ATTACH_MAX_COUNT} 個上限`);
+          continue;
+        }
+        if (file.size > AI_ATTACH_MAX_BYTES) {
+          rejected.push(`${file.name}：超過單檔 5MB`);
+          continue;
+        }
+        const projectedTotal = aiAttachTotalBytes()
+          + accepted.reduce((s, f) => s + f.size, 0) + file.size;
+        if (projectedTotal > AI_ATTACH_MAX_TOTAL) {
+          rejected.push(`${file.name}：附件總量超過 10MB`);
+          continue;
+        }
+        accepted.push(file);
+      }
+
+      if (!accepted.length) {
+        if (rejected.length) {
+          customAlert(`以下檔案無法加入：\n${rejected.join('\n')}`, "無法上傳");
+        }
+        return;
+      }
+
+      let remaining = accepted.length;
+      let failed = 0;
+      accepted.forEach((file) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result || '');
+          const base64 = dataUrl.split(',')[1] || '';
+          if (!base64) {
+            failed++;
+          } else {
+            aiAttachments.push({
+              id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+              name: file.name || '未命名檔案',
+              size: file.size,
+              mimeType: (file.type || '').toLowerCase(),
+              dataUrl,
+              base64,
+            });
+          }
+          remaining--;
+          if (remaining === 0) {
+            renderAiAttachList();
+            const msgs = [];
+            if (rejected.length) msgs.push(...rejected);
+            if (failed) msgs.push(`有 ${failed} 個檔案讀取失敗`);
+            if (msgs.length) customAlert(`以下檔案無法加入：\n${msgs.join('\n')}`, "無法上傳");
+          }
+        };
+        reader.onerror = () => {
+          failed++;
+          remaining--;
+          if (remaining === 0) {
+            renderAiAttachList();
+            const msgs = [...rejected];
+            if (failed) msgs.push(`有 ${failed} 個檔案讀取失敗`);
+            if (msgs.length) customAlert(`以下檔案無法加入：\n${msgs.join('\n')}`, "無法上傳");
+          }
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function handleAiAttachChange(fileList) {
+      acceptAiFiles(fileList);
+      // 清空 input，允許重複選同一個檔案
+      const input = document.getElementById("aiAttachInput");
+      if (input) input.value = '';
+    }
+    window.handleAiAttachChange = handleAiAttachChange;
+
+    function clearAiAttachments() {
+      aiAttachments = [];
+      renderAiAttachList();
+    }
+    window.clearAiAttachments = clearAiAttachments;
+
+    // 拖放上傳
+    (function initAiAttachDropzone() {
+      const dz = document.getElementById("aiAttachDropzone");
+      if (!dz) return;
+      ['dragenter', 'dragover'].forEach(ev => dz.addEventListener(ev, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dz.classList.add('is-dragover');
+      }));
+      ['dragleave', 'drop'].forEach(ev => dz.addEventListener(ev, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dz.classList.remove('is-dragover');
+      }));
+      dz.addEventListener('drop', (e) => {
+        if (e.dataTransfer && e.dataTransfer.files) acceptAiFiles(e.dataTransfer.files);
+      });
+    })();
+
     async function startAiParse() {
       if (!isUserLoggedIn()) {
         showLoginGate("請先使用 LINE 登入後再進行 AI 解析。");
@@ -6650,8 +8031,9 @@
       }
       const inputEl = document.getElementById("aiRawMessageInput") || document.getElementById("aiRawTextInput");
       const text = (inputEl ? inputEl.value : "").trim();
-      if (!text) {
-        await customAlert("請輸入或貼上要解析的通知或聯絡事項文字！", "提示");
+      // 文字與附件至少要有一項
+      if (!text && aiAttachments.length === 0) {
+        await customAlert("請貼上要解析的訊息文字，或上傳課表／聯絡簿照片！", "提示");
         return;
       }
       if (text.length > 500) {
@@ -6688,7 +8070,13 @@
         const res = await fetch('/api/ai/parse-tasks', {
           method: 'POST',
           headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ message: text, text: text, turnstileToken: token })
+          body: JSON.stringify({
+            message: text,
+            text: text,
+            turnstileToken: token,
+            // 只送出必要欄位，不傳 dataUrl 避免重複傳輸
+            attachments: aiAttachments.map(a => ({ mimeType: a.mimeType, data: a.base64 }))
+          })
         });
 
         if (res.status === 401 || res.status === 403) {
@@ -6721,7 +8109,12 @@
 
         const tasks = json.data?.tasks || json.tasks || [];
         if (!tasks.length) {
-          await customAlert("AI 未在該段文字中解析出具體的課堂待辦事項，請檢查文字內容或補充資訊。", "未解析出事項");
+          await customAlert(
+            aiAttachments.length
+              ? "AI 未從這些檔案中解析出具體的課堂待辦事項，請確認照片是否清晰、內容完整，或補充文字說明。"
+              : "AI 未在該段文字中解析出具體的課堂待辦事項，請檢查文字內容或補充資訊。",
+            "未解析出事項"
+          );
           if (window.turnstile && turnstileWidgetId !== null) {
             window.turnstile.reset(turnstileWidgetId);
             currentTurnstileToken = "";
@@ -6740,6 +8133,8 @@
         const stepConfirm = document.getElementById("aiStepConfirm");
         if (stepInput) stepInput.style.display = "none";
         if (stepConfirm) stepConfirm.style.display = "block";
+        // 附件僅供本次解析使用，解析完成後即釋放 base64 記憶體
+        clearAiAttachments();
       } catch (e) {
         console.error("AI parse error:", e);
         await customAlert("無法連線至伺服器或網路錯誤：" + (e.message || "請稍後再試"), "連線失敗");
@@ -6976,6 +8371,7 @@
 
         let addedCount = 0;
         let skippedCount = 0;
+        let addedPoints = 0;
 
         chosen.forEach(item => {
           const fullKey = item.full_key || `w${item.week_num || item.week}_${item.slot_key}`;
@@ -7002,21 +8398,35 @@
 
           todosData[fullKey].push({
             text: finalTaskText,
+            category: item.category,
             done: false,
             author: authorObj,
             createdAt: nowIso
           });
           addedCount++;
+          addedPoints += contribPointsFor(item.category);
         });
 
         saveTodos();
         updateWeekView();
         closeAiImportModal();
 
+        // 貢獻分數增加動畫（累加本批所有事項的分數；無 userId 時後端不計分，故不顯示）
+        if (addedPoints > 0 && String(authorObj.userId || "").trim()) {
+          try {
+            showContribBurst(addedPoints, {
+              label: addedCount > 1 ? `貢獻分數增加（${addedCount} 項）` : "貢獻分數增加",
+              name: authorObj.name
+            });
+          } catch (e) {
+            // 動畫失敗不影響主要流程
+          }
+        }
+
         if (addedCount > 0 && skippedCount > 0) {
-          await customAlert(`已成功加入 ${addedCount} 項事項（已自動略過 ${skippedCount} 項重複事項）。`, "加入完成");
+          showUndoToast(`已加入 ${addedCount} 項事項（略過 ${skippedCount} 項重複）`);
         } else if (addedCount > 0) {
-          await customAlert(`已成功將 ${addedCount} 項事項加入課表！`, "加入完成");
+          showUndoToast(`已將 ${addedCount} 項事項加入課表`);
         } else {
           await customAlert(`所選事項在該時段/項目中皆已存在，未重複加入。`, "略過重複事項");
         }
