@@ -25,7 +25,7 @@ async function runTest() {
     }
   ];
 
-  const flexCard = createAiTaskConfirmationCard(mockTasks, 'mock_task_123', 'http://localhost:3001');
+  const flexCard = createAiTaskConfirmationCard(mockTasks, 'http://localhost:3001', '測試同學');
   const cardJson = JSON.stringify(flexCard);
   // 表情符號 Regex 檢查
   const emojiRegex = /[\u{1F300}-\u{1F6FF}\u{1F900}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
@@ -35,12 +35,31 @@ async function runTest() {
     flexCard.type === 'flex' &&
     flexCard.contents.body.contents.length === 2 &&
     flexCard.contents.footer.contents[0].action.type === 'uri' &&
-    flexCard.contents.footer.contents[0].action.uri.includes('confirm-task.html?id=mock_task_123') &&
+    flexCard.contents.footer.contents[0].action.label === '查看新增的事項' &&
+    flexCard.contents.footer.contents[0].action.uri === 'http://localhost:3001' &&
     !hasEmoji
   ) {
-    console.log('PASS: Flex 確認卡片結構正確：無表情符號、純跳轉核對頁面 URI，無聊天室發言干擾');
+    console.log('PASS: Flex 已登記卡片結構正確：按鈕為「查看新增的事項」、無表情符號、跳轉首頁 URI');
   } else {
-    console.error('FAIL: Flex 確認卡片結構異常或包含表情符號', cardJson);
+    console.error('FAIL: Flex 卡片結構異常或包含表情符號', cardJson);
+    process.exit(1);
+  }
+
+  console.log('\n--- 1.1 測試 AI 刪除事項卡片產出 ---');
+  const { createAiTaskDeletionCard } = require('./line');
+  const delCard = createAiTaskDeletionCard(mockTasks, 'http://localhost:3001', '測試同學');
+  const delCardJson = JSON.stringify(delCard);
+  const hasDelEmoji = emojiRegex.test(delCardJson);
+
+  if (
+    delCard.type === 'flex' &&
+    delCard.contents.header.contents[0].text === 'AI 課堂事項已刪除' &&
+    delCard.contents.footer.contents[0].action.label === '查看課表與待辦事項' &&
+    !hasDelEmoji
+  ) {
+    console.log('PASS: Flex 刪除卡片結構正確：標題為「AI 課堂事項已刪除」、無表情符號');
+  } else {
+    console.error('FAIL: Flex 刪除卡片結構異常', delCardJson);
     process.exit(1);
   }
 

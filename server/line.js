@@ -747,9 +747,26 @@ function createUserProfileCard(userId, siteUrl = 'https://smartreminder-cwaw.onr
 }
 
 /**
- * 建立 AI 課堂事項防呆確認 Flex 卡片
+ * 建立 AI 課堂事項已登記 Flex 卡片（原核對確認卡片，現已直接加入，按鈕改為查看新增的事項）
  */
-function createAiTaskConfirmationCard(tasks, taskId, siteUrl = 'https://smartreminder-cwaw.onrender.com') {
+function createAiTaskConfirmationCard(tasks, taskIdOrSiteUrl, maybeSiteUrl = 'https://smartreminder-cwaw.onrender.com', options = {}) {
+  let siteUrl = 'https://smartreminder-cwaw.onrender.com';
+  let authorName = '';
+
+  if (typeof taskIdOrSiteUrl === 'string' && (taskIdOrSiteUrl.startsWith('http://') || taskIdOrSiteUrl.startsWith('https://'))) {
+    siteUrl = taskIdOrSiteUrl;
+    if (typeof maybeSiteUrl === 'string' && !maybeSiteUrl.startsWith('http')) {
+      authorName = maybeSiteUrl;
+    }
+  } else {
+    if (typeof maybeSiteUrl === 'string' && (maybeSiteUrl.startsWith('http://') || maybeSiteUrl.startsWith('https://'))) {
+      siteUrl = maybeSiteUrl;
+    }
+    if (options && options.authorName) {
+      authorName = options.authorName;
+    }
+  }
+
   const contents = (tasks || []).slice(0, 6).map(t => {
     const isExam = t.category === 'exam';
     const isHw = t.category === 'homework';
@@ -814,11 +831,10 @@ function createAiTaskConfirmationCard(tasks, taskId, siteUrl = 'https://smartrem
   });
 
   const cleanSiteUrl = (siteUrl || 'https://smartreminder-cwaw.onrender.com').replace(/\/+$/, '');
-  const confirmUrl = `${cleanSiteUrl}/confirm-task.html?id=${encodeURIComponent(taskId)}`;
 
   return {
     type: 'flex',
-    altText: `AI 課堂事項偵測：辨識到 ${tasks.length} 筆排程，請點擊連結至網頁核對確認`,
+    altText: `AI 課堂事項已登記：已新增 ${tasks.length} 筆事項至課表`,
     contents: {
       type: 'bubble',
       size: 'mega',
@@ -830,14 +846,16 @@ function createAiTaskConfirmationCard(tasks, taskId, siteUrl = 'https://smartrem
         contents: [
           {
             type: 'text',
-            text: 'AI 課堂事項偵測',
+            text: 'AI 課堂事項已登記',
             color: '#FFFFFF',
             weight: 'bold',
             size: 'md'
           },
           {
             type: 'text',
-            text: '已自群組訊息辨識出以下排程，請前往網頁核對確認：',
+            text: authorName
+              ? `已由「${authorName}」直接登記以下排程至課表：`
+              : '已自群組訊息辨識並直接登記以下排程至課表：',
             color: '#94A3B8',
             size: 'xs',
             margin: 'xs',
@@ -864,8 +882,8 @@ function createAiTaskConfirmationCard(tasks, taskId, siteUrl = 'https://smartrem
             height: 'sm',
             action: {
               type: 'uri',
-              label: '前往網頁核對並加入',
-              uri: confirmUrl
+              label: '查看新增的事項',
+              uri: cleanSiteUrl
             }
           }
         ]
@@ -873,6 +891,133 @@ function createAiTaskConfirmationCard(tasks, taskId, siteUrl = 'https://smartrem
     }
   };
 }
+
+/**
+ * 建立 AI 課堂事項已刪除 Flex 卡片
+ */
+function createAiTaskDeletionCard(items, siteUrl = 'https://smartreminder-cwaw.onrender.com', authorName = '') {
+  const cleanSiteUrl = (siteUrl || 'https://smartreminder-cwaw.onrender.com').replace(/\/+$/, '');
+  const contents = (items || []).slice(0, 8).map(it => {
+    const rawText = it.text || it.content || '';
+    const cleanText = rawText.replace(/^[\[［]\s*[^\]］]+[\]］]\s*/, '').trim();
+    const periodText = it.period_name || (it.period === 9 ? '其他事項' : (it.period ? `第${it.period}節` : ''));
+    const timeText = it.day_name ? `${it.day_name} ${periodText}`.trim() : (it.slot_key || '');
+
+    return {
+      type: 'box',
+      layout: 'vertical',
+      backgroundColor: '#FEF2F2',
+      cornerRadius: 'md',
+      paddingAll: 'md',
+      margin: 'md',
+      contents: [
+        {
+          type: 'box',
+          layout: 'horizontal',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          contents: [
+            {
+              type: 'text',
+              text: timeText || '課表事項',
+              size: 'xs',
+              color: '#991B1B',
+              weight: 'bold'
+            },
+            {
+              type: 'box',
+              layout: 'horizontal',
+              backgroundColor: '#FEE2E2',
+              cornerRadius: 'sm',
+              paddingStart: 'sm',
+              paddingEnd: 'sm',
+              paddingTop: 'xs',
+              paddingBottom: 'xs',
+              contents: [
+                {
+                  type: 'text',
+                  text: '已刪除',
+                  size: 'xxs',
+                  color: '#DC2626',
+                  weight: 'bold'
+                }
+              ]
+            }
+          ]
+        },
+        {
+          type: 'text',
+          text: it.subject ? `${it.subject}：${cleanText}` : cleanText,
+          size: 'sm',
+          weight: 'bold',
+          color: '#1E293B',
+          wrap: true,
+          margin: 'sm'
+        }
+      ]
+    };
+  });
+
+  return {
+    type: 'flex',
+    altText: `AI 課堂事項已刪除：已自課表移除 ${items.length} 筆事項`,
+    contents: {
+      type: 'bubble',
+      size: 'mega',
+      header: {
+        type: 'box',
+        layout: 'vertical',
+        backgroundColor: '#0F172A',
+        paddingAll: 'lg',
+        contents: [
+          {
+            type: 'text',
+            text: 'AI 課堂事項已刪除',
+            color: '#FFFFFF',
+            weight: 'bold',
+            size: 'md'
+          },
+          {
+            type: 'text',
+            text: authorName
+              ? `已由「${authorName}」自課表移除以下事項：`
+              : '已自課表成功移除以下事項：',
+            color: '#94A3B8',
+            size: 'xs',
+            margin: 'xs',
+            wrap: true
+          }
+        ]
+      },
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: 'md',
+        contents: contents
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        spacing: 'sm',
+        paddingAll: 'md',
+        contents: [
+          {
+            type: 'button',
+            style: 'primary',
+            color: '#0F172A',
+            height: 'sm',
+            action: {
+              type: 'uri',
+              label: '查看課表與待辦事項',
+              uri: cleanSiteUrl
+            }
+          }
+        ]
+      }
+    }
+  };
+}
+
 
 async function getLineUserProfile(token, userId, groupId = null) {
   if (!token || !userId) return null;
@@ -1017,5 +1162,6 @@ module.exports = {
   createGroupInfoCard,
   createUserProfileCard,
   createAiTaskConfirmationCard,
+  createAiTaskDeletionCard,
   getLineUserProfile
 };

@@ -352,13 +352,58 @@ function normalizeAttachments(rawAttachments) {
 }
 
 /**
- * 使用 Gemini AI 將群組訊息解析為課表待辦事項
+ * 將現有的待辦事項格式化為提供給 AI 參考的比對清單（附帶 ID，供刪除比對使用）
+ */
+function formatExistingTodosForPrompt(allTodos) {
+  if (!allTodos || typeof allTodos !== 'object') return '';
+  const lines = [];
+  const seen = new Set();
+  const DAY_NAMES = ['', '星期一', '星期二', '星期三', '星期四', '星期五'];
+
+  for (const [key, list] of Object.entries(allTodos)) {
+    if (!Array.isArray(list) || list.length === 0) continue;
+    const m = key.match(/^w(\d+)_(\d+)-(\d+)$/);
+    if (!m) continue;
+    const week = parseInt(m[1], 10);
+    const p1 = parseInt(m[2], 10);
+    const p2 = parseInt(m[3], 10);
+
+    // standard key: period-day, legacy: day-period
+    let period = p1;
+    let day = p2;
+    if (p1 >= 1 && p1 <= 5 && (p2 > 5 || p2 === 9 || p2 === 6 || p2 === 7)) {
+      day = p1;
+      period = p2;
+    }
+
+    const dayName = DAY_NAMES[day] || `星期${day}`;
+    const periodName = period === 9 ? '其他事項' : `第${period}節`;
+    const subject = SCHEDULE_MATRIX[day]?.[period] || '';
+
+    list.forEach((item, idx) => {
+      const text = item.text || item.content || '';
+      const sig = `${week}_${day}_${period}_${text}`;
+      if (seen.has(sig)) return;
+      seen.add(sig);
+
+      const id = `${key}_${idx}`;
+      const subjStr = subject ? ` (${subject})` : '';
+      lines.push(`- [ID: ${id}] 第${week}週 ${dayName} ${periodName}${subjStr}：${text}`);
+    });
+  }
+
+  return lines.length > 0 ? lines.join('\n') : '';
+}
+
+/**
+ * 使用 Gemini AI 將群組訊息解析為課表待辦事項（支援新增與刪除事項）
  * @param {string} rawMessage 文字內容 (可為空字串，若有提供附件時)
  * @param {string|null} customApiKey 自訂 API Key
  * @param {Array<{mimeType:string, data:string}>} attachments 圖片 / PDF 附件 (base64)
+ * @param {object} options 額外設定 (例如 { allTodos: {...} })
  * 限制傳入 AI 的文字長度（上限 500 字元，超過即阻擋）
  */
-async function parseTasksWithGemini(rawMessage, customApiKey = null, attachments = []) {
+async function parseTasksWithGemini(rawMessage, customApiKey = null, attachments = [], options = {}) {
   const text = (typeof rawMessage === 'string' ? rawMessage : '').trim();
   const files = normalizeAttachments(attachments);
 
@@ -386,6 +431,8 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null, attachments
   const todayWeek = calcWeekNum(todayStr);
   const todayDowName = DAY_NAMES[todayDow] || '星期六';
 
+  const existingTodosPrompt = options && options.allTodos ? formatExistingTodosForPrompt(options.allTodos) : '';
+
   const systemPrompt = `
 你是台灣建國中學高二10班的課表管理 AI 助理。
 當前基準年份為 2026 年（115學年度第一學期，學期開始日為 2026-08-31）。
@@ -393,6 +440,7 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null, attachments
 請根據今天 (${todayStr}) 進行精準相對時間推算：
 - 若訊息提及「明天」，日期即為 ${todayStr} 隔天。
 - 若訊息提及「下禮拜一」或「下週一」，請計算自今天 (${todayStr}, ${todayDowName}) 算起的下一個星期一正確日期。
+- 若訊息提及「這週五」或「星期五」，請推算本週星期五之正確日期。
 高二10班每週課表架構（第1至第7節為課堂課程；「其他事項」非課程/非課堂，代號 period: 9）：
 - 星期一 (Day 1): 1節 選修化學-物質與能, 2節 選修化學-物質與能, 3節 體育, 4節 國語文, 5節 數學, 6節 數學, 7節 基本設計
 - 星期二 (Day 2): 1節 選修物理-力學一, 2節 選修物理-力學一, 3節 英語文, 4節 英語文, 5節 國語文, 6節 數學, 7節 數學
@@ -404,54 +452,72 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null, attachments
 注意：每日最下方皆提供「其他事項」（非課堂，代號 period: 9），收錄非特定課程事項、放學後待辦、行政通知與生活雜項等。
 
 任務要求：
-分析使用者貼上的通知訊息，拆解成各單項待辦，並根據科目關鍵字匹配至最正確的日期與課堂或待辦事項。
+判斷使用者訊息之意圖為【新增課表事項】或是【刪除/取消課表事項】。
 
-重要解析規則：
-1. 日期推斷：
-   - 訊息若含區間或日期（如「9/29-10/2(二)A (三)B (四)C」），請推導各項目正確日期（2026-09-29 是週二、2026-09-30 是週三、2026-10-01 是週四）。
-   - 若寫「10/6(二)」，日期為「2026-10-06」。
-   - 日期一律使用標準 YYYY-MM-DD 格式。
-2. 科目與時段/項目對應：
-   - 包含「講義」、「L1/L2/L3單字片語」、「學資Unit...」、「ALL+雜誌」等明顯屬於「英語文」。
-   - 包含「物理」、「力學」屬於「物理」或「選修物理」。
-   - 包含「化學」、「物質與能」屬於「化學」或「選修化學」。
-   - 包含「數學」屬於「數學」。
-   - 包含「國文」、「國語文」屬於「國語文」。
-   - 在該日期的課表中，選取該科目對應的節次（若該科目有連堂，優先填在第一堂課；如週二英語文為第3、4節，則填第3節）。
-   - 「其他事項」不是一堂課！若事項不屬於任何課堂科目，或為放學後、行政通知、班費/繳費、全日通用待辦等，請歸入「其他事項」（此時 period 填 9，period_name 填 "其他事項"，subject 填 "其他事項"，切勿寫成「第9節」或「課堂」）。
-3. 複合事項徹底拆解（最重要核心原則）：
-   - 同一行或同一個句子內，若包含多個不同動作、目的或類別（例如同時有「收/交/檢查作業」與「考試/測驗」，或「帶物品」與「考試」），**必須嚴格拆解為獨立的多筆事項，絕對禁止合併為單一事項**！
-   - 常見複合句式拆解規範：
-     * 「收數學學資1-3考1-3」-> 包含作業與考試，必須拆為 2 筆：
-       1) category: "homework", category_tag: "作業", content: "收數學學資1-3"
-       2) category: "exam", category_tag: "考試", content: "考1-3"
-     * 「交英文作文考L3單字」-> 拆為 2 筆：
-       1) category: "homework", category_tag: "作業", content: "交英文作文"
-       2) category: "exam", category_tag: "考試", content: "考L3單字"
-     * 「帶化學講義考化學」-> 拆為 2 筆：
-       1) category: "bring", category_tag: "帶東西", content: "化學講義"
-       2) category: "exam", category_tag: "考試", content: "考化學"
-     * 「考1-3收學資」-> 拆為 2 筆：
-       1) category: "exam", category_tag: "考試", content: "考1-3"
-       2) category: "homework", category_tag: "作業", content: "收學資"
-   - 任何「收...考...」、「交...考...」、「帶...考...」均須分別獨立指派正確的 category，切勿合為一體。
-4. 類別判定 (category 與 category_tag)：
-   - 考試/測驗/小考/模考 -> category: "exam", category_tag: "考試"
-   - 作業/習作/練習/學習單/檢查/報告/收/交 -> category: "homework", category_tag: "作業"
-   - 帶來/講義/器材/課本/工具 -> category: "bring", category_tag: "帶東西"
-   - 其他提醒事項 -> category: "course", category_tag: "事項"
-5. 最終標題 (content 與 text)：
-   - 請直接輸出純淨的事項內容，不要包含中括號前綴（如 [考]、[作] 等），因為前端已具備類別徽章。
-   - 去除「(二)」、「(三)」、「🫵」等重複日期標記或 Emoji。
-   - 範例："收數學學資1-3"、"考1-3"、"L1講義"、"檢查檢討學資Unit29-40"。
-6. 槽位鍵：
-   - slot_key: "\${period}-\${day_of_week}" (例如第 3 節星期二為 "3-2")。
-7. 每筆事項字數精簡規範（極重要）：
-   - 因課表欄位與畫面空間有限，**每筆待辦事項的標題 (content 與 text) 必須嚴格精簡在 15 至 20 個中文字以內**！
-   - 若原始通知內容過長（例如「必修2-1~2-3 (化學方程式) 及選修1-1~1-3」），**必須主動精簡摘錄核心重點**（例如濃縮為「必修2-1~2-3、選修1-1」），禁止直接抄錄過長冗贅之整段描述，確保文字在任何裝置都能完整顯示而不被截斷。
+1. 意圖判定規範：
+- 【刪除/取消事項】(action: "delete")：
+  若訊息含有「刪除」、「取消」、「不用考了」、「免交」、「不用交了」、「不用帶」、「不考了」、「刪掉」、「不要考」、「不用寫」等表示刪除、取消或免除之意圖。
+- 【新增事項】(action: "add")：
+  若訊息提供新的課堂通知、小考、作業、攜帶物品或聯絡簿等待辦事項。
 
-請一律回傳嚴格的 JSON 物件格式（內容不可含任何表情符號）：
+2. 若為【刪除事項】(action: "delete")：
+請根據使用者描述的時間（日期、星期、節次）、科目、類別或文字關鍵字，並對照下方「現有已登記事項清單」：
+- 若在「現有已登記事項清單」中有找到符合欲刪除的事項，請將該事項方括號中的 ID（例如 w5_3-4_0）放入 matched_ids 陣列中。
+- 同時請填寫 delete_criteria 物件以協助系統比對：
+  * week_num: 週次（數字，若未指定則填 null）
+  * day_of_week: 星期幾（數字 1~5，星期一為1，星期五為5；若未指定填 null）
+  * period: 節次（數字 1~7 或 9，若未指定填 null）
+  * subject: 科目名稱（字串，例如 "數學"，未提及填 null）
+  * category: "exam" | "homework" | "bring" | "all" | null
+  * keywords: 欲刪除事項內容之關鍵字陣列（例如 ["第二單元", "1-3"]）
+- tasks 陣列填空陣列 []。
+- 回傳 JSON 範例：
 {
+  "action": "delete",
+  "summary": "刪除明天第三節數學考試",
+  "matched_ids": ["w5_3-4_0"],
+  "delete_criteria": {
+    "week_num": 5,
+    "day_of_week": 4,
+    "period": 3,
+    "subject": "數學",
+    "category": "exam",
+    "keywords": ["第二單元"]
+  },
+  "tasks": []
+}
+
+3. 若為【新增事項】(action: "add")：
+重要解析規則：
+- 日期推斷：
+  * 訊息若含區間或日期（如「9/29-10/2(二)A (三)B (四)C」），請推導各項目正確日期（2026-09-29 是週二、2026-09-30 是週三、2026-10-01 是週四）。
+  * 若寫「10/6(二)」，日期為「2026-10-06」。
+  * 日期一律使用標準 YYYY-MM-DD 格式。
+- 科目與時段/項目對應：
+  * 包含「講義」、「L1/L2/L3單字片語」、「學資Unit...」、「ALL+雜誌」等明顯屬於「英語文」。
+  * 包含「物理」、「力學」屬於「物理」或「選修物理」。
+  * 包含「化學」、「物質與能」屬於「化學」或「選修化學」。
+  * 包含「數學」屬於「數學」。
+  * 包含「國文」、「國語文」屬於「國語文」。
+  * 在該日期的課表中，選取該科目對應的節次（若該科目有連堂，優先填在第一堂課；如週二英語文為第3、4節，則填第3節）。
+  * 「其他事項」不是一堂課！若事項不屬於任何課堂科目，或為放學後、行政通知、班費/繳費、全日通用待辦等，請歸入「其他事項」（此時 period 填 9，period_name 填 "其他事項"，subject 填 "其他事項"，切勿寫成「第9節」或「課堂」）。
+- 複合事項徹底拆解（最重要核心原則）：
+  * 同一行或同一個句子內，若包含多個不同動作、目的或類別（例如同時有「收/交/檢查作業」與「考試/測驗」，或「帶物品」與「考試」），**必須嚴格拆解為獨立的多筆事項，絕對禁止合併為單一事項**！
+- 類別判定 (category 與 category_tag)：
+  * 考試/測驗/小考/模考 -> category: "exam", category_tag: "考試"
+  * 作業/習作/練習/學習單/檢查/報告/收/交 -> category: "homework", category_tag: "作業"
+  * 帶來/講義/器材/課本/工具 -> category: "bring", category_tag: "帶東西"
+  * 其他提醒事項 -> category: "course", category_tag: "事項"
+- 最終標題 (content 與 text)：
+  * 請直接輸出純淨的事項內容，不要包含中括號前綴（如 [考]、[作] 等），因為前端已具備類別徽章。
+  * 去除「(二)」、「(三)」、「🫵」等重複日期標記或 Emoji。
+- 槽位鍵：slot_key 為 "\${period}-\${day_of_week}"。
+- 每筆事項字數精簡規範（極重要）：
+  * 每筆待辦事項的標題 (content 與 text) 必須嚴格精簡在 15 至 20 個中文字以內！
+  * 若原始通知內容過長，必須主動精簡摘錄核心重點，禁止直接抄錄過長冗贅之整段描述。
+- 回傳 JSON 範例：
+{
+  "action": "add",
   "summary": "一句話簡述解析結果",
   "detected_subject": "主要學科名稱（例如 數學）",
   "tasks": [
@@ -488,13 +554,16 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null, attachments
   const candidateModels = await discoverUsableGeminiModels(apiKey);
   let lastErr = null;
 
-  // 組出給模型看的「使用者輸入」描述：文字區塊 + 附件說明
+  // 組出給模型看的「使用者輸入」描述：文字區塊 + 現有事項 + 附件說明
   const describeInput = () => {
     const lines = [];
     if (sanitizedMessage) {
       lines.push(`文字訊息內容：\n"""\n${sanitizedMessage}\n"""`);
     } else {
       lines.push('（本次未提供文字，請直接解析後方的附件影像／文件）');
+    }
+    if (existingTodosPrompt) {
+      lines.push(`目前課表中已登記事項清單（供刪除比對使用）：\n${existingTodosPrompt}`);
     }
     if (files.length > 0) {
       lines.push(
@@ -577,7 +646,27 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null, attachments
         throw new Error('Gemini 回傳之 JSON 解析失敗: ' + pe.message);
       }
 
-      if (!parsedData || !Array.isArray(parsedData.tasks)) {
+      if (!parsedData || typeof parsedData !== 'object') {
+        throw new Error('Gemini 回傳格式不符合 JSON 物件規範');
+      }
+
+      // 檢查是否為刪除動作
+      const isDelete = parsedData.action === 'delete' ||
+        (Array.isArray(parsedData.matched_ids) && parsedData.matched_ids.length > 0) ||
+        (parsedData.delete_criteria && typeof parsedData.delete_criteria === 'object' && Object.values(parsedData.delete_criteria).some(v => v !== null && v !== undefined && (!Array.isArray(v) || v.length > 0)));
+
+      if (isDelete) {
+        return {
+          success: true,
+          action: 'delete',
+          summary: parsedData.summary || '刪除課表事項',
+          matched_ids: Array.isArray(parsedData.matched_ids) ? parsedData.matched_ids : [],
+          delete_criteria: parsedData.delete_criteria || {},
+          tasks: []
+        };
+      }
+
+      if (!Array.isArray(parsedData.tasks)) {
         throw new Error('Gemini 回傳格式不符合 tasks 陣列規範');
       }
 
@@ -657,6 +746,7 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null, attachments
 
       return {
         success: true,
+        action: 'add',
         summary: parsedData.summary || `成功解析出 ${processedTasks.length} 筆事項`,
         detected_subject: parsedData.detected_subject || '待辦事項',
         tasks: processedTasks
@@ -673,6 +763,7 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null, attachments
 module.exports = {
   getGeminiApiKey,
   parseTasksWithGemini,
+  formatExistingTodosForPrompt,
   normalizeAttachments,
   MAX_AI_INPUT_CHARS,
   MAX_ATTACHMENT_COUNT,
@@ -682,3 +773,4 @@ module.exports = {
   SCHEDULE_MATRIX,
   PERIOD_INFOS
 };
+

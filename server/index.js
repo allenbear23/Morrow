@@ -40,6 +40,7 @@ const {
   createGroupInfoCard,
   createUserProfileCard,
   createAiTaskConfirmationCard,
+  createAiTaskDeletionCard,
   getLineUserProfile
 } = require('./line');
 const {
@@ -64,7 +65,7 @@ const {
   SEAT_MIN,
   SEAT_MAX
 } = require('./security');
-const { parseTasksWithGemini, normalizeAttachments, MAX_AI_INPUT_CHARS, MAX_ATTACHMENT_COUNT, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_TOTAL_BYTES } = require('./aiParser');
+const { parseTasksWithGemini, normalizeAttachments, MAX_AI_INPUT_CHARS, MAX_ATTACHMENT_COUNT, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_TOTAL_BYTES, SCHEDULE_MATRIX } = require('./aiParser');
 const { recordContributions, revokeContributions, backfillContributions, getLeaderboard } = require('./contributions');
 
 const app = express();
@@ -1274,6 +1275,162 @@ async function appendTasksToTodos(tasks, authorInfo) {
   }
 }
 
+/**
+ * 依據 AI 解析結果刪除課表事項（支援 ID 精確比對與 criteria 條件比對）
+ */
+async function deleteTasksFromTodos(parsedResult, currentTodos) {
+  const matchedIds = Array.isArray(parsedResult.matched_ids) ? parsedResult.matched_ids : [];
+  const criteria = parsedResult.delete_criteria || {};
+  const targets = new Set();
+  const targetTexts = new Set();
+  const DAY_NAMES = ['', '星期一', '星期二', '星期三', '星期四', '星期五'];
+
+  // 1. 優先以 ID 精確匹配
+  for (const id of matchedIds) {
+    if (!id || typeof id !== 'string') continue;
+    const lastUnderscore = id.lastIndexOf('_');
+    if (lastUnderscore === -1) continue;
+    const key = id.substring(0, lastUnderscore);
+    const idx = parseInt(id.substring(lastUnderscore + 1), 10);
+    if (currentTodos[key] && currentTodos[key][idx]) {
+      const item = currentTodos[key][idx];
+      targets.add(item);
+      if (item.text) targetTexts.add(item.text);
+    }
+  }
+
+  // 2. 若 ID 未命中，以 criteria 進行比對
+  if (targets.size === 0 && criteria) {
+    const { week_num, day_of_week, period, subject, category, keywords } = criteria;
+    const kwList = Array.isArray(keywords) ? keywords.filter(k => typeof k === 'string' && k.trim().length > 0) : [];
+
+    for (const [key, items] of Object.entries(currentTodos)) {
+      if (!Array.isArray(items) || items.length === 0) continue;
+      const match = key.match(/^w(\d+)_(\d+)-(\d+)$/);
+      if (!match) continue;
+      const kWeek = parseInt(match[1], 10);
+      const kP1 = parseInt(match[2], 10);
+      const kP2 = parseInt(match[3], 10);
+
+      // 週次比對
+      if (week_num && kWeek !== parseInt(week_num, 10)) continue;
+
+      // 節次與星期比對 (相容 standardKey: period-day 與 legacyKey: day-period)
+      const targetP = period ? parseInt(period, 10) : null;
+      const targetD = day_of_week ? parseInt(day_of_week, 10) : null;
+
+      let slotMatches = true;
+      if (targetP && targetD) {
+        slotMatches = (kP1 === targetP && kP2 === targetD) || (kP1 === targetD && kP2 === targetP);
+      } else if (targetP) {
+        slotMatches = (kP1 === targetP || kP2 === targetP);
+      } else if (targetD) {
+        slotMatches = (kP1 === targetD || kP2 === targetD);
+      }
+      if (!slotMatches) continue;
+
+      for (const it of items) {
+        const text = it.text || '';
+        let matchScore = 0;
+
+        if (kwList.length > 0) {
+          const matchedKw = kwList.some(kw => text.includes(kw));
+          if (matchedKw) matchScore += 2;
+        }
+
+        if (subject && (text.includes(subject) || (it.subject && it.subject.includes(subject)))) {
+          matchScore += 2;
+        }
+
+        if (category && category !== 'all') {
+          if (it.category === category) {
+            matchScore += 1;
+          } else {
+            const catMap = { exam: '考', homework: '作', bring: '帶' };
+            if (catMap[category] && text.includes(catMap[category])) {
+              matchScore += 1;
+            }
+          }
+        }
+
+        if (targetP && targetD && kwList.length === 0 && !subject) {
+          matchScore += 1;
+        }
+
+        if (matchScore > 0) {
+          targets.add(it);
+          if (it.text) targetTexts.add(it.text);
+        }
+      }
+    }
+  }
+
+  if (targets.size === 0) {
+    return { deletedCount: 0, deletedItems: [] };
+  }
+
+  // 3. 執行刪除：自所有 key (包含 standard 與 legacy) 移除 targets 中的項目
+  const deletedItemsList = [];
+
+  for (const [key, items] of Object.entries(currentTodos)) {
+    if (!Array.isArray(items)) continue;
+    const remaining = [];
+    for (const it of items) {
+      if (targets.has(it) || targetTexts.has(it.text)) {
+        if (!deletedItemsList.some(d => d.text === it.text)) {
+          const m = key.match(/^w(\d+)_(\d+)-(\d+)$/);
+          let dayName = '';
+          let periodName = '';
+          let slotSubject = '';
+          if (m) {
+            const p = parseInt(m[2], 10);
+            const d = parseInt(m[3], 10);
+            dayName = DAY_NAMES[d] || `星期${d}`;
+            periodName = p === 9 ? '其他事項' : `第${p}節`;
+            slotSubject = SCHEDULE_MATRIX[d]?.[p] || '';
+          }
+          deletedItemsList.push({
+            ...it,
+            day_name: dayName,
+            period_name: periodName,
+            subject: slotSubject || it.subject || ''
+          });
+        }
+      } else {
+        remaining.push(it);
+      }
+    }
+    if (remaining.length > 0) {
+      currentTodos[key] = remaining;
+    } else {
+      delete currentTodos[key];
+    }
+  }
+
+  // 4. 收回貢獻分數
+  try {
+    await revokeContributions(Array.from(targets));
+  } catch (err) {
+    console.warn('[Contributions] 刪除事項收回分數失敗:', err.message);
+  }
+
+  // 5. 寫入資料庫
+  const sanitized = {};
+  for (const [k, v] of Object.entries(currentTodos)) {
+    if (Array.isArray(v) && v.length > 0) sanitized[k] = v;
+  }
+  const str = JSON.stringify(sanitized);
+  await db.run(`
+    INSERT INTO todos (key, data, updated_at) VALUES ('all', ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(key) DO UPDATE SET data = excluded.data, updated_at = CURRENT_TIMESTAMP
+  `, [str]);
+
+  return {
+    deletedCount: deletedItemsList.length,
+    deletedItems: deletedItemsList
+  };
+}
+
 // 9.5 取得待確認 AI 任務資料 (網頁核對頁面使用，防暴力枚舉)
 app.get('/api/pending-task/:id', pendingTaskLimiter, asyncHandler(async (req, res) => {
   const taskId = req.params.id;
@@ -1512,7 +1669,7 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
             try {
               await sendLineReplyMessage(token, evt.replyToken, {
                 type: 'text',
-                text: '👋 您好！請在 @威寶 後面附上要登記的課堂事項，例如：\n「@威寶 明天第三節數學要考第二單元」或貼上聯絡簿訊息。'
+                text: '👋 您好！請在 @威寶 後面附上要登記或刪除的課堂事項，例如：\n「@威寶 明天第三節數學要考第二單元」或「@威寶 刪除明天第三節數學考試」。'
               });
             } catch (replyErr) {
               console.error('[LINE Webhook] 提示回覆失敗:', replyErr.message);
@@ -1534,21 +1691,46 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
             if (now - lastTrigger >= 4000) {
               groupAiCooldowns.set(cooldownKey, now);
               try {
-                const parsedResult = await parseTasksWithGemini(cleanText);
-                if (parsedResult && parsedResult.tasks && parsedResult.tasks.length > 0) {
-                  const taskId = `ai_${Date.now()}_${crypto.randomBytes(8).toString('hex')}`;
-                  pendingAiTasks.set(taskId, {
-                    tasks: parsedResult.tasks,
-                    createdAt: Date.now(),
-                    groupId,
-                    rawText: cleanText
+                const allTodos = (await getAllTodos()) || {};
+                const parsedResult = await parseTasksWithGemini(cleanText, null, [], { allTodos });
+
+                if (parsedResult && parsedResult.action === 'delete') {
+                  const { deletedCount, deletedItems } = await deleteTasksFromTodos(parsedResult, allTodos);
+                  if (deletedCount > 0) {
+                    const userProfile = await getLineUserProfile(token, source.userId, groupId).catch(() => null);
+                    const existingUser = source.userId ? await getUser(source.userId).catch(() => null) : null;
+                    const authorName = (existingUser && existingUser.displayName) || (userProfile && userProfile.displayName) || '同學';
+                    const delCard = createAiTaskDeletionCard(deletedItems, siteUrl, authorName);
+                    await sendLineReplyMessage(token, evt.replyToken, delCard);
+                  } else {
+                    await sendLineReplyMessage(token, evt.replyToken, {
+                      type: 'text',
+                      text: '🤖 未在課表中找到符合條件的事項可刪除。請確認事項的星期、節次、科目或內容關鍵字（例如：「@威寶 刪除明天第三節數學」）。'
+                    });
+                  }
+                } else if (parsedResult && parsedResult.tasks && parsedResult.tasks.length > 0) {
+                  // 現在＠威寶 不用核對：直接加入課表！
+                  const userProfile = await getLineUserProfile(token, source.userId, groupId).catch(() => null);
+                  const existingUser = source.userId ? await getUser(source.userId).catch(() => null) : null;
+                  const authorName = (existingUser && existingUser.displayName) || (userProfile && userProfile.displayName) || '同學';
+                  const pictureUrl = (userProfile && userProfile.pictureUrl) || (existingUser && existingUser.pictureUrl) || '';
+                  const seatNumber = existingUser ? existingUser.seatNumber : null;
+
+                  await appendTasksToTodos(parsedResult.tasks, {
+                    name: authorName,
+                    displayName: authorName,
+                    pictureUrl,
+                    userId: source.userId || '',
+                    seatNumber
                   });
-                  const confirmCard = createAiTaskConfirmationCard(parsedResult.tasks, taskId, siteUrl);
+
+                  // 原本的按鈕改成查看新增的事項
+                  const confirmCard = createAiTaskConfirmationCard(parsedResult.tasks, siteUrl, authorName);
                   await sendLineReplyMessage(token, evt.replyToken, confirmCard);
                 } else {
                   await sendLineReplyMessage(token, evt.replyToken, {
                     type: 'text',
-                    text: '🤖 未在訊息中辨識出具體的課表事項。請確認包含星期、節次/科目或待辦內容（例如：明天第二節英文小考）。'
+                    text: '🤖 未在訊息中辨識出具體的課表事項。請確認包含星期、節次/科目或待辦內容（例如：明天第二節英文小考；或刪除事項：刪除明天英文小考）。'
                   });
                 }
               } catch (aiErr) {
