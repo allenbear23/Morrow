@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport"
-    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
+    content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
   <meta property="og:type" content="website">
   <meta property="og:title" content="建中班級課表提醒系統">
   <meta property="og:description" content="高二10班課表與待辦事項">
@@ -21,8 +21,11 @@
     :root {
       --vvh: 100dvh;
       --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+      --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+      --ease-out-circ: cubic-bezier(0, 0.55, 0.45, 1);
       --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
-      --ease-spring-bounce: cubic-bezier(0.34, 1.4, 0.64, 1);
+      --ease-spring-bounce: cubic-bezier(0.34, 1.25, 0.64, 1);
       --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
       --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
       --duration-micro: 120ms;
@@ -48,7 +51,16 @@
 
     html {
       -webkit-tap-highlight-color: transparent;
+      -webkit-text-size-adjust: 100%;
+      overscroll-behavior-y: none;
       overflow-x: hidden;
+    }
+
+    /* 全域防 iOS Safari 鍵盤彈出時強制縮放放大頁面 (基準 16px) */
+    input,
+    textarea,
+    select {
+      font-size: 16px !important;
     }
 
     body {
@@ -359,17 +371,17 @@
       border: 2px solid #000000;
       background: #ffffff;
       box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
-      transition: transform 0.14s var(--ease-spring), box-shadow 0.14s ease;
+      transform: translateZ(0);
+      will-change: transform;
+      transition: transform 0.14s var(--ease-spring);
     }
 
     .bottom-toolbar-weibao-btn:hover .bottom-toolbar-weibao-avatar {
-      transform: translateY(-2px);
-      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+      transform: translateY(-2px) translateZ(0);
     }
 
     .bottom-toolbar-weibao-btn:active .bottom-toolbar-weibao-avatar {
-      transform: scale(0.92);
-      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+      transform: scale(0.92) translateZ(0);
     }
 
     .bottom-toolbar-hero-text {
@@ -1041,16 +1053,16 @@
       }
     }
 
-    /* 彈窗打開動畫 (Spring Physics: 進入時微縮放與平滑上升) */
+    /* 彈窗打開動畫 (Spring Physics: 進入時微縮放與平滑上升，使用 translate3d 鎖定 GPU 圖層) */
     @keyframes modalSlideUp {
       0% {
         opacity: 0;
-        transform: translateY(20px) scale(0.96);
+        transform: translate3d(0, 18px, 0) scale(0.97);
       }
 
       100% {
         opacity: 1;
-        transform: translateY(0) scale(1);
+        transform: translate3d(0, 0, 0) scale(1);
       }
     }
 
@@ -1058,12 +1070,12 @@
     @keyframes modalSlideDown {
       0% {
         opacity: 1;
-        transform: translateY(0) scale(1);
+        transform: translate3d(0, 0, 0) scale(1);
       }
 
       100% {
         opacity: 0;
-        transform: translateY(16px) scale(0.96);
+        transform: translate3d(0, 14px, 0) scale(0.97);
       }
     }
 
@@ -1177,6 +1189,10 @@
       -webkit-overflow-scrolling: touch;
       box-sizing: border-box;
       animation: modalSlideUp 0.22s var(--ease-spring) forwards;
+      will-change: transform, opacity;
+      transform: translateZ(0);
+      backface-visibility: hidden;
+      -webkit-font-smoothing: antialiased;
       touch-action: pan-y;
       overscroll-behavior: contain;
     }
@@ -1657,13 +1673,17 @@
       padding: 18px 20px 16px;
       box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
       border-radius: 6px;
-      animation: modalSlideUp 0.22s cubic-bezier(0.18, 0.9, 0.32, 1.1) forwards;
+      animation: modalSlideUp 0.22s var(--ease-spring) forwards;
+      will-change: transform, opacity;
+      transform: translateZ(0);
+      backface-visibility: hidden;
+      -webkit-font-smoothing: antialiased;
       display: flex;
       flex-direction: column;
     }
 
     .confirm-card.is-closing {
-      animation: modalSlideDown 0.16s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+      animation: modalSlideDown 0.16s var(--ease-out) forwards;
     }
 
     .schedule-table.table-animate {
@@ -1803,17 +1823,17 @@
       cursor: pointer;
       border-radius: 3px;
       font-weight: bold;
-      transition: transform 140ms var(--ease-spring), background-color 140ms ease, box-shadow 140ms ease;
+      transform: translateZ(0);
+      will-change: transform;
+      transition: transform 140ms var(--ease-spring), background-color 140ms ease;
     }
 
     .quick-tag-btn:hover {
-      transform: translateY(-1px);
-      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.08);
+      transform: translateY(-1px) translateZ(0);
     }
 
     .quick-tag-btn:active {
-      transform: scale(0.94);
-      box-shadow: none;
+      transform: scale(0.94) translateZ(0);
     }
 
     .tag-exam {
@@ -2191,6 +2211,310 @@
       border-radius: 2px;
       box-shadow: 1.5px 1.5px 0 #000;
       transition: transform 0.1s ease;
+    }
+
+    /* ===== 威寶 AI 聊天機器人介面 (主流對話框 + 課表黑白學術風格) ===== */
+    .weibao-chat-modal {
+      width: 95% !important;
+      max-width: 620px !important;
+      height: 84vh !important;
+      max-height: 740px !important;
+      padding: 0 !important;
+      display: flex !important;
+      flex-direction: column !important;
+      border: 2px solid #000 !important;
+      border-radius: 0 !important;
+      box-shadow: 4px 4px 0 #000 !important;
+      background: #fff !important;
+      overflow: hidden !important;
+    }
+
+    .weibao-chat-header {
+      padding: 10px 14px;
+      border-bottom: 2px solid #000;
+      background: #fff;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-shrink: 0;
+      user-select: none;
+    }
+
+    .weibao-header-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .weibao-avatar-wrap {
+      position: relative;
+      width: 36px;
+      height: 36px;
+      flex-shrink: 0;
+    }
+
+    .weibao-chat-avatar {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      object-fit: cover;
+      display: block;
+      border: 1.5px solid #000;
+      background: #fff;
+    }
+
+    .weibao-online-dot {
+      position: absolute;
+      bottom: 0;
+      right: 0;
+      width: 10px;
+      height: 10px;
+      background: #10b981;
+      border: 1.5px solid #fff;
+      border-radius: 50%;
+    }
+
+    .weibao-header-title {
+      font-size: 15px;
+      font-weight: 800;
+      line-height: 1.2;
+      color: #000;
+    }
+
+    .weibao-header-status {
+      font-size: 11px;
+      color: #64748b;
+      margin-top: 1px;
+    }
+
+    .weibao-chat-messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      background: #fafafa;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .weibao-msg-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      max-width: 92%;
+      animation: itemSlideIn 0.18s var(--ease-spring) forwards;
+    }
+
+    .weibao-msg-row.msg-user {
+      align-self: flex-end;
+      flex-direction: row-reverse;
+      max-width: 86%;
+    }
+
+    .weibao-msg-avatar {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      object-fit: cover;
+      display: block;
+      border: 1px solid #000;
+      flex-shrink: 0;
+      background: #fff;
+    }
+
+    .weibao-msg-bubble {
+      border: 1.5px solid #000;
+      background: #fff;
+      box-shadow: 2px 2px 0 #000;
+      padding: 10px 12px;
+      font-size: 13.5px;
+      line-height: 1.6;
+      border-radius: 0;
+      color: #000;
+      word-break: break-word;
+    }
+
+    .weibao-msg-row.msg-user .weibao-msg-bubble {
+      background: #000;
+      color: #fff;
+      box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.25);
+    }
+
+    .weibao-msg-sender {
+      font-size: 11px;
+      font-weight: 800;
+      margin-bottom: 3px;
+      color: #000;
+      letter-spacing: 0.2px;
+    }
+
+    .weibao-quick-prompts {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px dashed #cbd5e1;
+    }
+
+    .weibao-prompt-chip {
+      background: #f1f5f9;
+      border: 1px solid #000;
+      padding: 3px 8px;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #000;
+      cursor: pointer;
+      font-family: inherit;
+      border-radius: 0;
+      transition: all 0.12s var(--ease-spring);
+    }
+
+    .weibao-prompt-chip:hover {
+      background: #000;
+      color: #fff;
+    }
+
+    .weibao-prompt-chip:active {
+      transform: scale(0.94);
+    }
+
+    /* 威寶打字中動畫 */
+    .weibao-typing-indicator {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 6px;
+    }
+
+    .weibao-typing-dot {
+      width: 6px;
+      height: 6px;
+      background: #000;
+      border-radius: 50%;
+      animation: weibaoTypingBounce 1.2s infinite ease-in-out;
+    }
+
+    .weibao-typing-dot:nth-child(2) { animation-delay: 0.2s; }
+    .weibao-typing-dot:nth-child(3) { animation-delay: 0.4s; }
+
+    @keyframes weibaoTypingBounce {
+      0%, 80%, 100% { transform: translateY(0); }
+      40% { transform: translateY(-5px); }
+    }
+
+    /* 底部輸入區域 */
+    .weibao-chat-input-area {
+      border-top: 2px solid #000;
+      background: #fff;
+      padding: 8px 12px 10px;
+      flex-shrink: 0;
+    }
+
+    .weibao-attach-preview-bar {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      margin-bottom: 6px;
+      padding-bottom: 2px;
+    }
+
+    .weibao-input-bar {
+      display: flex;
+      align-items: flex-end;
+      gap: 6px;
+      border: 1.5px solid #000;
+      background: #fff;
+      padding: 4px 6px;
+    }
+
+    .weibao-attach-btn {
+      width: 32px;
+      height: 32px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: transparent;
+      border: none;
+      cursor: pointer;
+      color: #334155;
+      padding: 0;
+      border-radius: 0;
+      flex-shrink: 0;
+      transition: color 0.12s, transform 0.12s var(--ease-spring);
+    }
+
+    .weibao-attach-btn:hover {
+      color: #000;
+    }
+
+    .weibao-attach-btn:active {
+      transform: scale(0.92);
+    }
+
+    .weibao-chat-textarea {
+      flex: 1;
+      border: none;
+      outline: none;
+      resize: none;
+      font-family: inherit;
+      font-size: 16px !important; /* 確保 iOS Safari 聚焦時絕不強制全螢幕放大走位 */
+      line-height: 1.45;
+      max-height: 90px;
+      min-height: 24px;
+      padding: 4px 4px;
+      background: transparent;
+      color: #000;
+    }
+
+    .weibao-send-btn {
+      width: 32px;
+      height: 32px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #000;
+      color: #fff;
+      border: 1px solid #000;
+      cursor: pointer;
+      padding: 0;
+      border-radius: 0;
+      flex-shrink: 0;
+      transition: background-color 0.12s, transform 0.12s var(--ease-spring);
+    }
+
+    .weibao-send-btn:hover {
+      background: #262626;
+    }
+
+    .weibao-send-btn:active {
+      transform: scale(0.92);
+    }
+
+    .weibao-send-btn:disabled {
+      background: #cbd5e1;
+      border-color: #cbd5e1;
+      cursor: not-allowed;
+    }
+
+    .weibao-input-subbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 4px;
+      font-size: 11px;
+      color: #64748b;
+      min-height: 22px;
+      transition: all 0.18s ease;
+    }
+
+    /* 鍵盤開啟時若 Turnstile 已驗證成功，暫時折疊不佔空間 */
+    .keyboard-open .weibao-input-subbar {
+      margin-top: 2px;
+    }
+    .keyboard-open #aiTurnstileContainer.turnstile-verified {
+      display: none !important;
     }
 
     /* ===== AI 附件上傳 (首頁黑白直角風格) ===== */
@@ -2696,6 +3020,41 @@
         align-items: flex-end !important;
         /* 手機端以 Bottom Sheet 貼底顯示，鍵盤彈出時自動貼緊鍵盤頂部 */
         justify-content: center !important;
+      }
+
+      /* 鍵盤開啟時，一般彈窗貼頂對齊，避免內容上下被裁切 */
+      .keyboard-open .modal-overlay:not(#aiImportModal) {
+        align-items: flex-start !important;
+        padding-top: 6px !important;
+      }
+
+      /* 手機端威寶 AI 聊天室原生滿版與鍵盤自適應 */
+      #aiImportModal {
+        padding: 0 !important;
+        align-items: stretch !important;
+        justify-content: flex-start !important;
+      }
+
+      #aiImportModal .weibao-chat-modal {
+        width: 100% !important;
+        max-width: 100% !important;
+        height: 100% !important;
+        max-height: 100% !important;
+        border: none !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+      }
+
+      .weibao-chat-header {
+        padding-top: max(10px, env(safe-area-inset-top));
+      }
+
+      .weibao-chat-input-area {
+        padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px)) !important;
+      }
+
+      .keyboard-open .weibao-chat-input-area {
+        padding-bottom: 8px !important;
       }
 
       .modal-content {
@@ -4003,99 +4362,126 @@
     </div>
   </div>
 
-  <!-- AI 課堂事項智慧辨識與確認彈窗 -->
+  <!-- 威寶 AI 課堂事項智慧辨識與聊天對話視窗 -->
   <div class="modal-overlay" id="aiImportModal" style="display:none; z-index:10003;">
-    <div class="modal-content" id="aiImportModalContent" style="max-width:540px; text-align:left;">
-      <div class="modal-header">
-        <div style="display:flex; align-items:center; gap:8px;">
-          <img src="/weibao.jpg" alt="威寶" style="width:34px; height:34px; border-radius:50%; border:1.5px solid #000; object-fit:cover; flex-shrink:0;" />
+    <div class="modal-content weibao-chat-modal" id="aiImportModalContent">
+      <!-- 頂部聊天導航條 -->
+      <div class="weibao-chat-header">
+        <div class="weibao-header-left">
+          <div class="weibao-avatar-wrap">
+            <img src="/weibao.jpg" alt="威寶" class="weibao-chat-avatar" />
+            <span class="weibao-online-dot" title="在線中"></span>
+          </div>
           <div>
-            <div class="modal-title" style="font-size:16px;">威寶 AI 待辦事項智慧解析</div>
-            <div class="modal-week-indicator">自動解析群組通知訊息並歸納至對應課堂或待辦事項</div>
+            <div class="weibao-header-title">威寶 AI 助理</div>
+            <div class="weibao-header-status">高二10班 課堂事項智慧辨識機器人</div>
           </div>
         </div>
-        <button class="close-btn" onclick="closeAiImportModal()">&times;</button>
+        <button type="button" class="close-btn" onclick="closeAiImportModal()">&times;</button>
       </div>
 
-      <!-- 階段 1: 輸入原始訊息 -->
-      <div id="aiStepInput" style="display:block;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-          <span style="font-size:13px; color:#334155; line-height:1.5;">貼上群組或聯絡簿訊息（AI 自動辨識日期、時段與待辦）：</span>
-          <span id="aiCharCounter" style="font-size:12px; color:#64748b; font-weight:600;">0 / 500 字</span>
-        </div>
-        <textarea id="aiRawMessageInput" maxlength="500" class="form-control" rows="6"
-          style="width:100%; min-height:150px; font-family:inherit; font-size:13.5px; line-height:1.6; padding:12px; resize:vertical; margin-bottom:10px; box-sizing:border-box;"
-          placeholder="在此貼上通知或聯絡簿訊息文字 (限制 500 字以內)..." oninput="updateAiCharCounter()"></textarea>
-
-        <!-- 附件上傳：圖片 / PDF (AI 可直接視覺解析) -->
-        <div style="margin-bottom:12px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-            <span style="font-size:13px; color:#334155; line-height:1.5;">或上傳課表／聯絡簿照片、PDF：</span>
-            <span id="aiAttachCounter" style="font-size:12px; color:#64748b; font-weight:600;">0 / 3 個</span>
+      <!-- 聊天對話流區域 -->
+      <div class="weibao-chat-messages" id="weibaoChatMessages">
+        <!-- 威寶迎賓問候氣泡 -->
+        <div class="weibao-msg-row msg-assistant" id="weibaoWelcomeBubble">
+          <img src="/weibao.jpg" class="weibao-msg-avatar" alt="威寶" />
+          <div class="weibao-msg-bubble">
+            <div class="weibao-msg-sender">威寶</div>
+            <div>同學好！我是班級 AI 助理威寶。</div>
+            <div style="font-size:12.5px; color:#475569; margin-top:4px; line-height:1.5;">
+              請在下方輸入或貼上群組通知、考試作業公告，或點擊左下角迴紋針上傳課表照片／PDF，我會自動為您歸納進課表與待辦事項中。
+            </div>
+            <!-- 快速提示按鈕 -->
+            <div class="weibao-quick-prompts">
+              <button type="button" class="weibao-prompt-chip" onclick="fillWeibaoSamplePrompt('明天考英文第二課單字，請記得帶國文講義')">
+                明天考英文單字
+              </button>
+              <button type="button" class="weibao-prompt-chip" onclick="fillWeibaoSamplePrompt('下週三第2節數學要交習作第3單元')">
+                下週交數學習作
+              </button>
+              <button type="button" class="weibao-prompt-chip" onclick="triggerAiAttachClick()">
+                上傳課表照片
+              </button>
+            </div>
           </div>
+        </div>
 
-          <label id="aiAttachDropzone" for="aiAttachInput"
-            style="display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px; padding:16px 10px; border:1px dashed #000; background:#fafafa; cursor:pointer; text-align:center; transition:background 0.15s ease, border-color 0.15s ease;">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-              stroke-linecap="round" stroke-linejoin="round" style="display:block;">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-              <polyline points="17 8 12 3 7 8" />
-              <line x1="12" y1="3" x2="12" y2="15" />
+        <!-- 使用者發送的訊息氣泡容器 (動態加入) -->
+        <div id="weibaoUserMsgRow" style="display:none;" class="weibao-msg-row msg-user">
+          <div class="weibao-msg-bubble" id="weibaoUserMsgBubble"></div>
+        </div>
+
+        <!-- 威寶思考/辨識中氣泡 (動態切換) -->
+        <div id="weibaoTypingRow" style="display:none;" class="weibao-msg-row msg-assistant">
+          <img src="/weibao.jpg" class="weibao-msg-avatar" alt="威寶" />
+          <div class="weibao-msg-bubble" style="display:flex; align-items:center; gap:8px;">
+            <span style="font-size:12.5px; font-weight:700;">威寶正在分析課堂資訊...</span>
+            <div class="weibao-typing-indicator">
+              <span class="weibao-typing-dot"></span>
+              <span class="weibao-typing-dot"></span>
+              <span class="weibao-typing-dot"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 威寶解析結果回覆卡片氣泡 (動態切換) -->
+        <div id="aiStepConfirm" style="display:none;" class="weibao-msg-row msg-assistant" style="max-width:100%; width:100%;">
+          <img src="/weibao.jpg" class="weibao-msg-avatar" alt="威寶" />
+          <div class="weibao-msg-bubble" style="width:100%; max-width:100%;">
+            <div class="weibao-msg-sender">威寶</div>
+            <div id="aiParseSummary" style="font-size:13px; font-weight:700; margin-bottom:8px; padding:6px 8px; background:#f1f5f9; border-left:3px solid #000;">
+              解析完成
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px; color:#475569; margin-bottom:8px;">
+              <span>請核對或勾選以下課堂事項：</span>
+              <button type="button" class="sec-btn" onclick="toggleSelectAllAiTasks()" style="font-size:11px; padding:2px 8px;">全選/全取消</button>
+            </div>
+            <div id="aiTasksListContainer" style="max-height:300px; overflow-y:auto; border:1.5px solid #000; padding:6px; margin-bottom:10px; background:#fafafa;"></div>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; border-top:1px dashed #000; padding-top:8px;">
+              <button type="button" class="sec-btn" onclick="backToAiInput()" style="font-size:12px; padding:5px 10px;">再次發送訊息</button>
+              <div style="display:flex; gap:6px;">
+                <button type="button" class="sec-btn" onclick="closeAiImportModal()" style="font-size:12px; padding:5px 10px;">放棄</button>
+                <button type="button" class="add-btn" id="btnConfirmAiAdd" onclick="confirmAiTasksAdd()" style="font-size:12px; padding:5px 14px; font-weight:700;">確認加入課表</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 底部聊天輸入區域 (Chat Input Bar) -->
+      <div class="weibao-chat-input-area" id="aiStepInput">
+        <!-- 附件預覽列表 -->
+        <div id="aiAttachList" class="weibao-attach-preview-bar" style="display:none;"></div>
+
+        <!-- 聊天輸入列 -->
+        <div class="weibao-input-bar">
+          <!-- 上傳附件迴紋針 -->
+          <button type="button" class="weibao-attach-btn" onclick="triggerAiAttachClick()" title="上傳照片或PDF文件 (最多3個)">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
             </svg>
-            <span style="font-size:12.5px; font-weight:bold; color:#000;">點擊選擇檔案</span>
-            <span style="font-size:11px; color:#64748b;">支援 JPG / PNG / WebP / HEIC / PDF，單檔 5MB、最多 3 個</span>
-          </label>
-          <input type="file" id="aiAttachInput" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/gif,application/pdf" multiple
-            style="display:none;" onchange="handleAiAttachChange(this.files)">
+          </button>
+          <input type="file" id="aiAttachInput" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/gif,application/pdf" multiple style="display:none;" onchange="handleAiAttachChange(this.files)">
 
-          <div id="aiAttachList" style="display:flex; flex-direction:column; gap:6px; margin-top:8px;"></div>
-        </div>
+          <!-- 輸入框 (支援 Enter 發送，Shift+Enter 換行) -->
+          <textarea id="aiRawMessageInput" class="weibao-chat-textarea" placeholder="在此輸入或貼上公告訊息 (Enter 發送，Shift+Enter 換行)..." maxlength="500" rows="1" oninput="updateAiCharCounter()"></textarea>
 
-        <!-- Cloudflare Turnstile 人機驗證 -->
-        <div style="margin-bottom:12px;">
-          <div style="font-size:12px; font-weight:700; color:#475569; margin-bottom:6px;">安全驗證</div>
-          <div id="aiTurnstileContainer" style="min-height:65px; display:flex; align-items:center;"></div>
-        </div>
-
-        <div style="display:flex; justify-content:flex-end; align-items:center; gap:8px; margin-top:4px;">
-          <button type="button" class="sec-btn" onclick="closeAiImportModal()">取消</button>
-          <button type="button" class="add-btn" id="btnStartAiParse" onclick="startAiParse()"
-            style="padding:7px 20px; font-weight:700;">
-            <span>開始解析</span>
+          <!-- 發送按鈕 -->
+          <button type="button" class="weibao-send-btn" id="btnStartAiParse" onclick="startAiParse()" title="發送訊息">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="22" y1="2" x2="11" y2="13"/>
+              <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+            </svg>
           </button>
         </div>
-      </div>
 
-      <!-- 階段 2: 解析結果確認 (加入前使用者確認) -->
-      <div id="aiStepConfirm" style="display:none;">
-        <div id="aiParseSummary"
-          style="font-size:13px; font-weight:700; color:#0f172a; margin-bottom:8px; padding:7px 10px; background:#f1f5f9; border-left:3px solid #000;">
-          解析完成
-        </div>
-
-        <div
-          style="display:flex; justify-content:space-between; align-items:center; font-size:12px; color:#64748b; margin-bottom:8px;">
-          <span>請確認或微調下方事項與安排項目，確認無誤後點擊「確認加入」：</span>
-          <button type="button" class="sec-btn" onclick="toggleSelectAllAiTasks()"
-            style="font-size:11px; padding:2px 6px;">全選/全取消</button>
-        </div>
-
-        <div id="aiTasksListContainer"
-          style="max-height:340px; overflow-y:auto; border:1px solid #000; padding:8px; margin-bottom:12px; background:#fafafa;">
-          <!-- 動態渲染待確認事項列表 -->
-        </div>
-
-        <div
-          style="display:flex; justify-content:space-between; align-items:center; border-top:1px solid #e2e8f0; padding-top:10px;">
-          <button type="button" class="sec-btn" onclick="backToAiInput()"
-            style="font-size:12px; padding:6px 12px;">返回修改文字</button>
-          <div style="display:flex; gap:8px;">
-            <button type="button" class="sec-btn" onclick="closeAiImportModal()">放棄</button>
-            <button type="button" class="add-btn" id="btnConfirmAiAdd" onclick="confirmAiTasksAdd()"
-              style="padding:6px 18px; font-weight:700;">
-              確認加入課表
-            </button>
+        <!-- 底層小工具條：字數統計與 Turnstile 安全驗證 -->
+        <div class="weibao-input-subbar">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span id="aiCharCounter">0 / 500 字</span>
+            <span id="aiAttachCounter" style="display:none; color:#64748b;">0 / 3 個</span>
           </div>
+          <div id="aiTurnstileContainer" style="transform:scale(0.85); transform-origin:right center;"></div>
         </div>
       </div>
     </div>
@@ -5869,21 +6255,42 @@
 
     // 針對手機鍵盤彈出動態追蹤與自適應 (Visual Viewport)
     (function initKeyboardAdaptiveModal() {
-      function updateVvh() {
-        const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-        document.documentElement.style.setProperty('--vvh', `${h}px`);
+      let isKeyboardOpen = false;
 
-        // 若是在手機端開啟彈窗，確保彈窗覆蓋層即時對齊 visualViewport，不讓底層課表外露
-        const isMobile = window.innerWidth <= 600;
+      function updateVvh() {
+        const vv = window.visualViewport;
+        const vh = vv ? vv.height : window.innerHeight;
+        document.documentElement.style.setProperty('--vvh', `${vh}px`);
+
+        const isMobile = window.innerWidth <= 640;
+        const keyboardTriggered = vv ? (window.innerHeight - vv.height > 120) : false;
+
+        if (keyboardTriggered !== isKeyboardOpen) {
+          isKeyboardOpen = keyboardTriggered;
+          if (isKeyboardOpen) {
+            document.documentElement.classList.add('keyboard-open');
+          } else {
+            document.documentElement.classList.remove('keyboard-open');
+          }
+        }
+
         if (isMobile) {
           document.querySelectorAll('.modal-overlay').forEach(overlay => {
             if (overlay.style.display === 'flex' || getComputedStyle(overlay).display === 'flex') {
-              if (window.visualViewport) {
-                overlay.style.height = `${window.visualViewport.height}px`;
-                overlay.style.top = `${window.visualViewport.offsetTop}px`;
+              if (vv) {
+                overlay.style.height = `${vv.height}px`;
+                overlay.style.top = `${vv.offsetTop}px`;
               }
             }
           });
+
+          // 若威寶聊天室開啟中且鍵盤彈出，自動滾動對話歷史到底部
+          if (isKeyboardOpen) {
+            const chatMessages = document.getElementById("weibaoChatMessages");
+            if (chatMessages) {
+              chatMessages.scrollTop = chatMessages.scrollHeight;
+            }
+          }
         }
       }
 
@@ -5892,8 +6299,28 @@
         window.visualViewport.addEventListener('scroll', updateVvh);
       }
       window.addEventListener('resize', updateVvh);
-      window.addEventListener('orientationchange', () => setTimeout(updateVvh, 100));
+      window.addEventListener('orientationchange', () => setTimeout(updateVvh, 120));
       updateVvh();
+
+      // 滑動聊天訊息清單自動收起軟體鍵盤 (Dismiss on Scroll)
+      const chatMessages = document.getElementById("weibaoChatMessages");
+      if (chatMessages) {
+        let touchStartY = 0;
+        chatMessages.addEventListener("touchstart", (e) => {
+          if (e.touches && e.touches[0]) touchStartY = e.touches[0].clientY;
+        }, { passive: true });
+        chatMessages.addEventListener("touchmove", (e) => {
+          if (e.touches && e.touches[0]) {
+            const diff = Math.abs(e.touches[0].clientY - touchStartY);
+            if (diff > 12) {
+              const active = document.activeElement;
+              if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')) {
+                active.blur();
+              }
+            }
+          }
+        }, { passive: true });
+      }
 
       // 鍵盤收起時強制重設所有捲動偏移，確保整個排版絕不走位
       window.addEventListener('focusout', (e) => {
@@ -5903,10 +6330,12 @@
             window.scrollTo(0, 0);
             document.body.scrollTop = 0;
             document.documentElement.scrollTop = 0;
-            document.querySelectorAll('.modal-overlay').forEach(overlay => {
-              overlay.style.height = '';
-              overlay.style.top = '';
-            });
+            if (!isKeyboardOpen) {
+              document.querySelectorAll('.modal-overlay').forEach(overlay => {
+                overlay.style.height = '';
+                overlay.style.top = '';
+              });
+            }
           }, 80);
         }
       });
@@ -5916,23 +6345,18 @@
         if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target?.tagName)) {
           setTimeout(() => {
             updateVvh();
-            if (e.target.scrollIntoViewIfNeeded) {
+            if (e.target.id === 'aiRawMessageInput') {
+              const msgs = document.getElementById("weibaoChatMessages");
+              if (msgs) msgs.scrollTop = msgs.scrollHeight;
+            } else if (e.target.scrollIntoViewIfNeeded) {
               e.target.scrollIntoViewIfNeeded();
+            } else if (e.target.scrollIntoView) {
+              e.target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
             }
           }, 120);
         }
       });
     })();
-
-    // 全域鎖定主頁面上下滑動與橡皮筋回彈 (彈窗內部保留垂直滾動能力)
-    document.addEventListener("touchmove", (e) => {
-      if (e.target.closest(".modal-content, textarea, select, #userListContainer")) {
-        return;
-      }
-      if (e.cancelable) {
-        e.preventDefault();
-      }
-    }, { passive: false });
 
     function getFullKey(slotKey) {
       return `w${currentWeek}_${slotKey}`;
@@ -7758,6 +8182,7 @@
       currentTurnstileToken = "";
       const container = document.getElementById("aiTurnstileContainer");
       if (!container) return;
+      container.classList.remove("turnstile-verified");
 
       if (window.turnstile) {
         try {
@@ -7769,12 +8194,18 @@
               theme: "light",
               callback: function (token) {
                 currentTurnstileToken = token;
+                const c = document.getElementById("aiTurnstileContainer");
+                if (c) c.classList.add("turnstile-verified");
               },
               "expired-callback": function () {
                 currentTurnstileToken = "";
+                const c = document.getElementById("aiTurnstileContainer");
+                if (c) c.classList.remove("turnstile-verified");
               },
               "error-callback": function () {
                 currentTurnstileToken = "";
+                const c = document.getElementById("aiTurnstileContainer");
+                if (c) c.classList.remove("turnstile-verified");
               }
             });
           }
@@ -8328,8 +8759,12 @@
         const pts = Number(entry.points) || 0;
         if (cup) lbCountUp(cup, pts, 700 + i * 30);
         if (bar) {
+          const pct = Math.min(100, Math.max(0, Math.round((pts / maxPts) * 100)));
+          bar.style.width = pct + '%';
+          bar.style.transformOrigin = 'left center';
+          bar.style.willChange = 'transform';
           anime.animate(bar, {
-            width: ['0%', Math.round((pts / maxPts) * 100) + '%'],
+            scaleX: [0, 1],
             duration: 800 + i * 30,
             delay: 120 + i * 40,
             ease: 'outExpo'
@@ -8364,10 +8799,37 @@
     function backToAiInput() {
       const stepInput = document.getElementById("aiStepInput");
       const stepConfirm = document.getElementById("aiStepConfirm");
+      const typingRow = document.getElementById("weibaoTypingRow");
       if (stepInput) stepInput.style.display = "block";
       if (stepConfirm) stepConfirm.style.display = "none";
+      if (typingRow) typingRow.style.display = "none";
       initOrResetAiTurnstile();
+      const rawInput = document.getElementById("aiRawMessageInput");
+      if (rawInput) {
+        rawInput.focus();
+      }
     }
+    window.backToAiInput = backToAiInput;
+
+    function fillWeibaoSamplePrompt(promptText) {
+      const rawInput = document.getElementById("aiRawMessageInput");
+      if (!rawInput) return;
+      rawInput.value = promptText;
+      updateAiCharCounter();
+      rawInput.focus();
+      const chatMessages = document.getElementById("weibaoChatMessages");
+      if (chatMessages) {
+        chatMessages.scrollTo({ top: chatMessages.scrollHeight, behavior: 'smooth' });
+      }
+    }
+    window.fillWeibaoSamplePrompt = fillWeibaoSamplePrompt;
+
+    function triggerAiAttachClick() {
+      const attachInput = document.getElementById("aiAttachInput");
+      if (attachInput) attachInput.click();
+    }
+    window.triggerAiAttachClick = triggerAiAttachClick;
+
     function updateAiCharCounter() {
       const el = document.getElementById("aiRawMessageInput");
       const counter = document.getElementById("aiCharCounter");
@@ -8417,6 +8879,9 @@
       const listEl = document.getElementById("aiAttachList");
       if (!listEl) return;
       listEl.innerHTML = '';
+      listEl.style.display = aiAttachments.length > 0 ? 'flex' : 'none';
+      const attachCounter = document.getElementById("aiAttachCounter");
+      if (attachCounter) attachCounter.style.display = aiAttachments.length > 0 ? 'inline-block' : 'none';
       updateAiAttachCounter();
 
       aiAttachments.forEach((att) => {
@@ -8619,14 +9084,46 @@
       if (parseBtn) {
         originalHtml = parseBtn.innerHTML;
         parseBtn.disabled = true;
-        parseBtn.innerHTML = `
-        <span style="display:inline-flex; align-items:center; gap:6px;">
-          <svg viewBox="0 0 50 50" style="width:14px;height:14px;display:inline-block;vertical-align:middle;animation:spin 1s linear infinite;">
-            <circle cx="25" cy="25" r="20" fill="none" stroke="#fff" stroke-width="5" stroke-dasharray="80" stroke-dashoffset="60"></circle>
-          </svg>
-          <span>AI 解析中...</span>
-        </span>
-      `;
+      }
+
+      // 渲染使用者對話氣泡
+      const userRow = document.getElementById("weibaoUserMsgRow");
+      const userBubble = document.getElementById("weibaoUserMsgBubble");
+      const typingRow = document.getElementById("weibaoTypingRow");
+      const stepConfirm = document.getElementById("aiStepConfirm");
+      const chatMessages = document.getElementById("weibaoChatMessages");
+      const currentAttachments = [...aiAttachments];
+
+      if (userBubble && userRow) {
+        let userHtml = '';
+        if (text) {
+          userHtml += `<div style="white-space:pre-wrap; word-break:break-word;">${escapeHtml(text)}</div>`;
+        }
+        if (currentAttachments.length > 0) {
+          userHtml += `<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:${text ? '6px' : '0'};">`;
+          currentAttachments.forEach(att => {
+            userHtml += `<span style="font-size:11px; padding:2px 6px; background:#fff; border:1px solid #000; color:#000; font-family:inherit;">[附件] ${escapeHtml(att.name)}</span>`;
+          });
+          userHtml += `</div>`;
+        }
+        userBubble.innerHTML = userHtml;
+        userRow.style.display = "flex";
+      }
+
+      // 顯示威寶思考中動畫，並隱藏舊的確認卡片
+      if (typingRow) typingRow.style.display = "flex";
+      if (stepConfirm) stepConfirm.style.display = "none";
+
+      if (chatMessages) {
+        setTimeout(() => {
+          chatMessages.scrollTo({ top: chatMessages.scrollHeight, behavior: 'smooth' });
+        }, 30);
+      }
+
+      // 清空輸入框
+      if (inputEl) {
+        inputEl.value = '';
+        updateAiCharCounter();
       }
 
       try {
@@ -8638,11 +9135,12 @@
             text: text,
             turnstileToken: token,
             // 只送出必要欄位，不傳 dataUrl 避免重複傳輸
-            attachments: aiAttachments.map(a => ({ mimeType: a.mimeType, data: a.base64 }))
+            attachments: currentAttachments.map(a => ({ mimeType: a.mimeType, data: a.base64 }))
           })
         });
 
         if (res.status === 401 || res.status === 403) {
+          if (typingRow) typingRow.style.display = "none";
           const errJson = await res.json().catch(() => ({}));
           if (errJson && errJson.error && errJson.error.includes("Cloudflare")) {
             await customAlert(errJson.error, "驗證失敗");
@@ -8658,6 +9156,7 @@
 
         const json = await res.json();
         if (!json.success) {
+          if (typingRow) typingRow.style.display = "none";
           if (json.code === 'MISSING_API_KEY' || (json.error && json.error.includes('API Key'))) {
             await customAlert("尚未設定 Google Gemini API Key。\n請於伺服器環境變數中設定 GEMINI_API_KEY。", "需要設定 API Key");
           } else {
@@ -8672,8 +9171,9 @@
 
         const tasks = json.data?.tasks || json.tasks || [];
         if (!tasks.length) {
+          if (typingRow) typingRow.style.display = "none";
           await customAlert(
-            aiAttachments.length
+            currentAttachments.length
               ? "AI 未從這些檔案中解析出具體的課堂待辦事項，請確認照片是否清晰、內容完整，或補充文字說明。"
               : "AI 未在該段文字中解析出具體的課堂待辦事項，請檢查文字內容或補充資訊。",
             "未解析出事項"
@@ -8692,19 +9192,29 @@
         }));
 
         renderAiConfirmList(json.summary || json.data?.summary);
-        const stepInput = document.getElementById("aiStepInput");
-        const stepConfirm = document.getElementById("aiStepConfirm");
-        if (stepInput) stepInput.style.display = "none";
-        if (stepConfirm) stepConfirm.style.display = "block";
+        if (typingRow) typingRow.style.display = "none";
+        if (stepConfirm) {
+          stepConfirm.style.display = "flex";
+          if (chatMessages) {
+            setTimeout(() => {
+              chatMessages.scrollTo({ top: chatMessages.scrollHeight, behavior: 'smooth' });
+            }, 60);
+          }
+        }
         // 附件僅供本次解析使用，解析完成後即釋放 base64 記憶體
         clearAiAttachments();
       } catch (e) {
+        if (typingRow) typingRow.style.display = "none";
         console.error("AI parse error:", e);
         await customAlert("無法連線至伺服器或網路錯誤：" + (e.message || "請稍後再試"), "連線失敗");
       } finally {
         if (parseBtn) {
           parseBtn.disabled = false;
-          parseBtn.innerHTML = originalHtml || "<span>開始解析</span>";
+          parseBtn.innerHTML = originalHtml || `
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="22" y1="2" x2="11" y2="13"/>
+              <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+            </svg>`;
         }
         if (window.turnstile && turnstileWidgetId !== null) {
           try {
@@ -8715,6 +9225,18 @@
       }
     }
     window.startAiParse = startAiParse;
+
+    // 支援 Enter 送出訊息、Shift+Enter 換行
+    (function initWeibaoChatInputListener() {
+      const input = document.getElementById("aiRawMessageInput");
+      if (!input) return;
+      input.addEventListener("keydown", function(e) {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          startAiParse();
+        }
+      });
+    })();
 
     function getAllScheduleSlots() {
       const slots = [];
