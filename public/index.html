@@ -22,6 +22,15 @@
       --vvh: 100dvh;
     }
 
+    /* 屏蔽 LINE LIFF SDK 在 Android 誤彈出之未本地化 autoLoginWorkaround 提示框 */
+    lui-alert,
+    [id^="liffAlert-"] {
+      display: none !important;
+      visibility: hidden !important;
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
+
     * {
       box-sizing: border-box;
       margin: 0;
@@ -29,17 +38,19 @@
       -webkit-tap-highlight-color: transparent;
     }
 
-    html,
-    body {
-      width: 100%;
-      height: 100%;
-      height: 100dvh;
-      overflow: hidden;
-      overscroll-behavior: none;
-      touch-action: pan-x;
+    html {
+      -webkit-tap-highlight-color: transparent;
+      overflow-x: hidden;
     }
 
     body {
+      width: 100%;
+      min-height: 100%;
+      min-height: 100dvh;
+      overflow-x: hidden;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      touch-action: pan-y pinch-zoom;
       background-color: #f6f6f6;
       font-family: "DFKai-SB", "BiauKai", "標楷體", "Kaiti TC", "Songti TC", "Noto Serif TC", serif;
       color: #000;
@@ -47,7 +58,7 @@
       justify-content: center;
       align-items: flex-start;
       padding-top: max(4px, env(safe-area-inset-top));
-      padding-bottom: max(4px, env(safe-area-inset-bottom));
+      padding-bottom: calc(72px + env(safe-area-inset-bottom));
       padding-left: max(4px, env(safe-area-inset-left));
       padding-right: max(4px, env(safe-area-inset-right));
     }
@@ -59,9 +70,7 @@
       padding: 10px 10px 10px;
       box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
       position: relative;
-      touch-action: pan-x;
-      overscroll-behavior: none;
-      overflow: hidden;
+      overflow-x: hidden;
     }
 
     /* 頂部資訊列：使用者資訊與功能按鈕 (Flex 佈局，內容靠右) */
@@ -213,6 +222,138 @@
 
     .small-settings-btn:active {
       background: #333;
+    }
+
+    /* 螢幕底部行動控制工具列 (Bottom Action Toolbar) */
+    .bottom-toolbar {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 500;
+      background: rgba(255, 255, 255, 0.94);
+      -webkit-backdrop-filter: blur(16px);
+      backdrop-filter: blur(16px);
+      border-top: 1px solid rgba(0, 0, 0, 0.08);
+      box-shadow: 0 -2px 14px rgba(0, 0, 0, 0.06);
+      padding: 6px 12px calc(6px + env(safe-area-inset-bottom));
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .bottom-toolbar-inner {
+      max-width: 820px;
+      margin: 0 auto;
+      display: flex;
+      justify-content: space-around;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .bottom-toolbar-item {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: transparent;
+      border: none;
+      outline: none;
+      padding: 4px 8px;
+      border-radius: 10px;
+      color: #334155;
+      text-decoration: none;
+      cursor: pointer;
+      min-width: 48px;
+      min-height: 44px;
+      transition: background-color 0.15s ease, transform 0.1s ease, color 0.15s ease;
+      -webkit-tap-highlight-color: transparent;
+      font-family: inherit;
+    }
+
+    .bottom-toolbar-item:hover {
+      background: rgba(0, 0, 0, 0.04);
+      color: #000000;
+    }
+
+    .bottom-toolbar-item:active {
+      transform: scale(0.94);
+      background: rgba(0, 0, 0, 0.07);
+    }
+
+    .bottom-toolbar-icon {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 22px;
+      margin-bottom: 2px;
+    }
+
+    .bottom-toolbar-icon svg {
+      width: 20px;
+      height: 20px;
+      stroke: currentColor;
+    }
+
+    .bottom-toolbar-label {
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1.2;
+      letter-spacing: 0.2px;
+    }
+
+    /* 核心亮點按鈕：AI 貼上 */
+    .bottom-toolbar-hero {
+      padding: 0 4px;
+    }
+
+    .bottom-toolbar-hero-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      background: #000000;
+      color: #ffffff;
+      padding: 7px 15px;
+      border-radius: 20px;
+      font-size: 12px;
+      font-weight: bold;
+      letter-spacing: 0.3px;
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
+      transition: background-color 0.15s ease, transform 0.1s ease;
+    }
+
+    .bottom-toolbar-hero:hover .bottom-toolbar-hero-pill {
+      background: #262626;
+    }
+
+    .bottom-toolbar-hero:active .bottom-toolbar-hero-pill {
+      transform: scale(0.95);
+      background: #404040;
+    }
+
+    .bottom-toolbar-hero-pill svg {
+      color: #fef08a; /* 亮黃微點綴星芒 */
+    }
+
+    .bottom-toolbar-hero-text {
+      font-size: 12px;
+      font-weight: bold;
+    }
+
+    @media (min-width: 769px) {
+      .bottom-toolbar {
+        bottom: 14px;
+        left: 50%;
+        right: auto;
+        transform: translateX(-50%);
+        width: auto;
+        min-width: 440px;
+        max-width: 680px;
+        border-radius: 24px;
+        border: 1px solid rgba(0, 0, 0, 0.1);
+        box-shadow: 0 8px 30px rgba(0, 0, 0, 0.09);
+        padding: 5px 16px;
+      }
     }
 
     /* 抬頭大標題 */
@@ -797,8 +938,7 @@
       position: relative;
       overflow: hidden;
       width: 100%;
-      touch-action: pan-x;
-      overscroll-behavior: none;
+      touch-action: pan-y pinch-zoom;
     }
 
     .schedule-table {
@@ -2359,7 +2499,7 @@
 
     @media (max-width: 600px) {
       body {
-        padding: 6px 4px 20px;
+        padding: 6px 4px calc(72px + env(safe-area-inset-bottom));
       }
 
       .schedule-wrapper {
@@ -2576,6 +2716,7 @@
         max-width: 100%;
       }
 
+      .bottom-toolbar,
       .small-settings-btn,
       .user-auth-bar,
       .meta-header,
@@ -3027,40 +3168,12 @@
   </script>
 
   <div class="schedule-wrapper">
-    <!-- 頂部資訊列：使用者登入身分與功能按鈕 -->
+    <!-- 頂部資訊列：使用者登入身分 -->
     <div class="meta-header">
       <div class="user-auth-bar">
         <div class="user-profile-chip" id="userProfileChip"
           onclick="if(typeof handleUserChipClick==='function'){handleUserChipClick()}else{var o=document.getElementById('loginGateOverlay');if(o){o.style.display='flex';o.style.zIndex='10005'}}">
           未登入 (點此登入)</div>
-        <button class="small-settings-btn ai-magic-btn" id="openAiImportBtn" onclick="openAiImportModal()"
-          title="AI 貼上訊息自動解析加入課表與待辦">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"
-            stroke-linecap="round" stroke-linejoin="round"
-            style="display:inline-block; vertical-align:-1px; margin-right:2px;">
-            <polygon
-              points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-          </svg>
-          <span>AI 貼上</span>
-        </button>
-        <button class="small-settings-btn" id="openLeaderboardBtn" onclick="openLeaderboardModal()"
-          title="貢獻分數與排行榜（依登記事項計算）">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"
-            stroke-linecap="round" stroke-linejoin="round"
-            style="display:inline-block; vertical-align:-1px; margin-right:2px;">
-            <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
-            <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
-            <path d="M4 22h16" />
-            <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
-            <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
-            <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
-          </svg>
-          <span>排行榜</span>
-        </button>
-        <button class="small-settings-btn" id="shareMiniAppBtn" onclick="shareMiniApp()" style="display:none;"
-          title="分享課表至 LINE 好友或群組">分享</button>
-        <a href="/guide" class="small-settings-btn" style="text-decoration:none; display:inline-flex; align-items:center;" title="完整使用教學與功能圖文介紹">教學</a>
-        <button class="small-settings-btn" id="adminSettingsBtn" onclick="openSettingsModal()" style="display:none;" title="LINE 推播與系統設定">設定</button>
       </div>
     </div>
 
@@ -3277,6 +3390,92 @@
       </div>
     </footer>
   </div>
+
+  <!-- 螢幕底部行動控制工具列 (Bottom Action Toolbar) -->
+  <nav class="bottom-toolbar" id="bottomToolbar" aria-label="底部控制工具列">
+    <div class="bottom-toolbar-inner">
+      <!-- 課表/返回當週 -->
+      <button type="button" class="bottom-toolbar-item" id="tbScheduleBtn" onclick="handleToolbarHomeClick()" title="返回本週課表並置頂">
+        <div class="bottom-toolbar-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
+            <line x1="16" y1="2" x2="16" y2="6"/>
+            <line x1="8" y1="2" x2="8" y2="6"/>
+            <line x1="3" y1="10" x2="21" y2="10"/>
+          </svg>
+        </div>
+        <span class="bottom-toolbar-label">課表</span>
+      </button>
+
+      <!-- 排行榜 -->
+      <button type="button" class="bottom-toolbar-item" id="openLeaderboardBtn" onclick="openLeaderboardModal()" title="貢獻分數與排行榜（依登記事項計算）">
+        <div class="bottom-toolbar-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
+            <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+            <path d="M4 22h16" />
+            <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
+            <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
+            <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
+          </svg>
+        </div>
+        <span class="bottom-toolbar-label">排行榜</span>
+      </button>
+
+      <!-- AI 貼上 (核心醒目操作) -->
+      <button type="button" class="bottom-toolbar-item bottom-toolbar-hero" id="openAiImportBtn" onclick="openAiImportModal()" title="AI 貼上訊息自動解析加入課表與待辦">
+        <div class="bottom-toolbar-hero-pill">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+          </svg>
+          <span class="bottom-toolbar-hero-text">AI 貼上</span>
+        </div>
+      </button>
+
+      <!-- 教學 -->
+      <a href="/guide" class="bottom-toolbar-item" id="tbGuideBtn" title="完整使用教學與功能圖文介紹">
+        <div class="bottom-toolbar-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/>
+            <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>
+          </svg>
+        </div>
+        <span class="bottom-toolbar-label">教學</span>
+      </a>
+
+      <!-- 分享 (支援 LINE LIFF ShareTargetPicker 時動態顯示) -->
+      <button type="button" class="bottom-toolbar-item" id="shareMiniAppBtn" onclick="shareMiniApp()" style="display:none;" title="分享課表至 LINE 好友或群組">
+        <div class="bottom-toolbar-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="18" cy="5" r="3"/>
+            <circle cx="6" cy="12" r="3"/>
+            <circle cx="18" cy="19" r="3"/>
+            <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>
+            <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
+          </svg>
+        </div>
+        <span class="bottom-toolbar-label">分享</span>
+      </button>
+
+      <!-- 管理員設定 (管理員登入後動態顯示) -->
+      <button type="button" class="bottom-toolbar-item" id="adminSettingsBtn" onclick="openSettingsModal()" style="display:none;" title="LINE 推播與系統設定">
+        <div class="bottom-toolbar-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="4" y1="21" x2="4" y2="14"/>
+            <line x1="4" y1="10" x2="4" y2="3"/>
+            <line x1="12" y1="21" x2="12" y2="12"/>
+            <line x1="12" y1="8" x2="12" y2="3"/>
+            <line x1="20" y1="21" x2="20" y2="16"/>
+            <line x1="20" y1="12" x2="20" y2="3"/>
+            <line x1="1" y1="14" x2="7" y2="14"/>
+            <line x1="9" y1="8" x2="15" y2="8"/>
+            <line x1="17" y1="16" x2="23" y2="16"/>
+          </svg>
+        </div>
+        <span class="bottom-toolbar-label">設定</span>
+      </button>
+    </div>
+  </nav>
 
   <!-- 首次進入功能介紹引導 -->
   <div class="onboarding-overlay" id="onboardingOverlay">
@@ -4379,6 +4578,10 @@
               if (!urlParams.has('liffRedirectUri')) {
                 urlParams.set('liffRedirectUri', redirectUri);
               }
+              // 關鍵：明確宣告 liffIsEscapedFromApp，直接跳過 Android 誤判之 autoLoginWorkaround 提示
+              if (!urlParams.has('liffIsEscapedFromApp')) {
+                urlParams.set('liffIsEscapedFromApp', 'true');
+              }
               const newUrl = window.location.pathname + '?' + urlParams.toString() + window.location.hash;
               window.history.replaceState({}, document.title, newUrl);
             }
@@ -4388,6 +4591,26 @@
             if (needPendingLogin) {
               sessionStorage.removeItem("ckhs_pending_liff_login");
             }
+
+            // 攔截並移除 LINE LIFF SDK 內部動態注入的 lui-alert (防止未翻譯的 autoLoginWorkaround 提示殘留)
+            try {
+              const alertObserver = new MutationObserver((mutations) => {
+                for (const m of mutations) {
+                  for (const n of m.addedNodes) {
+                    if (n.nodeType === 1) {
+                      if (
+                        n.tagName === 'LUI-ALERT' ||
+                        (n.id && n.id.startsWith('liffAlert-')) ||
+                        (typeof n.querySelector === 'function' && n.querySelector('lui-alert, [id^="liffAlert-"]'))
+                      ) {
+                        n.remove();
+                      }
+                    }
+                  }
+                }
+              });
+              alertObserver.observe(document.documentElement, { childList: true, subtree: true });
+            } catch (e) {}
 
             // 初始化 LIFF SDK。關閉外部瀏覽器自動跳轉，進入網站一律先停留在站內展示登入頁面
             await liffObj.init({
@@ -4494,7 +4717,7 @@
             try {
               if (liffObj.isApiAvailable && liffObj.isApiAvailable('shareTargetPicker')) {
                 const shareBtn = document.getElementById("shareMiniAppBtn");
-                if (shareBtn) shareBtn.style.display = "inline-block";
+                if (shareBtn) shareBtn.style.display = "inline-flex";
               }
             } catch (e) { }
           } catch (err) {
@@ -5084,6 +5307,14 @@
       changeWeekWithAnimation(dir, ACTUAL_CURRENT_WEEK);
     }
 
+    function handleToolbarHomeClick() {
+      if (typeof goToCurrentWeek === 'function') {
+        goToCurrentWeek();
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    window.handleToolbarHomeClick = handleToolbarHomeClick;
+
     function goToNextWeek() {
       const target = ACTUAL_CURRENT_WEEK + 1;
       if (target <= TOTAL_WEEKS) {
@@ -5222,7 +5453,7 @@
         }, 290);
       }
 
-      // Touch 事件 (行動裝置觸控與即時跟手位移，嚴格禁止頁面上下滾動)
+      // Touch 事件 (行動裝置觸控：水平滑動切換週次，垂直滑動保持原生流暢捲動)
       viewport.addEventListener("touchstart", (e) => {
         if (isAnyModalOpen() || isWeekAnimating) return;
         if (e.touches.length !== 1) return;
@@ -5236,25 +5467,40 @@
 
       viewport.addEventListener("touchmove", (e) => {
         if (!isTracking || !tableEl || isWeekAnimating) return;
-        if (e.cancelable) e.preventDefault();
 
         const curX = e.touches[0].clientX;
+        const curY = e.touches[0].clientY;
         const deltaX = curX - startX;
+        const deltaY = curY - startY;
 
-        currentDeltaX = deltaX;
-        window.__justSwiped = true;
-        isHorizontalGesture = true;
-
-        // 計算阻尼與跟手位移
-        let dampedX = deltaX * 0.72;
-        if ((deltaX > 0 && currentWeek <= 1) || (deltaX < 0 && currentWeek >= TOTAL_WEEKS)) {
-          dampedX = deltaX * 0.25; // 邊界阻尼感
+        if (!isHorizontalGesture) {
+          if (Math.abs(deltaX) > 12 && Math.abs(deltaX) > Math.abs(deltaY) * 1.2) {
+            isHorizontalGesture = true;
+          } else if (Math.abs(deltaY) > 8) {
+            // 判定為垂直捲動，停止水平手勢追蹤，交給瀏覽器原生捲動處理
+            isTracking = false;
+            return;
+          } else {
+            return;
+          }
         }
 
-        tableEl.style.transition = 'none';
-        tableEl.style.transform = `translateX(${dampedX}px)`;
-        const opacityRatio = Math.max(0.4, 1 - Math.abs(deltaX) / 380);
-        tableEl.style.opacity = opacityRatio.toFixed(2);
+        if (isHorizontalGesture) {
+          if (e.cancelable) e.preventDefault();
+          currentDeltaX = deltaX;
+          window.__justSwiped = true;
+
+          // 計算阻尼與跟手位移
+          let dampedX = deltaX * 0.72;
+          if ((deltaX > 0 && currentWeek <= 1) || (deltaX < 0 && currentWeek >= TOTAL_WEEKS)) {
+            dampedX = deltaX * 0.25; // 邊界阻尼感
+          }
+
+          tableEl.style.transition = 'none';
+          tableEl.style.transform = `translateX(${dampedX}px)`;
+          const opacityRatio = Math.max(0.4, 1 - Math.abs(deltaX) / 380);
+          tableEl.style.opacity = opacityRatio.toFixed(2);
+        }
       }, { passive: false });
 
       viewport.addEventListener("touchend", (e) => {
@@ -8469,7 +8715,7 @@
         {
           icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
           title: 'AI 貼上快速匯入',
-          desc: '點右上角「AI 貼上」按鈕，直接貼上班級群組訊息，AI 自動解析考試、作業、帶東西等事項並批次加入課表。'
+          desc: '點下方工具列「AI 貼上」按鈕，直接貼上班級群組訊息，AI 自動解析考試、作業、帶東西等事項並批次加入課表。'
         }
       ];
 

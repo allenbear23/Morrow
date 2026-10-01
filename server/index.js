@@ -713,7 +713,7 @@ app.post('/api/auth/session', async (req, res) => {
     // 1. 若前端提供 LINE ID Token，透過 LINE 官方 verify 端點執行嚴格校驗
     if (idToken) {
       try {
-        const settings = getSettings();
+        const settings = await getSettings();
         const liffId = (settings.line_liff_id || '2011704805-ONtwaq84').trim();
         // Extract client ID from LIFF ID: format is "{channel_id}-{liff_id}"
         // If no '-' is present, assume the whole string is the channel ID
@@ -977,7 +977,8 @@ app.post('/api/todos', writeMutationLimiter, requireAuth, asyncHandler(async (re
     const incomingKeys = Object.keys(payload);
     const existing = await getAllTodos();
     const existingKeys = Object.keys(existing || {});
-    if (incomingKeys.length === 0 && existingKeys.length > 0 && !req.query.forceClear) {
+    const isAdmin = await checkRequestIsAdmin(req);
+    if (incomingKeys.length === 0 && existingKeys.length > 0 && (!req.query.forceClear || !isAdmin)) {
       console.warn('[Todos] 收到空資料請求，已啟動安全防護略過清空覆蓋');
       return res.json({ success: true, warning: '已啟動安全防護，保留現存事項' });
     }
@@ -1299,8 +1300,14 @@ async function deleteTasksFromTodos(parsedResult, currentTodos) {
     }
   }
 
-  // 2. 若 ID 未命中，以 criteria 進行比對
-  if (targets.size === 0 && criteria) {
+  // 2. 若 ID 未命中，以 criteria 進行比對（必須具備具體條件，避免條件過寬造成意外刪除）
+  const hasSpecificFilter = Boolean(
+    (criteria.week_num && (criteria.day_of_week || criteria.period)) ||
+    criteria.subject ||
+    (Array.isArray(criteria.keywords) && criteria.keywords.length > 0)
+  );
+
+  if (targets.size === 0 && criteria && hasSpecificFilter) {
     const { week_num, day_of_week, period, subject, category, keywords } = criteria;
     const kwList = Array.isArray(keywords) ? keywords.filter(k => typeof k === 'string' && k.trim().length > 0) : [];
 
@@ -1363,6 +1370,12 @@ async function deleteTasksFromTodos(parsedResult, currentTodos) {
         }
       }
     }
+  }
+
+  // 防護注入破壞：單次刪除限制最多 5 筆，若條件過於寬鬆或企圖批量清空則拒絕
+  if (targets.size > 5) {
+    console.warn(`[Security] 刪除比對命中過多事項 (${targets.size} 筆)，觸發防注入保護，拒絕執行批量刪除`);
+    return { deletedCount: 0, deletedItems: [], error: '刪除條件過於寬鬆或涉及過多事項，已觸發防護攔截。' };
   }
 
   if (targets.size === 0) {
@@ -1695,8 +1708,13 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
                 const parsedResult = await parseTasksWithGemini(cleanText, null, [], { allTodos });
 
                 if (parsedResult && parsedResult.action === 'delete') {
-                  const { deletedCount, deletedItems } = await deleteTasksFromTodos(parsedResult, allTodos);
-                  if (deletedCount > 0) {
+                  const { deletedCount, deletedItems, error: delError } = await deleteTasksFromTodos(parsedResult, allTodos);
+                  if (delError) {
+                    await sendLineReplyMessage(token, evt.replyToken, {
+                      type: 'text',
+                      text: `⚠️ ${delError}`
+                    });
+                  } else if (deletedCount > 0) {
                     const userProfile = await getLineUserProfile(token, source.userId, groupId).catch(() => null);
                     const existingUser = source.userId ? await getUser(source.userId).catch(() => null) : null;
                     const authorName = (existingUser && existingUser.displayName) || (userProfile && userProfile.displayName) || '同學';
