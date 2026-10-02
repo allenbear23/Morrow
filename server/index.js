@@ -65,7 +65,7 @@ const {
   SEAT_MIN,
   SEAT_MAX
 } = require('./security');
-const { parseTasksWithGemini, normalizeAttachments, MAX_AI_INPUT_CHARS, MAX_ATTACHMENT_COUNT, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_TOTAL_BYTES, SCHEDULE_MATRIX } = require('./aiParser');
+const { parseTasksWithGemini, normalizeAttachments, mightBeScheduleRelated, isPromptInjectionAttempt, MAX_AI_INPUT_CHARS, MAX_QA_INPUT_CHARS, MAX_QA_ANSWER_CHARS, MAX_ATTACHMENT_COUNT, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_TOTAL_BYTES, SCHEDULE_MATRIX } = require('./aiParser');
 const { recordContributions, revokeContributions, backfillContributions, getLeaderboard } = require('./contributions');
 
 const app = express();
@@ -268,17 +268,30 @@ app.get('/api/leaderboard', asyncHandler(async (req, res) => {
 }));
 
 // 6.2 回收貢獻分數 API：事項被刪除時收回該筆貢獻
-// 伺服器端自行以 makeTaskKey 推導 key，客戶端無法指定任意 key 來刪除他人紀錄。
+// IDOR 安全防護：非管理員僅允許回收自身 (author.userId === req.user.userId) 的貢獻紀錄
 app.post('/api/contributions/revoke', writeMutationLimiter, requireAuth, asyncHandler(async (req, res) => {
   try {
     const body = req.body || {};
-    const items = Array.isArray(body.items) ? body.items : (body.item ? [body.item] : []);
-    if (items.length === 0) {
+    const rawItems = Array.isArray(body.items) ? body.items : (body.item ? [body.item] : []);
+    if (rawItems.length === 0) {
       return res.status(400).json({ success: false, error: '缺少要回收的事項資料' });
     }
-    const result = await revokeContributions(items);
+
+    const isAdmin = await checkRequestIsAdmin(req);
+    const callerUid = String((req.user && req.user.userId) || '').trim();
+
+    // IDOR 嚴格防護：非管理員僅允許回收自身事項，杜絕跨用戶竄改或惡意扣分
+    const allowedItems = isAdmin
+      ? rawItems
+      : rawItems.filter(it => it && it.author && String(it.author.userId || '').trim() === callerUid);
+
+    if (allowedItems.length === 0) {
+      return res.status(403).json({ success: false, error: '權限不足：無法回收其他成員之貢獻積分' });
+    }
+
+    const result = await revokeContributions(allowedItems);
     if (result.removed > 0) {
-      console.log(`[Contributions] 刪除事項：回收 ${result.removed} 筆貢獻紀錄`);
+      console.log(`[Contributions] 刪除事項：回收 ${result.removed} 筆貢獻紀錄 (操作者: ${callerUid})`);
     }
     res.json({ success: true, data: { removed: result.removed, total: result.total } });
   } catch (err) {
@@ -390,8 +403,8 @@ app.get('/api/schedules', asyncHandler(async (req, res) => {
   }
 }));
 
-// 2. 新增行程 (需登入，防高頻寫入)
-app.post('/api/schedules', writeMutationLimiter, requireAuth, asyncHandler(async (req, res) => {
+// 2. 新增行程 (需管理員權限，防範越權竄改班級課表)
+app.post('/api/schedules', writeMutationLimiter, requireAdmin, asyncHandler(async (req, res) => {
   try {
     const {
       title,
@@ -443,8 +456,8 @@ app.post('/api/schedules', writeMutationLimiter, requireAuth, asyncHandler(async
   }
 }));
 
-// 3. 更新行程 (需登入，防高頻寫入)
-app.put('/api/schedules/:id', writeMutationLimiter, requireAuth, asyncHandler(async (req, res) => {
+// 3. 更新行程 (需管理員權限，防範 IDOR 跨 ID 任意竄改)
+app.put('/api/schedules/:id', writeMutationLimiter, requireAdmin, asyncHandler(async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
     if (isNaN(id)) {
@@ -507,8 +520,8 @@ app.put('/api/schedules/:id', writeMutationLimiter, requireAuth, asyncHandler(as
   }
 }));
 
-// 4. 刪除行程 (需登入，防高頻寫入)
-app.delete('/api/schedules/:id', writeMutationLimiter, requireAuth, asyncHandler(async (req, res) => {
+// 4. 刪除行程 (需管理員權限，防範 IDOR 跨 ID 任意刪除)
+app.delete('/api/schedules/:id', writeMutationLimiter, requireAdmin, asyncHandler(async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
     if (isNaN(id)) {
@@ -1681,7 +1694,7 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
                 if (!isAdmin) {
                   await sendLineReplyMessage(token, evt.replyToken, {
                     type: 'text',
-                    text: '⛔ 權限不足：推播群組設定僅限「系統管理員」操作。\n若需指定此群組為每日提醒推播目標，請由管理員登入網站後台設定。'
+                    text: '權限不足：推播群組設定僅限「系統管理員」操作。\n若需指定此群組為每日提醒推播目標，請由管理員登入網站後台設定。'
                   });
                 } else {
                   await upsertSetting('line_group_id', groupId);
@@ -1702,105 +1715,178 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
               console.error('[LINE Webhook] 介紹卡片回覆失敗:', err.message);
             }
           }
-        } else if (/[@＠]威寶/i.test(text)) {
-          // 嚴格限制：僅採納來自「官方推播群組」之 @威寶 訊息
+        } else {
+          // 班級官方推播群組所有訊息與 @威寶 處理管線
           const pushGroupId = (settings.line_group_id || '').trim();
           const isFromPushGroup = !!(pushGroupId && groupId && groupId === pushGroupId);
+          const hasMention = /[@＠]威寶/i.test(text);
 
+          // 非官方推播群組：私聊標註 @威寶 給予提示；其餘訊息直接略過
           if (!isFromPushGroup) {
-            // 若非推播群組訊息則不予採納 (私聊則給予溫馨引導提示)
-            if (!groupId && evt.replyToken) {
+            if (hasMention && !groupId && evt.replyToken) {
               await sendLineReplyMessage(token, evt.replyToken, {
                 type: 'text',
-                text: '⚠️ @威寶 AI 課表排程功能僅限於「班級官方推播群組」內使用，請至班級群組中標註 @威寶。'
+                text: '@威寶 AI 課表功能僅限於「班級官方推播群組」內使用，請至班級群組中使用。'
               }).catch(() => {});
             }
             continue;
           }
 
-          // 必須 @威寶 才丟 AI 解析排程
+          // 以下皆為「官方推播群組」訊息處理
           const cleanText = text.replace(/[@＠]威寶/gi, '').trim();
 
-          if (!cleanText || cleanText.length < 3) {
+          // 分支 A：訊息「未標註 @威寶」
+          // 需求：接收群組所有訊息；若有人問問題（如「明天要考數學嗎」）威寶直接回覆；
+          // 但若要更改事項（新增/刪除），必須標註 @威寶，因此未標註時絕對不更動課表！
+          if (!hasMention) {
+            // 快速前置篩選：非課堂/課表/日程疑問或查詢，直接安靜略過
+            if (!mightBeScheduleRelated(cleanText)) {
+              continue;
+            }
+
+            // 智能問答字數限制：群組自然提問上限 100 字，過長直接忽略防範長文注入與洗版
+            if (cleanText.length > MAX_QA_INPUT_CHARS) {
+              continue;
+            }
+
+            // 提示詞注入事前防禦：若包含指令覆蓋、系統提示詞探測或越獄特徵，直接靜默忽略
+            if (isPromptInjectionAttempt(cleanText)) {
+              console.warn('[LINE Webhook] 攔截群組提問之提示詞注入:', cleanText.slice(0, 50));
+              continue;
+            }
+
+            // 防刷屏冷卻：群組一般問答間隔 3 秒
+            const now = Date.now();
+            const cooldownKey = `query_${groupId}`;
+            const lastTrigger = groupAiCooldowns.get(cooldownKey) || 0;
+            if (now - lastTrigger < 3000) {
+              continue;
+            }
+            groupAiCooldowns.set(cooldownKey, now);
+
+            try {
+              const allTodos = (await getAllTodos()) || {};
+              const parsedResult = await parseTasksWithGemini(cleanText, null, [], { allTodos });
+
+              if (parsedResult && parsedResult.action === 'answer' && parsedResult.answer) {
+                // 威寶直接回覆問題答案（長度已在解析層嚴格受限）
+                await sendLineReplyMessage(token, evt.replyToken, {
+                  type: 'text',
+                  text: parsedResult.answer
+                });
+              }
+              // 若 parsedResult 為 add、delete 或 ignore，因使用者未標註 @威寶，嚴格禁止更改任何事項，安靜略過。
+            } catch (err) {
+              console.warn('[LINE Webhook] 群組問題自動回答略過或失敗:', err.message);
+            }
+            continue;
+          }
+
+          // 分支 B：訊息「有標註 @威寶」
+          // 允許：解答問題、新增課堂事項、刪除課堂事項
+          if (!cleanText || cleanText.length < 2) {
             try {
               await sendLineReplyMessage(token, evt.replyToken, {
                 type: 'text',
-                text: '👋 您好！請在 @威寶 後面附上要登記或刪除的課堂事項，例如：\n「@威寶 明天第三節數學要考第二單元」或「@威寶 刪除明天第三節數學考試」。'
+                text: '您好！請在 @威寶 後面附上課表問題或欲登記/刪除的課堂事項。\n例如：「@威寶 明天要考數學嗎」或「@威寶 明天第三節數學小考」或「@威寶 刪除明天第三節數學考試」。'
               });
             } catch (replyErr) {
               console.error('[LINE Webhook] 提示回覆失敗:', replyErr.message);
             }
-          } else if (cleanText.length > MAX_AI_INPUT_CHARS) {
+            continue;
+          }
+
+          if (cleanText.length > MAX_AI_INPUT_CHARS) {
             try {
               await sendLineReplyMessage(token, evt.replyToken, {
                 type: 'text',
-                text: `⚠️ 訊息內容過長（目前 ${cleanText.length} 字，限制 ${MAX_AI_INPUT_CHARS} 字以內）。\n請精簡通知內容後再標註 @威寶。`
+                text: `訊息內容過長（目前 ${cleanText.length} 字，限制 ${MAX_AI_INPUT_CHARS} 字以內）。\n請精簡通知內容後再標註 @威寶。`
               });
             } catch (replyErr) {
               console.error('[LINE Webhook] 字數超限回覆失敗:', replyErr.message);
             }
-          } else {
-            const now = Date.now();
-            const cooldownKey = groupId || source.userId || 'global';
-            const lastTrigger = groupAiCooldowns.get(cooldownKey) || 0;
+            continue;
+          }
 
-            if (now - lastTrigger >= 4000) {
-              groupAiCooldowns.set(cooldownKey, now);
-              try {
-                const allTodos = (await getAllTodos()) || {};
-                const parsedResult = await parseTasksWithGemini(cleanText, null, [], { allTodos });
+          // 提示詞注入事前防禦：若包含指令覆蓋、系統提示詞探測或越獄特徵，回覆安全拒絕提示
+          if (isPromptInjectionAttempt(cleanText)) {
+            try {
+              await sendLineReplyMessage(token, evt.replyToken, {
+                type: 'text',
+                text: '抱歉，系統偵測到無效或可能存在安全風險之指令。威寶僅支援查詢與登記高二10班課表與待辦事項。'
+              });
+            } catch (replyErr) {
+              console.error('[LINE Webhook] 提示詞注入攔截回覆失敗:', replyErr.message);
+            }
+            continue;
+          }
 
-                if (parsedResult && parsedResult.action === 'delete') {
-                  const { deletedCount, deletedItems, error: delError } = await deleteTasksFromTodos(parsedResult, allTodos);
-                  if (delError) {
-                    await sendLineReplyMessage(token, evt.replyToken, {
-                      type: 'text',
-                      text: `⚠️ ${delError}`
-                    });
-                  } else if (deletedCount > 0) {
-                    const userProfile = await getLineUserProfile(token, source.userId, groupId).catch(() => null);
-                    const existingUser = source.userId ? await getUser(source.userId).catch(() => null) : null;
-                    const authorName = (existingUser && existingUser.displayName) || (userProfile && userProfile.displayName) || '同學';
-                    const delCard = createAiTaskDeletionCard(deletedItems, siteUrl, authorName);
-                    await sendLineReplyMessage(token, evt.replyToken, delCard);
-                  } else {
-                    await sendLineReplyMessage(token, evt.replyToken, {
-                      type: 'text',
-                      text: '🤖 未在課表中找到符合條件的事項可刪除。請確認事項的星期、節次、科目或內容關鍵字（例如：「@威寶 刪除明天第三節數學」）。'
-                    });
-                  }
-                } else if (parsedResult && parsedResult.tasks && parsedResult.tasks.length > 0) {
-                  // 現在＠威寶 不用核對：直接加入課表！
+          const now = Date.now();
+          const cooldownKey = `mention_${groupId || source.userId || 'global'}`;
+          const lastTrigger = groupAiCooldowns.get(cooldownKey) || 0;
+
+          if (now - lastTrigger >= 3000) {
+            groupAiCooldowns.set(cooldownKey, now);
+            try {
+              const allTodos = (await getAllTodos()) || {};
+              const parsedResult = await parseTasksWithGemini(cleanText, null, [], { allTodos });
+
+              if (parsedResult && parsedResult.action === 'answer' && parsedResult.answer) {
+                // 回覆問答
+                await sendLineReplyMessage(token, evt.replyToken, {
+                  type: 'text',
+                  text: parsedResult.answer
+                });
+              } else if (parsedResult && parsedResult.action === 'delete') {
+                // 有 @威寶：允許執行刪除
+                const { deletedCount, deletedItems, error: delError } = await deleteTasksFromTodos(parsedResult, allTodos);
+                if (delError) {
+                  await sendLineReplyMessage(token, evt.replyToken, {
+                    type: 'text',
+                    text: delError
+                  });
+                } else if (deletedCount > 0) {
                   const userProfile = await getLineUserProfile(token, source.userId, groupId).catch(() => null);
                   const existingUser = source.userId ? await getUser(source.userId).catch(() => null) : null;
                   const authorName = (existingUser && existingUser.displayName) || (userProfile && userProfile.displayName) || '同學';
-                  const pictureUrl = (userProfile && userProfile.pictureUrl) || (existingUser && existingUser.pictureUrl) || '';
-                  const seatNumber = existingUser ? existingUser.seatNumber : null;
-
-                  await appendTasksToTodos(parsedResult.tasks, {
-                    name: authorName,
-                    displayName: authorName,
-                    pictureUrl,
-                    userId: source.userId || '',
-                    seatNumber
-                  });
-
-                  // 原本的按鈕改成查看新增的事項
-                  const confirmCard = createAiTaskConfirmationCard(parsedResult.tasks, siteUrl, authorName);
-                  await sendLineReplyMessage(token, evt.replyToken, confirmCard);
+                  const delCard = createAiTaskDeletionCard(deletedItems, siteUrl, authorName);
+                  await sendLineReplyMessage(token, evt.replyToken, delCard);
                 } else {
                   await sendLineReplyMessage(token, evt.replyToken, {
                     type: 'text',
-                    text: '🤖 未在訊息中辨識出具體的課表事項。請確認包含星期、節次/科目或待辦內容（例如：明天第二節英文小考；或刪除事項：刪除明天英文小考）。'
+                    text: '未在課表中找到符合條件的事項可刪除。請確認事項的星期、節次、科目或內容關鍵字（例如：「@威寶 刪除明天第三節數學」）。'
                   });
                 }
-              } catch (aiErr) {
-                console.warn('[LINE Webhook] AI 自動解析略過或失敗:', aiErr.message);
+              } else if (parsedResult && parsedResult.tasks && parsedResult.tasks.length > 0) {
+                // 有 @威寶：允許直接加入課表
+                const userProfile = await getLineUserProfile(token, source.userId, groupId).catch(() => null);
+                const existingUser = source.userId ? await getUser(source.userId).catch(() => null) : null;
+                const authorName = (existingUser && existingUser.displayName) || (userProfile && userProfile.displayName) || '同學';
+                const pictureUrl = (userProfile && userProfile.pictureUrl) || (existingUser && existingUser.pictureUrl) || '';
+                const seatNumber = existingUser ? existingUser.seatNumber : null;
+
+                await appendTasksToTodos(parsedResult.tasks, {
+                  name: authorName,
+                  displayName: authorName,
+                  pictureUrl,
+                  userId: source.userId || '',
+                  seatNumber
+                });
+
+                const confirmCard = createAiTaskConfirmationCard(parsedResult.tasks, siteUrl, authorName);
+                await sendLineReplyMessage(token, evt.replyToken, confirmCard);
+              } else {
                 await sendLineReplyMessage(token, evt.replyToken, {
                   type: 'text',
-                  text: '⚠️ AI 解析服務暫時忙碌中，請稍後再試或直接至課表網站手動登記。'
-                }).catch(() => {});
+                  text: '未在訊息中辨識出具體的事項或問題。請確認包含星期、節次/科目或待辦內容（例如：明天第二節英文小考；或提問：明天要考數學嗎）。'
+                });
               }
+            } catch (aiErr) {
+              console.warn('[LINE Webhook] AI 自動解析略過或失敗:', aiErr.message);
+              await sendLineReplyMessage(token, evt.replyToken, {
+                type: 'text',
+                text: 'AI 解析服務暫時忙碌中，請稍後再試或直接至課表網站手動登記。'
+              }).catch(() => {});
             }
           }
         }
@@ -1819,7 +1905,7 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
               if (evt.replyToken) {
                 await sendLineReplyMessage(token, evt.replyToken, {
                   type: 'text',
-                  text: '⚠️ 僅限班級官方推播群組成員可執行此確認操作。'
+                  text: '僅限班級官方推播群組成員可執行此確認操作。'
                 });
               }
               continue;
@@ -1830,7 +1916,7 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
               if (evt.replyToken) {
                 await sendLineReplyMessage(token, evt.replyToken, {
                   type: 'text',
-                  text: '⚠️ 此確認卡片已過期或已處理完畢。'
+                  text: '此確認卡片已過期或已處理完畢。'
                 });
               }
             } else {
