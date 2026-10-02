@@ -810,7 +810,9 @@ app.post('/api/user/profile', writeMutationLimiter, requireAuth, asyncHandler(as
   if (!uid) {
     return res.status(400).json({ success: false, error: '缺少用戶身分' });
   }
-  const cleanName = displayName || (req.user && req.user.displayName) || '';
+  // 資安防偽：一般使用者之顯示名稱必須嚴格綁定 LINE 官方授權身分 (req.user.displayName)，
+  // 不允許使用者隨意傳入 displayName 冒用他人名稱（管理員編輯則走專用後台端點）。
+  const cleanName = (req.user && req.user.displayName) || '班級成員';
   const pic = (req.user && req.user.pictureUrl) || '';
 
   // 與管理員編輯路徑 (updateUserProfileByAdmin) 共用同一套座號解析/驗證，
@@ -983,10 +985,51 @@ app.post('/api/todos', writeMutationLimiter, requireAuth, asyncHandler(async (re
       return res.json({ success: true, warning: '已啟動安全防護，保留現存事項' });
     }
 
-    // 清理非陣列的髒 key，只保留有效的事項陣列
+    // 建立既有事項作者的快取索引（指紋：createdAt + text + category），防止既有作者被惡意竄改
+    const existingAuthorMap = new Map();
+    for (const [k, arr] of Object.entries(existing || {})) {
+      if (!Array.isArray(arr)) continue;
+      for (const item of arr) {
+        if (!item || typeof item !== 'object') continue;
+        const fp = `${item.createdAt || ''}|${item.text || ''}|${item.category || ''}`;
+        if (!existingAuthorMap.has(fp)) {
+          existingAuthorMap.set(fp, item.author || null);
+        }
+      }
+    }
+
+    // 當前經 LINE 官方驗證登入者的真實作者資訊（一律自 session 與 users 資料庫取得，嚴禁 client 偽造）
+    const currentUid = req.user.userId;
+    const userRow = currentUid ? await getUser(currentUid) : null;
+    const authenticatedAuthor = {
+      userId: currentUid,
+      name: (userRow && userRow.display_name) || req.user.displayName || '班級成員',
+      pictureUrl: (userRow && userRow.picture_url) || req.user.pictureUrl || '',
+      seatNumber: (userRow && userRow.seat_number !== null) ? userRow.seat_number : (req.user.seatNumber ?? null)
+    };
+
+    // 清理非陣列的髒 key，並對所有事項強制進行「作者真實性防偽校驗」
     const sanitized = {};
     for (const [k, v] of Object.entries(payload)) {
-      if (Array.isArray(v)) sanitized[k] = v;
+      if (!Array.isArray(v)) continue;
+      sanitized[k] = v.map(item => {
+        if (!item || typeof item !== 'object') return item;
+        const fp = `${item.createdAt || ''}|${item.text || ''}|${item.category || ''}`;
+
+        let finalAuthor;
+        if (existingAuthorMap.has(fp) && existingAuthorMap.get(fp)) {
+          // 既有已存在的事項：非管理員嚴禁修改原作者身分，強制鎖定原始作者
+          finalAuthor = isAdmin ? (item.author || existingAuthorMap.get(fp)) : existingAuthorMap.get(fp);
+        } else {
+          // 新增的事項：無論客戶端送上來什麼 author，伺服器一律強制簽署為當前登入者
+          finalAuthor = authenticatedAuthor;
+        }
+
+        return {
+          ...item,
+          author: finalAuthor
+        };
+      });
     }
 
     const str = JSON.stringify(sanitized);

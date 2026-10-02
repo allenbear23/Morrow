@@ -5120,18 +5120,63 @@
       }
 
       try {
-        // 1. 讀取本地既有快取身分 (若使用者手動登出則不讀取)
-        if (!hasLoggedOut) {
+        // 1. 讀取本地既有快取身分 (需配合 Session Token 經伺服器端密碼學驗證，嚴防本機偽造)
+        const sessionToken = sessionStorage.getItem("ckhs_session_token");
+        if (!hasLoggedOut && sessionToken) {
           try {
             const cached = localStorage.getItem("ckhs_line_user") || sessionStorage.getItem("ckhs_line_user");
             if (cached) {
               const parsed = JSON.parse(cached);
               if (parsed && (parsed.userId || parsed.displayName || parsed.name)) {
                 currentUser = parsed;
-                hideLoginGate();
               }
             }
           } catch (e) { }
+
+          // 向伺服器驗證 Session 是否仍然合法有效
+          try {
+            const vRes = await fetch('/api/auth/session', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${sessionToken}`
+              },
+              body: JSON.stringify({ refreshOnly: true })
+            });
+            const vJson = await vRes.json().catch(() => ({}));
+            if (vJson && vJson.success && vJson.data) {
+              currentUser = {
+                userId: vJson.data.userId,
+                displayName: vJson.data.displayName,
+                name: vJson.data.displayName,
+                seatNumber: vJson.data.seatNumber ?? null,
+                pictureUrl: vJson.data.pictureUrl || (currentUser ? currentUser.pictureUrl : "")
+              };
+              try { localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser)); } catch (e) { }
+              if (vJson.isAdmin) {
+                sessionStorage.setItem("ckhs_is_admin", "true");
+              } else {
+                sessionStorage.removeItem("ckhs_is_admin");
+              }
+              hideLoginGate();
+            } else {
+              // 伺服器驗證失效或身分偽造：撤銷本地身分
+              localStorage.removeItem("ckhs_line_user");
+              sessionStorage.removeItem("ckhs_line_user");
+              sessionStorage.removeItem("ckhs_session_token");
+              sessionStorage.removeItem("ckhs_is_admin");
+              currentUser = null;
+              showLoginGate("登入已失效，請使用 LINE 重新登入。");
+            }
+          } catch (e) {
+            // 網路離線時維持現有快取
+          }
+        } else {
+          // 無 Session Token：清除任何未經授權的本地快取偽造
+          localStorage.removeItem("ckhs_line_user");
+          sessionStorage.removeItem("ckhs_line_user");
+          currentUser = null;
+          showLoginGate("請先使用 LINE 登入。");
         }
         updateUserUI();
 
@@ -5293,9 +5338,22 @@
                         seatNumber: getSeatNumber()
                       })
                     });
-                    const sJson = await sRes.json();
-                    if (sJson.success && sJson.sessionToken) {
+                    const sJson = await sRes.json().catch(() => ({}));
+                    if (sJson && sJson.success && sJson.sessionToken) {
                       sessionStorage.setItem("ckhs_session_token", sJson.sessionToken);
+                      // 永遠以伺服器校驗後回傳的真實資料為準更新 currentUser，杜絕前端竄改
+                      if (sJson.data) {
+                        currentUser = {
+                          userId: sJson.data.userId,
+                          displayName: sJson.data.displayName,
+                          name: sJson.data.displayName,
+                          seatNumber: sJson.data.seatNumber ?? null,
+                          pictureUrl: sJson.data.pictureUrl || currentUser.pictureUrl || ""
+                        };
+                        try {
+                          localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
+                        } catch (e) { }
+                      }
                       if (sJson.data && sJson.data.seatNumber && !getSeatNumber()) {
                         localStorage.setItem(SEAT_STORAGE_KEY, String(sJson.data.seatNumber));
                         localStorage.setItem("class_seat_no", String(sJson.data.seatNumber));
@@ -5306,16 +5364,28 @@
                       } else {
                         sessionStorage.removeItem("ckhs_is_admin");
                       }
-                    } else if (!window.__hasLoggedOutOnThisPage) {
-                      // Server 拒絕建立 session（例如 ID Token 驗證失敗）：清除偽裝標記
+                      updateUserUI();
+                      hideLoginGate();
+                      syncWithServer();
+                    } else {
+                      // 伺服器拒絕建立 Session（未通過 LINE 官方驗證或偽造身分）：立即清除未授權身分
+                      localStorage.removeItem("ckhs_line_user");
+                      sessionStorage.removeItem("ckhs_line_user");
+                      sessionStorage.removeItem("ckhs_session_token");
                       sessionStorage.removeItem("ckhs_is_admin");
+                      currentUser = null;
+                      updateUserUI();
+                      showLoginGate("LINE 身分驗證未通過，請重新以 LINE 登入。");
+                      return;
                     }
-                  } catch (e) { }
+                  } catch (e) {
+                    console.warn("Session 建立異常:", e);
+                  }
+                } else {
+                  updateUserUI();
+                  hideLoginGate();
+                  syncWithServer();
                 }
-
-                updateUserUI();
-                hideLoginGate();
-                syncWithServer();
               }
             }
 
