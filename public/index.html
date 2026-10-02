@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport"
-    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
+    content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
   <meta property="og:type" content="website">
   <meta property="og:title" content="建中班級課表提醒系統">
   <meta property="og:description" content="高二10班課表與待辦事項">
@@ -20,6 +20,26 @@
   <style>
     :root {
       --vvh: 100dvh;
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+      --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+      --ease-out-circ: cubic-bezier(0, 0.55, 0.45, 1);
+      --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+      --ease-spring-bounce: cubic-bezier(0.34, 1.25, 0.64, 1);
+      --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+      --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+      --duration-micro: 120ms;
+      --duration-snappy: 180ms;
+      --duration-modal: 240ms;
+    }
+
+    /* 屏蔽 LINE LIFF SDK 在 Android 誤彈出之未本地化 autoLoginWorkaround 提示框 */
+    lui-alert,
+    [id^="liffAlert-"] {
+      display: none !important;
+      visibility: hidden !important;
+      opacity: 0 !important;
+      pointer-events: none !important;
     }
 
     * {
@@ -29,17 +49,28 @@
       -webkit-tap-highlight-color: transparent;
     }
 
-    html,
-    body {
-      width: 100%;
-      height: 100%;
-      height: 100dvh;
-      overflow: hidden;
-      overscroll-behavior: none;
-      touch-action: pan-x;
+    html {
+      -webkit-tap-highlight-color: transparent;
+      -webkit-text-size-adjust: 100%;
+      overscroll-behavior-y: none;
+      overflow-x: hidden;
+    }
+
+    /* 全域防 iOS Safari 鍵盤彈出時強制縮放放大頁面 (基準 16px) */
+    input,
+    textarea,
+    select {
+      font-size: 16px !important;
     }
 
     body {
+      width: 100%;
+      min-height: 100%;
+      min-height: 100dvh;
+      overflow-x: hidden;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      touch-action: pan-y pinch-zoom;
       background-color: #f6f6f6;
       font-family: "DFKai-SB", "BiauKai", "標楷體", "Kaiti TC", "Songti TC", "Noto Serif TC", serif;
       color: #000;
@@ -47,7 +78,7 @@
       justify-content: center;
       align-items: flex-start;
       padding-top: max(4px, env(safe-area-inset-top));
-      padding-bottom: max(4px, env(safe-area-inset-bottom));
+      padding-bottom: calc(72px + env(safe-area-inset-bottom));
       padding-left: max(4px, env(safe-area-inset-left));
       padding-right: max(4px, env(safe-area-inset-right));
     }
@@ -59,9 +90,7 @@
       padding: 10px 10px 10px;
       box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
       position: relative;
-      touch-action: pan-x;
-      overscroll-behavior: none;
-      overflow: hidden;
+      overflow-x: hidden;
     }
 
     /* 頂部資訊列：使用者資訊與功能按鈕 (Flex 佈局，內容靠右) */
@@ -147,11 +176,15 @@
       cursor: pointer;
       font-family: inherit;
       user-select: none;
-      transition: background 0.15s;
+      transition: background 0.15s ease, transform 0.12s var(--ease-spring);
     }
 
     .seat-badge:hover {
       background: #f1f5f9;
+    }
+
+    .seat-badge:active {
+      transform: scale(0.94);
     }
 
     .user-chip-avatar {
@@ -203,6 +236,7 @@
       font-family: inherit;
       line-height: 1.2;
       user-select: none;
+      transition: all 0.14s var(--ease-spring);
     }
 
     .small-settings-btn:hover {
@@ -213,6 +247,230 @@
 
     .small-settings-btn:active {
       background: #333;
+      transform: scale(0.94);
+    }
+
+    /* 螢幕底部行動控制工具列 (Bottom Action Toolbar) */
+    .bottom-toolbar {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 500;
+      background: rgba(255, 255, 255, 0.94);
+      -webkit-backdrop-filter: blur(16px);
+      backdrop-filter: blur(16px);
+      border-top: 1px solid rgba(0, 0, 0, 0.08);
+      box-shadow: 0 -2px 14px rgba(0, 0, 0, 0.06);
+      padding: 6px 12px calc(6px + env(safe-area-inset-bottom));
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .bottom-toolbar-inner {
+      max-width: 820px;
+      margin: 0 auto;
+      display: flex;
+      justify-content: space-around;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .bottom-toolbar-item {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: transparent;
+      border: none;
+      outline: none;
+      padding: 4px 8px;
+      border-radius: 10px;
+      color: #334155;
+      text-decoration: none;
+      cursor: pointer;
+      min-width: 48px;
+      min-height: 44px;
+      transition: background-color 0.15s ease, transform 0.12s var(--ease-spring), color 0.15s ease;
+      -webkit-tap-highlight-color: transparent;
+      font-family: inherit;
+    }
+
+    .bottom-toolbar-item:hover {
+      background: rgba(0, 0, 0, 0.04);
+      color: #000000;
+    }
+
+    .bottom-toolbar-item:active {
+      transform: scale(0.92);
+      background: rgba(0, 0, 0, 0.07);
+    }
+
+    .bottom-toolbar-icon {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 22px;
+      margin-bottom: 2px;
+    }
+
+    .bottom-toolbar-icon svg {
+      width: 20px;
+      height: 20px;
+      stroke: currentColor;
+    }
+
+    .bottom-toolbar-label {
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1.2;
+      letter-spacing: 0.2px;
+    }
+
+    /* 核心亮點按鈕：威寶 (放大圖示置於正中央) */
+    .bottom-toolbar-hero {
+      padding: 0 4px;
+      margin-top: -10px;
+      position: relative;
+    }
+
+    .bottom-toolbar-weibao-btn {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: transparent;
+      border: none;
+      outline: none;
+      cursor: pointer;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      font-family: inherit;
+      transition: transform 0.12s var(--ease-spring);
+    }
+
+    .bottom-toolbar-weibao-btn:active {
+      transform: scale(0.92);
+    }
+
+    .bottom-toolbar-weibao-avatar-wrap {
+      position: relative;
+      width: 44px;
+      height: 44px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .bottom-toolbar-weibao-avatar {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      object-fit: cover;
+      display: block;
+      border: 2px solid #000000;
+      background: #ffffff;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+      transform: translateZ(0);
+      will-change: transform;
+      transition: transform 0.14s var(--ease-spring);
+    }
+
+    .bottom-toolbar-weibao-btn:hover .bottom-toolbar-weibao-avatar {
+      transform: translateY(-2px) translateZ(0);
+    }
+
+    .bottom-toolbar-weibao-btn:active .bottom-toolbar-weibao-avatar {
+      transform: scale(0.92) translateZ(0);
+    }
+
+    .bottom-toolbar-hero-text {
+      font-size: 11px;
+      font-weight: 800;
+      color: #000000;
+      margin-top: 2px;
+      line-height: 1.1;
+      letter-spacing: 0.2px;
+    }
+
+    @media (min-width: 769px) {
+      .bottom-toolbar {
+        bottom: 14px;
+        left: 50%;
+        right: auto;
+        transform: translateX(-50%);
+        width: auto;
+        min-width: 440px;
+        max-width: 680px;
+        border-radius: 24px;
+        border: 1px solid rgba(0, 0, 0, 0.1);
+        box-shadow: 0 8px 30px rgba(0, 0, 0, 0.09);
+        padding: 5px 16px;
+      }
+    }
+
+    /* 工具列使用者身分 (名稱與頭像) */
+    .bottom-toolbar .user-profile-chip {
+      border: none;
+      background: transparent;
+      padding: 4px 6px;
+      border-radius: 10px;
+    }
+
+    .user-toolbar-avatar-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
+    }
+
+    .user-toolbar-avatar-wrap .user-chip-avatar {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      object-fit: cover;
+      display: block;
+      border: 1.5px solid #000;
+    }
+
+    .user-toolbar-avatar-wrap .user-chip-fallback {
+      width: 22px;
+      height: 22px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: currentColor;
+    }
+
+    .user-toolbar-avatar-wrap .user-chip-fallback svg {
+      width: 20px !important;
+      height: 20px !important;
+    }
+
+    .user-toolbar-seat-badge {
+      position: absolute;
+      bottom: -3px;
+      right: -6px;
+      background: #000;
+      color: #fff;
+      font-size: 8.5px;
+      font-weight: 700;
+      line-height: 1;
+      padding: 1px 3px;
+      border-radius: 4px;
+      letter-spacing: -0.3px;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+    }
+
+    .user-toolbar-name {
+      max-width: 58px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      display: block;
+      text-align: center;
     }
 
     /* 抬頭大標題 */
@@ -350,6 +608,33 @@
       font-weight: normal;
       white-space: nowrap;
       margin-left: 2px;
+    }
+
+    .week-today-btn {
+      background: #000;
+      color: #fff;
+      border: 1px solid #000;
+      font-size: 11px;
+      font-weight: bold;
+      padding: 1px 6px;
+      height: 22px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-family: inherit;
+      border-radius: 0;
+      margin-left: 2px;
+      user-select: none;
+      transition: background-color 0.12s ease;
+    }
+
+    .week-today-btn:hover {
+      background: #333;
+    }
+
+    .week-today-btn:active {
+      transform: scale(0.95);
     }
 
     /* 課表格子 - 100% 寬度適配 */
@@ -601,7 +886,7 @@
     .slot-cell {
       height: clamp(44px, 9.8vw, 56px);
       cursor: pointer;
-      transition: background-color 0.14s ease, transform 0.12s cubic-bezier(0.16, 1, 0.3, 1);
+      transition: background-color 0.14s ease, transform 0.12s var(--ease-spring);
     }
 
     .slot-cell:hover {
@@ -610,7 +895,7 @@
 
     .slot-cell:active {
       background-color: #e2e8f0;
-      transform: scale(0.985);
+      transform: scale(0.975);
     }
 
     /* 今天的當日格子標示 */
@@ -624,7 +909,7 @@
 
     .slot-cell.col-today-cell:active {
       background-color: #cbd5e1;
-      transform: scale(0.985);
+      transform: scale(0.975);
     }
 
     .slot-content {
@@ -638,6 +923,21 @@
       word-break: break-all;
       line-height: 1.15;
       letter-spacing: -0.2px;
+    }
+
+    /* 徽章微彈簧跳現動畫 */
+    @keyframes badgeScalePop {
+      0% {
+        opacity: 0;
+        transform: scale(0.5);
+      }
+      70% {
+        transform: scale(1.15);
+      }
+      100% {
+        opacity: 1;
+        transform: scale(1);
+      }
     }
 
     /* 待辦事項角標 (支援代表色) */
@@ -664,6 +964,8 @@
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       font-weight: bold;
       line-height: 1;
+      animation: badgeScalePop 0.22s var(--ease-spring-bounce) forwards;
+      will-change: transform, opacity;
     }
 
     .badge-exam {
@@ -701,18 +1003,20 @@
       padding: 0 2px;
     }
 
-    /* 代表色圖例 */
+    /* 代表色圖例 (黑框實線風格) */
     .legend-bar {
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 14px;
+      gap: 16px;
       margin-top: 8px;
-      padding: 4px;
+      padding: 5px 8px;
       background: #fff;
-      border: 1px dashed #ccc;
+      border: 1px solid #000;
+      border-radius: 0;
       font-size: 12px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", sans-serif;
+      font-family: inherit;
+      user-select: none;
     }
 
     .legend-item {
@@ -749,33 +1053,29 @@
       }
     }
 
-    /* 彈窗打開動畫 (Slide Up) */
+    /* 彈窗打開動畫 (Spring Physics: 進入時微縮放與平滑上升，使用 translate3d 鎖定 GPU 圖層) */
     @keyframes modalSlideUp {
       0% {
         opacity: 0;
-        transform: translateY(32px) scale(0.96);
-      }
-
-      70% {
-        transform: translateY(-2px) scale(1.004);
+        transform: translate3d(0, 18px, 0) scale(0.97);
       }
 
       100% {
         opacity: 1;
-        transform: translateY(0) scale(1);
+        transform: translate3d(0, 0, 0) scale(1);
       }
     }
 
-    /* 彈窗關閉動畫 (Slide Down) */
+    /* 彈窗關閉動畫 (對稱滑出與淡出) */
     @keyframes modalSlideDown {
       0% {
         opacity: 1;
-        transform: translateY(0) scale(1);
+        transform: translate3d(0, 0, 0) scale(1);
       }
 
       100% {
         opacity: 0;
-        transform: translateY(24px) scale(0.95);
+        transform: translate3d(0, 14px, 0) scale(0.97);
       }
     }
 
@@ -797,8 +1097,7 @@
       position: relative;
       overflow: hidden;
       width: 100%;
-      touch-action: pan-x;
-      overscroll-behavior: none;
+      touch-action: pan-y pinch-zoom;
     }
 
     .schedule-table {
@@ -866,13 +1165,13 @@
       overflow-y: auto;
       box-sizing: border-box;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      animation: overlayFadeIn 0.22s ease forwards;
+      animation: overlayFadeIn 0.2s var(--ease-out) forwards;
       touch-action: pan-y;
       overscroll-behavior: contain;
     }
 
     .modal-overlay.is-closing {
-      animation: overlayFadeOut 0.18s ease forwards;
+      animation: overlayFadeOut 0.16s var(--ease-out) forwards;
     }
 
     .modal-content {
@@ -889,13 +1188,17 @@
       overflow-y: auto;
       -webkit-overflow-scrolling: touch;
       box-sizing: border-box;
-      animation: modalSlideUp 0.24s cubic-bezier(0.18, 0.9, 0.32, 1.1) forwards;
+      animation: modalSlideUp 0.22s var(--ease-spring) forwards;
+      will-change: transform, opacity;
+      transform: translateZ(0);
+      backface-visibility: hidden;
+      -webkit-font-smoothing: antialiased;
       touch-action: pan-y;
       overscroll-behavior: contain;
     }
 
     .modal-content.is-closing {
-      animation: modalSlideDown 0.18s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+      animation: modalSlideDown 0.16s var(--ease-out) forwards;
     }
 
     /* ===== 貢獻分數排行榜 ===== */
@@ -1370,13 +1673,17 @@
       padding: 18px 20px 16px;
       box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
       border-radius: 6px;
-      animation: modalSlideUp 0.22s cubic-bezier(0.18, 0.9, 0.32, 1.1) forwards;
+      animation: modalSlideUp 0.22s var(--ease-spring) forwards;
+      will-change: transform, opacity;
+      transform: translateZ(0);
+      backface-visibility: hidden;
+      -webkit-font-smoothing: antialiased;
       display: flex;
       flex-direction: column;
     }
 
     .confirm-card.is-closing {
-      animation: modalSlideDown 0.16s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+      animation: modalSlideDown 0.16s var(--ease-out) forwards;
     }
 
     .schedule-table.table-animate {
@@ -1516,15 +1823,17 @@
       cursor: pointer;
       border-radius: 3px;
       font-weight: bold;
-      transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease;
+      transform: translateZ(0);
+      will-change: transform;
+      transition: transform 140ms var(--ease-spring), background-color 140ms ease;
     }
 
     .quick-tag-btn:hover {
-      transform: translateY(-1px);
+      transform: translateY(-1px) translateZ(0);
     }
 
     .quick-tag-btn:active {
-      transform: scale(0.96);
+      transform: scale(0.94) translateZ(0);
     }
 
     .tag-exam {
@@ -1566,13 +1875,20 @@
       padding: 6px 4px;
       border-bottom: 1px dashed #cbd5e1;
       font-size: 13.5px;
-      transition: background 0.15s ease, opacity 0.15s ease;
+      transition: background 0.15s ease, opacity 0.18s ease;
       gap: 8px;
+      animation: itemSlideIn 0.18s var(--ease-spring) forwards;
+      will-change: transform, opacity;
+    }
+
+    .todo-item.done {
+      opacity: 0.6;
     }
 
     .todo-item.done span {
       text-decoration: line-through;
       color: #888;
+      transition: color 0.18s ease, text-decoration 0.18s ease;
     }
 
     .todo-item-left {
@@ -1637,16 +1953,32 @@
       white-space: nowrap;
     }
 
+    @keyframes checkboxPop {
+      0% {
+        transform: scale(0.85);
+      }
+      60% {
+        transform: scale(1.2);
+      }
+      100% {
+        transform: scale(1);
+      }
+    }
+
     .todo-checkbox {
       width: 17px;
       height: 17px;
       cursor: pointer;
       accent-color: #0f172a;
-      transition: transform 120ms ease;
+      transition: transform 120ms var(--ease-spring);
     }
 
     .todo-checkbox:active {
       transform: scale(0.85);
+    }
+
+    .todo-checkbox:checked {
+      animation: checkboxPop 0.22s var(--ease-spring-bounce);
     }
 
     .type-badge {
@@ -1829,7 +2161,7 @@
 
     #undoToastContainer {
       position: fixed;
-      bottom: 24px;
+      bottom: calc(72px + env(safe-area-inset-bottom));
       left: 50%;
       transform: translateX(-50%);
       z-index: 100000;
@@ -1879,6 +2211,310 @@
       border-radius: 2px;
       box-shadow: 1.5px 1.5px 0 #000;
       transition: transform 0.1s ease;
+    }
+
+    /* ===== 威寶 AI 聊天機器人介面 (主流對話框 + 課表黑白學術風格) ===== */
+    .weibao-chat-modal {
+      width: 95% !important;
+      max-width: 620px !important;
+      height: 84vh !important;
+      max-height: 740px !important;
+      padding: 0 !important;
+      display: flex !important;
+      flex-direction: column !important;
+      border: 2px solid #000 !important;
+      border-radius: 0 !important;
+      box-shadow: 4px 4px 0 #000 !important;
+      background: #fff !important;
+      overflow: hidden !important;
+    }
+
+    .weibao-chat-header {
+      padding: 10px 14px;
+      border-bottom: 2px solid #000;
+      background: #fff;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-shrink: 0;
+      user-select: none;
+    }
+
+    .weibao-header-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .weibao-avatar-wrap {
+      position: relative;
+      width: 36px;
+      height: 36px;
+      flex-shrink: 0;
+    }
+
+    .weibao-chat-avatar {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      object-fit: cover;
+      display: block;
+      border: 1.5px solid #000;
+      background: #fff;
+    }
+
+    .weibao-online-dot {
+      position: absolute;
+      bottom: 0;
+      right: 0;
+      width: 10px;
+      height: 10px;
+      background: #10b981;
+      border: 1.5px solid #fff;
+      border-radius: 50%;
+    }
+
+    .weibao-header-title {
+      font-size: 15px;
+      font-weight: 800;
+      line-height: 1.2;
+      color: #000;
+    }
+
+    .weibao-header-status {
+      font-size: 11px;
+      color: #64748b;
+      margin-top: 1px;
+    }
+
+    .weibao-chat-messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      background: #fafafa;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .weibao-msg-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      max-width: 92%;
+      animation: itemSlideIn 0.18s var(--ease-spring) forwards;
+    }
+
+    .weibao-msg-row.msg-user {
+      align-self: flex-end;
+      flex-direction: row-reverse;
+      max-width: 86%;
+    }
+
+    .weibao-msg-avatar {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      object-fit: cover;
+      display: block;
+      border: 1px solid #000;
+      flex-shrink: 0;
+      background: #fff;
+    }
+
+    .weibao-msg-bubble {
+      border: 1.5px solid #000;
+      background: #fff;
+      box-shadow: 2px 2px 0 #000;
+      padding: 10px 12px;
+      font-size: 13.5px;
+      line-height: 1.6;
+      border-radius: 0;
+      color: #000;
+      word-break: break-word;
+    }
+
+    .weibao-msg-row.msg-user .weibao-msg-bubble {
+      background: #000;
+      color: #fff;
+      box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.25);
+    }
+
+    .weibao-msg-sender {
+      font-size: 11px;
+      font-weight: 800;
+      margin-bottom: 3px;
+      color: #000;
+      letter-spacing: 0.2px;
+    }
+
+    .weibao-quick-prompts {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px dashed #cbd5e1;
+    }
+
+    .weibao-prompt-chip {
+      background: #f1f5f9;
+      border: 1px solid #000;
+      padding: 3px 8px;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #000;
+      cursor: pointer;
+      font-family: inherit;
+      border-radius: 0;
+      transition: all 0.12s var(--ease-spring);
+    }
+
+    .weibao-prompt-chip:hover {
+      background: #000;
+      color: #fff;
+    }
+
+    .weibao-prompt-chip:active {
+      transform: scale(0.94);
+    }
+
+    /* 威寶打字中動畫 */
+    .weibao-typing-indicator {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 6px;
+    }
+
+    .weibao-typing-dot {
+      width: 6px;
+      height: 6px;
+      background: #000;
+      border-radius: 50%;
+      animation: weibaoTypingBounce 1.2s infinite ease-in-out;
+    }
+
+    .weibao-typing-dot:nth-child(2) { animation-delay: 0.2s; }
+    .weibao-typing-dot:nth-child(3) { animation-delay: 0.4s; }
+
+    @keyframes weibaoTypingBounce {
+      0%, 80%, 100% { transform: translateY(0); }
+      40% { transform: translateY(-5px); }
+    }
+
+    /* 底部輸入區域 */
+    .weibao-chat-input-area {
+      border-top: 2px solid #000;
+      background: #fff;
+      padding: 8px 12px 10px;
+      flex-shrink: 0;
+    }
+
+    .weibao-attach-preview-bar {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      margin-bottom: 6px;
+      padding-bottom: 2px;
+    }
+
+    .weibao-input-bar {
+      display: flex;
+      align-items: flex-end;
+      gap: 6px;
+      border: 1.5px solid #000;
+      background: #fff;
+      padding: 4px 6px;
+    }
+
+    .weibao-attach-btn {
+      width: 32px;
+      height: 32px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: transparent;
+      border: none;
+      cursor: pointer;
+      color: #334155;
+      padding: 0;
+      border-radius: 0;
+      flex-shrink: 0;
+      transition: color 0.12s, transform 0.12s var(--ease-spring);
+    }
+
+    .weibao-attach-btn:hover {
+      color: #000;
+    }
+
+    .weibao-attach-btn:active {
+      transform: scale(0.92);
+    }
+
+    .weibao-chat-textarea {
+      flex: 1;
+      border: none;
+      outline: none;
+      resize: none;
+      font-family: inherit;
+      font-size: 16px !important; /* 確保 iOS Safari 聚焦時絕不強制全螢幕放大走位 */
+      line-height: 1.45;
+      max-height: 90px;
+      min-height: 24px;
+      padding: 4px 4px;
+      background: transparent;
+      color: #000;
+    }
+
+    .weibao-send-btn {
+      width: 32px;
+      height: 32px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #000;
+      color: #fff;
+      border: 1px solid #000;
+      cursor: pointer;
+      padding: 0;
+      border-radius: 0;
+      flex-shrink: 0;
+      transition: background-color 0.12s, transform 0.12s var(--ease-spring);
+    }
+
+    .weibao-send-btn:hover {
+      background: #262626;
+    }
+
+    .weibao-send-btn:active {
+      transform: scale(0.92);
+    }
+
+    .weibao-send-btn:disabled {
+      background: #cbd5e1;
+      border-color: #cbd5e1;
+      cursor: not-allowed;
+    }
+
+    .weibao-input-subbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 4px;
+      font-size: 11px;
+      color: #64748b;
+      min-height: 22px;
+      transition: all 0.18s ease;
+    }
+
+    /* 鍵盤開啟時若 Turnstile 已驗證成功，暫時折疊不佔空間 */
+    .keyboard-open .weibao-input-subbar {
+      margin-top: 2px;
+    }
+    .keyboard-open #aiTurnstileContainer.turnstile-verified {
+      display: none !important;
     }
 
     /* ===== AI 附件上傳 (首頁黑白直角風格) ===== */
@@ -2359,7 +2995,7 @@
 
     @media (max-width: 600px) {
       body {
-        padding: 6px 4px 20px;
+        padding: 6px 4px calc(72px + env(safe-area-inset-bottom));
       }
 
       .schedule-wrapper {
@@ -2384,6 +3020,41 @@
         align-items: flex-end !important;
         /* 手機端以 Bottom Sheet 貼底顯示，鍵盤彈出時自動貼緊鍵盤頂部 */
         justify-content: center !important;
+      }
+
+      /* 鍵盤開啟時，一般彈窗貼頂對齊，避免內容上下被裁切 */
+      .keyboard-open .modal-overlay:not(#aiImportModal) {
+        align-items: flex-start !important;
+        padding-top: 6px !important;
+      }
+
+      /* 手機端威寶 AI 聊天室原生滿版與鍵盤自適應 */
+      #aiImportModal {
+        padding: 0 !important;
+        align-items: stretch !important;
+        justify-content: flex-start !important;
+      }
+
+      #aiImportModal .weibao-chat-modal {
+        width: 100% !important;
+        max-width: 100% !important;
+        height: 100% !important;
+        max-height: 100% !important;
+        border: none !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+      }
+
+      .weibao-chat-header {
+        padding-top: max(10px, env(safe-area-inset-top));
+      }
+
+      .weibao-chat-input-area {
+        padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px)) !important;
+      }
+
+      .keyboard-open .weibao-chat-input-area {
+        padding-bottom: 8px !important;
       }
 
       .modal-content {
@@ -2576,6 +3247,7 @@
         max-width: 100%;
       }
 
+      .bottom-toolbar,
       .small-settings-btn,
       .user-auth-bar,
       .meta-header,
@@ -2750,6 +3422,44 @@
       color: #64748b;
       font-size: 12.5px;
       line-height: 1.6;
+    }
+
+    .settings-modal-footer {
+      margin-top: 24px;
+      padding-top: 14px;
+      padding-bottom: 4px;
+      border-top: 1px solid #e2e8f0;
+      text-align: center;
+      color: #64748b;
+      font-size: 11.5px;
+      line-height: 1.6;
+    }
+
+    .settings-modal-footer .footer-links {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 4px;
+      flex-wrap: wrap;
+    }
+
+    .settings-modal-footer .footer-copy {
+      font-size: 11px;
+      color: #94a3b8;
+    }
+
+    .settings-modal-footer a {
+      color: #64748b;
+      text-decoration: none;
+      font-weight: 500;
+      font-size: 11.5px;
+      transition: color 0.15s;
+    }
+
+    .settings-modal-footer a:hover {
+      color: #0f172a;
+      text-decoration: underline;
     }
 
     .app-footer a {
@@ -2935,6 +3645,18 @@
       padding-top: 8px;
       flex-wrap: wrap;
     }
+
+    /* 支援系統減少動態效果 (Accessibility: prefers-reduced-motion) */
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
   </style>
 </head>
 
@@ -3027,42 +3749,6 @@
   </script>
 
   <div class="schedule-wrapper">
-    <!-- 頂部資訊列：使用者登入身分與功能按鈕 -->
-    <div class="meta-header">
-      <div class="user-auth-bar">
-        <div class="user-profile-chip" id="userProfileChip"
-          onclick="if(typeof handleUserChipClick==='function'){handleUserChipClick()}else{var o=document.getElementById('loginGateOverlay');if(o){o.style.display='flex';o.style.zIndex='10005'}}">
-          未登入 (點此登入)</div>
-        <button class="small-settings-btn ai-magic-btn" id="openAiImportBtn" onclick="openAiImportModal()"
-          title="AI 貼上訊息自動解析加入課表與待辦">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"
-            stroke-linecap="round" stroke-linejoin="round"
-            style="display:inline-block; vertical-align:-1px; margin-right:2px;">
-            <polygon
-              points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-          </svg>
-          <span>AI 貼上</span>
-        </button>
-        <button class="small-settings-btn" id="openLeaderboardBtn" onclick="openLeaderboardModal()"
-          title="貢獻分數與排行榜（依登記事項計算）">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"
-            stroke-linecap="round" stroke-linejoin="round"
-            style="display:inline-block; vertical-align:-1px; margin-right:2px;">
-            <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
-            <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
-            <path d="M4 22h16" />
-            <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
-            <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
-            <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
-          </svg>
-          <span>排行榜</span>
-        </button>
-        <button class="small-settings-btn" id="shareMiniAppBtn" onclick="shareMiniApp()" style="display:none;"
-          title="分享課表至 LINE 好友或群組">分享</button>
-        <a href="/guide" class="small-settings-btn" style="text-decoration:none; display:inline-flex; align-items:center;" title="完整使用教學與功能圖文介紹">教學</a>
-        <button class="small-settings-btn" id="adminSettingsBtn" onclick="openSettingsModal()" style="display:none;" title="LINE 推播與系統設定">設定</button>
-      </div>
-    </div>
 
     <!-- 日期與週次指引橫條 (防止放錯日期) -->
     <div class="date-guide-bar">
@@ -3073,6 +3759,7 @@
         <button class="week-btn" id="prevWeekBtn" title="上一週">&lt;</button>
         <select class="week-select" id="weekSelect"></select>
         <button class="week-btn" id="nextWeekBtn" title="下一週">&gt;</button>
+        <button type="button" class="week-today-btn" id="weekTodayBtn" onclick="goToCurrentWeek()" style="display:none;" title="點此直接回到本週課表">回本週</button>
         <span class="week-date-range" id="weekDateRange"></span>
       </div>
     </div>
@@ -3259,24 +3946,92 @@
       <span class="legend-item"><span class="legend-dot" style="background:#f59e0b;"></span> 作業/報告</span>
       <span class="legend-item"><span class="legend-dot" style="background:#10b981;"></span> 帶東西</span>
     </div>
-
-    <!-- 法律宣告與系統頁尾 -->
-    <footer class="app-footer">
-      <div class="footer-links">
-        <a href="/guide" target="_blank" rel="noopener noreferrer">使用教學</a>
-        <span class="footer-sep">·</span>
-        <a href="/terms" target="_blank" rel="noopener noreferrer">服務條款</a>
-        <span class="footer-sep">·</span>
-        <a href="/privacy" target="_blank" rel="noopener noreferrer">隱私權政策</a>
-        <span class="footer-sep">·</span>
-        <a href="/privacy#rights" target="_blank" rel="noopener noreferrer">個資保護聲明</a>
-      </div>
-      <div class="footer-copy">
-        © 2026 班級智慧提醒系統 ｜ 依中華民國《個人資料保護法》及 LINE Developers 規範合規建置
-        <span id="appVersion" class="footer-version"></span>
-      </div>
-    </footer>
   </div>
+
+  <!-- 螢幕底部行動控制工具列 (Bottom Action Toolbar) -->
+  <nav class="bottom-toolbar" id="bottomToolbar" aria-label="底部控制工具列">
+    <div class="bottom-toolbar-inner">
+      <!-- 排行榜 -->
+      <button type="button" class="bottom-toolbar-item" id="openLeaderboardBtn" onclick="openLeaderboardModal()" title="貢獻分數與排行榜（依登記事項計算）">
+        <div class="bottom-toolbar-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
+            <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+            <path d="M4 22h16" />
+            <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
+            <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
+            <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
+          </svg>
+        </div>
+        <span class="bottom-toolbar-label">排行榜</span>
+      </button>
+
+      <!-- 教學 -->
+      <a href="/guide" class="bottom-toolbar-item" id="tbGuideBtn" title="完整使用教學與功能圖文介紹">
+        <div class="bottom-toolbar-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/>
+            <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>
+          </svg>
+        </div>
+        <span class="bottom-toolbar-label">教學</span>
+      </a>
+
+      <!-- 威寶 (AI 助理放大圖示置於正中央) -->
+      <div class="bottom-toolbar-hero">
+        <button type="button" class="bottom-toolbar-weibao-btn" id="openAiImportBtn" onclick="openAiImportModal()" title="AI 助理威寶：貼上訊息自動解析加入課表與待辦">
+          <div class="bottom-toolbar-weibao-avatar-wrap">
+            <img src="/weibao.jpg" alt="威寶" class="bottom-toolbar-weibao-avatar" />
+          </div>
+          <span class="bottom-toolbar-hero-text">威寶</span>
+        </button>
+      </div>
+
+      <!-- 分享 (支援 LINE LIFF ShareTargetPicker 時動態顯示) -->
+      <button type="button" class="bottom-toolbar-item" id="shareMiniAppBtn" onclick="shareMiniApp()" style="display:none;" title="分享課表至 LINE 好友或群組">
+        <div class="bottom-toolbar-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="18" cy="5" r="3"/>
+            <circle cx="6" cy="12" r="3"/>
+            <circle cx="18" cy="19" r="3"/>
+            <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>
+            <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
+          </svg>
+        </div>
+        <span class="bottom-toolbar-label">分享</span>
+      </button>
+
+      <!-- 設定與座號管理 -->
+      <button type="button" class="bottom-toolbar-item" id="adminSettingsBtn" onclick="openSettingsModal()" title="設定與班級座號">
+        <div class="bottom-toolbar-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="4" y1="21" x2="4" y2="14"/>
+            <line x1="4" y1="10" x2="4" y2="3"/>
+            <line x1="12" y1="21" x2="12" y2="12"/>
+            <line x1="12" y1="8" x2="12" y2="3"/>
+            <line x1="20" y1="21" x2="20" y2="16"/>
+            <line x1="20" y1="12" x2="20" y2="3"/>
+            <line x1="1" y1="14" x2="7" y2="14"/>
+            <line x1="9" y1="8" x2="15" y2="8"/>
+            <line x1="17" y1="16" x2="23" y2="16"/>
+          </svg>
+        </div>
+        <span class="bottom-toolbar-label">設定</span>
+      </button>
+
+      <!-- 個人身分（名稱與頭像） -->
+      <button type="button" class="bottom-toolbar-item user-profile-chip" id="userProfileChip"
+        onclick="if(typeof handleUserChipClick==='function'){handleUserChipClick()}else{var o=document.getElementById('loginGateOverlay');if(o){o.style.display='flex';o.style.zIndex='10005'}}"
+        title="登入身分管理">
+        <div class="bottom-toolbar-icon user-toolbar-avatar-wrap">
+          <span class="user-chip-fallback">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:block;"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          </span>
+        </div>
+        <span class="bottom-toolbar-label user-toolbar-name">登入</span>
+      </button>
+    </div>
+  </nav>
 
   <!-- 首次進入功能介紹引導 -->
   <div class="onboarding-overlay" id="onboardingOverlay">
@@ -3344,16 +4099,64 @@
 
       <!-- 分頁切換選單 -->
       <div class="settings-tabs">
-        <button type="button" class="settings-tab-btn active" id="tabBtnLineSettings" onclick="switchSettingsTab('line')">
+        <button type="button" class="settings-tab-btn active" id="tabBtnProfileSettings" onclick="switchSettingsTab('profile')">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>個人與座號
+        </button>
+        <button type="button" class="settings-tab-btn" id="tabBtnLineSettings" onclick="switchSettingsTab('line')" style="display:none;">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>每日課表推播
         </button>
-        <button type="button" class="settings-tab-btn" id="tabBtnSeatReminders" onclick="switchSettingsTab('seat')">
+        <button type="button" class="settings-tab-btn" id="tabBtnSeatReminders" onclick="switchSettingsTab('seat')" style="display:none;">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>客製化座號提醒
         </button>
       </div>
 
+      <!-- 分頁 0: 個人與座號設定 (所有登入者可見) -->
+      <div id="tabContentProfileSettings">
+        <!-- 登入身分資訊卡片 -->
+        <div style="border:1.5px solid #000; padding:12px; margin-bottom:12px; background:#fff; box-shadow:2px 2px 0 #000;">
+          <div style="display:flex; align-items:center; gap:10px;">
+            <div id="settingsProfileAvatarWrap" style="width:40px; height:40px; border-radius:50%; border:1.5px solid #000; overflow:hidden; display:flex; align-items:center; justify-content:center; background:#f1f5f9;">
+              <span id="settingsProfileAvatarFallback" style="display:flex; align-items:center; justify-content:center; color:#000;">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+              </span>
+              <img id="settingsProfileAvatarImg" src="" alt="avatar" style="width:100%; height:100%; object-fit:cover; display:none;" />
+            </div>
+            <div style="flex:1; min-width:0;">
+              <div style="display:flex; align-items:center; gap:6px;">
+                <span id="settingsProfileName" style="font-size:15px; font-weight:800; color:#000; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">使用者</span>
+                <span id="settingsProfileRoleBadge" style="font-size:10px; font-weight:bold; padding:1px 5px; border:1px solid #000; background:#000; color:#fff;">已登入</span>
+              </div>
+              <div id="settingsProfileSeatDisplay" style="font-size:12px; color:#475569; margin-top:2px;">目前座號：未設定</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 班級座號修改區塊 -->
+        <div style="border:1.5px solid #000; padding:14px; margin-bottom:14px; background:#fff; box-shadow:2px 2px 0 #000;">
+          <label class="form-label" style="font-size:14px; font-weight:800; margin-bottom:4px;">修改班級座號</label>
+          <div style="font-size:12px; color:#555; line-height:1.5; margin-bottom:10px;">
+            請輸入 1 到 99 之間的數字。座號將同步用於課堂事項標記、權限判斷與座號客製化提醒。
+          </div>
+          <form onsubmit="handleSaveSeatFromSettings(event)" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <div style="position:relative; width:120px;">
+              <input type="number" id="settingsSeatInput" min="1" max="99" placeholder="座號" class="todo-input"
+                style="font-size:16px; font-weight:800; text-align:center; padding:6px 24px 6px 8px; width:100%; border:1.5px solid #000; border-radius:0;" required />
+              <span style="position:absolute; right:8px; top:50%; transform:translateY(-50%); font-size:13px; font-weight:700; color:#000; pointer-events:none;">號</span>
+            </div>
+            <button type="submit" class="add-btn" style="padding:7px 16px; font-size:13px; white-space:nowrap;">儲存座號</button>
+            <span id="settingsSeatSaveFeedback" style="font-size:12px; font-weight:bold; color:#047857; display:none;">座號已更新</span>
+          </form>
+        </div>
+
+        <!-- 帳號與登出操作 -->
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding-top:4px;">
+          <button type="button" class="sec-btn" style="color:#dc2626; border-color:#dc2626; padding:6px 14px;" onclick="handleLogoutFromSettings()">登出帳號</button>
+          <button type="button" class="sec-btn" onclick="closeSettingsModal()" style="padding:6px 16px;">關閉</button>
+        </div>
+      </div>
+
       <!-- 分頁 1: 原有 LINE 課表與群組設定 -->
-      <div id="tabContentLineSettings">
+      <div id="tabContentLineSettings" style="display:none;">
         <form onsubmit="handleSaveSettings(event)">
           <div class="form-row">
             <label class="form-label">推播發送目標群組</label>
@@ -3450,10 +4253,6 @@
               <button type="submit" class="add-btn">儲存設定</button>
             </div>
           </div>
-          <div style="font-size:11.5px; color:#64748b; text-align:center; margin-top:8px;">
-            本系統遵守個資法及 LINE 開發者規範 ｜ <a href="/terms" target="_blank" style="color:#0284c7; text-decoration:none;">服務條款</a>
-            · <a href="/privacy" target="_blank" style="color:#0284c7; text-decoration:none;">隱私權政策</a>
-          </div>
         </form>
       </div>
 
@@ -3480,6 +4279,23 @@
           <button type="button" class="sec-btn" onclick="closeSettingsModal()">關閉</button>
         </div>
       </div>
+
+      <!-- 法律宣告與系統資訊 (收納於設定彈窗內，維持主頁面清爽) -->
+      <footer class="app-footer settings-modal-footer">
+        <div class="footer-links">
+          <a href="/guide" target="_blank" rel="noopener noreferrer">使用教學</a>
+          <span class="footer-sep">·</span>
+          <a href="/terms" target="_blank" rel="noopener noreferrer">服務條款</a>
+          <span class="footer-sep">·</span>
+          <a href="/privacy" target="_blank" rel="noopener noreferrer">隱私權政策</a>
+          <span class="footer-sep">·</span>
+          <a href="/privacy#rights" target="_blank" rel="noopener noreferrer">個資保護聲明</a>
+        </div>
+        <div class="footer-copy">
+          © 2026 班級智慧提醒系統 ｜ 依中華民國《個人資料保護法》及 LINE Developers 規範合規建置
+          <span id="appVersion" class="footer-version"></span>
+        </div>
+      </footer>
     </div>
   </div>
 
@@ -3580,99 +4396,126 @@
     </div>
   </div>
 
-  <!-- AI 課堂事項智慧辨識與確認彈窗 -->
+  <!-- 威寶 AI 課堂事項智慧辨識與聊天對話視窗 -->
   <div class="modal-overlay" id="aiImportModal" style="display:none; z-index:10003;">
-    <div class="modal-content" id="aiImportModalContent" style="max-width:540px; text-align:left;">
-      <div class="modal-header">
-        <div style="display:flex; align-items:center; gap:8px;">
-          <span class="confirm-card-badge" style="background:#000; color:#fff; border-color:#000;">Gemini AI</span>
+    <div class="modal-content weibao-chat-modal" id="aiImportModalContent">
+      <!-- 頂部聊天導航條 -->
+      <div class="weibao-chat-header">
+        <div class="weibao-header-left">
+          <div class="weibao-avatar-wrap">
+            <img src="/weibao.jpg" alt="威寶" class="weibao-chat-avatar" />
+            <span class="weibao-online-dot" title="在線中"></span>
+          </div>
           <div>
-            <div class="modal-title" style="font-size:16px;">AI 待辦事項智慧解析</div>
-            <div class="modal-week-indicator">自動解析群組通知訊息並歸納至對應課堂或待辦事項</div>
+            <div class="weibao-header-title">威寶 AI 助理</div>
+            <div class="weibao-header-status">高二10班 課堂事項智慧辨識機器人</div>
           </div>
         </div>
-        <button class="close-btn" onclick="closeAiImportModal()">&times;</button>
+        <button type="button" class="close-btn" onclick="closeAiImportModal()">&times;</button>
       </div>
 
-      <!-- 階段 1: 輸入原始訊息 -->
-      <div id="aiStepInput" style="display:block;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-          <span style="font-size:13px; color:#334155; line-height:1.5;">貼上群組或聯絡簿訊息（AI 自動辨識日期、時段與待辦）：</span>
-          <span id="aiCharCounter" style="font-size:12px; color:#64748b; font-weight:600;">0 / 500 字</span>
-        </div>
-        <textarea id="aiRawMessageInput" maxlength="500" class="form-control" rows="6"
-          style="width:100%; min-height:150px; font-family:inherit; font-size:13.5px; line-height:1.6; padding:12px; resize:vertical; margin-bottom:10px; box-sizing:border-box;"
-          placeholder="在此貼上通知或聯絡簿訊息文字 (限制 500 字以內)..." oninput="updateAiCharCounter()"></textarea>
-
-        <!-- 附件上傳：圖片 / PDF (AI 可直接視覺解析) -->
-        <div style="margin-bottom:12px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-            <span style="font-size:13px; color:#334155; line-height:1.5;">或上傳課表／聯絡簿照片、PDF：</span>
-            <span id="aiAttachCounter" style="font-size:12px; color:#64748b; font-weight:600;">0 / 3 個</span>
+      <!-- 聊天對話流區域 -->
+      <div class="weibao-chat-messages" id="weibaoChatMessages">
+        <!-- 威寶迎賓問候氣泡 -->
+        <div class="weibao-msg-row msg-assistant" id="weibaoWelcomeBubble">
+          <img src="/weibao.jpg" class="weibao-msg-avatar" alt="威寶" />
+          <div class="weibao-msg-bubble">
+            <div class="weibao-msg-sender">威寶</div>
+            <div>同學好！我是班級 AI 助理威寶。</div>
+            <div style="font-size:12.5px; color:#475569; margin-top:4px; line-height:1.5;">
+              請在下方輸入或貼上群組通知、考試作業公告，或點擊左下角迴紋針上傳課表照片／PDF，我會自動為您歸納進課表與待辦事項中。
+            </div>
+            <!-- 快速提示按鈕 -->
+            <div class="weibao-quick-prompts">
+              <button type="button" class="weibao-prompt-chip" onclick="fillWeibaoSamplePrompt('明天考英文第二課單字，請記得帶國文講義')">
+                明天考英文單字
+              </button>
+              <button type="button" class="weibao-prompt-chip" onclick="fillWeibaoSamplePrompt('下週三第2節數學要交習作第3單元')">
+                下週交數學習作
+              </button>
+              <button type="button" class="weibao-prompt-chip" onclick="triggerAiAttachClick()">
+                上傳課表照片
+              </button>
+            </div>
           </div>
+        </div>
 
-          <label id="aiAttachDropzone" for="aiAttachInput"
-            style="display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px; padding:16px 10px; border:1px dashed #000; background:#fafafa; cursor:pointer; text-align:center; transition:background 0.15s ease, border-color 0.15s ease;">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-              stroke-linecap="round" stroke-linejoin="round" style="display:block;">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-              <polyline points="17 8 12 3 7 8" />
-              <line x1="12" y1="3" x2="12" y2="15" />
+        <!-- 使用者發送的訊息氣泡容器 (動態加入) -->
+        <div id="weibaoUserMsgRow" style="display:none;" class="weibao-msg-row msg-user">
+          <div class="weibao-msg-bubble" id="weibaoUserMsgBubble"></div>
+        </div>
+
+        <!-- 威寶思考/辨識中氣泡 (動態切換) -->
+        <div id="weibaoTypingRow" style="display:none;" class="weibao-msg-row msg-assistant">
+          <img src="/weibao.jpg" class="weibao-msg-avatar" alt="威寶" />
+          <div class="weibao-msg-bubble" style="display:flex; align-items:center; gap:8px;">
+            <span style="font-size:12.5px; font-weight:700;">威寶正在分析課堂資訊...</span>
+            <div class="weibao-typing-indicator">
+              <span class="weibao-typing-dot"></span>
+              <span class="weibao-typing-dot"></span>
+              <span class="weibao-typing-dot"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 威寶解析結果回覆卡片氣泡 (動態切換) -->
+        <div id="aiStepConfirm" style="display:none;" class="weibao-msg-row msg-assistant" style="max-width:100%; width:100%;">
+          <img src="/weibao.jpg" class="weibao-msg-avatar" alt="威寶" />
+          <div class="weibao-msg-bubble" style="width:100%; max-width:100%;">
+            <div class="weibao-msg-sender">威寶</div>
+            <div id="aiParseSummary" style="font-size:13px; font-weight:700; margin-bottom:8px; padding:6px 8px; background:#f1f5f9; border-left:3px solid #000;">
+              解析完成
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px; color:#475569; margin-bottom:8px;">
+              <span>請核對或勾選以下課堂事項：</span>
+              <button type="button" class="sec-btn" onclick="toggleSelectAllAiTasks()" style="font-size:11px; padding:2px 8px;">全選/全取消</button>
+            </div>
+            <div id="aiTasksListContainer" style="max-height:300px; overflow-y:auto; border:1.5px solid #000; padding:6px; margin-bottom:10px; background:#fafafa;"></div>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; border-top:1px dashed #000; padding-top:8px;">
+              <button type="button" class="sec-btn" onclick="backToAiInput()" style="font-size:12px; padding:5px 10px;">再次發送訊息</button>
+              <div style="display:flex; gap:6px;">
+                <button type="button" class="sec-btn" onclick="closeAiImportModal()" style="font-size:12px; padding:5px 10px;">放棄</button>
+                <button type="button" class="add-btn" id="btnConfirmAiAdd" onclick="confirmAiTasksAdd()" style="font-size:12px; padding:5px 14px; font-weight:700;">確認加入課表</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 底部聊天輸入區域 (Chat Input Bar) -->
+      <div class="weibao-chat-input-area" id="aiStepInput">
+        <!-- 附件預覽列表 -->
+        <div id="aiAttachList" class="weibao-attach-preview-bar" style="display:none;"></div>
+
+        <!-- 聊天輸入列 -->
+        <div class="weibao-input-bar">
+          <!-- 上傳附件迴紋針 -->
+          <button type="button" class="weibao-attach-btn" onclick="triggerAiAttachClick()" title="上傳照片或PDF文件 (最多3個)">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
             </svg>
-            <span style="font-size:12.5px; font-weight:bold; color:#000;">點擊選擇檔案</span>
-            <span style="font-size:11px; color:#64748b;">支援 JPG / PNG / WebP / HEIC / PDF，單檔 5MB、最多 3 個</span>
-          </label>
-          <input type="file" id="aiAttachInput" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/gif,application/pdf" multiple
-            style="display:none;" onchange="handleAiAttachChange(this.files)">
+          </button>
+          <input type="file" id="aiAttachInput" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/gif,application/pdf" multiple style="display:none;" onchange="handleAiAttachChange(this.files)">
 
-          <div id="aiAttachList" style="display:flex; flex-direction:column; gap:6px; margin-top:8px;"></div>
-        </div>
+          <!-- 輸入框 (支援 Enter 發送，Shift+Enter 換行) -->
+          <textarea id="aiRawMessageInput" class="weibao-chat-textarea" placeholder="在此輸入或貼上公告訊息 (Enter 發送，Shift+Enter 換行)..." maxlength="500" rows="1" oninput="updateAiCharCounter()"></textarea>
 
-        <!-- Cloudflare Turnstile 人機驗證 -->
-        <div style="margin-bottom:12px;">
-          <div style="font-size:12px; font-weight:700; color:#475569; margin-bottom:6px;">安全驗證</div>
-          <div id="aiTurnstileContainer" style="min-height:65px; display:flex; align-items:center;"></div>
-        </div>
-
-        <div style="display:flex; justify-content:flex-end; align-items:center; gap:8px; margin-top:4px;">
-          <button type="button" class="sec-btn" onclick="closeAiImportModal()">取消</button>
-          <button type="button" class="add-btn" id="btnStartAiParse" onclick="startAiParse()"
-            style="padding:7px 20px; font-weight:700;">
-            <span>開始解析</span>
+          <!-- 發送按鈕 -->
+          <button type="button" class="weibao-send-btn" id="btnStartAiParse" onclick="startAiParse()" title="發送訊息">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="22" y1="2" x2="11" y2="13"/>
+              <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+            </svg>
           </button>
         </div>
-      </div>
 
-      <!-- 階段 2: 解析結果確認 (加入前使用者確認) -->
-      <div id="aiStepConfirm" style="display:none;">
-        <div id="aiParseSummary"
-          style="font-size:13px; font-weight:700; color:#0f172a; margin-bottom:8px; padding:7px 10px; background:#f1f5f9; border-left:3px solid #000;">
-          解析完成
-        </div>
-
-        <div
-          style="display:flex; justify-content:space-between; align-items:center; font-size:12px; color:#64748b; margin-bottom:8px;">
-          <span>請確認或微調下方事項與安排項目，確認無誤後點擊「確認加入」：</span>
-          <button type="button" class="sec-btn" onclick="toggleSelectAllAiTasks()"
-            style="font-size:11px; padding:2px 6px;">全選/全取消</button>
-        </div>
-
-        <div id="aiTasksListContainer"
-          style="max-height:340px; overflow-y:auto; border:1px solid #000; padding:8px; margin-bottom:12px; background:#fafafa;">
-          <!-- 動態渲染待確認事項列表 -->
-        </div>
-
-        <div
-          style="display:flex; justify-content:space-between; align-items:center; border-top:1px solid #e2e8f0; padding-top:10px;">
-          <button type="button" class="sec-btn" onclick="backToAiInput()"
-            style="font-size:12px; padding:6px 12px;">返回修改文字</button>
-          <div style="display:flex; gap:8px;">
-            <button type="button" class="sec-btn" onclick="closeAiImportModal()">放棄</button>
-            <button type="button" class="add-btn" id="btnConfirmAiAdd" onclick="confirmAiTasksAdd()"
-              style="padding:6px 18px; font-weight:700;">
-              確認加入課表
-            </button>
+        <!-- 底層小工具條：字數統計與 Turnstile 安全驗證 -->
+        <div class="weibao-input-subbar">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span id="aiCharCounter">0 / 500 字</span>
+            <span id="aiAttachCounter" style="display:none; color:#64748b;">0 / 3 個</span>
           </div>
+          <div id="aiTurnstileContainer" style="transform:scale(0.85); transform-origin:right center;"></div>
         </div>
       </div>
     </div>
@@ -4149,54 +4992,50 @@
       const seatPrefix = seatNum ? `${seatNum}號 ` : "";
 
       if (isUserLoggedIn()) {
-        const rawName = stripSeatPrefix(currentUser.displayName || currentUser.name) || "班級成員";
-        const name = escapeHtml(seatPrefix + rawName);
+        const rawName = stripSeatPrefix(currentUser.displayName || currentUser.name) || "成員";
+        const fullName = escapeHtml(seatPrefix + rawName);
         const admin = isCurrentUserAdmin();
         const badgeText = admin ? "管理員" : "已登入";
         let avatarHtml = "";
         if (currentUser.pictureUrl) {
-          avatarHtml = `<img src="${escapeHtml(currentUser.pictureUrl)}" class="user-chip-avatar" alt="${name}" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline-flex';" /><span class="user-chip-fallback" style="display:none;">${DEFAULT_USER_SVG}</span>`;
+          avatarHtml = `<img src="${escapeHtml(currentUser.pictureUrl)}" class="user-chip-avatar" alt="${fullName}" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline-flex';" /><span class="user-chip-fallback" style="display:none;">${DEFAULT_USER_SVG}</span>`;
         } else {
           avatarHtml = `<span class="user-chip-fallback">${DEFAULT_USER_SVG}</span>`;
         }
-        // 座號獨立成可點擊區塊 (點擊修改座號，不觸發切換帳號/登出)
-        const seatChipHtml = seatNum
-          ? `<span class="user-chip-seat" id="userChipSeat" title="目前座號：${escapeHtml(seatNum)} 號 (點選修改)">${escapeHtml(seatNum)} 號</span>`
-          : `<span class="user-chip-seat is-unset" id="userChipSeat" title="點選設定您的座號">未設座號</span>`;
+        const seatBadgeHtml = seatNum
+          ? `<span class="user-toolbar-seat-badge" title="座號：${escapeHtml(seatNum)} 號">${escapeHtml(seatNum)}</span>`
+          : ``;
         chip.innerHTML = `
-        ${avatarHtml}
-        ${seatChipHtml}
-        <span class="user-chip-name">${name}</span>
-        <span class="user-chip-tag" style="${admin ? 'background:#000; color:#fff; border:1px solid #000;' : ''}">${badgeText}</span>
-      `;
-        chip.title = `目前登入身分: ${name} [${badgeText}] (點選切換或登出)`;
-        const seatChip = document.getElementById("userChipSeat");
-        if (seatChip) {
-          seatChip.addEventListener("click", (e) => {
-            e.stopPropagation();
-            promptSeatNumber(true);
-          });
-        }
+          <div class="bottom-toolbar-icon user-toolbar-avatar-wrap">
+            ${avatarHtml}
+            ${seatBadgeHtml}
+          </div>
+          <span class="bottom-toolbar-label user-toolbar-name">${escapeHtml(rawName)}</span>
+        `;
+        chip.title = `目前登入: ${fullName} [${badgeText}] (點選開啟設定)`;
       } else if (document.getElementById("authLoadingOverlay") && document.getElementById("authLoadingOverlay").style.display !== "none") {
         chip.innerHTML = `
-        <span class="user-chip-fallback">${DEFAULT_USER_SVG}</span>
-        <span class="user-chip-name">LINE 驗證中...</span>
-      `;
+          <div class="bottom-toolbar-icon user-toolbar-avatar-wrap">
+            <span class="user-chip-fallback">${DEFAULT_USER_SVG}</span>
+          </div>
+          <span class="bottom-toolbar-label user-toolbar-name">驗證中</span>
+        `;
         chip.title = "正在取得 LINE 身分中";
       } else {
         currentUser = null;
-        const unauthText = seatNum ? `${seatNum}號 (未登入)` : "未登入 (點此登入)";
         chip.innerHTML = `
-        <span class="user-chip-fallback">${DEFAULT_USER_SVG}</span>
-        <span class="user-chip-name">${escapeHtml(unauthText)}</span>
-      `;
+          <div class="bottom-toolbar-icon user-toolbar-avatar-wrap">
+            <span class="user-chip-fallback">${DEFAULT_USER_SVG}</span>
+          </div>
+          <span class="bottom-toolbar-label user-toolbar-name">登入</span>
+        `;
         chip.title = "點選進行 LINE 登入";
       }
 
-      // 僅在確認管理員身分後才顯示設定按鈕
+      // 設定與座號管理按鈕常駐於功能列
       const adminBtn = document.getElementById("adminSettingsBtn");
       if (adminBtn) {
-        adminBtn.style.display = (isUserLoggedIn() && isCurrentUserAdmin()) ? "inline-flex" : "none";
+        adminBtn.style.display = "inline-flex";
       }
     }
 
@@ -4315,18 +5154,63 @@
       }
 
       try {
-        // 1. 讀取本地既有快取身分 (若使用者手動登出則不讀取)
-        if (!hasLoggedOut) {
+        // 1. 讀取本地既有快取身分 (需配合 Session Token 經伺服器端密碼學驗證，嚴防本機偽造)
+        const sessionToken = sessionStorage.getItem("ckhs_session_token");
+        if (!hasLoggedOut && sessionToken) {
           try {
             const cached = localStorage.getItem("ckhs_line_user") || sessionStorage.getItem("ckhs_line_user");
             if (cached) {
               const parsed = JSON.parse(cached);
               if (parsed && (parsed.userId || parsed.displayName || parsed.name)) {
                 currentUser = parsed;
-                hideLoginGate();
               }
             }
           } catch (e) { }
+
+          // 向伺服器驗證 Session 是否仍然合法有效
+          try {
+            const vRes = await fetch('/api/auth/session', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${sessionToken}`
+              },
+              body: JSON.stringify({ refreshOnly: true })
+            });
+            const vJson = await vRes.json().catch(() => ({}));
+            if (vJson && vJson.success && vJson.data) {
+              currentUser = {
+                userId: vJson.data.userId,
+                displayName: vJson.data.displayName,
+                name: vJson.data.displayName,
+                seatNumber: vJson.data.seatNumber ?? null,
+                pictureUrl: vJson.data.pictureUrl || (currentUser ? currentUser.pictureUrl : "")
+              };
+              try { localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser)); } catch (e) { }
+              if (vJson.isAdmin) {
+                sessionStorage.setItem("ckhs_is_admin", "true");
+              } else {
+                sessionStorage.removeItem("ckhs_is_admin");
+              }
+              hideLoginGate();
+            } else {
+              // 伺服器驗證失效或身分偽造：撤銷本地身分
+              localStorage.removeItem("ckhs_line_user");
+              sessionStorage.removeItem("ckhs_line_user");
+              sessionStorage.removeItem("ckhs_session_token");
+              sessionStorage.removeItem("ckhs_is_admin");
+              currentUser = null;
+              showLoginGate("登入已失效，請使用 LINE 重新登入。");
+            }
+          } catch (e) {
+            // 網路離線時維持現有快取
+          }
+        } else {
+          // 無 Session Token：清除任何未經授權的本地快取偽造
+          localStorage.removeItem("ckhs_line_user");
+          sessionStorage.removeItem("ckhs_line_user");
+          currentUser = null;
+          showLoginGate("請先使用 LINE 登入。");
         }
         updateUserUI();
 
@@ -4379,6 +5263,10 @@
               if (!urlParams.has('liffRedirectUri')) {
                 urlParams.set('liffRedirectUri', redirectUri);
               }
+              // 關鍵：明確宣告 liffIsEscapedFromApp，直接跳過 Android 誤判之 autoLoginWorkaround 提示
+              if (!urlParams.has('liffIsEscapedFromApp')) {
+                urlParams.set('liffIsEscapedFromApp', 'true');
+              }
               const newUrl = window.location.pathname + '?' + urlParams.toString() + window.location.hash;
               window.history.replaceState({}, document.title, newUrl);
             }
@@ -4388,6 +5276,26 @@
             if (needPendingLogin) {
               sessionStorage.removeItem("ckhs_pending_liff_login");
             }
+
+            // 攔截並移除 LINE LIFF SDK 內部動態注入的 lui-alert (防止未翻譯的 autoLoginWorkaround 提示殘留)
+            try {
+              const alertObserver = new MutationObserver((mutations) => {
+                for (const m of mutations) {
+                  for (const n of m.addedNodes) {
+                    if (n.nodeType === 1) {
+                      if (
+                        n.tagName === 'LUI-ALERT' ||
+                        (n.id && n.id.startsWith('liffAlert-')) ||
+                        (typeof n.querySelector === 'function' && n.querySelector('lui-alert, [id^="liffAlert-"]'))
+                      ) {
+                        n.remove();
+                      }
+                    }
+                  }
+                }
+              });
+              alertObserver.observe(document.documentElement, { childList: true, subtree: true });
+            } catch (e) {}
 
             // 初始化 LIFF SDK。關閉外部瀏覽器自動跳轉，進入網站一律先停留在站內展示登入頁面
             await liffObj.init({
@@ -4464,9 +5372,22 @@
                         seatNumber: getSeatNumber()
                       })
                     });
-                    const sJson = await sRes.json();
-                    if (sJson.success && sJson.sessionToken) {
+                    const sJson = await sRes.json().catch(() => ({}));
+                    if (sJson && sJson.success && sJson.sessionToken) {
                       sessionStorage.setItem("ckhs_session_token", sJson.sessionToken);
+                      // 永遠以伺服器校驗後回傳的真實資料為準更新 currentUser，杜絕前端竄改
+                      if (sJson.data) {
+                        currentUser = {
+                          userId: sJson.data.userId,
+                          displayName: sJson.data.displayName,
+                          name: sJson.data.displayName,
+                          seatNumber: sJson.data.seatNumber ?? null,
+                          pictureUrl: sJson.data.pictureUrl || currentUser.pictureUrl || ""
+                        };
+                        try {
+                          localStorage.setItem("ckhs_line_user", JSON.stringify(currentUser));
+                        } catch (e) { }
+                      }
                       if (sJson.data && sJson.data.seatNumber && !getSeatNumber()) {
                         localStorage.setItem(SEAT_STORAGE_KEY, String(sJson.data.seatNumber));
                         localStorage.setItem("class_seat_no", String(sJson.data.seatNumber));
@@ -4477,16 +5398,28 @@
                       } else {
                         sessionStorage.removeItem("ckhs_is_admin");
                       }
-                    } else if (!window.__hasLoggedOutOnThisPage) {
-                      // Server 拒絕建立 session（例如 ID Token 驗證失敗）：清除偽裝標記
+                      updateUserUI();
+                      hideLoginGate();
+                      syncWithServer();
+                    } else {
+                      // 伺服器拒絕建立 Session（未通過 LINE 官方驗證或偽造身分）：立即清除未授權身分
+                      localStorage.removeItem("ckhs_line_user");
+                      sessionStorage.removeItem("ckhs_line_user");
+                      sessionStorage.removeItem("ckhs_session_token");
                       sessionStorage.removeItem("ckhs_is_admin");
+                      currentUser = null;
+                      updateUserUI();
+                      showLoginGate("LINE 身分驗證未通過，請重新以 LINE 登入。");
+                      return;
                     }
-                  } catch (e) { }
+                  } catch (e) {
+                    console.warn("Session 建立異常:", e);
+                  }
+                } else {
+                  updateUserUI();
+                  hideLoginGate();
+                  syncWithServer();
                 }
-
-                updateUserUI();
-                hideLoginGate();
-                syncWithServer();
               }
             }
 
@@ -4494,7 +5427,7 @@
             try {
               if (liffObj.isApiAvailable && liffObj.isApiAvailable('shareTargetPicker')) {
                 const shareBtn = document.getElementById("shareMiniAppBtn");
-                if (shareBtn) shareBtn.style.display = "inline-block";
+                if (shareBtn) shareBtn.style.display = "inline-flex";
               }
             } catch (e) { }
           } catch (err) {
@@ -4623,29 +5556,21 @@
       }
     }
 
-    async function handleUserChipClick() {
-      if (!isUserLoggedIn()) {
-        showLoginGate("進入本站請先登入。登入後即可進行課堂事項編輯、標註完成狀態與系統設定。");
-        return;
-      }
-      const currentName = currentUser.displayName || currentUser.name || "使用者";
-      const ok = await customConfirm(`目前登入身分：${currentName}\n\n是否要切換帳號或登出？`, "身分管理");
-      if (!ok) return;
+    async function doLogoutAction() {
+      const wantLogout = await customConfirm("確定要登出並切換帳號嗎？", "登出確認");
+      if (!wantLogout) return;
 
-      // 即時關閉確認視窗遮罩，避免遮擋後續的登入引導視窗
       const confirmOverlay = document.getElementById("customConfirmOverlay");
       if (confirmOverlay) {
         confirmOverlay.style.display = "none";
         confirmOverlay.classList.remove("is-closing");
       }
 
-      // 標記手動登出，防止重新載入時被自動導向登入頁
       window.__hasLoggedOutOnThisPage = true;
       try {
         localStorage.setItem("ckhs_logged_out", "1");
       } catch (e) { }
 
-      // 伺服器端撤銷授權 Session (登出)
       const activeToken = sessionStorage.getItem("ckhs_session_token");
       if (activeToken) {
         try {
@@ -4672,7 +5597,6 @@
         sessionStorage.removeItem("ckhs_is_admin");
       } catch (e) { }
 
-      // 清除網址列可能殘留的 code 與 state 避免授權重複問題
       if (window.history && window.history.replaceState) {
         const cleanUrl = window.location.origin + window.location.pathname;
         window.history.replaceState({}, document.title, cleanUrl);
@@ -4681,13 +5605,21 @@
       updateUserUI();
       syncWithServer();
 
-      // 登出後立即同步顯示登入引導卡片，並寫入 sessionStorage 標記，
-      // 確保即使頁面被重整/回到舊畫面，也能再次兜底顯示
       try {
         sessionStorage.setItem("ckhs_show_login_gate", "已成功登出。如需新增課堂事項、標記狀態或進行設定，請點選下方登入。");
       } catch (e) { }
       showLoginGate("已成功登出。如需新增課堂事項、標記狀態或進行設定，請點選下方登入。");
     }
+    window.doLogoutAction = doLogoutAction;
+
+    async function handleUserChipClick() {
+      if (!isUserLoggedIn()) {
+        showLoginGate("進入本站請先登入。登入後即可進行課堂事項編輯、標註完成狀態與系統設定。");
+        return;
+      }
+      openSettingsModal();
+    }
+    window.handleUserChipClick = handleUserChipClick;
 
     function getAuthHeaders(extra = {}) {
       const token = sessionStorage.getItem("ckhs_session_token");
@@ -5084,6 +6016,14 @@
       changeWeekWithAnimation(dir, ACTUAL_CURRENT_WEEK);
     }
 
+    function handleToolbarHomeClick() {
+      if (typeof goToCurrentWeek === 'function') {
+        goToCurrentWeek();
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    window.handleToolbarHomeClick = handleToolbarHomeClick;
+
     function goToNextWeek() {
       const target = ACTUAL_CURRENT_WEEK + 1;
       if (target <= TOTAL_WEEKS) {
@@ -5126,11 +6066,11 @@
 
       isWeekAnimating = true;
 
-      // 第一階段：舊課表加速滑出 (100ms)
+      // 第一階段：舊課表加速滑出 (110ms)
       const exitX = (direction === 'left') ? '-100%' : '100%';
       const enterX = (direction === 'left') ? '100%' : '-100%';
 
-      tableEl.style.transition = 'transform 0.1s cubic-bezier(0.4, 0, 1, 1), opacity 0.1s ease-out';
+      tableEl.style.transition = 'transform 0.11s cubic-bezier(0.4, 0, 1, 1), opacity 0.11s ease-out';
       tableEl.style.transform = `translateX(${exitX})`;
       tableEl.style.opacity = '0.2';
 
@@ -5145,8 +6085,8 @@
         tableEl.style.opacity = '0.2';
         void tableEl.offsetWidth; // 強制重繪
 
-        // 第三階段：超平滑彈性滑入目標位置 (180ms)
-        tableEl.style.transition = 'transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.16s ease-out';
+        // 第三階段：超平滑彈性滑入目標位置 (210ms)
+        tableEl.style.transition = 'transform 0.21s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s cubic-bezier(0.23, 1, 0.32, 1)';
         tableEl.style.transform = 'translateX(0)';
         tableEl.style.opacity = '1';
 
@@ -5157,8 +6097,8 @@
           isWeekAnimating = false;
           animTimer1 = null;
           animTimer2 = null;
-        }, 190);
-      }, 100);
+        }, 220);
+      }, 110);
     }
 
     function updateWeekView() {
@@ -5166,6 +6106,10 @@
       document.getElementById("weekDateRange").innerText = `(${getWeekRange(currentWeek)})`;
       document.getElementById("prevWeekBtn").disabled = (currentWeek <= 1);
       document.getElementById("nextWeekBtn").disabled = (currentWeek >= TOTAL_WEEKS);
+      const todayBtn = document.getElementById("weekTodayBtn");
+      if (todayBtn) {
+        todayBtn.style.display = (currentWeek !== ACTUAL_CURRENT_WEEK) ? "inline-flex" : "none";
+      }
       updateGeneticsSubject();
       updateDateOrientation();
       updateCellBadges();
@@ -5222,7 +6166,7 @@
         }, 290);
       }
 
-      // Touch 事件 (行動裝置觸控與即時跟手位移，嚴格禁止頁面上下滾動)
+      // Touch 事件 (行動裝置觸控：水平滑動切換週次，垂直滑動保持原生流暢捲動)
       viewport.addEventListener("touchstart", (e) => {
         if (isAnyModalOpen() || isWeekAnimating) return;
         if (e.touches.length !== 1) return;
@@ -5236,25 +6180,40 @@
 
       viewport.addEventListener("touchmove", (e) => {
         if (!isTracking || !tableEl || isWeekAnimating) return;
-        if (e.cancelable) e.preventDefault();
 
         const curX = e.touches[0].clientX;
+        const curY = e.touches[0].clientY;
         const deltaX = curX - startX;
+        const deltaY = curY - startY;
 
-        currentDeltaX = deltaX;
-        window.__justSwiped = true;
-        isHorizontalGesture = true;
-
-        // 計算阻尼與跟手位移
-        let dampedX = deltaX * 0.72;
-        if ((deltaX > 0 && currentWeek <= 1) || (deltaX < 0 && currentWeek >= TOTAL_WEEKS)) {
-          dampedX = deltaX * 0.25; // 邊界阻尼感
+        if (!isHorizontalGesture) {
+          if (Math.abs(deltaX) > 12 && Math.abs(deltaX) > Math.abs(deltaY) * 1.2) {
+            isHorizontalGesture = true;
+          } else if (Math.abs(deltaY) > 8) {
+            // 判定為垂直捲動，停止水平手勢追蹤，交給瀏覽器原生捲動處理
+            isTracking = false;
+            return;
+          } else {
+            return;
+          }
         }
 
-        tableEl.style.transition = 'none';
-        tableEl.style.transform = `translateX(${dampedX}px)`;
-        const opacityRatio = Math.max(0.4, 1 - Math.abs(deltaX) / 380);
-        tableEl.style.opacity = opacityRatio.toFixed(2);
+        if (isHorizontalGesture) {
+          if (e.cancelable) e.preventDefault();
+          currentDeltaX = deltaX;
+          window.__justSwiped = true;
+
+          // 計算阻尼與跟手位移
+          let dampedX = deltaX * 0.72;
+          if ((deltaX > 0 && currentWeek <= 1) || (deltaX < 0 && currentWeek >= TOTAL_WEEKS)) {
+            dampedX = deltaX * 0.25; // 邊界阻尼感
+          }
+
+          tableEl.style.transition = 'none';
+          tableEl.style.transform = `translateX(${dampedX}px)`;
+          const opacityRatio = Math.max(0.4, 1 - Math.abs(deltaX) / 380);
+          tableEl.style.opacity = opacityRatio.toFixed(2);
+        }
       }, { passive: false });
 
       viewport.addEventListener("touchend", (e) => {
@@ -5400,21 +6359,42 @@
 
     // 針對手機鍵盤彈出動態追蹤與自適應 (Visual Viewport)
     (function initKeyboardAdaptiveModal() {
-      function updateVvh() {
-        const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-        document.documentElement.style.setProperty('--vvh', `${h}px`);
+      let isKeyboardOpen = false;
 
-        // 若是在手機端開啟彈窗，確保彈窗覆蓋層即時對齊 visualViewport，不讓底層課表外露
-        const isMobile = window.innerWidth <= 600;
+      function updateVvh() {
+        const vv = window.visualViewport;
+        const vh = vv ? vv.height : window.innerHeight;
+        document.documentElement.style.setProperty('--vvh', `${vh}px`);
+
+        const isMobile = window.innerWidth <= 640;
+        const keyboardTriggered = vv ? (window.innerHeight - vv.height > 120) : false;
+
+        if (keyboardTriggered !== isKeyboardOpen) {
+          isKeyboardOpen = keyboardTriggered;
+          if (isKeyboardOpen) {
+            document.documentElement.classList.add('keyboard-open');
+          } else {
+            document.documentElement.classList.remove('keyboard-open');
+          }
+        }
+
         if (isMobile) {
           document.querySelectorAll('.modal-overlay').forEach(overlay => {
             if (overlay.style.display === 'flex' || getComputedStyle(overlay).display === 'flex') {
-              if (window.visualViewport) {
-                overlay.style.height = `${window.visualViewport.height}px`;
-                overlay.style.top = `${window.visualViewport.offsetTop}px`;
+              if (vv) {
+                overlay.style.height = `${vv.height}px`;
+                overlay.style.top = `${vv.offsetTop}px`;
               }
             }
           });
+
+          // 若威寶聊天室開啟中且鍵盤彈出，自動滾動對話歷史到底部
+          if (isKeyboardOpen) {
+            const chatMessages = document.getElementById("weibaoChatMessages");
+            if (chatMessages) {
+              chatMessages.scrollTop = chatMessages.scrollHeight;
+            }
+          }
         }
       }
 
@@ -5423,8 +6403,28 @@
         window.visualViewport.addEventListener('scroll', updateVvh);
       }
       window.addEventListener('resize', updateVvh);
-      window.addEventListener('orientationchange', () => setTimeout(updateVvh, 100));
+      window.addEventListener('orientationchange', () => setTimeout(updateVvh, 120));
       updateVvh();
+
+      // 滑動聊天訊息清單自動收起軟體鍵盤 (Dismiss on Scroll)
+      const chatMessages = document.getElementById("weibaoChatMessages");
+      if (chatMessages) {
+        let touchStartY = 0;
+        chatMessages.addEventListener("touchstart", (e) => {
+          if (e.touches && e.touches[0]) touchStartY = e.touches[0].clientY;
+        }, { passive: true });
+        chatMessages.addEventListener("touchmove", (e) => {
+          if (e.touches && e.touches[0]) {
+            const diff = Math.abs(e.touches[0].clientY - touchStartY);
+            if (diff > 12) {
+              const active = document.activeElement;
+              if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')) {
+                active.blur();
+              }
+            }
+          }
+        }, { passive: true });
+      }
 
       // 鍵盤收起時強制重設所有捲動偏移，確保整個排版絕不走位
       window.addEventListener('focusout', (e) => {
@@ -5434,10 +6434,12 @@
             window.scrollTo(0, 0);
             document.body.scrollTop = 0;
             document.documentElement.scrollTop = 0;
-            document.querySelectorAll('.modal-overlay').forEach(overlay => {
-              overlay.style.height = '';
-              overlay.style.top = '';
-            });
+            if (!isKeyboardOpen) {
+              document.querySelectorAll('.modal-overlay').forEach(overlay => {
+                overlay.style.height = '';
+                overlay.style.top = '';
+              });
+            }
           }, 80);
         }
       });
@@ -5447,23 +6449,18 @@
         if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target?.tagName)) {
           setTimeout(() => {
             updateVvh();
-            if (e.target.scrollIntoViewIfNeeded) {
+            if (e.target.id === 'aiRawMessageInput') {
+              const msgs = document.getElementById("weibaoChatMessages");
+              if (msgs) msgs.scrollTop = msgs.scrollHeight;
+            } else if (e.target.scrollIntoViewIfNeeded) {
               e.target.scrollIntoViewIfNeeded();
+            } else if (e.target.scrollIntoView) {
+              e.target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
             }
           }, 120);
         }
       });
     })();
-
-    // 全域鎖定主頁面上下滑動與橡皮筋回彈 (彈窗內部保留垂直滾動能力)
-    document.addEventListener("touchmove", (e) => {
-      if (e.target.closest(".modal-content, textarea, select, #userListContainer")) {
-        return;
-      }
-      if (e.cancelable) {
-        e.preventDefault();
-      }
-    }, { passive: false });
 
     function getFullKey(slotKey) {
       return `w${currentWeek}_${slotKey}`;
@@ -6118,7 +7115,6 @@
         modalEl.classList.remove("is-closing");
         contentEl.classList.remove("is-closing");
         currentSlotKey = null;
-        window.scrollTo(0, 0);
       }, 180);
     }
 
@@ -6160,8 +7156,13 @@
         return;
       }
       const input = document.getElementById("todoInput");
-      input.value = tagText + input.value;
+      let cur = input.value.trim();
+      // 清除已有的標籤前綴，替換為新標籤
+      cur = cur.replace(/^(考試|作業|帶東西|報告|事項)[:：\s]*/g, '');
+      cur = cur.replace(/^\[(考試|作業|帶東西|報告|事項)\]\s*/g, '');
+      input.value = tagText + cur;
       input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
     }
     window.insertTag = insertTag;
 
@@ -6262,23 +7263,85 @@
       }, true);
     }
 
-    // --- 設定與預覽彈窗 (需管理員權限) ---
-    async function openSettingsModal() {
-      if (!isUserLoggedIn()) {
-        showLoginGate("進入系統設定需要管理員權限，請先使用 LINE 帳號登入。");
+    // --- 設定與個人座號彈窗 ---
+    function updateProfileSettingsTabUI() {
+      const nameEl = document.getElementById("settingsProfileName");
+      const roleBadge = document.getElementById("settingsProfileRoleBadge");
+      const seatDisplay = document.getElementById("settingsProfileSeatDisplay");
+      const seatInput = document.getElementById("settingsSeatInput");
+      const avatarImg = document.getElementById("settingsProfileAvatarImg");
+      const avatarFallback = document.getElementById("settingsProfileAvatarFallback");
+
+      const seatNum = getSeatNumber();
+      const currentName = (currentUser && (currentUser.displayName || currentUser.name))
+        ? stripSeatPrefix(currentUser.displayName || currentUser.name)
+        : "使用者";
+
+      if (nameEl) nameEl.innerText = currentName;
+      if (roleBadge) {
+        roleBadge.innerText = isCurrentUserAdmin() ? "管理員" : "已登入";
+      }
+      if (seatDisplay) {
+        seatDisplay.innerText = seatNum ? `目前座號：${seatNum} 號` : "目前座號：尚未設定";
+      }
+      if (seatInput) {
+        seatInput.value = seatNum || "";
+      }
+      if (avatarImg && avatarFallback) {
+        if (currentUser && currentUser.pictureUrl) {
+          avatarImg.src = currentUser.pictureUrl;
+          avatarImg.style.display = "block";
+          avatarFallback.style.display = "none";
+        } else {
+          avatarImg.style.display = "none";
+          avatarFallback.style.display = "flex";
+        }
+      }
+    }
+    window.updateProfileSettingsTabUI = updateProfileSettingsTabUI;
+
+    async function handleSaveSeatFromSettings(event) {
+      if (event) event.preventDefault();
+      const input = document.getElementById("settingsSeatInput");
+      const feedback = document.getElementById("settingsSeatSaveFeedback");
+      if (!input) return;
+
+      const val = parseInt(input.value, 10);
+      if (isNaN(val) || val < 1 || val > 99) {
+        await customAlert("請輸入 1 到 99 之間的有效座號", "格式錯誤");
         return;
       }
 
-      if (!isCurrentUserAdmin()) {
-        await customAlert(
-          `進入設定需要管理員權限。\n目前 LINE 身分「${currentUser.displayName || currentUser.name}」尚未經管理員授權。\n\n請由現有管理員將您的 LINE User ID 加入管理員名單。`,
-          "管理員權限驗證"
-        );
+      saveSeatNumber(val);
+      syncSeatNumberToDb(val);
+      updateUserUI();
+      updateProfileSettingsTabUI();
+
+      if (feedback) {
+        feedback.style.display = "inline";
+        setTimeout(() => {
+          if (feedback) feedback.style.display = "none";
+        }, 2200);
+      }
+    }
+    window.handleSaveSeatFromSettings = handleSaveSeatFromSettings;
+
+    async function handleLogoutFromSettings() {
+      closeSettingsModal();
+      await doLogoutAction();
+    }
+    window.handleLogoutFromSettings = handleLogoutFromSettings;
+
+    async function openSettingsModal() {
+      if (!isUserLoggedIn()) {
+        showLoginGate("進入設定請先使用 LINE 帳號登入。");
         return;
       }
 
       const modalEl = document.getElementById("settingsModal");
       const contentEl = document.getElementById("settingsModalContent");
+      if (!modalEl || !contentEl) return;
+
       modalEl.classList.remove("is-closing");
       contentEl.classList.remove("is-closing");
       contentEl.style.animation = 'none';
@@ -6286,33 +7349,54 @@
       contentEl.style.animation = '';
 
       modalEl.style.display = "flex";
-      try {
-        const res = await fetch('/api/settings', { headers: getAdminHeaders() });
-        if (res.status === 403) {
-          handleAdminAuthBlocked("管理員登入已失效，請重新登入後再進入設定。");
-          return;
-        }
-        const json = await res.json();
-        if (json.success && json.data) {
-          document.getElementById("inputRemindTime").value = json.data.remind_time || "17:00";
-          document.getElementById("inputIsActive").value = json.data.is_active || "1";
 
-          const currentGrp = json.data.line_group_id || "";
-          loadGroupsList(currentGrp);
-        }
-      } catch (e) { }
-      loadPreview();
-      loadUserList();
-      switchSettingsTab('line');
-      loadSeatRemindersList();
+      // 載入個人資訊與座號
+      updateProfileSettingsTabUI();
 
-      // 顯示管理員綁定狀態
-      const bindStatus = document.getElementById("adminBindStatus");
-      if (bindStatus) {
-        bindStatus.innerHTML = currentUser && /^U/i.test(String(currentUser.userId || ""))
-          ? `<br>目前 LINE User ID: <code>${escapeHtml(currentUser.userId)}</code>`
-          : "";
+      const isAdmin = isCurrentUserAdmin();
+      const statusSummary = document.getElementById("statusSummary");
+      const tabBtnLine = document.getElementById("tabBtnLineSettings");
+      const tabBtnSeat = document.getElementById("tabBtnSeatReminders");
+
+      if (isAdmin) {
+        if (statusSummary) statusSummary.innerText = "管理員專屬設定面板";
+        if (tabBtnLine) tabBtnLine.style.display = "inline-flex";
+        if (tabBtnSeat) tabBtnSeat.style.display = "inline-flex";
+
+        try {
+          const res = await fetch('/api/settings', { headers: getAdminHeaders() });
+          if (res.status === 403) {
+            handleAdminAuthBlocked("管理員登入已失效，請重新登入後再進入設定。");
+            return;
+          }
+          const json = await res.json();
+          if (json.success && json.data) {
+            document.getElementById("inputRemindTime").value = json.data.remind_time || "17:00";
+            document.getElementById("inputIsActive").value = json.data.is_active || "1";
+
+            const currentGrp = json.data.line_group_id || "";
+            loadGroupsList(currentGrp);
+          }
+        } catch (e) { }
+        loadPreview();
+        loadUserList();
+        loadSeatRemindersList();
+
+        // 顯示管理員綁定狀態
+        const bindStatus = document.getElementById("adminBindStatus");
+        if (bindStatus) {
+          bindStatus.innerHTML = currentUser && /^U/i.test(String(currentUser.userId || ""))
+            ? `<br>目前 LINE User ID: <code>${escapeHtml(currentUser.userId)}</code>`
+            : "";
+        }
+      } else {
+        if (statusSummary) statusSummary.innerText = "個人帳號與班級座號設定";
+        if (tabBtnLine) tabBtnLine.style.display = "none";
+        if (tabBtnSeat) tabBtnSeat.style.display = "none";
       }
+
+      // 預設切換至「個人與座號」分頁
+      switchSettingsTab('profile');
     }
 
     async function bindCurrentAdmin() {
@@ -6889,22 +7973,27 @@
     let loadedSeatReminders = [];
 
     function switchSettingsTab(tab) {
+      const profileTabBtn = document.getElementById("tabBtnProfileSettings");
       const lineTabBtn = document.getElementById("tabBtnLineSettings");
       const seatTabBtn = document.getElementById("tabBtnSeatReminders");
+      const profileTabContent = document.getElementById("tabContentProfileSettings");
       const lineTabContent = document.getElementById("tabContentLineSettings");
       const seatTabContent = document.getElementById("tabContentSeatReminders");
 
+      [profileTabBtn, lineTabBtn, seatTabBtn].forEach(btn => { if (btn) btn.classList.remove("active"); });
+      [profileTabContent, lineTabContent, seatTabContent].forEach(c => { if (c) c.style.display = "none"; });
+
       if (tab === 'seat') {
-        if (lineTabBtn) lineTabBtn.classList.remove("active");
         if (seatTabBtn) seatTabBtn.classList.add("active");
-        if (lineTabContent) lineTabContent.style.display = "none";
         if (seatTabContent) seatTabContent.style.display = "block";
         loadSeatRemindersList();
-      } else {
-        if (seatTabBtn) seatTabBtn.classList.remove("active");
+      } else if (tab === 'line') {
         if (lineTabBtn) lineTabBtn.classList.add("active");
-        if (seatTabContent) seatTabContent.style.display = "none";
         if (lineTabContent) lineTabContent.style.display = "block";
+      } else {
+        if (profileTabBtn) profileTabBtn.classList.add("active");
+        if (profileTabContent) profileTabContent.style.display = "block";
+        updateProfileSettingsTabUI();
       }
     }
     window.switchSettingsTab = switchSettingsTab;
@@ -6931,10 +8020,12 @@
 
         if (loadedSeatReminders.length === 0) {
           container.innerHTML = `
-            <div style="text-align:center; padding:35px 20px; border:2px dashed #CBD5E1; border-radius:8px; background:#F8FAFC; margin-top:6px;">
-              <div style="font-size:24px; margin-bottom:6px;">📋</div>
-              <div style="font-weight:700; color:#334155; font-size:14px;">目前尚無客製化座號提醒</div>
-              <div style="font-size:12px; color:#64748B; margin-top:4px; line-height:1.5;">點選右上角「+ 新增提醒」建立值日生、整潔輪值或抽籤項目。</div>
+            <div style="text-align:center; padding:35px 20px; border:1px solid #000; background:#f8fafc; margin-top:6px;">
+              <div style="display:flex; justify-content:center; margin-bottom:8px; color:#475569;">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+              </div>
+              <div style="font-weight:700; color:#000; font-size:14px;">目前尚無客製化座號提醒</div>
+              <div style="font-size:12px; color:#475569; margin-top:4px; line-height:1.5;">點選右上角「+ 新增提醒」建立值日生、整潔輪值或抽籤項目。</div>
             </div>
           `;
           return;
@@ -6969,8 +8060,8 @@
               </div>
 
               <div class="seat-reminder-meta">
-                <div>⏰ 定時時間：<b>${daysDesc} ${escapeHtml(item.schedule_time || '07:30')}</b> ｜ 格式：<b>${escapeHtml(item.send_format_label || '純文字 (@標註)')}</b> ｜ 每次 <b>${item.count_per_time || 1}</b> 人 ｜ 座號範圍 <b>${item.seat_min || 1} ~ ${item.seat_max || 45}</b>${excludeText}</div>
-                ${item.content ? `<div style="margin-top:4px; color:#0f172a; background:#FEF3C7; padding:5px 8px; border-radius:4px; font-size:12px;">📝 <b>任務說明：</b>${escapeHtml(item.content)}</div>` : ''}
+                <div>定時時間：<b>${daysDesc} ${escapeHtml(item.schedule_time || '07:30')}</b> ｜ 格式：<b>${escapeHtml(item.send_format_label || '純文字 (@標註)')}</b> ｜ 每次 <b>${item.count_per_time || 1}</b> 人 ｜ 座號範圍 <b>${item.seat_min || 1} ~ ${item.seat_max || 45}</b>${excludeText}</div>
+                ${item.content ? `<div style="margin-top:4px; color:#0f172a; background:#FEF3C7; padding:5px 8px; border-radius:4px; font-size:12px; border:1px solid #fde68a;"><b>任務說明：</b>${escapeHtml(item.content)}</div>` : ''}
               </div>
 
               <div class="seat-current-assigned">
@@ -7195,6 +8286,7 @@
       currentTurnstileToken = "";
       const container = document.getElementById("aiTurnstileContainer");
       if (!container) return;
+      container.classList.remove("turnstile-verified");
 
       if (window.turnstile) {
         try {
@@ -7206,12 +8298,18 @@
               theme: "light",
               callback: function (token) {
                 currentTurnstileToken = token;
+                const c = document.getElementById("aiTurnstileContainer");
+                if (c) c.classList.add("turnstile-verified");
               },
               "expired-callback": function () {
                 currentTurnstileToken = "";
+                const c = document.getElementById("aiTurnstileContainer");
+                if (c) c.classList.remove("turnstile-verified");
               },
               "error-callback": function () {
                 currentTurnstileToken = "";
+                const c = document.getElementById("aiTurnstileContainer");
+                if (c) c.classList.remove("turnstile-verified");
               }
             });
           }
@@ -7765,8 +8863,12 @@
         const pts = Number(entry.points) || 0;
         if (cup) lbCountUp(cup, pts, 700 + i * 30);
         if (bar) {
+          const pct = Math.min(100, Math.max(0, Math.round((pts / maxPts) * 100)));
+          bar.style.width = pct + '%';
+          bar.style.transformOrigin = 'left center';
+          bar.style.willChange = 'transform';
           anime.animate(bar, {
-            width: ['0%', Math.round((pts / maxPts) * 100) + '%'],
+            scaleX: [0, 1],
             duration: 800 + i * 30,
             delay: 120 + i * 40,
             ease: 'outExpo'
@@ -7801,10 +8903,37 @@
     function backToAiInput() {
       const stepInput = document.getElementById("aiStepInput");
       const stepConfirm = document.getElementById("aiStepConfirm");
+      const typingRow = document.getElementById("weibaoTypingRow");
       if (stepInput) stepInput.style.display = "block";
       if (stepConfirm) stepConfirm.style.display = "none";
+      if (typingRow) typingRow.style.display = "none";
       initOrResetAiTurnstile();
+      const rawInput = document.getElementById("aiRawMessageInput");
+      if (rawInput) {
+        rawInput.focus();
+      }
     }
+    window.backToAiInput = backToAiInput;
+
+    function fillWeibaoSamplePrompt(promptText) {
+      const rawInput = document.getElementById("aiRawMessageInput");
+      if (!rawInput) return;
+      rawInput.value = promptText;
+      updateAiCharCounter();
+      rawInput.focus();
+      const chatMessages = document.getElementById("weibaoChatMessages");
+      if (chatMessages) {
+        chatMessages.scrollTo({ top: chatMessages.scrollHeight, behavior: 'smooth' });
+      }
+    }
+    window.fillWeibaoSamplePrompt = fillWeibaoSamplePrompt;
+
+    function triggerAiAttachClick() {
+      const attachInput = document.getElementById("aiAttachInput");
+      if (attachInput) attachInput.click();
+    }
+    window.triggerAiAttachClick = triggerAiAttachClick;
+
     function updateAiCharCounter() {
       const el = document.getElementById("aiRawMessageInput");
       const counter = document.getElementById("aiCharCounter");
@@ -7854,6 +8983,9 @@
       const listEl = document.getElementById("aiAttachList");
       if (!listEl) return;
       listEl.innerHTML = '';
+      listEl.style.display = aiAttachments.length > 0 ? 'flex' : 'none';
+      const attachCounter = document.getElementById("aiAttachCounter");
+      if (attachCounter) attachCounter.style.display = aiAttachments.length > 0 ? 'inline-block' : 'none';
       updateAiAttachCounter();
 
       aiAttachments.forEach((att) => {
@@ -8056,14 +9188,46 @@
       if (parseBtn) {
         originalHtml = parseBtn.innerHTML;
         parseBtn.disabled = true;
-        parseBtn.innerHTML = `
-        <span style="display:inline-flex; align-items:center; gap:6px;">
-          <svg viewBox="0 0 50 50" style="width:14px;height:14px;display:inline-block;vertical-align:middle;animation:spin 1s linear infinite;">
-            <circle cx="25" cy="25" r="20" fill="none" stroke="#fff" stroke-width="5" stroke-dasharray="80" stroke-dashoffset="60"></circle>
-          </svg>
-          <span>AI 解析中...</span>
-        </span>
-      `;
+      }
+
+      // 渲染使用者對話氣泡
+      const userRow = document.getElementById("weibaoUserMsgRow");
+      const userBubble = document.getElementById("weibaoUserMsgBubble");
+      const typingRow = document.getElementById("weibaoTypingRow");
+      const stepConfirm = document.getElementById("aiStepConfirm");
+      const chatMessages = document.getElementById("weibaoChatMessages");
+      const currentAttachments = [...aiAttachments];
+
+      if (userBubble && userRow) {
+        let userHtml = '';
+        if (text) {
+          userHtml += `<div style="white-space:pre-wrap; word-break:break-word;">${escapeHtml(text)}</div>`;
+        }
+        if (currentAttachments.length > 0) {
+          userHtml += `<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:${text ? '6px' : '0'};">`;
+          currentAttachments.forEach(att => {
+            userHtml += `<span style="font-size:11px; padding:2px 6px; background:#fff; border:1px solid #000; color:#000; font-family:inherit;">[附件] ${escapeHtml(att.name)}</span>`;
+          });
+          userHtml += `</div>`;
+        }
+        userBubble.innerHTML = userHtml;
+        userRow.style.display = "flex";
+      }
+
+      // 顯示威寶思考中動畫，並隱藏舊的確認卡片
+      if (typingRow) typingRow.style.display = "flex";
+      if (stepConfirm) stepConfirm.style.display = "none";
+
+      if (chatMessages) {
+        setTimeout(() => {
+          chatMessages.scrollTo({ top: chatMessages.scrollHeight, behavior: 'smooth' });
+        }, 30);
+      }
+
+      // 清空輸入框
+      if (inputEl) {
+        inputEl.value = '';
+        updateAiCharCounter();
       }
 
       try {
@@ -8075,11 +9239,12 @@
             text: text,
             turnstileToken: token,
             // 只送出必要欄位，不傳 dataUrl 避免重複傳輸
-            attachments: aiAttachments.map(a => ({ mimeType: a.mimeType, data: a.base64 }))
+            attachments: currentAttachments.map(a => ({ mimeType: a.mimeType, data: a.base64 }))
           })
         });
 
         if (res.status === 401 || res.status === 403) {
+          if (typingRow) typingRow.style.display = "none";
           const errJson = await res.json().catch(() => ({}));
           if (errJson && errJson.error && errJson.error.includes("Cloudflare")) {
             await customAlert(errJson.error, "驗證失敗");
@@ -8095,6 +9260,7 @@
 
         const json = await res.json();
         if (!json.success) {
+          if (typingRow) typingRow.style.display = "none";
           if (json.code === 'MISSING_API_KEY' || (json.error && json.error.includes('API Key'))) {
             await customAlert("尚未設定 Google Gemini API Key。\n請於伺服器環境變數中設定 GEMINI_API_KEY。", "需要設定 API Key");
           } else {
@@ -8109,8 +9275,9 @@
 
         const tasks = json.data?.tasks || json.tasks || [];
         if (!tasks.length) {
+          if (typingRow) typingRow.style.display = "none";
           await customAlert(
-            aiAttachments.length
+            currentAttachments.length
               ? "AI 未從這些檔案中解析出具體的課堂待辦事項，請確認照片是否清晰、內容完整，或補充文字說明。"
               : "AI 未在該段文字中解析出具體的課堂待辦事項，請檢查文字內容或補充資訊。",
             "未解析出事項"
@@ -8129,19 +9296,29 @@
         }));
 
         renderAiConfirmList(json.summary || json.data?.summary);
-        const stepInput = document.getElementById("aiStepInput");
-        const stepConfirm = document.getElementById("aiStepConfirm");
-        if (stepInput) stepInput.style.display = "none";
-        if (stepConfirm) stepConfirm.style.display = "block";
+        if (typingRow) typingRow.style.display = "none";
+        if (stepConfirm) {
+          stepConfirm.style.display = "flex";
+          if (chatMessages) {
+            setTimeout(() => {
+              chatMessages.scrollTo({ top: chatMessages.scrollHeight, behavior: 'smooth' });
+            }, 60);
+          }
+        }
         // 附件僅供本次解析使用，解析完成後即釋放 base64 記憶體
         clearAiAttachments();
       } catch (e) {
+        if (typingRow) typingRow.style.display = "none";
         console.error("AI parse error:", e);
         await customAlert("無法連線至伺服器或網路錯誤：" + (e.message || "請稍後再試"), "連線失敗");
       } finally {
         if (parseBtn) {
           parseBtn.disabled = false;
-          parseBtn.innerHTML = originalHtml || "<span>開始解析</span>";
+          parseBtn.innerHTML = originalHtml || `
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="22" y1="2" x2="11" y2="13"/>
+              <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+            </svg>`;
         }
         if (window.turnstile && turnstileWidgetId !== null) {
           try {
@@ -8152,6 +9329,18 @@
       }
     }
     window.startAiParse = startAiParse;
+
+    // 支援 Enter 送出訊息、Shift+Enter 換行
+    (function initWeibaoChatInputListener() {
+      const input = document.getElementById("aiRawMessageInput");
+      if (!input) return;
+      input.addEventListener("keydown", function(e) {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          startAiParse();
+        }
+      });
+    })();
 
     function getAllScheduleSlots() {
       const slots = [];
@@ -8469,7 +9658,7 @@
         {
           icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
           title: 'AI 貼上快速匯入',
-          desc: '點右上角「AI 貼上」按鈕，直接貼上班級群組訊息，AI 自動解析考試、作業、帶東西等事項並批次加入課表。'
+          desc: '點下方工具列「AI 貼上」按鈕，直接貼上班級群組訊息，AI 自動解析考試、作業、帶東西等事項並批次加入課表。'
         }
       ];
 

@@ -22,6 +22,15 @@
       -webkit-tap-highlight-color: transparent;
     }
 
+    /* 屏蔽 LINE LIFF SDK 在 Android 誤彈出之未本地化 autoLoginWorkaround 提示框 */
+    lui-alert,
+    [id^="liffAlert-"] {
+      display: none !important;
+      visibility: hidden !important;
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
+
     body {
       background-color: #f6f6f6;
       font-family: "DFKai-SB", "BiauKai", "標楷體", "Kaiti TC", "Songti TC", "Noto Serif TC", serif;
