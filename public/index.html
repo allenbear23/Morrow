@@ -3424,6 +3424,44 @@
       line-height: 1.6;
     }
 
+    .settings-modal-footer {
+      margin-top: 24px;
+      padding-top: 14px;
+      padding-bottom: 4px;
+      border-top: 1px solid #e2e8f0;
+      text-align: center;
+      color: #64748b;
+      font-size: 11.5px;
+      line-height: 1.6;
+    }
+
+    .settings-modal-footer .footer-links {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 4px;
+      flex-wrap: wrap;
+    }
+
+    .settings-modal-footer .footer-copy {
+      font-size: 11px;
+      color: #94a3b8;
+    }
+
+    .settings-modal-footer a {
+      color: #64748b;
+      text-decoration: none;
+      font-weight: 500;
+      font-size: 11.5px;
+      transition: color 0.15s;
+    }
+
+    .settings-modal-footer a:hover {
+      color: #0f172a;
+      text-decoration: underline;
+    }
+
     .app-footer a {
       color: #475569;
       text-decoration: none;
@@ -3908,23 +3946,6 @@
       <span class="legend-item"><span class="legend-dot" style="background:#f59e0b;"></span> 作業/報告</span>
       <span class="legend-item"><span class="legend-dot" style="background:#10b981;"></span> 帶東西</span>
     </div>
-
-    <!-- 法律宣告與系統頁尾 -->
-    <footer class="app-footer">
-      <div class="footer-links">
-        <a href="/guide" target="_blank" rel="noopener noreferrer">使用教學</a>
-        <span class="footer-sep">·</span>
-        <a href="/terms" target="_blank" rel="noopener noreferrer">服務條款</a>
-        <span class="footer-sep">·</span>
-        <a href="/privacy" target="_blank" rel="noopener noreferrer">隱私權政策</a>
-        <span class="footer-sep">·</span>
-        <a href="/privacy#rights" target="_blank" rel="noopener noreferrer">個資保護聲明</a>
-      </div>
-      <div class="footer-copy">
-        © 2026 班級智慧提醒系統 ｜ 依中華民國《個人資料保護法》及 LINE Developers 規範合規建置
-        <span id="appVersion" class="footer-version"></span>
-      </div>
-    </footer>
   </div>
 
   <!-- 螢幕底部行動控制工具列 (Bottom Action Toolbar) -->
@@ -4232,10 +4253,6 @@
               <button type="submit" class="add-btn">儲存設定</button>
             </div>
           </div>
-          <div style="font-size:11.5px; color:#64748b; text-align:center; margin-top:8px;">
-            本系統遵守個資法及 LINE 開發者規範 ｜ <a href="/terms" target="_blank" style="color:#0284c7; text-decoration:none;">服務條款</a>
-            · <a href="/privacy" target="_blank" style="color:#0284c7; text-decoration:none;">隱私權政策</a>
-          </div>
         </form>
       </div>
 
@@ -4262,6 +4279,23 @@
           <button type="button" class="sec-btn" onclick="closeSettingsModal()">關閉</button>
         </div>
       </div>
+
+      <!-- 法律宣告與系統資訊 (收納於設定彈窗內，維持主頁面清爽) -->
+      <footer class="app-footer settings-modal-footer">
+        <div class="footer-links">
+          <a href="/guide" target="_blank" rel="noopener noreferrer">使用教學</a>
+          <span class="footer-sep">·</span>
+          <a href="/terms" target="_blank" rel="noopener noreferrer">服務條款</a>
+          <span class="footer-sep">·</span>
+          <a href="/privacy" target="_blank" rel="noopener noreferrer">隱私權政策</a>
+          <span class="footer-sep">·</span>
+          <a href="/privacy#rights" target="_blank" rel="noopener noreferrer">個資保護聲明</a>
+        </div>
+        <div class="footer-copy">
+          © 2026 班級智慧提醒系統 ｜ 依中華民國《個人資料保護法》及 LINE Developers 規範合規建置
+          <span id="appVersion" class="footer-version"></span>
+        </div>
+      </footer>
     </div>
   </div>
 
