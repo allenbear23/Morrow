@@ -2938,21 +2938,27 @@
     }
 
     .line-flex-exam-banner {
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      border-radius: 8px;
+      padding: 10px 12px;
       text-align: center;
       color: #dc2626;
-      font-size: 15px;
+      font-size: 14px;
       font-weight: 700;
-      padding: 10px 0 14px;
+      margin-bottom: 12px;
     }
 
     .line-flex-countdown {
+      background: #f5f3ff;
+      border: 1px solid #ddd6fe;
+      border-radius: 8px;
+      padding: 10px 12px;
       text-align: center;
-      color: #7c3aed;
-      font-size: 14px;
+      color: #6d28d9;
+      font-size: 13.5px;
       font-weight: 700;
-      padding: 16px 0 0;
-      margin-top: 12px;
-      border-top: 1px solid #e2e8f0;
+      margin-top: 16px;
     }
 
     /* Form Input */
@@ -4207,6 +4213,43 @@
             </div>
           </div>
 
+          <div class="settings-grid-row">
+            <div class="form-row">
+              <label class="form-label">推播天氣預報</label>
+              <select id="inputWeatherEnabled" class="form-control">
+                <option value="1">包含隔天天氣預報</option>
+                <option value="0">不包含天氣預報</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label class="form-label">預報所在縣市</label>
+              <select id="inputWeatherLocation" class="form-control">
+                <option value="臺北市">臺北市</option>
+                <option value="新北市">新北市</option>
+                <option value="基隆市">基隆市</option>
+                <option value="桃園市">桃園市</option>
+                <option value="新竹市">新竹市</option>
+                <option value="新竹縣">新竹縣</option>
+                <option value="苗栗縣">苗栗縣</option>
+                <option value="臺中市">臺中市</option>
+                <option value="彰化縣">彰化縣</option>
+                <option value="南投縣">南投縣</option>
+                <option value="雲林縣">雲林縣</option>
+                <option value="嘉義市">嘉義市</option>
+                <option value="嘉義縣">嘉義縣</option>
+                <option value="臺南市">臺南市</option>
+                <option value="高雄市">高雄市</option>
+                <option value="屏東縣">屏東縣</option>
+                <option value="宜蘭縣">宜蘭縣</option>
+                <option value="花蓮縣">花蓮縣</option>
+                <option value="臺東縣">臺東縣</option>
+                <option value="澎湖縣">澎湖縣</option>
+                <option value="金門縣">金門縣</option>
+                <option value="連江縣">連江縣</option>
+              </select>
+            </div>
+          </div>
+
           <!-- 明日推播內容預覽區塊 (支援 LINE 卡片視覺與純文字) -->
           <div style="margin-top:10px;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
@@ -4226,7 +4269,9 @@
             <div id="previewCardContainer" class="line-chat-bg">
               <div class="line-flex-card">
                 <div class="line-flex-header-clean">
+                  <div style="font-size:10px; font-weight:700; color:#94a3b8; text-transform:uppercase; letter-spacing:0.5px; margin-bottom:2px;">班級行程提醒</div>
                   <div class="line-flex-large-date" id="flexCardLargeDate">載入中...</div>
+                  <div class="line-flex-weather-bar" id="flexCardWeatherBar" style="display:none; margin-top:8px;"></div>
                 </div>
                 <div class="line-flex-body-clean" id="flexCardBody">
                   載入中...
@@ -7374,6 +7419,15 @@
             document.getElementById("inputRemindTime").value = json.data.remind_time || "17:00";
             document.getElementById("inputIsActive").value = json.data.is_active || "1";
 
+            const weatherEnabledEl = document.getElementById("inputWeatherEnabled");
+            if (weatherEnabledEl) {
+              weatherEnabledEl.value = (json.data.weather_enabled !== '0' && json.data.weather_enabled !== 0) ? "1" : "0";
+            }
+            const weatherLocationEl = document.getElementById("inputWeatherLocation");
+            if (weatherLocationEl) {
+              weatherLocationEl.value = json.data.weather_location || "臺北市";
+            }
+
             const currentGrp = json.data.line_group_id || "";
             loadGroupsList(currentGrp);
           }
@@ -7789,6 +7843,8 @@
     async function loadPreview() {
       document.getElementById("previewTextContent").innerText = "載入明日預覽中...";
       document.getElementById("flexCardLargeDate").innerText = "載入中...";
+      const weatherBarInit = document.getElementById("flexCardWeatherBar");
+      if (weatherBarInit) weatherBarInit.style.display = "none";
       document.getElementById("flexCardBody").innerHTML = '<div style="color:#64748b; font-size:12px; text-align:center; padding:16px 0;">載入明日資料中...</div>';
 
       try {
@@ -7806,6 +7862,22 @@
             return `${m}月${d}日 ${fullDay}`;
           })();
           document.getElementById("flexCardLargeDate").innerText = dateTitle;
+
+          // 天氣資訊顯示
+          const weatherBar = document.getElementById("flexCardWeatherBar");
+          if (data.weather && weatherBar) {
+            weatherBar.style.display = "block";
+            weatherBar.innerHTML = `
+              <div style="background:#f8fafc; border-radius:8px; padding:8px 10px; border:1px solid #f1f5f9;">
+                <div style="font-size:11.5px; font-weight:700; color:#0f172a; line-height:1.4;">
+                  ${escapeHtml(data.weather.cityName)} ${escapeHtml(data.weather.condition)} · ${data.weather.tempMin}~${data.weather.tempMax}°C · <span style="color:${data.weather.rainProb >= 40 ? '#0284c7' : '#64748b'};">降雨率 ${data.weather.rainProb}%</span>
+                </div>
+                ${data.weather.tip ? `<div style="font-size:10.5px; color:${data.weather.rainProb >= 50 ? '#0284c7' : '#64748b'}; margin-top:3px;">${escapeHtml(data.weather.tip)}</div>` : ''}
+              </div>
+            `;
+          } else if (weatherBar) {
+            weatherBar.style.display = "none";
+          }
 
           let bodyHtml = "";
           if (data.isHoliday) {
@@ -7873,7 +7945,10 @@
 
               bodyHtml += `
               <div class="line-flex-period-block">
-                <div class="line-flex-period-title">${escapeHtml(classTitle)}</div>
+                <div class="line-flex-period-title" style="display:flex; align-items:center; gap:6px;">
+                  <span style="display:inline-block; width:3px; height:13px; background:#0f172a; border-radius:2px; flex-shrink:0;"></span>
+                  <span>${escapeHtml(classTitle)}</span>
+                </div>
                 ${todosHtml}
               </div>
               ${separatorHtml}
@@ -7881,8 +7956,8 @@
             });
           } else if (!data.isHoliday) {
             bodyHtml = `
-            <div class="line-flex-empty-notice">
-              明日無排定事項
+            <div class="line-flex-empty-notice" style="background:#f8fafc; border-radius:8px; padding:16px; text-align:center; color:#64748b; font-size:13px;">
+              明日無排定待辦事項
             </div>
           `;
           }
@@ -7946,6 +8021,8 @@
       const groupId = document.getElementById("groupSelectDropdown").value.trim();
       const remindTime = document.getElementById("inputRemindTime").value;
       const isActive = document.getElementById("inputIsActive").value;
+      const weatherEnabled = document.getElementById("inputWeatherEnabled") ? document.getElementById("inputWeatherEnabled").value : "1";
+      const weatherLocation = document.getElementById("inputWeatherLocation") ? document.getElementById("inputWeatherLocation").value : "臺北市";
 
       try {
         const res = await fetch('/api/settings', {
@@ -7954,7 +8031,9 @@
           body: JSON.stringify({
             line_group_id: groupId,
             remind_time: remindTime,
-            is_active: isActive
+            is_active: isActive,
+            weather_enabled: weatherEnabled,
+            weather_location: weatherLocation
           })
         });
         const json = await res.json();

@@ -1,6 +1,7 @@
 const cron = require('node-cron');
 const db = require('./db');
 const { getSetting } = require('./config');
+const { getWeatherForecast } = require('./weather');
 /**
  * 日期 / 假日工具 (公開、可直接被 server/index.js 與 UI 使用)
  */
@@ -364,9 +365,20 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
   const targetDateNum = targetDate.getDate();
   const displayDateTitle = `${targetMonth}月${targetDateNum}日 ${fullDayName}`;
 
+  // 取得隔天天氣預報 (預設啟用，地區預設臺北市)
+  const weatherEnabled = (await getSetting('weather_enabled')) !== '0';
+  const weatherLocation = (await getSetting('weather_location')) || '臺北市';
+  let weather = null;
+  if (weatherEnabled) {
+    weather = await getWeatherForecast(targetDateStr, weatherLocation);
+  }
+
   // 格式化為純文字 (清晰、無贅字，直接列出堂次與事項)
   const examCountdown = getNextExamCountdown(targetDateStr);
   let text = `${displayDateTitle}\n`;
+  if (weather) {
+    text += `天氣預報：${weather.singleLineText}\n`;
+  }
   text += `━━━━━━━━━━━━━━━\n`;
 
   if (isHoliday) {
@@ -407,85 +419,147 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
     text += `\n距 ${nextExam.name} 還有 ${days} 天\n`;
   }
 
-  // 大字清晰版 Flex Message 卡片 (無多餘贅字，大字日期與星期，直接列出事項)
+  // 大字清晰極簡留白版 Flex Message 卡片
   const flexClassItems = [];
+
+  function buildTodoItemRow(t) {
+    const cat = categorizeTodoItem(t.text);
+    const cleanContent = cleanTaskText(t.text, cat.type);
+    const authorName = t.author && (t.author.displayName || t.author.name)
+      ? String(t.author.displayName || t.author.name).replace(/^\[\d+\]\s*/, '').trim()
+      : '';
+
+    const rowContents = [
+      {
+        type: 'box',
+        layout: 'horizontal',
+        backgroundColor: cat.tagBg,
+        cornerRadius: 'sm',
+        width: '46px',
+        paddingTop: 'xxs',
+        paddingBottom: 'xxs',
+        justifyContent: 'center',
+        alignItems: 'center',
+        flex: 0,
+        contents: [
+          {
+            type: 'text',
+            text: cat.label,
+            size: 'xxs',
+            color: cat.textColor,
+            weight: 'bold',
+            align: 'center',
+            flex: 0
+          }
+        ]
+      },
+      {
+        type: 'text',
+        text: cleanContent,
+        size: 'sm',
+        color: '#1E293B',
+        weight: 'bold',
+        margin: 'md',
+        flex: 1,
+        wrap: true
+      },
+      ...(authorName ? [
+        {
+          type: 'text',
+          text: authorName,
+          size: 'xxs',
+          color: '#94A3B8',
+          flex: 0,
+          align: 'end',
+          margin: 'sm'
+        }
+      ] : [])
+    ];
+
+    return {
+      type: 'box',
+      layout: 'horizontal',
+      margin: 'sm',
+      alignItems: 'center',
+      contents: rowContents
+    };
+  }
 
   if (isHoliday) {
     flexClassItems.push({
-      type: 'text',
-      text: `明日為${HOLIDAYS[targetDateStr]}，國定假日放假`,
-      color: '#DC2626',
-      size: 'md',
-      align: 'center',
-      margin: 'xl'
+      type: 'box',
+      layout: 'vertical',
+      backgroundColor: '#FEF2F2',
+      borderColor: '#FECACA',
+      borderWidth: '1px',
+      cornerRadius: 'md',
+      paddingAll: 'lg',
+      margin: 'lg',
+      alignItems: 'center',
+      contents: [
+        {
+          type: 'text',
+          text: `明日為 ${HOLIDAYS[targetDateStr]}，國定假日放假`,
+          color: '#DC2626',
+          size: 'sm',
+          weight: 'bold',
+          align: 'center'
+        }
+      ]
     });
   } else if (exam) {
     flexClassItems.push({
-      type: 'text',
-      text: `明日為 ${exam.name}`,
-      color: '#DC2626',
-      size: 'md',
-      weight: 'bold',
-      align: 'center',
-      margin: 'xl'
+      type: 'box',
+      layout: 'vertical',
+      backgroundColor: '#FEF2F2',
+      borderColor: '#FECACA',
+      borderWidth: '1px',
+      cornerRadius: 'md',
+      paddingAll: 'md',
+      margin: 'lg',
+      alignItems: 'center',
+      contents: [
+        {
+          type: 'text',
+          text: `明日為 ${exam.name}`,
+          color: '#DC2626',
+          size: 'sm',
+          weight: 'bold',
+          align: 'center'
+        }
+      ]
     });
     classesWithTodos.forEach((c) => {
-      const todoItems = c.todos.map((t) => {
-        const cat = categorizeTodoItem(t.text);
-        const rowContents = [
-          {
-            type: 'box',
-            layout: 'horizontal',
-            backgroundColor: cat.tagBg,
-            cornerRadius: 'sm',
-            width: '54px',
-            paddingTop: 'xs',
-            paddingBottom: 'xs',
-            justifyContent: 'center',
-            alignItems: 'center',
-            flex: 0,
-            contents: [
-              {
-                type: 'text',
-                text: cat.label,
-                size: 'xs',
-                color: cat.textColor,
-                weight: 'bold',
-                align: 'center',
-                flex: 0
-              }
-            ]
-          },
-          {
-            type: 'text',
-            text: cleanTaskText(t.text, cat.type),
-            size: 'md',
-            color: '#1E293B',
-            weight: 'bold',
-            margin: 'md',
-            flex: 1,
-            wrap: true
-          }
-        ];
-        return {
-          type: 'box',
-          layout: 'horizontal',
-          margin: 'sm',
-          alignItems: 'center',
-          contents: rowContents
-        };
-      });
+      const todoItems = c.todos.map(buildTodoItemRow);
       flexClassItems.push({
         type: 'box',
         layout: 'vertical',
         margin: 'lg',
         contents: [
           {
-            type: 'text',
-            text: c.period === 9 ? '其他事項' : `${c.periodName} ${c.subject}`,
-            size: 'lg',
-            weight: 'bold',
-            color: '#0F172A'
+            type: 'box',
+            layout: 'horizontal',
+            alignItems: 'center',
+            contents: [
+              {
+                type: 'box',
+                layout: 'vertical',
+                width: '3px',
+                height: '13px',
+                backgroundColor: '#0F172A',
+                cornerRadius: 'xs',
+                flex: 0
+              },
+              {
+                type: 'text',
+                text: c.period === 9 ? '其他事項' : `${c.periodName} ${c.subject}`,
+                size: 'md',
+                weight: 'bold',
+                color: '#0F172A',
+                margin: 'sm',
+                flex: 1
+              }
+            ]
           },
           ...todoItems
         ]
@@ -493,82 +567,75 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
     });
   } else if (isWeekend) {
     flexClassItems.push({
-      type: 'text',
-      text: '明日為週末無排定課程',
-      color: '#94A3B8',
-      size: 'md',
-      align: 'center',
-      margin: 'xl'
+      type: 'box',
+      layout: 'vertical',
+      backgroundColor: '#F8FAFC',
+      cornerRadius: 'md',
+      paddingAll: 'lg',
+      margin: 'lg',
+      alignItems: 'center',
+      contents: [
+        {
+          type: 'text',
+          text: '明日為週末無排定課程',
+          color: '#64748B',
+          size: 'sm',
+          align: 'center'
+        }
+      ]
     });
   } else if (classesWithTodos.length === 0) {
     flexClassItems.push({
-      type: 'text',
-      text: '明日無排定事項',
-      color: '#94A3B8',
-      size: 'md',
-      align: 'center',
-      margin: 'xl'
+      type: 'box',
+      layout: 'vertical',
+      backgroundColor: '#F8FAFC',
+      cornerRadius: 'md',
+      paddingAll: 'lg',
+      margin: 'lg',
+      alignItems: 'center',
+      contents: [
+        {
+          type: 'text',
+          text: '明日無排定待辦事項',
+          color: '#64748B',
+          size: 'sm',
+          align: 'center'
+        }
+      ]
     });
   } else {
     classesWithTodos.forEach((c, idx) => {
-      const todoItems = c.todos.map((t) => {
-        const cat = categorizeTodoItem(t.text);
-        const rowContents = [
-          {
-            type: 'box',
-            layout: 'horizontal',
-            backgroundColor: cat.tagBg,
-            cornerRadius: 'sm',
-            width: '54px',
-            paddingTop: 'xs',
-            paddingBottom: 'xs',
-            justifyContent: 'center',
-            alignItems: 'center',
-            flex: 0,
-            contents: [
-              {
-                type: 'text',
-                text: cat.label,
-                size: 'xs',
-                color: cat.textColor,
-                weight: 'bold',
-                align: 'center',
-                flex: 0
-              }
-            ]
-          },
-          {
-            type: 'text',
-            text: cleanTaskText(t.text, cat.type),
-            size: 'md',
-            color: '#1E293B',
-            weight: 'bold',
-            margin: 'md',
-            flex: 1,
-            wrap: true
-          }
-        ];
-
-        return {
-          type: 'box',
-          layout: 'horizontal',
-          margin: 'sm',
-          alignItems: 'center',
-          contents: rowContents
-        };
-      });
+      const todoItems = c.todos.map(buildTodoItemRow);
 
       flexClassItems.push({
         type: 'box',
         layout: 'vertical',
-        ...(idx > 0 ? { margin: 'lg' } : {}),
+        ...(idx > 0 ? { margin: 'xl' } : {}),
         contents: [
           {
-            type: 'text',
-            text: c.period === 9 ? '其他事項' : `${c.periodName} ${c.subject}`,
-            size: 'lg',
-            weight: 'bold',
-            color: '#0F172A'
+            type: 'box',
+            layout: 'horizontal',
+            alignItems: 'center',
+            contents: [
+              {
+                type: 'box',
+                layout: 'vertical',
+                width: '3px',
+                height: '13px',
+                backgroundColor: '#0F172A',
+                cornerRadius: 'xs',
+                flex: 0
+              },
+              {
+                type: 'text',
+                text: c.period === 9 ? '其他事項' : `${c.periodName} ${c.subject}`,
+                size: 'md',
+                weight: 'bold',
+                color: '#0F172A',
+                margin: 'sm',
+                flex: 1
+              }
+            ]
           },
           ...todoItems
         ]
@@ -577,30 +644,37 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
       if (idx < classesWithTodos.length - 1) {
         flexClassItems.push({
           type: 'separator',
-          margin: 'lg',
-          color: '#E2E8F0'
+          margin: 'xl',
+          color: '#F1F5F9'
         });
       }
     });
   }
 
-  // 段考倒數：非段考日，於卡片底部顯示距離下一次段考的天數
+  // 段考倒數：非段考日，以精緻微邊框紫色卡片顯示
   if (!exam && examCountdown) {
     const { exam: nextExam, days } = examCountdown;
     flexClassItems.push(
       {
-        type: 'separator',
-        margin: 'lg',
-        color: '#E2E8F0'
-      },
-      {
-        type: 'text',
-        text: `距 ${nextExam.name} 還有 ${days} 天`,
-        size: 'md',
-        weight: 'bold',
-        color: '#7C3AED',
-        align: 'center',
-        margin: 'lg'
+        type: 'box',
+        layout: 'vertical',
+        backgroundColor: '#F5F3FF',
+        borderColor: '#DDD6FE',
+        borderWidth: '1px',
+        cornerRadius: 'md',
+        paddingAll: 'md',
+        margin: 'xl',
+        alignItems: 'center',
+        contents: [
+          {
+            type: 'text',
+            text: `距 ${nextExam.name} 還有 ${days} 天`,
+            size: 'sm',
+            weight: 'bold',
+            color: '#6D28D9',
+            align: 'center'
+          }
+        ]
       }
     );
   }
@@ -628,16 +702,94 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
         contents: [
           {
             type: 'text',
-            text: displayDateTitle,
-            size: '3xl',
+            text: '班級行程提醒',
+            size: 'xxs',
             weight: 'bold',
-            color: '#0F172A',
-            wrap: true
+            color: '#94A3B8'
           },
           {
+            type: 'text',
+            text: displayDateTitle,
+            size: 'xxl',
+            weight: 'bold',
+            color: '#0F172A',
+            margin: 'xs',
+            wrap: true
+          },
+          ...(weather ? [
+            {
+              type: 'box',
+              layout: 'vertical',
+              backgroundColor: '#F8FAFC',
+              cornerRadius: 'md',
+              paddingAll: 'md',
+              margin: 'md',
+              contents: [
+                {
+                  type: 'box',
+                  layout: 'horizontal',
+                  alignItems: 'center',
+                  contents: [
+                    {
+                      type: 'text',
+                      text: `${weather.cityName} ${weather.condition}`,
+                      size: 'xs',
+                      weight: 'bold',
+                      color: '#0F172A',
+                      flex: 0
+                    },
+                    {
+                      type: 'text',
+                      text: '·',
+                      size: 'xs',
+                      color: '#94A3B8',
+                      flex: 0,
+                      margin: 'xs'
+                    },
+                    {
+                      type: 'text',
+                      text: `${weather.tempMin}~${weather.tempMax}°C`,
+                      size: 'xs',
+                      color: '#475569',
+                      flex: 0,
+                      margin: 'xs'
+                    },
+                    {
+                      type: 'text',
+                      text: '·',
+                      size: 'xs',
+                      color: '#94A3B8',
+                      flex: 0,
+                      margin: 'xs'
+                    },
+                    {
+                      type: 'text',
+                      text: `降雨率 ${weather.rainProb}%`,
+                      size: 'xs',
+                      color: weather.rainProb >= 40 ? '#0284C7' : '#64748B',
+                      weight: weather.rainProb >= 40 ? 'bold' : 'regular',
+                      flex: 0,
+                      margin: 'xs'
+                    }
+                  ]
+                },
+                ...(weather.tip ? [
+                  {
+                    type: 'text',
+                    text: weather.tip,
+                    size: 'xxs',
+                    color: weather.rainProb >= 50 ? '#0284C7' : '#64748B',
+                    margin: 'xs',
+                    wrap: true
+                  }
+                ] : [])
+              ]
+            }
+          ] : []),
+          {
             type: 'separator',
-            margin: 'md',
-            color: '#0F172A'
+            margin: 'lg',
+            color: '#E2E8F0'
           },
           {
             type: 'box',
@@ -650,7 +802,8 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
       footer: {
         type: 'box',
         layout: 'vertical',
-        paddingAll: 'md',
+        paddingAll: 'lg',
+        paddingTop: 'none',
         contents: [
           {
             type: 'button',
@@ -675,6 +828,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
     isWeekend,
     isFromFriday,
     displayDateTitle,
+    weather,
     isHoliday,
     holidayName: isHoliday ? HOLIDAYS[targetDateStr] : null,
     classes: classesWithTodos,

@@ -1085,6 +1085,7 @@ app.get('/api/preview-tomorrow', requireAdmin, asyncHandler(async (req, res) => 
       dayName: data.dayName,
       weekNum: data.weekNum,
       displayDateTitle: data.displayDateTitle,
+      weather: data.weather || null,
       previewText: data.textMessage.text,
       flexMessage: data.flexMessage,
       classes: data.classes,
