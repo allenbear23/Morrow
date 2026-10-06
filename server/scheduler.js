@@ -436,8 +436,8 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
         backgroundColor: cat.tagBg,
         cornerRadius: 'sm',
         width: '46px',
-        paddingTop: 'xxs',
-        paddingBottom: 'xxs',
+        paddingTop: 'xs',
+        paddingBottom: 'xs',
         justifyContent: 'center',
         alignItems: 'center',
         flex: 0,
@@ -548,7 +548,8 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
                 height: '13px',
                 backgroundColor: '#0F172A',
                 cornerRadius: 'xs',
-                flex: 0
+                flex: 0,
+                contents: []
               },
               {
                 type: 'text',
@@ -624,7 +625,8 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
                 height: '13px',
                 backgroundColor: '#0F172A',
                 cornerRadius: 'xs',
-                flex: 0
+                flex: 0,
+                contents: []
               },
               {
                 type: 'text',
