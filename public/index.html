@@ -3654,6 +3654,39 @@
       flex-wrap: wrap;
     }
 
+    .sr-days-picker {
+      display: flex;
+      gap: 6px;
+      margin-top: 4px;
+    }
+
+    .sr-day-chip {
+      flex: 1;
+      padding: 7px 0;
+      font-size: 13px;
+      font-weight: 800;
+      border: 1.5px solid #cbd5e1;
+      background: #f8fafc;
+      color: #64748b;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      text-align: center;
+      line-height: 1;
+    }
+
+    .sr-day-chip:hover {
+      border-color: #94a3b8;
+      background: #f1f5f9;
+    }
+
+    .sr-day-chip.active {
+      background: #0f172a;
+      color: #ffffff;
+      border-color: #0f172a;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.1);
+    }
+
     /* 支援系統減少動態效果 (Accessibility: prefers-reduced-motion) */
     @media (prefers-reduced-motion: reduce) {
       *,
@@ -4375,7 +4408,7 @@
 
         <div class="form-row">
           <label class="form-label">排號碼方式 <span style="color:#ef4444;">*</span></label>
-          <select id="srMode" class="form-control">
+          <select id="srMode" class="form-control" onchange="updateSrNextSeatVisibility()">
             <option value="order">按照順序輪替 (1 -> 2 -> 3 ... 循環)</option>
             <option value="random">每次純隨機抽籤 (每次皆有相同機率)</option>
             <option value="random_cycle">循環抽籤 (不重複抽完一整輪才重置)</option>
@@ -4420,21 +4453,40 @@
           <div style="font-size:11.5px; color:#64748B; margin-top:2px;">請假、轉學生或特殊職務不列入排定者。</div>
         </div>
 
-        <div class="settings-grid-row">
-          <div class="form-row">
-            <label class="form-label">推播星期</label>
-            <select id="srScheduleDays" class="form-control">
-              <option value="1,2,3,4,5">平日 (週一至週五)</option>
-              <option value="0,1,2,3,4,5,6">每天 (週一至週日)</option>
-            </select>
+        <div class="form-row" id="srNextSeatGroup">
+          <label class="form-label">目前要從幾號開始排（下次起始座號）</label>
+          <input type="number" id="srNextSeat" class="form-control" min="1" placeholder="留空則自動從座號起始值開始輪替" />
+          <div style="font-size:11.5px; color:#64748B; margin-top:2px;">依序輪替時生效。設定下一次排定或定時推播時要從哪一號開始排。</div>
+        </div>
+
+        <div class="form-row">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+            <label class="form-label" style="margin-bottom:0;">推播星期（可自訂不要推播的星期）</label>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="sec-btn" style="padding:2px 8px; font-size:11.5px;" onclick="setScheduleDaysPreset('weekday')">平日 (週一~五)</button>
+              <button type="button" class="sec-btn" style="padding:2px 8px; font-size:11.5px;" onclick="setScheduleDaysPreset('all')">每天</button>
+              <button type="button" class="sec-btn" style="padding:2px 8px; font-size:11.5px;" onclick="setScheduleDaysPreset('none')">清空</button>
+            </div>
           </div>
-          <div class="form-row">
-            <label class="form-label">排程啟用狀態</label>
-            <select id="srIsActive" class="form-control">
-              <option value="1">啟用定時排程</option>
-              <option value="0">暫停排程</option>
-            </select>
+          <div class="sr-days-picker" id="srDaysPicker">
+            <button type="button" class="sr-day-chip active" data-day="1" onclick="toggleSrDayChip(this)">一</button>
+            <button type="button" class="sr-day-chip active" data-day="2" onclick="toggleSrDayChip(this)">二</button>
+            <button type="button" class="sr-day-chip active" data-day="3" onclick="toggleSrDayChip(this)">三</button>
+            <button type="button" class="sr-day-chip active" data-day="4" onclick="toggleSrDayChip(this)">四</button>
+            <button type="button" class="sr-day-chip active" data-day="5" onclick="toggleSrDayChip(this)">五</button>
+            <button type="button" class="sr-day-chip" data-day="6" onclick="toggleSrDayChip(this)">六</button>
+            <button type="button" class="sr-day-chip" data-day="0" onclick="toggleSrDayChip(this)">日</button>
           </div>
+          <input type="hidden" id="srScheduleDays" value="1,2,3,4,5" />
+          <div id="srScheduleDaysSummary" style="font-size:11.5px; color:#64748B; margin-top:4px;">目前設定：每週一、二、三、四、五推播</div>
+        </div>
+
+        <div class="form-row">
+          <label class="form-label">排程啟用狀態</label>
+          <select id="srIsActive" class="form-control">
+            <option value="1">啟用定時排程</option>
+            <option value="0">暫停排程</option>
+          </select>
         </div>
 
         <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px; padding-top:12px; border-top:1px solid #e2e8f0;">
@@ -8076,6 +8128,90 @@
     }
     window.switchSettingsTab = switchSettingsTab;
 
+    function formatScheduleDaysText(daysStr) {
+      if (!daysStr && daysStr !== '0') return '未設定推播日';
+      const raw = String(daysStr).split(',')
+        .map(s => parseInt(s.trim(), 10))
+        .filter(n => !isNaN(n) && n >= 0 && n <= 6)
+        .sort((a, b) => a - b);
+      if (raw.length === 0) return '未設定推播日';
+      if (raw.length === 7) return '每天';
+      if (raw.length === 5 && [1, 2, 3, 4, 5].every(d => raw.includes(d))) return '平日 (週一至五)';
+      if (raw.length === 2 && [0, 6].every(d => raw.includes(d))) return '週末 (週六、日)';
+      const dayMap = { 1: '週一', 2: '週二', 3: '週三', 4: '週四', 5: '週五', 6: '週六', 0: '週日' };
+      const missing = [1, 2, 3, 4, 5, 6, 0].filter(d => !raw.includes(d)).map(d => dayMap[d]);
+      const activeDesc = raw.map(d => dayMap[d]).join('、');
+      if (missing.length > 0 && missing.length <= 3) {
+        return `${activeDesc}（${missing.join('、')}不推播）`;
+      }
+      return activeDesc;
+    }
+    window.formatScheduleDaysText = formatScheduleDaysText;
+
+    function toggleSrDayChip(btn) {
+      btn.classList.toggle('active');
+      syncSrDaysPicker();
+    }
+    window.toggleSrDayChip = toggleSrDayChip;
+
+    function setScheduleDaysPreset(preset) {
+      const chips = document.querySelectorAll('#srDaysPicker .sr-day-chip');
+      chips.forEach(chip => {
+        const day = parseInt(chip.getAttribute('data-day'), 10);
+        if (preset === 'all') {
+          chip.classList.add('active');
+        } else if (preset === 'weekday') {
+          if (day >= 1 && day <= 5) chip.classList.add('active');
+          else chip.classList.remove('active');
+        } else if (preset === 'none') {
+          chip.classList.remove('active');
+        }
+      });
+      syncSrDaysPicker();
+    }
+    window.setScheduleDaysPreset = setScheduleDaysPreset;
+
+    function syncSrDaysPicker() {
+      const chips = document.querySelectorAll('#srDaysPicker .sr-day-chip');
+      const activeDays = [];
+      chips.forEach(chip => {
+        if (chip.classList.contains('active')) {
+          activeDays.push(parseInt(chip.getAttribute('data-day'), 10));
+        }
+      });
+      const daysVal = activeDays.join(',');
+      const hiddenInput = document.getElementById('srScheduleDays');
+      if (hiddenInput) hiddenInput.value = daysVal;
+      const summaryEl = document.getElementById('srScheduleDaysSummary');
+      if (summaryEl) {
+        summaryEl.textContent = '目前設定：' + formatScheduleDaysText(daysVal);
+      }
+    }
+    window.syncSrDaysPicker = syncSrDaysPicker;
+
+    function loadSrDaysPickerFromValue(daysStr = '1,2,3,4,5') {
+      const list = String(daysStr || '')
+        .split(',')
+        .map(s => parseInt(s.trim(), 10))
+        .filter(n => !isNaN(n));
+      const chips = document.querySelectorAll('#srDaysPicker .sr-day-chip');
+      chips.forEach(chip => {
+        const day = parseInt(chip.getAttribute('data-day'), 10);
+        if (list.includes(day)) {
+          chip.classList.add('active');
+        } else {
+          chip.classList.remove('active');
+        }
+      });
+      const hiddenInput = document.getElementById('srScheduleDays');
+      if (hiddenInput) hiddenInput.value = list.join(',');
+      const summaryEl = document.getElementById('srScheduleDaysSummary');
+      if (summaryEl) {
+        summaryEl.textContent = '目前設定：' + formatScheduleDaysText(list.join(','));
+      }
+    }
+    window.loadSrDaysPickerFromValue = loadSrDaysPickerFromValue;
+
     async function loadSeatRemindersList() {
       const container = document.getElementById("seatRemindersListContainer");
       if (!container) return;
@@ -8124,7 +8260,7 @@
               }).join('、')
             : '（尚未排定）';
 
-          const daysDesc = (item.schedule_days || '').includes('0') ? '每天' : '平日 (週一至五)';
+          const daysDesc = formatScheduleDaysText(item.schedule_days);
           const excludeText = item.exclude_seats ? ` ｜ 排除座號：${escapeHtml(item.exclude_seats)}` : '';
 
           html += `
@@ -8142,10 +8278,18 @@
                 ${item.content ? `<div style="margin-top:4px; color:#0f172a; background:#FEF3C7; padding:5px 8px; border-radius:4px; font-size:12px; border:1px solid #fde68a;"><b>任務說明：</b>${escapeHtml(item.content)}</div>` : ''}
               </div>
 
-              <div class="seat-current-assigned">
-                <span style="font-weight:700; color:#475569;">目前排定號碼：</span>
-                <span style="font-weight:800; color:#0F172A;">${lastAssigned}</span>
-                ${state.last_assigned_at ? `<span style="font-size:11px; color:#94A3B8; margin-left:6px;">(${new Date(state.last_assigned_at).toLocaleDateString()})</span>` : ''}
+              <div class="seat-current-assigned" style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px;">
+                <div>
+                  <span style="font-weight:700; color:#475569;">目前排定號碼：</span>
+                  <span style="font-weight:800; color:#0F172A;">${lastAssigned}</span>
+                  ${state.last_assigned_at ? `<span style="font-size:11px; color:#94A3B8; margin-left:6px;">(${new Date(state.last_assigned_at).toLocaleDateString()})</span>` : ''}
+                </div>
+                <div style="font-size:12px; color:#475569; display:inline-flex; align-items:center; gap:6px; background:#f1f5f9; padding:3px 8px; border-radius:4px; border:1px solid #cbd5e1;">
+                  <span>下次預計：<b style="color:#2563eb;">${item.next_seat != null ? item.next_seat + ' 號' : (item.mode === 'order' ? '—' : '隨機')}</b> 起</span>
+                  <button type="button" class="sec-btn" style="padding:2px 6px; font-size:11px; line-height:1.2; background:#fff;" onclick="promptSetNextSeat(${item.id}, '${escapeHtml(item.title)}', ${item.next_seat || item.seat_min || 1}, ${item.seat_min || 1}, ${item.seat_max || 45})">
+                    設定起始號碼
+                  </button>
+                </div>
               </div>
 
               <div class="seat-actions-row">
@@ -8177,6 +8321,15 @@
     }
     window.loadSeatRemindersList = loadSeatRemindersList;
 
+    function updateSrNextSeatVisibility() {
+      const mode = document.getElementById("srMode") ? document.getElementById("srMode").value : "order";
+      const grp = document.getElementById("srNextSeatGroup");
+      if (grp) {
+        grp.style.display = (mode === 'order') ? 'block' : 'none';
+      }
+    }
+    window.updateSrNextSeatVisibility = updateSrNextSeatVisibility;
+
     function openSeatReminderFormModal(id = null) {
       const modal = document.getElementById("seatReminderEditModal");
       const titleEl = document.getElementById("srModalTitle");
@@ -8196,7 +8349,8 @@
         document.getElementById("srSeatMin").value = item.seat_min || 1;
         document.getElementById("srSeatMax").value = item.seat_max || 45;
         document.getElementById("srExcludeSeats").value = item.exclude_seats || "";
-        document.getElementById("srScheduleDays").value = item.schedule_days || "1,2,3,4,5";
+        document.getElementById("srNextSeat").value = (item.next_seat != null) ? item.next_seat : (item.seat_min || 1);
+        loadSrDaysPickerFromValue(item.schedule_days || "1,2,3,4,5");
         document.getElementById("srIsActive").value = item.is_active ? "1" : "0";
       } else {
         titleEl.innerText = "新增客製化座號提醒";
@@ -8213,10 +8367,12 @@
           : 45;
         document.getElementById("srSeatMax").value = maxUserSeat;
         document.getElementById("srExcludeSeats").value = "";
-        document.getElementById("srScheduleDays").value = "1,2,3,4,5";
+        document.getElementById("srNextSeat").value = 1;
+        loadSrDaysPickerFromValue("1,2,3,4,5");
         document.getElementById("srIsActive").value = "1";
       }
 
+      updateSrNextSeatVisibility();
       modal.style.display = "flex";
     }
     window.openSeatReminderFormModal = openSeatReminderFormModal;
@@ -8236,6 +8392,8 @@
         return;
       }
 
+      const nextSeatVal = document.getElementById("srNextSeat").value.trim();
+      const daysVal = document.getElementById("srScheduleDays").value.trim();
       const payload = {
         title,
         content: document.getElementById("srContent").value.trim(),
@@ -8246,7 +8404,8 @@
         seat_min: parseInt(document.getElementById("srSeatMin").value, 10) || 1,
         seat_max: parseInt(document.getElementById("srSeatMax").value, 10) || 45,
         exclude_seats: document.getElementById("srExcludeSeats").value.trim(),
-        schedule_days: document.getElementById("srScheduleDays").value,
+        next_seat: nextSeatVal ? parseInt(nextSeatVal, 10) : undefined,
+        schedule_days: daysVal,
         is_active: document.getElementById("srIsActive").value === "1" ? 1 : 0
       };
 
@@ -8279,20 +8438,70 @@
     }
     window.handleSaveSeatReminder = handleSaveSeatReminder;
 
+    async function promptSetNextSeat(id, title, currentNext, min, max) {
+      const input = await customPrompt(
+        `請輸入「${title}」下一次排定要從幾號開始（有效範圍：${min} ~ ${max} 號）：`,
+        String(currentNext || min || 1),
+        "設定起始座號"
+      );
+      if (input === null) return;
+      const val = parseInt(String(input).trim(), 10);
+      if (isNaN(val) || val < min || val > max) {
+        await customAlert(`請輸入 ${min} 至 ${max} 之間的有效座號。`, "輸入錯誤");
+        return;
+      }
+
+      try {
+        const res = await fetch(`/api/seat-reminders/${id}/next-seat`, {
+          method: 'POST',
+          headers: getAdminHeaders(),
+          body: JSON.stringify({ nextSeat: val })
+        });
+        const json = await res.json();
+        if (json.success) {
+          await loadSeatRemindersList();
+          showActionDone(json.message || `已將「${title}」下次起始座號設定為 ${val} 號。`, { label: "設定完成" });
+        } else {
+          await customAlert("設定失敗：" + (json.error || "未知錯誤"), "失敗");
+        }
+      } catch (e) {
+        await customAlert("伺服器連線錯誤。", "連線錯誤");
+      }
+    }
+    window.promptSetNextSeat = promptSetNextSeat;
+
     async function triggerSeatReminderPrompt(id) {
       const item = loadedSeatReminders.find(r => r.id == id);
       if (!item) return;
 
-      const sendLine = await customConfirm(
-        `即將為「${item.title}」執行排號/抽籤。\n\n是否要【同步推播卡片訊息至 LINE 群組】？\n\n點選「確認」將立即推播至 LINE\n點選「取消」則僅在系統內更新號碼不推播。`,
+      const manualInput = await customPrompt(
+        `即將為「${item.title}」執行排號。\n\n如欲【自訂指定座號】（例如讓 1 號在本週期再當一次值日生），請輸入座號（例：1）；\n若欲【依系統規則自動排定】，請直接點選確認。`,
+        "",
         "即刻排定 / 抽籤"
+      );
+      if (manualInput === null) return;
+
+      let manualSeats = null;
+      if (manualInput && String(manualInput).trim() !== '') {
+        const parsed = parseInt(String(manualInput).trim(), 10);
+        if (isNaN(parsed) || parsed < (item.seat_min || 1) || parsed > (item.seat_max || 45)) {
+          await customAlert(`請輸入 ${item.seat_min || 1} 至 ${item.seat_max || 45} 之間的有效座號。`, "座號錯誤");
+          return;
+        }
+        manualSeats = [parsed];
+      }
+
+      const targetDesc = manualSeats ? `指定 ${manualSeats[0]} 號` : '系統自動排定號碼';
+      const sendLine = await customConfirm(
+        `即將以【${targetDesc}】執行「${item.title}」。\n\n是否要【同步推播卡片訊息至 LINE 群組】？\n\n點選「確認」立即發送推播至 LINE\n點選「取消」則僅在系統內更新號碼不推播。`,
+        "推播確認"
       );
 
       try {
         const res = await fetch(`/api/seat-reminders/${id}/trigger`, {
           method: 'POST',
           headers: getAdminHeaders(),
-          body: JSON.stringify({ sendLine })
+          body: JSON.stringify({ sendLine, manualSeats })
         });
         const json = await res.json();
         if (json.success) {

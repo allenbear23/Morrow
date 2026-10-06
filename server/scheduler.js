@@ -938,10 +938,16 @@ async function initSeatRemindersScheduler() {
           const todayKey = formatDateKey(now);
           const refDay = now.getDay();
 
-          // 國定假日與週末不發座號卡片（與每日課表提醒一致）
-          const isWeekendNow = (refDay === 0 || refDay === 6);
-          if (isWeekendNow || HOLIDAYS[todayKey]) {
-            console.log(`[SeatScheduler] 跳過座號提醒「${reminder.title}」(${todayKey}${isWeekendNow ? ' 週末' : ' 國定假日'})：${new Date().toISOString()}`);
+          // 檢查今天是否在使用者設定的推播星期中
+          if (!days.includes(refDay)) {
+            console.log(`[SeatScheduler] 今天（星期${refDay}）未在「${reminder.title}」設定的推播日中，跳過推播`);
+            return;
+          }
+
+          // 國定假日檢查：若為平日排程 (未主動勾選週末) 遇國定假日則跳過
+          const includeWeekend = days.includes(0) || days.includes(6);
+          if (!includeWeekend && HOLIDAYS[todayKey]) {
+            console.log(`[SeatScheduler] 跳過座號提醒「${reminder.title}」(${todayKey} 國定假日)：${new Date().toISOString()}`);
             return;
           }
 

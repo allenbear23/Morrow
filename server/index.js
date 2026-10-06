@@ -25,6 +25,7 @@ const {
   updateSeatReminder,
   deleteSeatReminder,
   resetSeatReminderState,
+  setSeatReminderNextSeat,
   executeSeatReminder
 } = require('./seatReminders');
 const {
@@ -1142,9 +1143,19 @@ app.post('/api/seat-reminders/:id/reset', writeMutationLimiter, requireAdmin, as
   res.json({ success: true, data: item, message: '已重設該提醒之進度紀錄' });
 }));
 
+app.post('/api/seat-reminders/:id/next-seat', writeMutationLimiter, requireAdmin, asyncHandler(async (req, res) => {
+  const nextSeat = req.body && req.body.nextSeat;
+  if (nextSeat === undefined || nextSeat === null || String(nextSeat).trim() === '') {
+    return res.status(400).json({ success: false, error: '請提供要設定的起始座號' });
+  }
+  const item = await setSeatReminderNextSeat(req.params.id, nextSeat);
+  res.json({ success: true, data: item, message: `已將「${item.title}」下次起始座號設定為 ${nextSeat} 號！` });
+}));
+
 app.post('/api/seat-reminders/:id/trigger', pushMessageLimiter, requireAdmin, asyncHandler(async (req, res) => {
   const sendLine = req.body && (req.body.sendLine === true || req.body.sendLine === 'true');
-  const result = await executeSeatReminder(req.params.id, { sendLine, dryRun: false });
+  const manualSeats = req.body && req.body.manualSeats ? req.body.manualSeats : null;
+  const result = await executeSeatReminder(req.params.id, { sendLine, manualSeats, dryRun: false });
   res.json({
     success: true,
     data: result,
