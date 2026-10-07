@@ -49,6 +49,32 @@ function getSeatPool(seatMin = 1, seatMax = 45, excludeSeats = '') {
 }
 
 /**
+ * 計算依序輪替項目的下一次起始座號
+ */
+function computeNextOrderSeat(r, state) {
+  if (r.mode !== 'order') return null;
+  const pool = getSeatPool(r.seat_min, r.seat_max, r.exclude_seats);
+  if (pool.length === 0) return null;
+  const curState = state || (typeof r.current_state === 'string' ? JSON.parse(r.current_state || '{}') : (r.current_state || {}));
+  if (curState.next_seat !== undefined && curState.next_seat !== null && curState.next_seat !== '') {
+    const targetSeat = parseInt(curState.next_seat, 10);
+    if (!isNaN(targetSeat)) {
+      if (pool.includes(targetSeat)) return targetSeat;
+      const findNext = pool.find(s => s >= targetSeat);
+      return findNext !== undefined ? findNext : pool[0];
+    }
+  }
+  const lastSeat = curState.last_seat;
+  if (lastSeat !== undefined && lastSeat !== null) {
+    const idx = pool.indexOf(lastSeat);
+    if (idx !== -1) {
+      return pool[(idx + 1) % pool.length];
+    }
+  }
+  return pool[0];
+}
+
+/**
  * 取得所有座號提醒項目
  */
 async function getAllSeatReminders() {
@@ -66,6 +92,7 @@ async function getAllSeatReminders() {
       send_format: sendFormat,
       send_format_label: FORMAT_LABELS[sendFormat] || sendFormat,
       current_state: state,
+      next_seat: computeNextOrderSeat(r, state),
       mode_label: MODE_LABELS[r.mode] || r.mode
     };
   });
@@ -89,6 +116,7 @@ async function getSeatReminderById(id) {
     send_format: sendFormat,
     send_format_label: FORMAT_LABELS[sendFormat] || sendFormat,
     current_state: state,
+    next_seat: computeNextOrderSeat(row, state),
     mode_label: MODE_LABELS[row.mode] || row.mode
   };
 }
@@ -110,7 +138,16 @@ async function createSeatReminder(data) {
   const scheduleDays = String(data.schedule_days || '1,2,3,4,5').trim();
   const sendFormat = ['text', 'both', 'card'].includes(data.send_format) ? data.send_format : 'text';
   const isActive = data.is_active === 0 || data.is_active === false ? 0 : 1;
-  const currentState = JSON.stringify({});
+
+  let stateObj = {};
+  if (data.next_seat !== undefined && data.next_seat !== null && String(data.next_seat).trim() !== '') {
+    const nextSeatNum = parseInt(data.next_seat, 10);
+    const pool = getSeatPool(seatMin, seatMax, excludeSeats);
+    if (!isNaN(nextSeatNum) && pool.includes(nextSeatNum)) {
+      stateObj.next_seat = nextSeatNum;
+    }
+  }
+  const currentState = JSON.stringify(stateObj);
 
   const res = await db.run(`
     INSERT INTO seat_reminders (
@@ -157,6 +194,16 @@ async function updateSeatReminder(id, data) {
     excludeSeats, scheduleTime, scheduleDays, sendFormat, isActive, id
   ]);
 
+  if (data.next_seat !== undefined && data.next_seat !== null && String(data.next_seat).trim() !== '') {
+    const nextSeatNum = parseInt(data.next_seat, 10);
+    const pool = getSeatPool(seatMin, seatMax, excludeSeats);
+    if (!isNaN(nextSeatNum) && pool.includes(nextSeatNum)) {
+      const state = typeof existing.current_state === 'string' ? JSON.parse(existing.current_state || '{}') : { ...(existing.current_state || {}) };
+      state.next_seat = nextSeatNum;
+      await db.run('UPDATE seat_reminders SET current_state = ? WHERE id = ?', [JSON.stringify(state), id]);
+    }
+  }
+
   return await getSeatReminderById(id);
 }
 
@@ -179,7 +226,7 @@ async function resetSeatReminderState(id) {
 /**
  * 核心計算：選取下一次的座號清單並比對註冊學生姓名與 LINE User ID
  */
-async function pickSeatsAndMatchUsers(reminder) {
+async function pickSeatsAndMatchUsers(reminder, options = {}) {
   const pool = getSeatPool(reminder.seat_min, reminder.seat_max, reminder.exclude_seats);
   if (pool.length === 0) {
     throw new Error('目前設定的座號範圍內無可用座號（可能全被排除）');
@@ -189,41 +236,100 @@ async function pickSeatsAndMatchUsers(reminder) {
   const state = { ...(reminder.current_state || {}) };
   let pickedSeats = [];
 
-  if (reminder.mode === 'order') {
-    // 依序輪替
-    const lastSeat = state.last_seat;
-    let startIndex = 0;
-    if (lastSeat !== undefined && lastSeat !== null) {
-      const idx = pool.indexOf(lastSeat);
-      if (idx !== -1) {
-        startIndex = (idx + 1) % pool.length;
+  // 若有手動指定座號 (例如管理員手動指定本期由 1 號擔任)
+  if (options && options.manualSeats) {
+    const rawManual = Array.isArray(options.manualSeats) ? options.manualSeats : String(options.manualSeats).split(/[,，\s]+/);
+    const validManual = rawManual
+      .map(s => parseInt(s, 10))
+      .filter(n => !isNaN(n) && pool.includes(n));
+    if (validManual.length > 0) {
+      pickedSeats = validManual;
+      state.last_seat = pickedSeats[pickedSeats.length - 1];
+      if (reminder.mode === 'random_cycle') {
+        let drawn = Array.isArray(state.drawn_seats) ? [...state.drawn_seats] : [];
+        pickedSeats.forEach(s => {
+          if (!drawn.includes(s)) drawn.push(s);
+        });
+        state.drawn_seats = drawn;
+        state.remaining_count = Math.max(0, pool.length - drawn.length);
       }
+      delete state.next_seat;
     }
+  }
 
-    for (let i = 0; i < count; i++) {
-      pickedSeats.push(pool[(startIndex + i) % pool.length]);
+  if (pickedSeats.length === 0) {
+    if (reminder.mode === 'order') {
+      // 依序輪替
+      let startIndex = 0;
+      if (state.next_seat !== undefined && state.next_seat !== null && String(state.next_seat).trim() !== '') {
+        const targetSeat = parseInt(state.next_seat, 10);
+        const idx = pool.indexOf(targetSeat);
+        if (idx !== -1) {
+          startIndex = idx;
+        } else {
+          const findNext = pool.findIndex(s => s >= targetSeat);
+          startIndex = findNext !== -1 ? findNext : 0;
+        }
+        delete state.next_seat;
+      } else {
+        const lastSeat = state.last_seat;
+        if (lastSeat !== undefined && lastSeat !== null) {
+          const idx = pool.indexOf(lastSeat);
+          if (idx !== -1) {
+            startIndex = (idx + 1) % pool.length;
+          }
+        }
+      }
+
+      for (let i = 0; i < count; i++) {
+        pickedSeats.push(pool[(startIndex + i) % pool.length]);
+      }
+      state.last_seat = pickedSeats[pickedSeats.length - 1];
+    } else if (reminder.mode === 'random') {
+      // 每次純隨機抽籤 (若有設定 next_seat 則優先抽出該號碼)
+      if (state.next_seat !== undefined && state.next_seat !== null && String(state.next_seat).trim() !== '') {
+        const targetSeat = parseInt(state.next_seat, 10);
+        if (!isNaN(targetSeat) && pool.includes(targetSeat)) {
+          pickedSeats.push(targetSeat);
+          delete state.next_seat;
+        }
+      }
+      const remainPool = pool.filter(s => !pickedSeats.includes(s));
+      const shuffled = [...remainPool].sort(() => Math.random() - 0.5);
+      while (pickedSeats.length < count && shuffled.length > 0) {
+        pickedSeats.push(shuffled.pop());
+      }
+      pickedSeats.sort((a, b) => a - b);
+    } else if (reminder.mode === 'random_cycle') {
+      // 循環抽籤 (若有指定下次號碼，即使該號碼本週期已抽過，也允許再次抽出擔任)
+      let drawn = Array.isArray(state.drawn_seats) ? [...state.drawn_seats] : [];
+      let remaining = pool.filter(s => !drawn.includes(s));
+
+      if (state.next_seat !== undefined && state.next_seat !== null && String(state.next_seat).trim() !== '') {
+        const targetSeat = parseInt(state.next_seat, 10);
+        if (!isNaN(targetSeat) && pool.includes(targetSeat)) {
+          pickedSeats.push(targetSeat);
+          if (!drawn.includes(targetSeat)) drawn.push(targetSeat);
+          remaining = remaining.filter(s => s !== targetSeat);
+          delete state.next_seat;
+        }
+      }
+
+      while (pickedSeats.length < count) {
+        if (remaining.length === 0) {
+          drawn = [...pickedSeats];
+          remaining = pool.filter(s => !pickedSeats.includes(s));
+        }
+        const randIdx = Math.floor(Math.random() * remaining.length);
+        const picked = remaining.splice(randIdx, 1)[0];
+        pickedSeats.push(picked);
+        if (!drawn.includes(picked)) drawn.push(picked);
+      }
+
+      pickedSeats.sort((a, b) => a - b);
+      state.drawn_seats = drawn;
+      state.remaining_count = Math.max(0, pool.length - drawn.length);
     }
-    state.last_seat = pickedSeats[pickedSeats.length - 1];
-  } else if (reminder.mode === 'random') {
-    // 每次純隨機抽籤
-    const shuffled = [...pool].sort(() => Math.random() - 0.5);
-    pickedSeats = shuffled.slice(0, count).sort((a, b) => a - b);
-  } else if (reminder.mode === 'random_cycle') {
-    // 循環抽籤 (抽完全部才重置循環)
-    let drawn = Array.isArray(state.drawn_seats) ? [...state.drawn_seats] : [];
-    let remaining = pool.filter(s => !drawn.includes(s));
-
-    if (remaining.length < count) {
-      // 剩餘人數不足一次抽取，清空循環重新開始
-      drawn = [];
-      remaining = [...pool];
-    }
-
-    const shuffled = [...remaining].sort(() => Math.random() - 0.5);
-    pickedSeats = shuffled.slice(0, count).sort((a, b) => a - b);
-    drawn.push(...pickedSeats);
-    state.drawn_seats = drawn;
-    state.remaining_count = pool.length - drawn.length;
   }
 
   state.last_assigned = pickedSeats;
@@ -504,7 +610,7 @@ async function executeSeatReminder(id, options = { sendLine: true, dryRun: false
   const reminder = await getSeatReminderById(id);
   if (!reminder) throw new Error('找不到指定的座號提醒項目');
 
-  const { pickedSeats, assignedList, nextState } = await pickSeatsAndMatchUsers(reminder);
+  const { pickedSeats, assignedList, nextState } = await pickSeatsAndMatchUsers(reminder, options);
 
   if (!options.dryRun) {
     await db.run(
@@ -557,6 +663,30 @@ async function executeSeatReminder(id, options = { sendLine: true, dryRun: false
   };
 }
 
+/**
+ * 直接設定依序輪替的下次起始座號
+ */
+async function setSeatReminderNextSeat(id, nextSeat) {
+  const reminder = await getSeatReminderById(id);
+  if (!reminder) throw new Error('找不到指定的座號提醒項目');
+
+  const pool = getSeatPool(reminder.seat_min, reminder.seat_max, reminder.exclude_seats);
+  const seatNum = parseInt(nextSeat, 10);
+  if (isNaN(seatNum) || !pool.includes(seatNum)) {
+    throw new Error(`座號 ${nextSeat} 不在有效座號清單中（有效範圍：${reminder.seat_min} ~ ${reminder.seat_max}，且不可被排除）`);
+  }
+
+  const state = typeof reminder.current_state === 'string' ? JSON.parse(reminder.current_state || '{}') : { ...(reminder.current_state || {}) };
+  state.next_seat = seatNum;
+
+  await db.run(
+    'UPDATE seat_reminders SET current_state = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+    [JSON.stringify(state), id]
+  );
+
+  return await getSeatReminderById(id);
+}
+
 module.exports = {
   getAllSeatReminders,
   getSeatReminderById,
@@ -564,6 +694,7 @@ module.exports = {
   updateSeatReminder,
   deleteSeatReminder,
   resetSeatReminderState,
+  setSeatReminderNextSeat,
   pickSeatsAndMatchUsers,
   buildSeatReminderTextMessage,
   buildSeatReminderFlexMessage,

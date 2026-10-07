@@ -1521,9 +1521,8 @@
                 pictureUrl: profile.pictureUrl || '',
                 userId: profile.userId
               };
-              localStorage.setItem('ckhs_line_user', JSON.stringify(currentUser));
-
-              if (!sessionStorage.getItem('ckhs_session_token')) {
+              const existingToken = localStorage.getItem('ckhs_session_token') || sessionStorage.getItem('ckhs_session_token');
+              if (!existingToken) {
                 const idToken = window.liff.getIDToken ? window.liff.getIDToken() : null;
                 let accessToken = null;
                 try { if (window.liff.getAccessToken) accessToken = window.liff.getAccessToken(); } catch (e) { }
@@ -1980,7 +1979,7 @@
       const selected = items.filter(it => it.checked);
       document.getElementById('selectionSummary').textContent = `已選擇 ${selected.length} / ${items.length} 筆`;
       const btn = document.getElementById('submitConfirmBtn');
-      const token = sessionStorage.getItem('ckhs_session_token');
+      const token = localStorage.getItem('ckhs_session_token') || sessionStorage.getItem('ckhs_session_token');
 
       if (!token || !currentUser) {
         btn.disabled = true;
