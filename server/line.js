@@ -1146,6 +1146,121 @@ function createGroupInfoCard(groupId, isCurrentPushTarget = false, siteUrl = 'ht
   };
 }
 
+/**
+ * 建立提示詞注入 (Prompt Injection) 安全攔截警示卡片 (無表情符號)
+ */
+function createPromptInjectionWarningCard(detail = '', siteUrl = 'https://smartreminder-cwaw.onrender.com') {
+  const cleanSiteUrl = (siteUrl || 'https://smartreminder-cwaw.onrender.com').replace(/\/+$/, '');
+  return {
+    type: 'flex',
+    altText: '安全性攔截：偵測到異常指令',
+    contents: {
+      type: 'bubble',
+      size: 'mega',
+      action: { type: 'uri', uri: cleanSiteUrl },
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: 'xl',
+        action: { type: 'uri', uri: cleanSiteUrl },
+        contents: [
+          {
+            type: 'box',
+            layout: 'horizontal',
+            alignItems: 'center',
+            contents: [
+              {
+                type: 'box',
+                layout: 'vertical',
+                backgroundColor: '#DC2626',
+                cornerRadius: 'xs',
+                paddingTop: 'xs',
+                paddingBottom: 'xs',
+                paddingStart: 'sm',
+                paddingEnd: 'sm',
+                contents: [
+                  {
+                    type: 'text',
+                    text: '安全攔截',
+                    size: 'xxs',
+                    color: '#FFFFFF',
+                    weight: 'bold'
+                  }
+                ]
+              },
+              {
+                type: 'text',
+                text: '偵測到異常控制指令',
+                weight: 'bold',
+                size: 'md',
+                color: '#0F172A',
+                margin: 'md',
+                flex: 1
+              }
+            ]
+          },
+          {
+            type: 'text',
+            text: '系統已自動阻斷並拒絕執行該要求',
+            size: 'xs',
+            color: '#64748B',
+            margin: 'sm'
+          },
+          {
+            type: 'separator',
+            margin: 'md',
+            color: '#E2E8F0'
+          },
+          {
+            type: 'box',
+            layout: 'vertical',
+            margin: 'md',
+            spacing: 'sm',
+            backgroundColor: '#F8FAFC',
+            cornerRadius: 'md',
+            paddingAll: 'md',
+            contents: [
+              {
+                type: 'text',
+                text: '攔截原因：輸入內容包含指令覆蓋、系統提示詞探測或非授權之控制語法。',
+                size: 'xs',
+                color: '#334155',
+                wrap: true
+              },
+              {
+                type: 'text',
+                text: '服務規範：威寶僅限查詢與管理高二10班課表、小考與作業事項。',
+                size: 'xs',
+                color: '#64748B',
+                wrap: true
+              }
+            ]
+          }
+        ]
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: 'lg',
+        paddingTop: 'none',
+        contents: [
+          {
+            type: 'button',
+            action: {
+              type: 'uri',
+              label: '開啟課表系統',
+              uri: cleanSiteUrl
+            },
+            style: 'secondary',
+            height: 'sm',
+            color: '#0F172A'
+          }
+        ]
+      }
+    }
+  };
+}
+
 module.exports = {
   CATEGORY_META,
   verifyLineIdToken,
@@ -1163,5 +1278,6 @@ module.exports = {
   createUserProfileCard,
   createAiTaskConfirmationCard,
   createAiTaskDeletionCard,
+  createPromptInjectionWarningCard,
   getLineUserProfile
 };

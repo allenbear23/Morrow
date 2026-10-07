@@ -42,6 +42,7 @@ const {
   createUserProfileCard,
   createAiTaskConfirmationCard,
   createAiTaskDeletionCard,
+  createPromptInjectionWarningCard,
   getLineUserProfile
 } = require('./line');
 const {
@@ -1761,9 +1762,15 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
               continue;
             }
 
-            // 提示詞注入事前防禦：若包含指令覆蓋、系統提示詞探測或越獄特徵，直接靜默忽略
+            // 提示詞注入事前防禦：若包含指令覆蓋、系統提示詞探測或越獄特徵，發送安全警告卡片
             if (isPromptInjectionAttempt(cleanText)) {
               console.warn('[LINE Webhook] 攔截群組提問之提示詞注入:', cleanText.slice(0, 50));
+              try {
+                const warningCard = createPromptInjectionWarningCard(cleanText, siteUrl);
+                await sendLineReplyMessage(token, evt.replyToken, warningCard);
+              } catch (replyErr) {
+                console.error('[LINE Webhook] 提示詞注入警告卡片回覆失敗:', replyErr.message);
+              }
               continue;
             }
 
@@ -1820,13 +1827,11 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
             continue;
           }
 
-          // 提示詞注入事前防禦：若包含指令覆蓋、系統提示詞探測或越獄特徵，回覆安全拒絕提示
+          // 提示詞注入事前防禦：若包含指令覆蓋、系統提示詞探測或越獄特徵，回覆安全警告卡片
           if (isPromptInjectionAttempt(cleanText)) {
             try {
-              await sendLineReplyMessage(token, evt.replyToken, {
-                type: 'text',
-                text: '抱歉，系統偵測到無效或可能存在安全風險之指令。威寶僅支援查詢與登記高二10班課表與待辦事項。'
-              });
+              const warningCard = createPromptInjectionWarningCard(cleanText, siteUrl);
+              await sendLineReplyMessage(token, evt.replyToken, warningCard);
             } catch (replyErr) {
               console.error('[LINE Webhook] 提示詞注入攔截回覆失敗:', replyErr.message);
             }
@@ -1843,7 +1848,12 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
               const allTodos = (await getAllTodos()) || {};
               const parsedResult = await parseTasksWithGemini(cleanText, null, [], { allTodos });
 
-              if (parsedResult && parsedResult.action === 'answer' && parsedResult.answer) {
+              if (parsedResult && parsedResult.action === 'injection_blocked') {
+                // 模型層級安全攔截：發送安全警告卡片
+                const warningCard = createPromptInjectionWarningCard(cleanText, siteUrl);
+                await sendLineReplyMessage(token, evt.replyToken, warningCard);
+                continue;
+              } else if (parsedResult && parsedResult.action === 'answer' && parsedResult.answer) {
                 // 回覆問答
                 await sendLineReplyMessage(token, evt.replyToken, {
                   type: 'text',
