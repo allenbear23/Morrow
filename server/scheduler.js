@@ -1,6 +1,6 @@
 const cron = require('node-cron');
 const db = require('./db');
-const { getSetting } = require('./config');
+const { getSetting, setSetting } = require('./config');
 const { getWeatherForecast } = require('./weather');
 /**
  * 日期 / 假日工具 (公開、可直接被 server/index.js 與 UI 使用)
@@ -842,7 +842,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
   };
 }
 
-async function sendTomorrowReminder(referenceDate = new Date(), options = {}) {
+async function getTomorrowReminderPayload(referenceDate = new Date(), options = {}) {
   const refDay = referenceDate.getDay(); // 0 is Sun, 6 is Sat
 
   // 假日不要發送卡片：週五已發送下週一課表，週六與週日為週末放假日，排程不發送卡片打擾群組
@@ -881,6 +881,33 @@ async function sendTomorrowReminder(referenceDate = new Date(), options = {}) {
     return { skipped: true, reason: 'holiday', date: targetDateStr, holidayName: targetHoliday };
   }
 
+  return {
+    skipped: false,
+    targetDateStr,
+    dayName,
+    textMessage,
+    flexMessage,
+    data
+  };
+}
+
+async function sendTomorrowReminder(referenceDate = new Date(), options = {}) {
+  const todayKey = formatDateKey(referenceDate);
+
+  // 防重複發送：若今日已透過被動回覆或早前推播發送過課表，略過主動推播以節省 Push 額度
+  if (!options.forceSend) {
+    const lastSentDate = await getSetting('last_daily_schedule_date');
+    if (lastSentDate === todayKey) {
+      console.log(`[Scheduler] 今日 (${todayKey}) 課表已發送過，略過本次排程推播以節省額度`);
+      return { skipped: true, reason: 'already_sent_today', date: todayKey };
+    }
+  }
+
+  const payload = await getTomorrowReminderPayload(referenceDate, options);
+  if (payload.skipped) {
+    return payload;
+  }
+
   const token = await getSetting('line_channel_access_token');
   const groupId = await getSetting('line_group_id');
 
@@ -889,7 +916,9 @@ async function sendTomorrowReminder(referenceDate = new Date(), options = {}) {
   }
 
   try {
-    return await sendLinePushMessage(token, groupId, [flexMessage]);
+    const pushResult = await sendLinePushMessage(token, groupId, [payload.flexMessage]);
+    await setSetting('last_daily_schedule_date', todayKey);
+    return pushResult;
   } catch (err) {
     console.error('[Scheduler] Flex Message 卡片發送失敗:', err.message);
     throw err;
@@ -1021,6 +1050,7 @@ module.exports = {
   initScheduler,
   initSeatRemindersScheduler,
   getTomorrowScheduleData,
+  getTomorrowReminderPayload,
   sendTomorrowReminder,
   getSetting,
   getAllTodos

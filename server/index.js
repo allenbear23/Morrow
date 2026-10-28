@@ -5,7 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const fs = require('fs');
 const db = require('./db');
-const { getSettings, getSetting } = require('./config');
+const { getSettings, getSetting, setSetting } = require('./config');
 
 // 網站版本號：取自 package.json version，用於前端頁尾顯示與除錯確認更新
 const APP_VERSION = (() => {
@@ -16,7 +16,7 @@ const APP_VERSION = (() => {
     return '0.0.0';
   }
 })();
-const { initScheduler, initSeatRemindersScheduler, getTomorrowScheduleData, sendTomorrowReminder, getAllTodos } = require('./scheduler');
+const { initScheduler, initSeatRemindersScheduler, getTomorrowScheduleData, getTomorrowReminderPayload, sendTomorrowReminder, getAllTodos } = require('./scheduler');
 const { renderPreviewCardPage, getPreviewCardData, getPreviewCardJson } = require('./ui.js');
 const {
   getAllSeatReminders,
@@ -43,6 +43,8 @@ const {
   createAiTaskConfirmationCard,
   createAiTaskDeletionCard,
   createPromptInjectionWarningCard,
+  recordPushLog,
+  getLineQuotaInfo,
   getLineUserProfile
 } = require('./line');
 const {
@@ -687,6 +689,52 @@ app.get('/api/public-config', asyncHandler(async (req, res) => {
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
+}));
+
+// 4.65 LINE 推播額度與歷史使用紀錄查詢 (需管理員權限)
+app.get('/api/line-quota', requireAdmin, asyncHandler(async (req, res) => {
+  const settings = await getSettings();
+  const token = (process.env.LINE_CHANNEL_ACCESS_TOKEN || settings.line_channel_access_token || '').trim();
+  const officialQuota = await getLineQuotaInfo(token);
+
+  // 統計本地 line_push_logs（當月份）
+  const now = new Date();
+  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+
+  let localStats = { thisMonthSuccess: 0, thisMonthFailed: 0 };
+  let recentLogs = [];
+  try {
+    const stats = await db.all(`
+      SELECT status, COUNT(*) as count 
+      FROM line_push_logs 
+      WHERE created_at >= ? 
+      GROUP BY status
+    `, [startOfMonth]);
+    if (Array.isArray(stats)) {
+      stats.forEach(s => {
+        if (s.status === 'success') localStats.thisMonthSuccess = Number(s.count);
+        if (s.status === 'failed') localStats.thisMonthFailed = Number(s.count);
+      });
+    }
+
+    recentLogs = await db.all(`
+      SELECT id, target_id, message_type, status, error_message, created_at
+      FROM line_push_logs
+      ORDER BY id DESC
+      LIMIT 10
+    `);
+  } catch (e) {
+    console.warn('[LINE Quota] 本地推播紀錄查詢略過:', e.message);
+  }
+
+  res.json({
+    success: true,
+    data: {
+      official: officialQuota,
+      local: localStats,
+      recentLogs: Array.isArray(recentLogs) ? recentLogs : []
+    }
+  });
 }));
 
 // 4.7 檢查當前管理員身分狀態
@@ -1663,8 +1711,55 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
         }
       }
 
-      // 2. 文字訊息處理 (關鍵字查詢 + AI 課堂排程自動偵測)
-      if (evt.type === 'message' && evt.message && evt.message.type === 'text' && evt.replyToken && token) {
+      // 2. 班級推播群組：每日 14:00 後被動課表回覆機制（免 Push 額度）
+      // 收到群組任何訊息（文字、貼圖、照片等），若為 14:00 後且今日未傳送過，優先以 replyToken 回覆明日課表
+      if (evt.type === 'message' && evt.replyToken && token) {
+        const pushGroupId = (settings.line_group_id || '').trim();
+        const isFromPushGroup = !!(pushGroupId && groupId && groupId === pushGroupId);
+
+        if (isFromPushGroup) {
+          const rawText = (evt.message && evt.message.type === 'text') ? (evt.message.text || '').trim() : '';
+          const isSlashAdminCmd = rawText.startsWith('/') || rawText.startsWith('／');
+
+          // 若非管理員斜線系統指令，檢查是否需要觸發 14:00 後被動課表回覆
+          if (!isSlashAdminCmd) {
+            const twNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Taipei' }));
+            const twHour = twNow.getHours();
+            const twYear = twNow.getFullYear();
+            const twMonth = String(twNow.getMonth() + 1).padStart(2, '0');
+            const twDate = String(twNow.getDate()).padStart(2, '0');
+            const todayKey = `${twYear}-${twMonth}-${twDate}`;
+
+            const isScheduleActive = settings.is_active !== '0';
+            const lastDailyScheduleDate = settings.last_daily_schedule_date || (await getSetting('last_daily_schedule_date'));
+
+            if (isScheduleActive && twHour >= 14 && lastDailyScheduleDate !== todayKey) {
+              try {
+                const reminderPayload = await getTomorrowReminderPayload(twNow);
+                if (!reminderPayload.skipped && reminderPayload.flexMessage) {
+                  await sendLineReplyMessage(token, evt.replyToken, reminderPayload.flexMessage);
+                  await upsertSetting('last_daily_schedule_date', todayKey);
+                  settings.last_daily_schedule_date = todayKey;
+                  await recordPushLog({ targetId: groupId, messageType: 'passive_reply', status: 'success' });
+                  console.log(`[LINE Webhook] 成功觸發 14:00 後被動回覆明日課表 (日期: ${todayKey}, 免額度 Reply)`);
+                  continue; // replyToken 已消耗，結束此事件處理
+                } else if (reminderPayload.skipped) {
+                  await upsertSetting('last_daily_schedule_date', todayKey);
+                  settings.last_daily_schedule_date = todayKey;
+                  console.log(`[LINE Webhook] 今日 (${todayKey}) ${reminderPayload.reason} 無需發送課表，標記今日已處理`);
+                }
+              } catch (err) {
+                console.error('[LINE Webhook] 被動回覆課表失敗:', err.message);
+              }
+            }
+          }
+        }
+
+        // 若不是文字訊息（如貼圖、圖片等），至此結束
+        if (!evt.message || evt.message.type !== 'text') {
+          continue;
+        }
+
         const text = evt.message.text.trim();
 
         // 嚴格規範：所有查詢指令必須以 / 或 ／ 開頭，避免群組日常對話誤觸

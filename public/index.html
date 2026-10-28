@@ -4201,6 +4201,37 @@
       <!-- 分頁 1: 原有 LINE 課表與群組設定 -->
       <div id="tabContentLineSettings" style="display:none;">
         <form onsubmit="handleSaveSettings(event)">
+          <!-- LINE 推播額度即時監控儀表板 -->
+          <div class="form-row" id="lineQuotaMonitorBox"
+            style="background:#F8FAFC; border:1px solid #E2E8F0; border-radius:8px; padding:12px; margin-bottom:14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+              <div style="display:flex; align-items:center; gap:6px;">
+                <span style="font-weight:700; font-size:13px; color:#0F172A;">本月主動推播額度</span>
+                <span id="quotaStatusBadge"
+                  style="font-size:11px; padding:1px 6px; border-radius:4px; font-weight:600; background:#E2E8F0; color:#475569;">檢查中...</span>
+              </div>
+              <button type="button" onclick="fetchAndRenderLineQuota()"
+                style="background:none; border:none; color:#0284C7; font-size:11.5px; cursor:pointer; font-weight:600; padding:0;">重新整理</button>
+            </div>
+
+            <!-- 進度條 -->
+            <div style="width:100%; height:8px; background:#E2E8F0; border-radius:4px; overflow:hidden; margin:8px 0;">
+              <div id="quotaProgressBar"
+                style="width:0%; height:100%; background:#0F172A; transition:width 0.3s ease;"></div>
+            </div>
+
+            <div style="display:flex; justify-content:space-between; font-size:12px; color:#475569; margin-bottom:6px;">
+              <span>已使用：<b id="quotaUsedText" style="color:#0F172A;">-</b> 則</span>
+              <span>剩餘額度：<b id="quotaRemainingText" style="color:#0F172A;">-</b> 則</span>
+              <span>每月上限：<b id="quotaLimitText" style="color:#0F172A;">-</b> 則</span>
+            </div>
+
+            <div style="font-size:11.5px; color:#64748B; line-height:1.45; border-top:1px dashed #CBD5E1; padding-top:6px; margin-top:6px;">
+              * 僅「每日定時推播」與「測試發送」計入額度（免費方案上限 200 則/月）。<br>
+              * 群組即時問答與待辦回覆屬於「回覆訊息 (Reply)」，完全不扣額度。每月 1 號自動重置。
+            </div>
+          </div>
+
           <div class="form-row">
             <label class="form-label">推播發送目標群組</label>
             <select id="groupSelectDropdown" class="form-control" onchange="onGroupSelectChange(this.value)">
@@ -7471,6 +7502,7 @@
         loadPreview();
         loadUserList();
         loadSeatRemindersList();
+        fetchAndRenderLineQuota();
 
         // 顯示管理員綁定狀態
         const bindStatus = document.getElementById("adminBindStatus");
@@ -8042,8 +8074,77 @@
       } finally {
         btn.disabled = false;
         btn.innerText = "發送測試至 LINE";
+        fetchAndRenderLineQuota();
       }
     }
+
+    async function fetchAndRenderLineQuota() {
+      const badge = document.getElementById('quotaStatusBadge');
+      const bar = document.getElementById('quotaProgressBar');
+      const usedEl = document.getElementById('quotaUsedText');
+      const remEl = document.getElementById('quotaRemainingText');
+      const limEl = document.getElementById('quotaLimitText');
+      if (!badge) return;
+
+      try {
+        const res = await fetch('/api/line-quota', {
+          headers: getAdminHeaders()
+        });
+        const json = await res.json();
+        if (!json.success || !json.data) {
+          badge.textContent = '無法取得';
+          badge.style.background = '#F1F5F9';
+          badge.style.color = '#64748B';
+          return;
+        }
+
+        const { official, local } = json.data;
+        let limit = 200;
+        let used = local ? (local.thisMonthSuccess || 0) : 0;
+
+        if (official && official.limit !== null && official.limit !== undefined) {
+          limit = official.limit >= 0 ? official.limit : '無限制';
+          used = typeof official.used === 'number' ? official.used : used;
+        }
+
+        usedEl.textContent = `${used}`;
+        limEl.textContent = typeof limit === 'number' ? `${limit}` : limit;
+
+        if (typeof limit === 'number' && limit > 0) {
+          const remaining = Math.max(0, limit - used);
+          remEl.textContent = `${remaining}`;
+          const pct = Math.min(100, Math.round((used / limit) * 100));
+          bar.style.width = `${pct}%`;
+
+          if (remaining === 0 || used >= limit) {
+            bar.style.backgroundColor = '#DC2626';
+            badge.textContent = '額度已耗盡 (429)';
+            badge.style.backgroundColor = '#FEE2E2';
+            badge.style.color = '#DC2626';
+          } else if (remaining <= 30) {
+            bar.style.backgroundColor = '#EA580C';
+            badge.textContent = `即將耗盡 (剩 ${remaining} 則)`;
+            badge.style.backgroundColor = '#FFEDD5';
+            badge.style.color = '#EA580C';
+          } else {
+            bar.style.backgroundColor = '#0F172A';
+            badge.textContent = `額度正常 (剩 ${remaining} 則)`;
+            badge.style.backgroundColor = '#DCFCE7';
+            badge.style.color = '#15803D';
+          }
+        } else {
+          remEl.textContent = '無限量';
+          bar.style.width = '15%';
+          bar.style.backgroundColor = '#15803D';
+          badge.textContent = '無上限方案';
+          badge.style.backgroundColor = '#DCFCE7';
+          badge.style.color = '#15803D';
+        }
+      } catch (e) {
+        badge.textContent = '取得異常';
+      }
+    }
+    window.fetchAndRenderLineQuota = fetchAndRenderLineQuota;
 
     async function handleSaveSettings(e) {
       e.preventDefault();
