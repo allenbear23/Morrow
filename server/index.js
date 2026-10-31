@@ -1,5 +1,6 @@
 require('dotenv').config();
 const express = require('express');
+const compression = require('compression');
 const cors = require('cors');
 const path = require('path');
 const crypto = require('crypto');
@@ -73,6 +74,7 @@ const { parseTasksWithGemini, normalizeAttachments, mightBeScheduleRelated, isPr
 const { recordContributions, revokeContributions, backfillContributions, getLeaderboard } = require('./contributions');
 
 const app = express();
+app.use(compression());
 const PORT = process.env.PORT || 3001;
 
 // 啟用反向代理信任 (Render / Cloudflare 等 PaaS 環境需信任上游 Proxy 以正確取得 Client IP)
@@ -244,6 +246,12 @@ function staticCacheHeaders(res, filePath) {
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
   } else if (filePath && /\.(png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot)(\?.*)?$/i.test(filePath)) {
     res.setHeader('Cache-Control', 'public, max-age=86400');
+  } else if (filePath && /\.(css|js)$/i.test(filePath)) {
+    if (filePath.endsWith('sw.js')) {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    } else {
+      res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+    }
   } else if (filePath && /\.html?$/i.test(filePath)) {
     res.setHeader('Cache-Control', 'no-cache, must-revalidate');
   } else {
