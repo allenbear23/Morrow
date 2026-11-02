@@ -498,26 +498,74 @@
 
     let isLiffReady = false;
     let authLoadingTimer = null;
+    let authWakingTimer = null;
+
+    function withTimeout(promise, ms, timeoutVal = null) {
+      let timer = null;
+      const timeoutPromise = new Promise((resolve, reject) => {
+        timer = setTimeout(() => {
+          if (timeoutVal instanceof Error) reject(timeoutVal);
+          else resolve(timeoutVal);
+        }, ms);
+      });
+      return Promise.race([
+        promise.finally(() => clearTimeout(timer)),
+        timeoutPromise
+      ]);
+    }
+
+    async function fetchWithTimeout(resource, options = {}) {
+      const { timeout = 8000, ...fetchOpts } = options;
+      const controller = new AbortController();
+      const id = setTimeout(() => controller.abort(), timeout);
+      try {
+        const response = await fetch(resource, {
+          ...fetchOpts,
+          signal: controller.signal
+        });
+        clearTimeout(id);
+        return response;
+      } catch (err) {
+        clearTimeout(id);
+        throw err;
+      }
+    }
 
     function showAuthLoading(text = "LINE 登入驗證中...") {
       const overlay = document.getElementById("authLoadingOverlay");
       const txtEl = document.getElementById("authLoadingText");
+      const subEl = document.getElementById("authLoadingSubtext");
       if (!overlay) return;
       if (txtEl) txtEl.textContent = text;
+      if (subEl) subEl.textContent = "正在取得帳號身分與課表設定";
       overlay.classList.remove("fade-out");
       overlay.style.display = "flex";
 
+      if (authWakingTimer) clearTimeout(authWakingTimer);
+      authWakingTimer = setTimeout(() => {
+        if (subEl && overlay.style.display !== "none") {
+          subEl.textContent = "伺服器正在喚醒連線中，請稍候...";
+        }
+      }, 3000);
+
       if (authLoadingTimer) clearTimeout(authLoadingTimer);
-      // 8 秒超時兜底自動關閉，避免網路異常時無限轉圈
+      // 9 秒逾時兜底自動關閉，避免網路異常或冷啟動時無限卡死
       authLoadingTimer = setTimeout(() => {
         hideAuthLoading();
-      }, 8000);
+        if (!getSessionToken()) {
+          showLoginGate("登入驗證逾時（伺服器可能正在喚醒中），請再次點擊登入。");
+        }
+      }, 9000);
     }
 
     function hideAuthLoading() {
       if (authLoadingTimer) {
         clearTimeout(authLoadingTimer);
         authLoadingTimer = null;
+      }
+      if (authWakingTimer) {
+        clearTimeout(authWakingTimer);
+        authWakingTimer = null;
       }
       const overlay = document.getElementById("authLoadingOverlay");
       if (!overlay) return;
@@ -532,9 +580,9 @@
     function initLiffSDKInBackground() {
       if (liffSdkLoadingPromise) return liffSdkLoadingPromise;
       liffSdkLoadingPromise = (async () => {
-        // 獲取公共站點設定 (LIFF ID 與 Channel ID)
+        // 獲取公共站點設定 (LIFF ID 與 Channel ID)，設定 4 秒逾時避免冷啟動阻塞
         try {
-          const res = await fetch('/api/public-config');
+          const res = await fetchWithTimeout('/api/public-config', { timeout: 4000 });
           const json = await res.json();
           if (json && json.success && json.data) {
             if (json.data.line_liff_id) currentLiffId = json.data.line_liff_id.trim();
@@ -545,24 +593,26 @@
               if (vEl) vEl.innerText = `v${json.data.app_version}`;
             }
           }
-        } catch (e) { }
+        } catch (e) {
+          console.warn("取得 /api/public-config 逾時或略過，採用備援預設設定:", e);
+        }
 
         const noticeEl = document.getElementById("liffStatusNotice");
         if (noticeEl && currentLiffId) {
           noticeEl.innerText = `LINE MINI App 運作中 (ID: ${currentLiffId.substring(0, 8)}...)`;
         }
 
-        // 等待 LIFF SDK 非同步載入完成 (最多 8 秒)
+        // 等待 LIFF SDK 非同步載入完成 (縮短最多等待至 4 秒)
         if (!window.liff) {
           await new Promise((resolve) => {
             let waited = 0;
             const iv = setInterval(() => {
-              waited += 150;
-              if (window.liff || waited >= 8000) {
+              waited += 100;
+              if (window.liff || waited >= 4000) {
                 clearInterval(iv);
                 resolve();
               }
-            }, 150);
+            }, 100);
           });
         }
 
@@ -589,12 +639,16 @@
               alertObserver.observe(document.documentElement, { childList: true, subtree: true });
             } catch (e) { }
 
-            // 嚴格確保 liff.init 在整個生命週期中僅執行一次
+            // 嚴格確保 liff.init 在整個生命週期中僅執行一次，並加上 6 秒逾時防禦
             if (!isLiffReady) {
-              await liffObj.init({
-                liffId: currentLiffId,
-                withLoginOnExternalBrowser: false
-              });
+              await withTimeout(
+                liffObj.init({
+                  liffId: currentLiffId,
+                  withLoginOnExternalBrowser: false
+                }),
+                6000,
+                new Error('liff.init 逾時')
+              );
               isLiffReady = true;
             }
 
@@ -617,7 +671,9 @@
     async function exchangeSessionWithLiff(liffObj) {
       if (!liffObj || !liffObj.isLoggedIn || !liffObj.isLoggedIn()) return false;
       let profile = null;
-      try { profile = await liffObj.getProfile(); } catch (e) { }
+      try {
+        profile = await withTimeout(liffObj.getProfile(), 3500, null);
+      } catch (e) { }
       if (!profile) {
         try {
           const decoded = liffObj.getDecodedIDToken();
@@ -646,17 +702,24 @@
       let accessToken = null;
       try { if (liffObj.getAccessToken) accessToken = liffObj.getAccessToken(); } catch (e) { }
 
-      const sRes = await fetch('/api/auth/session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...currentUser,
-          idToken,
-          accessToken,
-          seatNumber: getSeatNumber()
-        })
-      });
-      const sJson = await sRes.json().catch(() => ({}));
+      let sJson = null;
+      try {
+        const sRes = await fetchWithTimeout('/api/auth/session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...currentUser,
+            idToken,
+            accessToken,
+            seatNumber: getSeatNumber()
+          }),
+          timeout: 8500
+        });
+        sJson = await sRes.json().catch(() => ({}));
+      } catch (sessErr) {
+        console.warn("建立 Session 連線逾時或失敗:", sessErr);
+      }
+
       if (sJson && sJson.success && sJson.sessionToken) {
         setSessionToken(sJson.sessionToken);
         setIsAdmin(!!sJson.isAdmin);
@@ -708,14 +771,15 @@
         updateUserUI();
         syncWithServer();
 
-        // 背景非同步驗證 Session 有效性（不阻擋畫面）
-        fetch('/api/auth/session', {
+        // 背景非同步驗證 Session 有效性（設定 5 秒逾時，不阻擋畫面）
+        fetchWithTimeout('/api/auth/session', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${sessionToken}`
           },
-          body: JSON.stringify({ refreshOnly: true })
+          body: JSON.stringify({ refreshOnly: true }),
+          timeout: 5000
         }).then(res => res.json()).then(vJson => {
           if (vJson && vJson.success && vJson.data) {
             currentUser = {
@@ -767,15 +831,12 @@
       }
 
       try {
-        const liffObj = await initLiffSDKInBackground();
+        // 設定 7 秒逾時避免 LIFF SDK 初始化掛死
+        const liffObj = await withTimeout(initLiffSDKInBackground(), 7000, null);
         if (liffObj && liffObj.isLoggedIn && liffObj.isLoggedIn()) {
           const ok = await exchangeSessionWithLiff(liffObj);
           if (ok) {
             localStorage.removeItem("ckhs_logged_out");
-            if (hasCodeOrLiff) {
-              const cleanUrl = window.location.pathname + window.location.hash;
-              window.history.replaceState({}, document.title, cleanUrl || '/');
-            }
             hideAuthLoading();
             return;
           }
@@ -784,6 +845,13 @@
         console.warn("LIFF 初始化或登入判定異常:", err);
       } finally {
         hideAuthLoading();
+        // 清除網址列殘留的 code 與 liff.state，避免使用者重整時重複以失效代碼換證卡死
+        if (hasCodeOrLiff) {
+          try {
+            const cleanUrl = window.location.pathname + window.location.hash;
+            window.history.replaceState({}, document.title, cleanUrl || '/');
+          } catch (e) { }
+        }
       }
 
       // ========================================================
@@ -834,7 +902,8 @@
         localStorage.removeItem("ckhs_logged_out");
         sessionStorage.removeItem("ckhs_pending_liff_login");
 
-        const liffObj = await initLiffSDKInBackground();
+        // 登入點擊時給予最多 3 秒初始化，超時直接降級官方網址跳轉
+        const liffObj = await withTimeout(initLiffSDKInBackground(), 3000, null);
         const liffId = (currentLiffId || "2011704805-ONtwaq84").trim();
         const redirectUri = getLiffRedirectUri();
 

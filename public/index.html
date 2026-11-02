@@ -98,6 +98,19 @@
           // 授權回跳換證中：顯示載入遮罩
           if (authEl) authEl.style.display = 'flex';
           if (gateEl) gateEl.style.display = 'none';
+
+          // 9 秒兜底計時器：防禦外部 CDN 或伺服器冷啟動超時造成的永久轉圈卡死
+          setTimeout(function () {
+            if (authEl && authEl.style.display !== 'none' && !localStorage.getItem('ckhs_session_token')) {
+              authEl.style.display = 'none';
+              if (gateEl) {
+                gateEl.style.display = 'flex';
+                gateEl.style.zIndex = '10005';
+                var desc = document.getElementById('loginGateDesc');
+                if (desc) desc.innerText = '登入驗證逾時（伺服器可能正在喚醒中），請再次點擊 LINE 登入。';
+              }
+            }
+          }, 9000);
         } else if (hasSession && !hasLoggedOut) {
           // 已具有登入憑證：立即進入課表，不顯示任何遮罩或載入轉圈
           if (authEl) authEl.style.display = 'none';
