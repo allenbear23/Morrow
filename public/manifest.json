@@ -1,0 +1,22 @@
+{
+  "name": "建中班級課表提醒系統",
+  "short_name": "課表提醒",
+  "description": "高二10班課表與待辦事項",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [
+    {
+      "src": "/weibao.jpg",
+      "sizes": "192x192",
+      "type": "image/jpeg"
+    },
+    {
+      "src": "/weibao.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg"
+    }
+  ]
+}
+

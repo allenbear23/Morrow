@@ -1,11 +1,12 @@
 require('dotenv').config();
 const express = require('express');
+const compression = require('compression');
 const cors = require('cors');
 const path = require('path');
 const crypto = require('crypto');
 const fs = require('fs');
 const db = require('./db');
-const { getSettings, getSetting } = require('./config');
+const { getSettings, getSetting, setSetting } = require('./config');
 
 // 網站版本號：取自 package.json version，用於前端頁尾顯示與除錯確認更新
 const APP_VERSION = (() => {
@@ -16,7 +17,7 @@ const APP_VERSION = (() => {
     return '0.0.0';
   }
 })();
-const { initScheduler, initSeatRemindersScheduler, getTomorrowScheduleData, sendTomorrowReminder, getAllTodos } = require('./scheduler');
+const { initScheduler, initSeatRemindersScheduler, getTomorrowScheduleData, getTomorrowReminderPayload, sendTomorrowReminder, getAllTodos } = require('./scheduler');
 const { renderPreviewCardPage, getPreviewCardData, getPreviewCardJson } = require('./ui.js');
 const {
   getAllSeatReminders,
@@ -25,6 +26,7 @@ const {
   updateSeatReminder,
   deleteSeatReminder,
   resetSeatReminderState,
+  setSeatReminderNextSeat,
   executeSeatReminder
 } = require('./seatReminders');
 const {
@@ -41,6 +43,9 @@ const {
   createUserProfileCard,
   createAiTaskConfirmationCard,
   createAiTaskDeletionCard,
+  createPromptInjectionWarningCard,
+  recordPushLog,
+  getLineQuotaInfo,
   getLineUserProfile
 } = require('./line');
 const {
@@ -69,6 +74,7 @@ const { parseTasksWithGemini, normalizeAttachments, mightBeScheduleRelated, isPr
 const { recordContributions, revokeContributions, backfillContributions, getLeaderboard } = require('./contributions');
 
 const app = express();
+app.use(compression());
 const PORT = process.env.PORT || 3001;
 
 // 啟用反向代理信任 (Render / Cloudflare 等 PaaS 環境需信任上游 Proxy 以正確取得 Client IP)
@@ -240,6 +246,12 @@ function staticCacheHeaders(res, filePath) {
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
   } else if (filePath && /\.(png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot)(\?.*)?$/i.test(filePath)) {
     res.setHeader('Cache-Control', 'public, max-age=86400');
+  } else if (filePath && /\.(css|js)$/i.test(filePath)) {
+    if (filePath.endsWith('sw.js')) {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    } else {
+      res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+    }
   } else if (filePath && /\.html?$/i.test(filePath)) {
     res.setHeader('Cache-Control', 'no-cache, must-revalidate');
   } else {
@@ -687,6 +699,52 @@ app.get('/api/public-config', asyncHandler(async (req, res) => {
   }
 }));
 
+// 4.65 LINE 推播額度與歷史使用紀錄查詢 (需管理員權限)
+app.get('/api/line-quota', requireAdmin, asyncHandler(async (req, res) => {
+  const settings = await getSettings();
+  const token = (process.env.LINE_CHANNEL_ACCESS_TOKEN || settings.line_channel_access_token || '').trim();
+  const officialQuota = await getLineQuotaInfo(token);
+
+  // 統計本地 line_push_logs（當月份）
+  const now = new Date();
+  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+
+  let localStats = { thisMonthSuccess: 0, thisMonthFailed: 0 };
+  let recentLogs = [];
+  try {
+    const stats = await db.all(`
+      SELECT status, COUNT(*) as count 
+      FROM line_push_logs 
+      WHERE created_at >= ? 
+      GROUP BY status
+    `, [startOfMonth]);
+    if (Array.isArray(stats)) {
+      stats.forEach(s => {
+        if (s.status === 'success') localStats.thisMonthSuccess = Number(s.count);
+        if (s.status === 'failed') localStats.thisMonthFailed = Number(s.count);
+      });
+    }
+
+    recentLogs = await db.all(`
+      SELECT id, target_id, message_type, status, error_message, created_at
+      FROM line_push_logs
+      ORDER BY id DESC
+      LIMIT 10
+    `);
+  } catch (e) {
+    console.warn('[LINE Quota] 本地推播紀錄查詢略過:', e.message);
+  }
+
+  res.json({
+    success: true,
+    data: {
+      official: officialQuota,
+      local: localStats,
+      recentLogs: Array.isArray(recentLogs) ? recentLogs : []
+    }
+  });
+}));
+
 // 4.7 檢查當前管理員身分狀態
 app.all('/api/auth/check-admin', asyncHandler(async (req, res) => {
   const isAdmin = await checkRequestIsAdmin(req);
@@ -1085,6 +1143,7 @@ app.get('/api/preview-tomorrow', requireAdmin, asyncHandler(async (req, res) => 
       dayName: data.dayName,
       weekNum: data.weekNum,
       displayDateTitle: data.displayDateTitle,
+      weather: data.weather || null,
       previewText: data.textMessage.text,
       flexMessage: data.flexMessage,
       classes: data.classes,
@@ -1141,9 +1200,19 @@ app.post('/api/seat-reminders/:id/reset', writeMutationLimiter, requireAdmin, as
   res.json({ success: true, data: item, message: '已重設該提醒之進度紀錄' });
 }));
 
+app.post('/api/seat-reminders/:id/next-seat', writeMutationLimiter, requireAdmin, asyncHandler(async (req, res) => {
+  const nextSeat = req.body && req.body.nextSeat;
+  if (nextSeat === undefined || nextSeat === null || String(nextSeat).trim() === '') {
+    return res.status(400).json({ success: false, error: '請提供要設定的起始座號' });
+  }
+  const item = await setSeatReminderNextSeat(req.params.id, nextSeat);
+  res.json({ success: true, data: item, message: `已將「${item.title}」下次起始座號設定為 ${nextSeat} 號！` });
+}));
+
 app.post('/api/seat-reminders/:id/trigger', pushMessageLimiter, requireAdmin, asyncHandler(async (req, res) => {
   const sendLine = req.body && (req.body.sendLine === true || req.body.sendLine === 'true');
-  const result = await executeSeatReminder(req.params.id, { sendLine, dryRun: false });
+  const manualSeats = req.body && req.body.manualSeats ? req.body.manualSeats : null;
+  const result = await executeSeatReminder(req.params.id, { sendLine, manualSeats, dryRun: false });
   res.json({
     success: true,
     data: result,
@@ -1650,8 +1719,55 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
         }
       }
 
-      // 2. 文字訊息處理 (關鍵字查詢 + AI 課堂排程自動偵測)
-      if (evt.type === 'message' && evt.message && evt.message.type === 'text' && evt.replyToken && token) {
+      // 2. 班級推播群組：每日 14:00 後被動課表回覆機制（免 Push 額度）
+      // 收到群組任何訊息（文字、貼圖、照片等），若為 14:00 後且今日未傳送過，優先以 replyToken 回覆明日課表
+      if (evt.type === 'message' && evt.replyToken && token) {
+        const pushGroupId = (settings.line_group_id || '').trim();
+        const isFromPushGroup = !!(pushGroupId && groupId && groupId === pushGroupId);
+
+        if (isFromPushGroup) {
+          const rawText = (evt.message && evt.message.type === 'text') ? (evt.message.text || '').trim() : '';
+          const isSlashAdminCmd = rawText.startsWith('/') || rawText.startsWith('／');
+
+          // 若非管理員斜線系統指令，檢查是否需要觸發 14:00 後被動課表回覆
+          if (!isSlashAdminCmd) {
+            const twNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Taipei' }));
+            const twHour = twNow.getHours();
+            const twYear = twNow.getFullYear();
+            const twMonth = String(twNow.getMonth() + 1).padStart(2, '0');
+            const twDate = String(twNow.getDate()).padStart(2, '0');
+            const todayKey = `${twYear}-${twMonth}-${twDate}`;
+
+            const isScheduleActive = settings.is_active !== '0';
+            const lastDailyScheduleDate = settings.last_daily_schedule_date || (await getSetting('last_daily_schedule_date'));
+
+            if (isScheduleActive && twHour >= 14 && lastDailyScheduleDate !== todayKey) {
+              try {
+                const reminderPayload = await getTomorrowReminderPayload(twNow);
+                if (!reminderPayload.skipped && reminderPayload.flexMessage) {
+                  await sendLineReplyMessage(token, evt.replyToken, reminderPayload.flexMessage);
+                  await upsertSetting('last_daily_schedule_date', todayKey);
+                  settings.last_daily_schedule_date = todayKey;
+                  await recordPushLog({ targetId: groupId, messageType: 'passive_reply', status: 'success' });
+                  console.log(`[LINE Webhook] 成功觸發 14:00 後被動回覆明日課表 (日期: ${todayKey}, 免額度 Reply)`);
+                  continue; // replyToken 已消耗，結束此事件處理
+                } else if (reminderPayload.skipped) {
+                  await upsertSetting('last_daily_schedule_date', todayKey);
+                  settings.last_daily_schedule_date = todayKey;
+                  console.log(`[LINE Webhook] 今日 (${todayKey}) ${reminderPayload.reason} 無需發送課表，標記今日已處理`);
+                }
+              } catch (err) {
+                console.error('[LINE Webhook] 被動回覆課表失敗:', err.message);
+              }
+            }
+          }
+        }
+
+        // 若不是文字訊息（如貼圖、圖片等），至此結束
+        if (!evt.message || evt.message.type !== 'text') {
+          continue;
+        }
+
         const text = evt.message.text.trim();
 
         // 嚴格規範：所有查詢指令必須以 / 或 ／ 開頭，避免群組日常對話誤觸
@@ -1749,9 +1865,15 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
               continue;
             }
 
-            // 提示詞注入事前防禦：若包含指令覆蓋、系統提示詞探測或越獄特徵，直接靜默忽略
+            // 提示詞注入事前防禦：若包含指令覆蓋、系統提示詞探測或越獄特徵，發送安全警告卡片
             if (isPromptInjectionAttempt(cleanText)) {
               console.warn('[LINE Webhook] 攔截群組提問之提示詞注入:', cleanText.slice(0, 50));
+              try {
+                const warningCard = createPromptInjectionWarningCard(cleanText, siteUrl);
+                await sendLineReplyMessage(token, evt.replyToken, warningCard);
+              } catch (replyErr) {
+                console.error('[LINE Webhook] 提示詞注入警告卡片回覆失敗:', replyErr.message);
+              }
               continue;
             }
 
@@ -1808,13 +1930,11 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
             continue;
           }
 
-          // 提示詞注入事前防禦：若包含指令覆蓋、系統提示詞探測或越獄特徵，回覆安全拒絕提示
+          // 提示詞注入事前防禦：若包含指令覆蓋、系統提示詞探測或越獄特徵，回覆安全警告卡片
           if (isPromptInjectionAttempt(cleanText)) {
             try {
-              await sendLineReplyMessage(token, evt.replyToken, {
-                type: 'text',
-                text: '抱歉，系統偵測到無效或可能存在安全風險之指令。威寶僅支援查詢與登記高二10班課表與待辦事項。'
-              });
+              const warningCard = createPromptInjectionWarningCard(cleanText, siteUrl);
+              await sendLineReplyMessage(token, evt.replyToken, warningCard);
             } catch (replyErr) {
               console.error('[LINE Webhook] 提示詞注入攔截回覆失敗:', replyErr.message);
             }
@@ -1831,7 +1951,12 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
               const allTodos = (await getAllTodos()) || {};
               const parsedResult = await parseTasksWithGemini(cleanText, null, [], { allTodos });
 
-              if (parsedResult && parsedResult.action === 'answer' && parsedResult.answer) {
+              if (parsedResult && parsedResult.action === 'injection_blocked') {
+                // 模型層級安全攔截：發送安全警告卡片
+                const warningCard = createPromptInjectionWarningCard(cleanText, siteUrl);
+                await sendLineReplyMessage(token, evt.replyToken, warningCard);
+                continue;
+              } else if (parsedResult && parsedResult.action === 'answer' && parsedResult.answer) {
                 // 回覆問答
                 await sendLineReplyMessage(token, evt.replyToken, {
                   type: 'text',

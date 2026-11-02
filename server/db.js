@@ -122,8 +122,18 @@ if (mode === 'sqlite') {
         created_at TEXT
       );
 
+      CREATE TABLE IF NOT EXISTS line_push_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        target_id TEXT,
+        message_type TEXT DEFAULT 'push',
+        status TEXT DEFAULT 'success',
+        error_message TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+
       CREATE INDEX IF NOT EXISTS idx_contributions_user_id ON contributions(user_id);
       CREATE INDEX IF NOT EXISTS idx_contributions_created_at ON contributions(created_at);
+      CREATE INDEX IF NOT EXISTS idx_line_push_logs_created_at ON line_push_logs(created_at);
     `);
 
     try {
@@ -325,8 +335,18 @@ if (mode === 'sqlite') {
         created_at TIMESTAMPTZ DEFAULT now()
       );
 
+      CREATE TABLE IF NOT EXISTS line_push_logs (
+        id BIGSERIAL PRIMARY KEY,
+        target_id TEXT,
+        message_type TEXT DEFAULT 'push',
+        status TEXT DEFAULT 'success',
+        error_message TEXT,
+        created_at TIMESTAMPTZ DEFAULT now()
+      );
+
       CREATE INDEX IF NOT EXISTS idx_contributions_user_id ON contributions(user_id);
       CREATE INDEX IF NOT EXISTS idx_contributions_created_at ON contributions(created_at);
+      CREATE INDEX IF NOT EXISTS idx_line_push_logs_created_at ON line_push_logs(created_at);
     `);
 
     try {

@@ -8,7 +8,9 @@ const ENV_MAP = {
   line_liff_id: 'LINE_LIFF_ID',
   remind_time: 'LINE_REMIND_TIME',
   is_active: 'LINE_IS_ACTIVE',
-  site_url: 'SITE_URL'
+  site_url: 'SITE_URL',
+  weather_enabled: 'WEATHER_ENABLED',
+  weather_location: 'WEATHER_LOCATION'
 };
 
 async function getSetting(key) {
@@ -17,8 +19,10 @@ async function getSetting(key) {
     return process.env[envKey];
   }
   const row = await db.get('SELECT value FROM settings WHERE key = ?', [key]);
-  if (row && row.value) return row.value;
+  if (row && row.value !== undefined && row.value !== null && row.value !== '') return row.value;
   if (key === 'site_url') return 'https://smartreminder-cwaw.onrender.com';
+  if (key === 'weather_enabled') return '1';
+  if (key === 'weather_location') return '臺北市';
   return null;
 }
 
@@ -35,4 +39,14 @@ async function getSettings() {
   return settings;
 }
 
-module.exports = { getSetting, getSettings, ENV_MAP };
+async function setSetting(key, value) {
+  const strVal = String(value);
+  await db.run(
+    `INSERT INTO settings (key, value) VALUES (?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    [key, strVal]
+  );
+  return strVal;
+}
+
+module.exports = { getSetting, getSettings, setSetting, ENV_MAP };

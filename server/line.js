@@ -1,6 +1,8 @@
 /**
  * LINE Messaging API 推播與 ID Token 驗證模組 (完全無表情符號)
  */
+const db = require('./db');
+
 const CATEGORY_META = {
   exam: { label: '考試', color: '#EF4444', textColor: '#DC2626', tagBg: '#FEE2E2' },
   homework: { label: '作業', color: '#F59E0B', textColor: '#D97706', tagBg: '#FEF3C7' },
@@ -176,6 +178,54 @@ async function exchangeLineAuthCode({ code, redirectUri, clientId, clientSecret 
   throw lastError || new Error('LINE 授權碼交換失敗');
 }
 
+/**
+ * 記錄推播歷史到資料庫
+ */
+async function recordPushLog({ targetId, messageType = 'push', status = 'success', errorMessage = null }) {
+  try {
+    await db.run(
+      'INSERT INTO line_push_logs (target_id, message_type, status, error_message) VALUES (?, ?, ?, ?)',
+      [targetId || '', messageType, status, errorMessage ? String(errorMessage).slice(0, 500) : null]
+    );
+  } catch (err) {
+    console.warn('[LINE Push Log] 寫入紀錄失敗:', err.message);
+  }
+}
+
+/**
+ * 查詢 LINE 官方 Messaging API 當月推播訊息額度與消耗量
+ */
+async function getLineQuotaInfo(token) {
+  if (!token) return null;
+  try {
+    const [quotaRes, consumptionRes] = await Promise.all([
+      fetch('https://api.line.me/v2/bot/message/quota', {
+        headers: { 'Authorization': `Bearer ${token.trim()}` }
+      }),
+      fetch('https://api.line.me/v2/bot/message/quota/consumption', {
+        headers: { 'Authorization': `Bearer ${token.trim()}` }
+      })
+    ]);
+
+    const quota = quotaRes.ok ? await quotaRes.json() : null;
+    const consumption = consumptionRes.ok ? await consumptionRes.json() : null;
+
+    const limit = (quota && quota.type === 'limited') ? quota.value : (quota && quota.type === 'none' ? -1 : null);
+    const used = (consumption && typeof consumption.totalUsage === 'number') ? consumption.totalUsage : 0;
+    const remaining = (limit !== null && limit >= 0) ? Math.max(0, limit - used) : null;
+
+    return {
+      type: quota ? quota.type : 'unknown',
+      limit,
+      used,
+      remaining
+    };
+  } catch (err) {
+    console.warn('[LINE Quota] 取得額度失敗:', err.message);
+    return null;
+  }
+}
+
 async function sendLinePushMessage(token, targetId, messages) {
   if (!token) {
     throw new Error('未設定 LINE Channel Access Token');
@@ -212,11 +262,14 @@ async function sendLinePushMessage(token, targetId, messages) {
     const detailsStr = parsed.details && parsed.details.length > 0
       ? ` -> ${parsed.details.map(d => `${d.property || ''}: ${d.message || ''}`).join(', ')}`
       : '';
-    throw new Error(`LINE API 錯誤 (${response.status}): ${parsed.message || errorText}${detailsStr}`);
+    const finalErr = `LINE API 錯誤 (${response.status}): ${parsed.message || errorText}${detailsStr}`;
+    await recordPushLog({ targetId, messageType: 'push', status: 'failed', errorMessage: finalErr });
+    throw new Error(finalErr);
   }
 
   const responseBody = await response.json().catch(() => ({ success: true }));
   console.log('[LINE Push] OK response:', JSON.stringify(responseBody));
+  await recordPushLog({ targetId, messageType: 'push', status: 'success' });
   return responseBody;
 }
 
@@ -1146,6 +1199,121 @@ function createGroupInfoCard(groupId, isCurrentPushTarget = false, siteUrl = 'ht
   };
 }
 
+/**
+ * 建立提示詞注入 (Prompt Injection) 安全攔截警示卡片 (無表情符號)
+ */
+function createPromptInjectionWarningCard(detail = '', siteUrl = 'https://smartreminder-cwaw.onrender.com') {
+  const cleanSiteUrl = (siteUrl || 'https://smartreminder-cwaw.onrender.com').replace(/\/+$/, '');
+  return {
+    type: 'flex',
+    altText: '安全性攔截：偵測到異常指令',
+    contents: {
+      type: 'bubble',
+      size: 'mega',
+      action: { type: 'uri', uri: cleanSiteUrl },
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: 'xl',
+        action: { type: 'uri', uri: cleanSiteUrl },
+        contents: [
+          {
+            type: 'box',
+            layout: 'horizontal',
+            alignItems: 'center',
+            contents: [
+              {
+                type: 'box',
+                layout: 'vertical',
+                backgroundColor: '#DC2626',
+                cornerRadius: 'xs',
+                paddingTop: 'xs',
+                paddingBottom: 'xs',
+                paddingStart: 'sm',
+                paddingEnd: 'sm',
+                contents: [
+                  {
+                    type: 'text',
+                    text: '安全攔截',
+                    size: 'xxs',
+                    color: '#FFFFFF',
+                    weight: 'bold'
+                  }
+                ]
+              },
+              {
+                type: 'text',
+                text: '偵測到異常控制指令',
+                weight: 'bold',
+                size: 'md',
+                color: '#0F172A',
+                margin: 'md',
+                flex: 1
+              }
+            ]
+          },
+          {
+            type: 'text',
+            text: '系統已自動阻斷並拒絕執行該要求',
+            size: 'xs',
+            color: '#64748B',
+            margin: 'sm'
+          },
+          {
+            type: 'separator',
+            margin: 'md',
+            color: '#E2E8F0'
+          },
+          {
+            type: 'box',
+            layout: 'vertical',
+            margin: 'md',
+            spacing: 'sm',
+            backgroundColor: '#F8FAFC',
+            cornerRadius: 'md',
+            paddingAll: 'md',
+            contents: [
+              {
+                type: 'text',
+                text: '攔截原因：輸入內容包含指令覆蓋、系統提示詞探測或非授權之控制語法。',
+                size: 'xs',
+                color: '#334155',
+                wrap: true
+              },
+              {
+                type: 'text',
+                text: '服務規範：威寶僅限查詢與管理高二10班課表、小考與作業事項。',
+                size: 'xs',
+                color: '#64748B',
+                wrap: true
+              }
+            ]
+          }
+        ]
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: 'lg',
+        paddingTop: 'none',
+        contents: [
+          {
+            type: 'button',
+            action: {
+              type: 'uri',
+              label: '開啟課表系統',
+              uri: cleanSiteUrl
+            },
+            style: 'secondary',
+            height: 'sm',
+            color: '#0F172A'
+          }
+        ]
+      }
+    }
+  };
+}
+
 module.exports = {
   CATEGORY_META,
   verifyLineIdToken,
@@ -1163,5 +1331,8 @@ module.exports = {
   createUserProfileCard,
   createAiTaskConfirmationCard,
   createAiTaskDeletionCard,
+  createPromptInjectionWarningCard,
+  recordPushLog,
+  getLineQuotaInfo,
   getLineUserProfile
 };
