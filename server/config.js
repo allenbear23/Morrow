@@ -39,4 +39,14 @@ async function getSettings() {
   return settings;
 }
 
-module.exports = { getSetting, getSettings, ENV_MAP };
+async function setSetting(key, value) {
+  const strVal = String(value);
+  await db.run(
+    `INSERT INTO settings (key, value) VALUES (?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    [key, strVal]
+  );
+  return strVal;
+}
+
+module.exports = { getSetting, getSettings, setSetting, ENV_MAP };
