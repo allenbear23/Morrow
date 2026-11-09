@@ -33,7 +33,7 @@ async function initSecondaryBot() {
 
     console.log('[SecondaryBot] 發現副機器人持久化 Token，正在嘗試直接登入...');
     const { loginWithAuthToken } = await import('@evex-dev/linejs');
-    client = await loginWithAuthToken(savedToken.trim());
+    client = await loginWithAuthToken(savedToken.trim(), { device: 'DESKTOPWIN' });
     currentProfile = await client.getMyProfile();
     qrStatus = {
       status: 'logged_in',
@@ -102,15 +102,22 @@ async function startSecondaryBotQrLogin(force = false) {
   try {
     const { loginWithQR } = await import('@evex-dev/linejs');
 
-    // 異步執行登入過程，不阻塞 HTTP 請求
+    // 建立條碼回呼 Promise
+    let resolveQr;
+    const qrReceivedPromise = new Promise(resolve => {
+      resolveQr = resolve;
+    });
+
+    // 異步執行登入過程，不阻塞後續登入判定
     loginWithQR({
       onReceiveQRUrl: async (url) => {
         try {
           qrStatus.url = url;
-          qrStatus.qrDataUrl = await QRCode.toDataURL(url, { width: 300, margin: 2 });
+          qrStatus.qrDataUrl = await QRCode.toDataURL(url, { width: 260, margin: 1 });
           qrStatus.status = 'waiting_scan';
           qrStatus.updatedAt = new Date().toISOString();
           console.log('[SecondaryBot] 新 QR Code 已生成，等待手機 LINE 掃描...');
+          if (resolveQr) resolveQr(qrStatus);
         } catch (qrErr) {
           console.error('[SecondaryBot] QR 生成 DataURL 錯誤:', qrErr.message);
         }
@@ -121,7 +128,7 @@ async function startSecondaryBotQrLogin(force = false) {
         qrStatus.updatedAt = new Date().toISOString();
         console.log(`[SecondaryBot] 請在手機 LINE 填入驗證碼: [ ${pin} ]`);
       }
-    }).then(async (loggedClient) => {
+    }, { device: 'DESKTOPWIN' }).then(async (loggedClient) => {
       client = loggedClient;
       isLoggingIn = false;
       currentProfile = await client.getMyProfile().catch(() => null);
@@ -146,10 +153,14 @@ async function startSecondaryBotQrLogin(force = false) {
       qrStatus.status = 'error';
       qrStatus.error = err.message || String(err);
       console.error('[SecondaryBot] 登入過程失敗:', err.message);
+      if (resolveQr) resolveQr(qrStatus);
     });
 
-    // 稍候 500ms 讓 onReceiveQRUrl 盡快觸發
-    await new Promise(r => setTimeout(r, 600));
+    // 等待 QR Code 產生 (最多等 4.5 秒)，確保 API 回應時已帶有條碼圖片
+    await Promise.race([
+      qrReceivedPromise,
+      new Promise(r => setTimeout(r, 4500))
+    ]);
 
     return {
       status: qrStatus.status,
@@ -199,6 +210,10 @@ async function logoutSecondaryBot() {
   return { success: true };
 }
 
+// 記憶體防重複發送防抖鎖 (避免 4 秒內重複送出相同訊息)
+let lastSentSecBotTime = 0;
+let lastSentSecBotKey = '';
+
 /**
  * 呼叫副機器人發送一則訊息到指定群組/聯絡人
  * @param {string} target 目標群組名稱或 MID (例如 "高二10班")
@@ -208,40 +223,91 @@ async function sendViaSecondaryBot(target, message) {
   const cleanTarget = String(target || '').trim();
   const cleanMsg = String(message || '').trim();
 
-  if (!cleanTarget) throw new Error('未提供副機器人發送目標 (群組名稱)');
-  if (!cleanMsg) throw new Error('未提供副機器人發送內容');
+  if (!cleanTarget) throw new Error('未提供副帳號發送目標 (群組名稱或 ID)');
+  if (!cleanMsg) throw new Error('未提供發送內容');
 
+  // 防短時間重複發送（連點或重試）
+  const sendKey = `${cleanTarget}::${cleanMsg}`;
+  const now = Date.now();
+  if (now - lastSentSecBotTime < 4000 && lastSentSecBotKey === sendKey) {
+    console.warn(`[SecondaryBot] 4 秒內偵測到重複發送請求 (${sendKey})，自動略過重複發送`);
+    return {
+      success: true,
+      deduplicated: true,
+      message: cleanMsg
+    };
+  }
+
+  // 若記憶體內客戶端不存在但有持久化 Token，自動嘗試恢復登入態
   if (!client || qrStatus.status !== 'logged_in') {
-    throw new Error('副機器人尚未登入，請先於管理後台點選「手機掃碼登入副帳號」完成登入。');
+    const savedToken = (await getSetting('secondary_bot_token')) || process.env.SECONDARY_BOT_TOKEN;
+    if (savedToken && savedToken.trim()) {
+      try {
+        console.log('[SecondaryBot] 記憶體客戶端未就緒，嘗試使用儲存之 Token 自動重連...');
+        const { loginWithAuthToken } = await import('@evex-dev/linejs');
+        client = await loginWithAuthToken(savedToken.trim(), { device: 'DESKTOPWIN' });
+        currentProfile = await client.getMyProfile();
+        qrStatus.status = 'logged_in';
+        qrStatus.error = null;
+      } catch (authErr) {
+        throw new Error('副帳號登入態已過期，請於管理後台重新掃碼登入');
+      }
+    } else {
+      throw new Error('副帳號尚未登入，請先於管理後台點選「掃碼登入副帳號」完成登入。');
+    }
   }
 
   console.log(`[SecondaryBot] 正在搜尋目標群組: "${cleanTarget}"...`);
   const chats = await client.fetchJoinedChats();
 
-  // 1. 完全比對名稱
-  let targetChat = chats.find(c => (c.name || c.extra?.groupName) === cleanTarget);
-  // 2. 部分包含比對
+  const targetLower = cleanTarget.toLowerCase();
+  // 1. 完全比對名稱或 MID
+  let targetChat = chats.find(c => {
+    const name = c.name || c.raw?.chatName;
+    return name === cleanTarget || c.mid === cleanTarget;
+  });
+  // 2. 不分大小寫比對
   if (!targetChat) {
-    targetChat = chats.find(c => ((c.name || c.extra?.groupName) || '').includes(cleanTarget));
+    targetChat = chats.find(c => {
+      const name = (c.name || c.raw?.chatName || '').toLowerCase();
+      return name === targetLower || (c.mid && c.mid.toLowerCase() === targetLower);
+    });
   }
-  // 3. MID 比對
+  // 3. 部分包含比對
   if (!targetChat) {
-    targetChat = chats.find(c => c.mid === cleanTarget);
+    targetChat = chats.find(c => {
+      const name = (c.name || c.raw?.chatName || '').toLowerCase();
+      return name.includes(targetLower) || targetLower.includes(name);
+    });
+  }
+  // 4. 若目標為 MID 且在清單中未找到，嘗試直接 getChat
+  if (!targetChat && (cleanTarget.startsWith('c') || cleanTarget.startsWith('u') || cleanTarget.startsWith('r'))) {
+    try {
+      targetChat = await client.getChat(cleanTarget);
+    } catch (e) {}
   }
 
   if (!targetChat) {
-    const chatNames = chats.map(c => c.name || c.extra?.groupName).filter(Boolean);
-    throw new Error(`副帳號尚未加入名稱為「${cleanTarget}」的群組。副帳號目前所在群組有: [${chatNames.join(', ') || '無'}]`);
+    const chatNames = chats.map(c => c.name || c.raw?.chatName).filter(Boolean);
+    throw new Error(`副帳號尚未加入名稱為「${cleanTarget}」的群組。副帳號目前所在群組有: [${chatNames.join('、') || '無'}]`);
   }
 
-  console.log(`[SecondaryBot] 找到群組: "${targetChat.name || targetChat.mid}"，正在發送訊息...`);
-  await targetChat.sendMessage(cleanMsg);
-  console.log(`[SecondaryBot] 發送成功: "${cleanMsg}" -> "${targetChat.name || targetChat.mid}"`);
+  console.log(`[SecondaryBot] 找到群組: "${targetChat.name || targetChat.mid}"，直接發送訊息一次...`);
+  // 直接以底層 talk.sendMessage 發送純文字，不包覆重試或 TalkMessage.fromRawTalk，防止二次重複發送
+  await client.base.talk.sendMessage({
+    to: targetChat.mid,
+    text: cleanMsg,
+    e2ee: false
+  });
+
+  lastSentSecBotTime = Date.now();
+  lastSentSecBotKey = sendKey;
+  console.log(`[SecondaryBot] 發送成功 (單次無重試): "${cleanMsg}" -> "${targetChat.name || targetChat.mid}"`);
 
   return {
     success: true,
     chatId: targetChat.mid,
-    chatName: targetChat.name || targetChat.extra?.groupName,
+    chatName: targetChat.name || targetChat.raw?.chatName,
     message: cleanMsg
   };
 }
@@ -249,32 +315,70 @@ async function sendViaSecondaryBot(target, message) {
 /**
  * 觸發主機器人回覆課表：
  * 讓副機器人在群組中發送指令 (如 "/課表")，主機器人 Webhook 收到後會用 ReplyToken 免費回傳課表卡片
+ * @param {Object|string} options 可包含 { target, force } 或直接為 target 字串
  */
-async function triggerScheduleViaSecondaryBot() {
+async function triggerScheduleViaSecondaryBot(options = {}) {
+  const force = typeof options === 'boolean' ? options : !!(options && options.force);
+  const explicitTarget = typeof options === 'string' ? options : (options && options.target);
+
   const isEnabled = (await getSetting('secondary_bot_enabled')) === '1';
-  if (!isEnabled) {
+  if (!isEnabled && !force) {
     return { skipped: true, reason: 'secondary_bot_disabled' };
   }
 
-  let target = (await getSetting('secondary_bot_target')) || '';
+  let target = String(explicitTarget || '').trim();
   if (!target) {
-    const defaultGroup = await db.get('SELECT group_name FROM line_groups WHERE group_name IS NOT NULL ORDER BY updated_at DESC LIMIT 1');
-    if (defaultGroup && defaultGroup.group_name) {
-      target = defaultGroup.group_name;
+    target = (await getSetting('secondary_bot_target')) || '';
+  }
+  if (!target) {
+    target = (await getSetting('line_group_id')) || '';
+  }
+  if (!target) {
+    const defaultGroup = await db.get('SELECT group_name, group_id FROM line_groups WHERE (group_name IS NOT NULL OR group_id IS NOT NULL) ORDER BY updated_at DESC LIMIT 1');
+    if (defaultGroup) {
+      target = defaultGroup.group_name || defaultGroup.group_id;
     }
   }
 
   if (!target) {
-    throw new Error('未設定副機器人發送目標群組名稱，請在管理後台「副機器人設定」中填寫群組名稱');
+    throw new Error('未設定副帳號發送目標群組，請在「副帳號自動推播設定」輸入目標群組名稱或 ID');
   }
 
-  console.log(`[SecondaryBot] 觸發課表：正在透過副帳號向群組「${target}」發送 "/課表"...`);
+  console.log(`[SecondaryBot] 觸發課表：正在透過副帳號向「${target}」發送 "/課表"...`);
   const result = await sendViaSecondaryBot(target, '/課表');
   return {
     success: true,
     target,
     result
   };
+}
+
+/**
+ * 取得副帳號目前加入的所有群組清單
+ */
+async function getSecondaryBotJoinedGroups() {
+  if (!client || qrStatus.status !== 'logged_in') {
+    const savedToken = (await getSetting('secondary_bot_token')) || process.env.SECONDARY_BOT_TOKEN;
+    if (savedToken && savedToken.trim()) {
+      try {
+        const { loginWithAuthToken } = await import('@evex-dev/linejs');
+        client = await loginWithAuthToken(savedToken.trim(), { device: 'DESKTOPWIN' });
+        currentProfile = await client.getMyProfile();
+        qrStatus.status = 'logged_in';
+        qrStatus.error = null;
+      } catch (authErr) {
+        throw new Error('副帳號尚未登入或登入態已過期，請先掃碼登入');
+      }
+    } else {
+      throw new Error('副帳號尚未登入，請先掃碼登入');
+    }
+  }
+
+  const chats = await client.fetchJoinedChats();
+  return chats.map(c => ({
+    id: c.mid,
+    name: c.name || c.raw?.chatName || c.mid
+  })).filter(g => Boolean(g.id && g.name));
 }
 
 module.exports = {
@@ -284,5 +388,6 @@ module.exports = {
   getSecondaryBotQrStatus,
   logoutSecondaryBot,
   sendViaSecondaryBot,
-  triggerScheduleViaSecondaryBot
+  triggerScheduleViaSecondaryBot,
+  getSecondaryBotJoinedGroups
 };

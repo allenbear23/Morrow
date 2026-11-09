@@ -37,7 +37,8 @@ const {
   getSecondaryBotQrStatus,
   logoutSecondaryBot,
   sendViaSecondaryBot,
-  triggerScheduleViaSecondaryBot
+  triggerScheduleViaSecondaryBot,
+  getSecondaryBotJoinedGroups
 } = require('./secondaryBot');
 const {
   sendLinePushMessage,
@@ -1287,18 +1288,39 @@ app.get('/api/secondary-bot/poll-status', requireAdmin, asyncHandler(async (req,
   res.json({ success: true, data });
 }));
 
+app.get('/api/secondary-bot/groups', requireAdmin, asyncHandler(async (req, res) => {
+  const groups = await getSecondaryBotJoinedGroups();
+  res.json({ success: true, data: groups });
+}));
+
 app.post('/api/secondary-bot/logout', requireAdmin, asyncHandler(async (req, res) => {
   const result = await logoutSecondaryBot();
   res.json({ success: true, data: result, message: '副機器人已成功登出並清除 Token' });
 }));
 
 app.post('/api/secondary-bot/trigger', requireAdmin, asyncHandler(async (req, res) => {
-  const result = await triggerScheduleViaSecondaryBot();
-  res.json({
-    success: true,
-    data: result,
-    message: '已透過副機器人發送觸發指令至群組，主機器人將立即使用免費 Reply 回覆課表！'
-  });
+  try {
+    const target = req.body && req.body.target;
+    console.log('[SecondaryBot Trigger] 收到測試發送請求，指定目標:', target);
+    const result = await triggerScheduleViaSecondaryBot({ target, force: true });
+    if (result.skipped) {
+      return res.status(400).json({
+        success: false,
+        error: `發送略過：副帳號自動推播未啟用 (原因: ${result.reason})`
+      });
+    }
+    res.json({
+      success: true,
+      data: result,
+      message: `已由副帳號成功向「${result.target || target}」發送查詢指令，主機器人已回傳課表！`
+    });
+  } catch (err) {
+    console.error('[SecondaryBot Trigger] 失敗錯誤:', err);
+    res.status(500).json({
+      success: false,
+      error: `副帳號發送失敗：${err.message || String(err)}`
+    });
+  }
 }));
 
 app.post('/api/secondary-bot/send', writeMutationLimiter, requireAdmin, asyncHandler(async (req, res) => {
@@ -1764,6 +1786,8 @@ app.get('/confirm-task', (req, res) => {
   res.sendFile(path.join(__dirname, '../public/confirm-task.html'));
 });
 
+const processedWebhookTokens = new Set();
+
 // 10. LINE Webhook (防惡意洪水攻擊限流，支援群組查詢指令與 AI 偵測)
 app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
   const settings = await getSettings();
@@ -1792,6 +1816,17 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
     `, [key, value]);
 
     for (const evt of events) {
+      if (evt.replyToken) {
+        if (processedWebhookTokens.has(evt.replyToken)) {
+          console.warn(`[LINE Webhook] 略過重複之 replyToken 事件: ${evt.replyToken}`);
+          continue;
+        }
+        processedWebhookTokens.add(evt.replyToken);
+        if (processedWebhookTokens.size > 500) {
+          const first = processedWebhookTokens.values().next().value;
+          processedWebhookTokens.delete(first);
+        }
+      }
       const source = evt.source || {};
       const groupId = source.groupId || source.roomId;
 

@@ -398,7 +398,7 @@ function buildSeatReminderTextMessage(reminder, assignedList) {
   });
 
   if (reminder.content && reminder.content.trim()) {
-    text += `\n\n📌 任務說明：\n${reminder.content.trim()}`;
+    text += `\n\n任務說明：\n${reminder.content.trim()}`;
   }
 
   const message = {
@@ -524,7 +524,7 @@ function buildSeatReminderFlexMessage(reminder, assignedList, siteUrl = 'https:/
       contents: [
         {
           type: 'text',
-          text: '📌 今日排定名單：',
+          text: '今日排定名單：',
           size: 'sm',
           weight: 'bold',
           color: '#334155',
