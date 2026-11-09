@@ -38,7 +38,8 @@ const {
   logoutSecondaryBot,
   sendViaSecondaryBot,
   triggerScheduleViaSecondaryBot,
-  getSecondaryBotJoinedGroups
+  getSecondaryBotJoinedGroups,
+  unsendSecondaryBotMessage
 } = require('./secondaryBot');
 const {
   sendLinePushMessage,
@@ -1335,6 +1336,15 @@ app.post('/api/secondary-bot/send', writeMutationLimiter, requireAdmin, asyncHan
     data: result,
     message: `副機器人已成功發送訊息至「${target}」！`
   });
+}));
+
+app.post('/api/secondary-bot/unsend', requireAdmin, asyncHandler(async (req, res) => {
+  const { messageId } = req.body || {};
+  if (!messageId) {
+    return res.status(400).json({ success: false, error: '請提供要收回的 messageId' });
+  }
+  const ok = await unsendSecondaryBotMessage(messageId);
+  res.json({ success: ok, message: ok ? '訊息已收回' : '訊息收回失敗' });
 }));
 
 // 輔助函式：記錄或更新已加入的 LINE 群組資訊

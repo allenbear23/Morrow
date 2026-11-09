@@ -215,11 +215,32 @@ let lastSentSecBotTime = 0;
 let lastSentSecBotKey = '';
 
 /**
+ * 收回副帳號發送之訊息 (Unsend Message)
+ * @param {string} messageId LINE 訊息 ID
+ */
+async function unsendSecondaryBotMessage(messageId) {
+  if (!client || !messageId) return false;
+  try {
+    const seq = await client.base.getReqseq();
+    await client.base.talk.unsendMessage({
+      seq,
+      messageId: String(messageId)
+    });
+    console.log(`[SecondaryBot] 已成功收回訊息 (ID: ${messageId})`);
+    return true;
+  } catch (err) {
+    console.warn(`[SecondaryBot] 收回訊息失敗 (ID: ${messageId}):`, err.message);
+    return false;
+  }
+}
+
+/**
  * 呼叫副機器人發送一則訊息到指定群組/聯絡人
  * @param {string} target 目標群組名稱或 MID (例如 "高二10班")
  * @param {string} message 要發送的訊息文字
+ * @param {Object} options 選項：可帶入 mentions (標記清單), unsendAfterMs (幾毫秒後自動收回)
  */
-async function sendViaSecondaryBot(target, message) {
+async function sendViaSecondaryBot(target, message, options = {}) {
   const cleanTarget = String(target || '').trim();
   const cleanMsg = String(message || '').trim();
 
@@ -292,20 +313,45 @@ async function sendViaSecondaryBot(target, message) {
     throw new Error(`副帳號尚未加入名稱為「${cleanTarget}」的群組。副帳號目前所在群組有: [${chatNames.join('、') || '無'}]`);
   }
 
+  // 構造官方 Mention 標註 metadata
+  let contentMetadata = undefined;
+  if (Array.isArray(options.mentions) && options.mentions.length > 0) {
+    const mentionees = options.mentions.map(m => {
+      if (m.all) {
+        return { S: String(m.start || 0), E: String(m.end || 4), A: "1" };
+      }
+      return { S: String(m.start), E: String(m.end), M: String(m.mid) };
+    });
+    contentMetadata = {
+      MENTION: JSON.stringify({ MENTIONEES: mentionees })
+    };
+  }
+
   console.log(`[SecondaryBot] 找到群組: "${targetChat.name || targetChat.mid}"，直接發送訊息一次...`);
-  // 直接以底層 talk.sendMessage 發送純文字，不包覆重試或 TalkMessage.fromRawTalk，防止二次重複發送
-  await client.base.talk.sendMessage({
+  // 直接以底層 talk.sendMessage 發送純文字與標註
+  const sent = await client.base.talk.sendMessage({
     to: targetChat.mid,
     text: cleanMsg,
-    e2ee: false
+    e2ee: false,
+    contentMetadata
   });
 
   lastSentSecBotTime = Date.now();
   lastSentSecBotKey = sendKey;
-  console.log(`[SecondaryBot] 發送成功 (單次無重試): "${cleanMsg}" -> "${targetChat.name || targetChat.mid}"`);
+  const msgId = sent && sent.id;
+  console.log(`[SecondaryBot] 發送成功 (ID: ${msgId || '未知'}): "${cleanMsg}" -> "${targetChat.name || targetChat.mid}"`);
+
+  // 若指定 unsendAfterMs，於指定延遲後自動收回訊息
+  if (options.unsendAfterMs && msgId) {
+    const delay = parseInt(options.unsendAfterMs, 10) || 2500;
+    setTimeout(() => {
+      unsendSecondaryBotMessage(msgId).catch(() => {});
+    }, delay);
+  }
 
   return {
     success: true,
+    messageId: msgId,
     chatId: targetChat.mid,
     chatName: targetChat.name || targetChat.raw?.chatName,
     message: cleanMsg
@@ -315,7 +361,8 @@ async function sendViaSecondaryBot(target, message) {
 /**
  * 觸發主機器人回覆課表：
  * 讓副機器人在群組中發送指令 (如 "/課表")，主機器人 Webhook 收到後會用 ReplyToken 免費回傳課表卡片
- * @param {Object|string} options 可包含 { target, force } 或直接為 target 字串
+ * 發送後自動收回觸發訊息，保持群組版面乾淨。
+ * @param {Object|string} options 可包含 { target, force, unsend, unsendAfterMs } 或直接為 target 字串
  */
 async function triggerScheduleViaSecondaryBot(options = {}) {
   const force = typeof options === 'boolean' ? options : !!(options && options.force);
@@ -344,11 +391,16 @@ async function triggerScheduleViaSecondaryBot(options = {}) {
     throw new Error('未設定副帳號發送目標群組，請在「副帳號自動推播設定」輸入目標群組名稱或 ID');
   }
 
-  console.log(`[SecondaryBot] 觸發課表：正在透過副帳號向「${target}」發送 "/課表"...`);
-  const result = await sendViaSecondaryBot(target, '/課表');
+  // 預設發送後 2.5 秒自動收回指令訊息
+  const shouldUnsend = options.unsend !== false;
+  const unsendAfterMs = shouldUnsend ? (options.unsendAfterMs || 2500) : null;
+
+  console.log(`[SecondaryBot] 觸發課表：正在透過副帳號向「${target}」發送 "/課表" (自動收回: ${shouldUnsend ? unsendAfterMs + 'ms' : '否'})...`);
+  const result = await sendViaSecondaryBot(target, '/課表', { unsendAfterMs });
   return {
     success: true,
     target,
+    unsendAfterMs,
     result
   };
 }
@@ -389,5 +441,6 @@ module.exports = {
   logoutSecondaryBot,
   sendViaSecondaryBot,
   triggerScheduleViaSecondaryBot,
-  getSecondaryBotJoinedGroups
+  getSecondaryBotJoinedGroups,
+  unsendSecondaryBotMessage
 };
