@@ -31,6 +31,15 @@ const {
 } = require('./seatReminders');
 const { parseSeatReminderLogicWithGemini } = require('./seatRemindersAi');
 const {
+  initSecondaryBot,
+  checkSecondaryBotStatus,
+  startSecondaryBotQrLogin,
+  getSecondaryBotQrStatus,
+  logoutSecondaryBot,
+  sendViaSecondaryBot,
+  triggerScheduleViaSecondaryBot
+} = require('./secondaryBot');
+const {
   sendLinePushMessage,
   sendLineReplyMessage,
   getGroupSummary,
@@ -1261,6 +1270,51 @@ app.post('/api/seat-reminders/ai-apply', writeMutationLimiter, requireAdmin, asy
   });
 }));
 
+// 9.3 副機器人 (Secondary Bot) 自動化聯動 API (管理員專用)
+app.get('/api/secondary-bot/status', requireAdmin, asyncHandler(async (req, res) => {
+  const status = await checkSecondaryBotStatus();
+  res.json({ success: true, data: status });
+}));
+
+app.get('/api/secondary-bot/login-qr', requireAdmin, asyncHandler(async (req, res) => {
+  const force = req.query.force === '1' || req.query.force === 'true';
+  const data = await startSecondaryBotQrLogin(force);
+  res.json({ success: true, data });
+}));
+
+app.get('/api/secondary-bot/poll-status', requireAdmin, asyncHandler(async (req, res) => {
+  const data = await getSecondaryBotQrStatus();
+  res.json({ success: true, data });
+}));
+
+app.post('/api/secondary-bot/logout', requireAdmin, asyncHandler(async (req, res) => {
+  const result = await logoutSecondaryBot();
+  res.json({ success: true, data: result, message: '副機器人已成功登出並清除 Token' });
+}));
+
+app.post('/api/secondary-bot/trigger', requireAdmin, asyncHandler(async (req, res) => {
+  const result = await triggerScheduleViaSecondaryBot();
+  res.json({
+    success: true,
+    data: result,
+    message: '已透過副機器人發送觸發指令至群組，主機器人將立即使用免費 Reply 回覆課表！'
+  });
+}));
+
+app.post('/api/secondary-bot/send', writeMutationLimiter, requireAdmin, asyncHandler(async (req, res) => {
+  const target = req.body && req.body.target;
+  const message = req.body && req.body.message;
+  if (!target || !message) {
+    return res.status(400).json({ success: false, error: '請提供目標群組名稱與訊息文字' });
+  }
+  const result = await sendViaSecondaryBot(target, message);
+  res.json({
+    success: true,
+    data: result,
+    message: `副機器人已成功發送訊息至「${target}」！`
+  });
+}));
+
 // 輔助函式：記錄或更新已加入的 LINE 群組資訊
 async function recordLineGroup(token, groupId) {
   if (!groupId) return;
@@ -1822,6 +1876,16 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
             try {
               const data = await getTomorrowScheduleData();
               await sendLineReplyMessage(token, evt.replyToken, data.flexMessage);
+
+              // 記錄免額度回覆並更新當日發送標記
+              const twNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Taipei' }));
+              const twYear = twNow.getFullYear();
+              const twMonth = String(twNow.getMonth() + 1).padStart(2, '0');
+              const twDate = String(twNow.getDate()).padStart(2, '0');
+              const todayKey = `${twYear}-${twMonth}-${twDate}`;
+              await upsertSetting('last_daily_schedule_date', todayKey);
+              settings.last_daily_schedule_date = todayKey;
+              await recordPushLog({ targetId: groupId, messageType: 'secondary_bot_reply', status: 'success' });
             } catch (err) {
               console.error('[LINE Webhook] 課表查詢卡片回覆失敗:', err.message);
             }
@@ -2151,6 +2215,8 @@ app.get(/^(?!\/api).*/, (req, res) => {
 app.listen(PORT, async () => {
   console.log(`[Server] 安全強化後端服務已啟動於 http://localhost:${PORT}`);
   await initScheduler();
+  // 開機自動嘗試以持久化 Token 登入副機器人 (不阻塞啟動)
+  initSecondaryBot().catch(err => console.warn('[SecondaryBot] 初始化警告:', err.message));
   // 開機回填既有 todos 的貢獻分數 (不阻塞啟動)
   backfillContributions().catch(err => console.warn('[Contributions] 回填失敗:', err.message));
 });

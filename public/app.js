@@ -2787,6 +2787,21 @@
               weatherLocationEl.value = json.data.weather_location || "臺北市";
             }
 
+            // 副機器人設定
+            const secBotEnabledEl = document.getElementById("inputSecondaryBotEnabled");
+            if (secBotEnabledEl) {
+              secBotEnabledEl.value = json.data.secondary_bot_enabled === "1" ? "1" : "0";
+            }
+            const secBotTargetEl = document.getElementById("inputSecondaryBotTarget");
+            if (secBotTargetEl) {
+              secBotTargetEl.value = json.data.secondary_bot_target || "";
+            }
+            const secBotUrlEl = document.getElementById("inputSecondaryBotUrl");
+            if (secBotUrlEl) {
+              secBotUrlEl.value = json.data.secondary_bot_url || "http://127.0.0.1:8989";
+            }
+            checkSecondaryBotStatusUI();
+
             const currentGrp = json.data.line_group_id || "";
             loadGroupsList(currentGrp);
           }
@@ -3450,6 +3465,9 @@
       const isActive = document.getElementById("inputIsActive").value;
       const weatherEnabled = document.getElementById("inputWeatherEnabled") ? document.getElementById("inputWeatherEnabled").value : "1";
       const weatherLocation = document.getElementById("inputWeatherLocation") ? document.getElementById("inputWeatherLocation").value : "臺北市";
+      const secBotEnabled = document.getElementById("inputSecondaryBotEnabled") ? document.getElementById("inputSecondaryBotEnabled").value : "0";
+      const secBotTarget = document.getElementById("inputSecondaryBotTarget") ? document.getElementById("inputSecondaryBotTarget").value.trim() : "";
+      const secBotUrl = document.getElementById("inputSecondaryBotUrl") ? document.getElementById("inputSecondaryBotUrl").value.trim() : "http://127.0.0.1:8989";
 
       try {
         const res = await fetch('/api/settings', {
@@ -3460,7 +3478,10 @@
             remind_time: remindTime,
             is_active: isActive,
             weather_enabled: weatherEnabled,
-            weather_location: weatherLocation
+            weather_location: weatherLocation,
+            secondary_bot_enabled: secBotEnabled,
+            secondary_bot_target: secBotTarget,
+            secondary_bot_url: secBotUrl
           })
         });
         const json = await res.json();
@@ -3473,6 +3494,197 @@
       } catch (e) {
         await customAlert("儲存失敗，請檢查後端連線。", "連線錯誤");
       }
+    }
+
+    // --- 副機器人 (Secondary Bot Bridge) 前端狀態檢查與測試發送 ---
+    let secBotPollTimer = null;
+
+    async function checkSecondaryBotStatusUI() {
+      const badge = document.getElementById("secBotStatusBadge");
+      if (!badge) return;
+      badge.innerHTML = '檢查中...';
+      badge.style.color = '#64748B';
+      badge.style.background = '#F1F5F9';
+
+      try {
+        const res = await fetch('/api/secondary-bot/status', { headers: getAdminHeaders() });
+        const json = await res.json();
+        if (json.success && json.data) {
+          if (json.data.online) {
+            const userName = json.data.user ? json.data.user.displayName : '副帳號';
+            badge.innerHTML = `● 已就緒 (${userName})`;
+            badge.style.color = '#15803D';
+            badge.style.background = '#DCFCE7';
+          } else {
+            badge.innerHTML = `○ 未登入 (請掃碼)`;
+            badge.style.color = '#DC2626';
+            badge.style.background = '#FEE2E2';
+          }
+        } else {
+          badge.innerHTML = '連線失敗';
+          badge.style.color = '#DC2626';
+          badge.style.background = '#FEE2E2';
+        }
+      } catch (e) {
+        badge.innerHTML = '無法連線至後端';
+        badge.style.color = '#DC2626';
+        badge.style.background = '#FEE2E2';
+      }
+    }
+    window.checkSecondaryBotStatusUI = checkSecondaryBotStatusUI;
+
+    async function handleSecondaryBotTestTrigger() {
+      const ok = await customConfirm("確認要透過副機器人發送觸發訊息至目標群組，並由主機器人免費回覆課表嗎？", "副機器人觸發測試");
+      if (!ok) return;
+
+      try {
+        const res = await fetch('/api/secondary-bot/trigger', {
+          method: 'POST',
+          headers: getAdminHeaders()
+        });
+        const json = await res.json();
+        if (json.success) {
+          await customAlert(json.message || "已成功透過副機器人發送！請至 LINE 群組查看主機器人回覆。", "發送成功");
+        } else {
+          await customAlert("發送失敗：" + (json.error || "未知錯誤"), "發送失敗");
+        }
+      } catch (e) {
+        await customAlert("網路錯誤，無法連線至伺服器。", "連線錯誤");
+      }
+    }
+    window.handleSecondaryBotTestTrigger = handleSecondaryBotTestTrigger;
+
+    async function handleSecondaryBotLogout() {
+      const ok = await customConfirm("確定要登出副機器人並清除儲存的 Token 嗎？", "登出副帳號");
+      if (!ok) return;
+
+      try {
+        const res = await fetch('/api/secondary-bot/logout', {
+          method: 'POST',
+          headers: getAdminHeaders()
+        });
+        const json = await res.json();
+        if (json.success) {
+          showActionDone("副帳號已成功登出。", { label: "已登出" });
+          checkSecondaryBotStatusUI();
+        } else {
+          await customAlert("登出失敗：" + (json.error || "未知錯誤"), "登出失敗");
+        }
+      } catch (e) {
+        await customAlert("網路錯誤，無法連線至伺服器。", "連線錯誤");
+      }
+    }
+    window.handleSecondaryBotLogout = handleSecondaryBotLogout;
+
+    async function openSecondaryBotQrModal() {
+      const modal = document.getElementById("secBotQrModal");
+      if (!modal) return;
+      modal.style.display = "flex";
+
+      document.getElementById("secBotQrLoading").style.display = "block";
+      document.getElementById("secBotQrBox").style.display = "none";
+      document.getElementById("secBotQrSuccess").style.display = "none";
+      document.getElementById("secBotQrError").style.display = "none";
+
+      await requestSecondaryBotQr(false);
+      startSecondaryBotPolling();
+    }
+    window.openSecondaryBotQrModal = openSecondaryBotQrModal;
+
+    function closeSecondaryBotQrModal() {
+      const modal = document.getElementById("secBotQrModal");
+      if (modal) modal.style.display = "none";
+      if (secBotPollTimer) {
+        clearInterval(secBotPollTimer);
+        secBotPollTimer = null;
+      }
+      checkSecondaryBotStatusUI();
+    }
+    window.closeSecondaryBotQrModal = closeSecondaryBotQrModal;
+
+    async function requestNewSecondaryBotQr() {
+      document.getElementById("secBotQrLoading").style.display = "block";
+      document.getElementById("secBotQrBox").style.display = "none";
+      document.getElementById("secBotQrSuccess").style.display = "none";
+      document.getElementById("secBotQrError").style.display = "none";
+      await requestSecondaryBotQr(true);
+    }
+    window.requestNewSecondaryBotQr = requestNewSecondaryBotQr;
+
+    async function requestSecondaryBotQr(force = false) {
+      try {
+        const res = await fetch(`/api/secondary-bot/login-qr?force=${force ? '1' : '0'}`, {
+          headers: getAdminHeaders()
+        });
+        const json = await res.json();
+        if (json.success && json.data) {
+          renderSecondaryBotQrState(json.data);
+        } else {
+          showSecondaryBotQrError(json.error || "取得 QR Code 失敗");
+        }
+      } catch (err) {
+        showSecondaryBotQrError("連線伺服器失敗: " + err.message);
+      }
+    }
+
+    function renderSecondaryBotQrState(data) {
+      const loadingEl = document.getElementById("secBotQrLoading");
+      const boxEl = document.getElementById("secBotQrBox");
+      const successEl = document.getElementById("secBotQrSuccess");
+      const pinBox = document.getElementById("secBotPinBox");
+      const pinCode = document.getElementById("secBotPinCode");
+      const imgEl = document.getElementById("secBotQrImg");
+
+      if (data.status === 'logged_in') {
+        loadingEl.style.display = "none";
+        boxEl.style.display = "none";
+        successEl.style.display = "block";
+        const name = data.user ? data.user.displayName : "副帳號";
+        document.getElementById("secBotLoggedInUser").innerText = `登入者: ${name} (已連線)`;
+        if (secBotPollTimer) {
+          clearInterval(secBotPollTimer);
+          secBotPollTimer = null;
+        }
+        checkSecondaryBotStatusUI();
+        return;
+      }
+
+      if (data.qrDataUrl) {
+        loadingEl.style.display = "none";
+        boxEl.style.display = "block";
+        imgEl.src = data.qrDataUrl;
+
+        if (data.pin) {
+          pinBox.style.display = "block";
+          pinCode.innerText = data.pin;
+        } else {
+          pinBox.style.display = "none";
+        }
+      } else {
+        loadingEl.style.display = "block";
+        boxEl.style.display = "none";
+      }
+    }
+
+    function showSecondaryBotQrError(msg) {
+      document.getElementById("secBotQrLoading").style.display = "none";
+      document.getElementById("secBotQrBox").style.display = "none";
+      const errEl = document.getElementById("secBotQrError");
+      errEl.style.display = "block";
+      errEl.innerText = msg;
+    }
+
+    function startSecondaryBotPolling() {
+      if (secBotPollTimer) clearInterval(secBotPollTimer);
+      secBotPollTimer = setInterval(async () => {
+        try {
+          const res = await fetch('/api/secondary-bot/poll-status', { headers: getAdminHeaders() });
+          const json = await res.json();
+          if (json.success && json.data) {
+            renderSecondaryBotQrState(json.data);
+          }
+        } catch (e) {}
+      }, 2000);
     }
 
     // --- 客製化座號提醒系統前端邏輯 ---

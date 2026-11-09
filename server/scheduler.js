@@ -993,6 +993,26 @@ async function sendTomorrowReminder(referenceDate = new Date(), options = {}) {
     }
   }
 
+  // 優先嘗試使用「副機器人發送觸發訊息 -> 主機器人被動回覆課表」零額度機制
+  const isSecondaryBotEnabled = (await getSetting('secondary_bot_enabled')) === '1';
+  if (isSecondaryBotEnabled && !options.forceOfficialPush) {
+    try {
+      const { triggerScheduleViaSecondaryBot } = require('./secondaryBot');
+      const triggerRes = await triggerScheduleViaSecondaryBot();
+      if (triggerRes && triggerRes.success) {
+        console.log('[Scheduler] 已成功由副機器人發送觸發訊息，由主機器人使用免額度 Reply 回覆');
+        await setSetting('last_daily_schedule_date', todayKey);
+        return {
+          success: true,
+          method: 'secondary_bot_trigger',
+          message: '已成功透過副機器人發送觸發訊息，由主機器人免費回覆課表'
+        };
+      }
+    } catch (secErr) {
+      console.warn('[Scheduler] 副機器人觸發失敗，自動切換回主機器人 Push 發送:', secErr.message);
+    }
+  }
+
   const payload = await getTomorrowReminderPayload(referenceDate, options);
   if (payload.skipped) {
     return payload;

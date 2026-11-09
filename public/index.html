@@ -654,6 +654,49 @@
             </div>
           </div>
 
+          <!-- 副機器人 (LINE Automation Bridge) 零額度聯動推播區塊 -->
+          <div style="background:#F0FDF4; border:1px solid #BBF7D0; border-radius:8px; padding:12px; margin-top:10px; margin-bottom:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+              <div style="font-weight:700; font-size:13px; color:#166534; display:inline-flex; align-items:center; gap:5px;">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                副機器人零額度聯動 (原生 Node.js 免外掛)
+              </div>
+              <span id="secBotStatusBadge" style="font-size:11px; color:#15803D; background:#DCFCE7; padding:2px 8px; border-radius:4px; font-weight:600;">
+                檢查中...
+              </span>
+            </div>
+            <div style="font-size:11.5px; color:#14532D; margin-bottom:8px; line-height:1.4;">
+              直接由現有 Render 原生執行！利用副帳號在群組自動發送指令，主機器人即可使用<b>免費的 Reply API</b> 回傳課表卡片，完全不消耗每月 200 則 Push 額度！
+            </div>
+            <div class="settings-grid-row">
+              <div class="form-row">
+                <label class="form-label">副機器人推播機制</label>
+                <select id="inputSecondaryBotEnabled" class="form-control">
+                  <option value="0">停用 (使用主機器人官方 Push)</option>
+                  <option value="1">啟用 (由副帳號發觸發詞，主機免費回覆)</option>
+                </select>
+              </div>
+              <div class="form-row">
+                <label class="form-label">目標群組名稱 (LINE 顯示名稱)</label>
+                <input type="text" id="inputSecondaryBotTarget" class="form-control" placeholder="例：高二10班" />
+              </div>
+            </div>
+            <div style="display:flex; gap:8px; margin-top:8px; align-items:center; flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary" onclick="openSecondaryBotQrModal()" style="padding:6px 12px; font-size:12px; background:#16a34a; border-color:#16a34a;">
+                📱 手機掃碼登入副帳號
+              </button>
+              <button type="button" class="sec-btn" onclick="handleSecondaryBotTestTrigger()" style="padding:6px 12px; font-size:12px; background:#fff;">
+                🚀 測試發送
+              </button>
+              <button type="button" class="sec-btn" onclick="handleSecondaryBotLogout()" style="padding:6px 12px; font-size:12px; background:#fff; color:#dc2626;">
+                登出副帳號
+              </button>
+              <button type="button" class="sec-btn" onclick="checkSecondaryBotStatusUI()" style="padding:6px 10px; font-size:12px; background:#fff;">
+                重新檢查
+              </button>
+            </div>
+          </div>
+
           <!-- 明日推播內容預覽區塊 (支援 LINE 卡片視覺與純文字) -->
           <div style="margin-top:10px;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
@@ -1067,6 +1110,56 @@
 
           <!-- 我的排名 -->
           <div class="lb-myrank" id="lbMyRank" style="display:none;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 副帳號掃碼登入彈窗 -->
+  <div class="modal-overlay" id="secBotQrModal" style="display:none; z-index:10006;">
+    <div class="modal-content" style="max-width:420px; width:92%; text-align:center;">
+      <div class="modal-header" style="justify-content:space-between; display:flex;">
+        <div style="text-align:left;">
+          <div class="modal-title" style="font-size:16px;">📱 副帳號掃碼登入</div>
+          <div class="modal-week-indicator" id="secBotModalSub">原生 Node.js LINE 協定登入</div>
+        </div>
+        <button type="button" class="btn-close" onclick="closeSecondaryBotQrModal()">✕</button>
+      </div>
+
+      <div style="padding:16px 8px 10px;">
+        <div id="secBotQrLoading" style="padding:24px 0; color:#64748B;">
+          <div style="font-size:14px; margin-bottom:8px;">正在向 LINE 取得登入 QR Code...</div>
+          <div style="font-size:12px; color:#94A3B8;">第一次連線約需 2~5 秒</div>
+        </div>
+
+        <div id="secBotQrBox" style="display:none;">
+          <div style="background:#fff; padding:12px; border-radius:12px; display:inline-block; box-shadow:0 2px 8px rgba(0,0,0,0.06); margin-bottom:12px;">
+            <img id="secBotQrImg" src="" alt="LINE QR Code" style="width:230px; height:230px; display:block;" />
+          </div>
+          <div style="font-size:13px; font-weight:600; color:#1E293B; margin-bottom:6px;">
+            請使用副帳號的手機 LINE 掃描上方行動條碼
+          </div>
+          <div id="secBotPinBox" style="display:none; background:#FEF3C7; border:1px solid #FDE68A; border-radius:8px; padding:10px; margin-top:8px;">
+            <div style="font-size:12px; color:#92400E; margin-bottom:4px;">手機若要求輸入驗證碼，請在 LINE 輸入：</div>
+            <div id="secBotPinCode" style="font-size:24px; font-weight:800; letter-spacing:4px; color:#B45309;">------</div>
+          </div>
+        </div>
+
+        <div id="secBotQrSuccess" style="display:none; padding:20px 0;">
+          <div style="font-size:36px; margin-bottom:8px;">🎉</div>
+          <div style="font-size:16px; font-weight:700; color:#15803D; margin-bottom:4px;">副帳號登入成功！</div>
+          <div id="secBotLoggedInUser" style="font-size:13px; color:#475569;">已成功就緒</div>
+        </div>
+
+        <div id="secBotQrError" style="display:none; padding:16px 0; color:#DC2626; font-size:13px;"></div>
+
+        <div style="margin-top:16px; display:flex; justify-content:center; gap:8px;">
+          <button type="button" class="sec-btn" onclick="requestNewSecondaryBotQr()" style="font-size:12px; padding:6px 12px;">
+            重新整理條碼
+          </button>
+          <button type="button" class="btn btn-secondary" onclick="closeSecondaryBotQrModal()" style="font-size:12px; padding:6px 12px;">
+            關閉視窗
+          </button>
         </div>
       </div>
     </div>
