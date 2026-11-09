@@ -654,6 +654,56 @@
             </div>
           </div>
 
+          <!-- 副機器人零額度聯動推播區塊 -->
+          <div class="seat-reminder-card" style="margin-top:12px; margin-bottom:14px; background:#fff;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+              <div style="font-weight:800; font-size:13.5px; color:#000;">
+                副帳號自動推播設定
+              </div>
+              <span id="secBotStatusBadge" style="font-size:11px; color:#000; background:#fff; border:1px solid #000; padding:1px 6px; border-radius:2px; font-weight:700;">
+                檢查中...
+              </span>
+            </div>
+            <div style="font-size:12px; color:#333; margin-bottom:10px; line-height:1.5;">
+              副帳號於群組發送指令觸發主機器人回傳課表，發送後 2.5 秒自動收回指令訊息；早晨輪值提醒亦會由副帳號直接於群組發送藍字標記 (@)。
+            </div>
+            <div class="settings-grid-row">
+              <div class="form-row">
+                <label class="form-label">推播機制</label>
+                <select id="inputSecondaryBotEnabled" class="form-control">
+                  <option value="0">停用 (使用主機器人官方推播)</option>
+                  <option value="1">啟用 (由副帳號發送指令回傳)</option>
+                </select>
+              </div>
+              <div class="form-row">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                  <label class="form-label" style="margin-bottom:0;">目標群組 (選擇已加入群組)</label>
+                  <button type="button" onclick="loadSecondaryBotGroupsList()" style="background:none; border:none; color:#000; font-size:11px; cursor:pointer; text-decoration:underline; padding:0;">
+                    重新整理群組
+                  </button>
+                </div>
+                <select id="selectSecondaryBotTarget" class="form-control" onchange="onSecondaryBotGroupSelect(this.value)">
+                  <option value="">-- 請選擇副帳號所在群組 --</option>
+                </select>
+                <input type="text" id="inputSecondaryBotTarget" class="form-control" placeholder="或直接指定群組名稱" style="margin-top:5px; font-size:12px;" />
+              </div>
+            </div>
+            <div style="display:flex; gap:6px; margin-top:8px; align-items:center; flex-wrap:wrap;">
+              <button type="button" class="add-btn" onclick="openSecondaryBotQrModal()" style="font-size:12px; padding:6px 12px;">
+                掃碼登入副帳號
+              </button>
+              <button type="button" class="sec-btn" onclick="handleSecondaryBotTestTrigger()" style="font-size:12px; padding:6px 12px;">
+                測試發送
+              </button>
+              <button type="button" class="sec-btn" onclick="handleSecondaryBotLogout()" style="font-size:12px; padding:6px 12px;">
+                登出副帳號
+              </button>
+              <button type="button" class="sec-btn" onclick="checkSecondaryBotStatusUI()" style="font-size:12px; padding:6px 10px;">
+                重新檢查
+              </button>
+            </div>
+          </div>
+
           <!-- 明日推播內容預覽區塊 (支援 LINE 卡片視覺與純文字) -->
           <div style="margin-top:10px;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
@@ -717,6 +767,44 @@
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
             新增提醒
           </button>
+        </div>
+
+        <!-- 自然語言智慧排人設定區塊 -->
+        <div class="seat-reminder-card" style="margin-bottom:14px; background:#fff;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <div style="font-weight:800; font-size:13.5px; color:#000;">
+              智慧排人自然語言設定
+            </div>
+            <span style="font-size:11px; color:#000; background:#fff; border:1px solid #000; padding:1px 6px; border-radius:2px; font-weight:700;">
+              AI 分析
+            </span>
+          </div>
+          <div style="font-size:12px; color:#333; margin-bottom:8px; line-height:1.5;">
+            輸入中文排班需求（如值日生、環境整潔、作業抽查等），系統將自動解析規則並建立提醒項目。
+          </div>
+          <div style="display:flex; gap:6px; margin-bottom:8px;">
+            <input type="text" id="srAiLogicInput" class="form-control" style="font-size:12.5px;"
+              placeholder="例：排平日值日生每天2人，從5號開始輪流，排除3號和18號，早上07:30提醒" />
+            <button type="button" class="add-btn" id="srAiApplyBtn" onclick="handleAiApplySeatReminder()"
+              style="padding:6px 14px; font-size:12px; white-space:nowrap;">
+              自動設定
+            </button>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:5px; align-items:center;">
+            <span style="font-size:11px; color:#555; font-weight:700;">範例：</span>
+            <button type="button" class="sec-btn" style="padding:2px 7px; font-size:11px;"
+              onclick="setSrAiLogicPrompt('幫我排平日值日生每天2人，從1號開始依序輪流，排除3號，早上 07:30 提醒')">
+              平日雙人值日生輪流
+            </button>
+            <button type="button" class="sec-btn" style="padding:2px 7px; font-size:11px;"
+              onclick="setSrAiLogicPrompt('排平日放學環境打掃3人，按照座號順序輪替，放學 16:00 提醒')">
+              放學3人打掃依序輪替
+            </button>
+            <button type="button" class="sec-btn" style="padding:2px 7px; font-size:11px;"
+              onclick="setSrAiLogicPrompt('每週五作業抽查5人，隨機抽籤不重複')">
+              週五作業抽查隨機抽
+            </button>
+          </div>
         </div>
 
         <!-- 座號提醒清單容器 -->
@@ -1030,6 +1118,55 @@
 
           <!-- 我的排名 -->
           <div class="lb-myrank" id="lbMyRank" style="display:none;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 副帳號掃碼登入彈窗 -->
+  <div class="modal-overlay" id="secBotQrModal" style="display:none; z-index:10006;">
+    <div class="modal-content" style="max-width:400px; width:92%; text-align:center;">
+      <div class="modal-header" style="justify-content:space-between; display:flex;">
+        <div style="text-align:left;">
+          <div class="modal-title" style="font-size:16px;">副帳號掃碼登入</div>
+          <div class="modal-week-indicator" id="secBotModalSub">Node.js 協定直接登入</div>
+        </div>
+        <button type="button" class="btn-close" onclick="closeSecondaryBotQrModal()">✕</button>
+      </div>
+
+      <div style="padding:14px 6px 6px;">
+        <div id="secBotQrLoading" style="padding:24px 0; color:#555;">
+          <div style="font-size:14px; font-weight:700; margin-bottom:6px;">正在請求 LINE 登入條碼...</div>
+          <div style="font-size:12px; color:#666;">初次連線約需 2 至 5 秒</div>
+        </div>
+
+        <div id="secBotQrBox" style="display:none;">
+          <div style="background:#fff; border:1px solid #000; padding:10px; display:inline-block; margin-bottom:10px;">
+            <img id="secBotQrImg" src="" alt="LINE QR Code" style="width:220px; height:220px; display:block;" />
+          </div>
+          <div style="font-size:13px; font-weight:700; color:#000; margin-bottom:6px;">
+            請使用副帳號之手機 LINE 掃描條碼
+          </div>
+          <div id="secBotPinBox" style="display:none; background:#f8fafc; border:1px solid #000; padding:8px; margin-top:8px;">
+            <div style="font-size:12px; color:#333; margin-bottom:3px;">若手機要求輸入驗證碼，請於 LINE 輸入：</div>
+            <div id="secBotPinCode" style="font-size:22px; font-weight:800; letter-spacing:4px; color:#000;">------</div>
+          </div>
+        </div>
+
+        <div id="secBotQrSuccess" style="display:none; padding:16px 0;">
+          <div style="font-size:15px; font-weight:800; color:#000; margin-bottom:4px;">副帳號登入成功</div>
+          <div id="secBotLoggedInUser" style="font-size:13px; color:#555;">已連線就緒</div>
+        </div>
+
+        <div id="secBotQrError" style="display:none; padding:14px 0; color:#dc2626; font-size:13px;"></div>
+
+        <div style="margin-top:14px; display:flex; justify-content:center; gap:8px;">
+          <button type="button" class="sec-btn" onclick="requestNewSecondaryBotQr()" style="font-size:12px; padding:6px 12px;">
+            重新整理條碼
+          </button>
+          <button type="button" class="add-btn" onclick="closeSecondaryBotQrModal()" style="font-size:12px; padding:6px 14px;">
+            完成關閉
+          </button>
         </div>
       </div>
     </div>

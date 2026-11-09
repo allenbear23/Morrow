@@ -398,7 +398,7 @@ function buildSeatReminderTextMessage(reminder, assignedList) {
   });
 
   if (reminder.content && reminder.content.trim()) {
-    text += `\n\n📌 任務說明：\n${reminder.content.trim()}`;
+    text += `\n\n任務說明：\n${reminder.content.trim()}`;
   }
 
   const message = {
@@ -524,7 +524,7 @@ function buildSeatReminderFlexMessage(reminder, assignedList, siteUrl = 'https:/
       contents: [
         {
           type: 'text',
-          text: '📌 今日排定名單：',
+          text: '今日排定名單：',
           size: 'sm',
           weight: 'bold',
           color: '#334155',
@@ -636,17 +636,64 @@ async function executeSeatReminder(id, options = { sendLine: true, dryRun: false
   }
 
   if (options.sendLine) {
-    const token = await getSetting('line_channel_access_token');
-    const groupId = await getSetting('line_group_id');
+    let secondaryBotSent = false;
+    const isSecondaryBotEnabled = (await getSetting('secondary_bot_enabled')) === '1';
 
-    if (!token || !groupId) {
-      throw new Error('未設定完整的 LINE Token 或目標 Group ID，無法推播');
+    // 1. 若啟用副帳號，優先以副帳號在群組發送具有官方藍字 @標記 (Mention) 的文字提醒
+    if (isSecondaryBotEnabled && reminder.send_format !== 'card') {
+      try {
+        const { sendViaSecondaryBot } = require('./secondaryBot');
+        const target = (await getSetting('secondary_bot_target')) || (await getSetting('line_group_id'));
+        if (target) {
+          let mentionMsg = `【${reminder.title}】\n今日排定人員：\n`;
+          const mentions = [];
+          assignedList.forEach((item, idx) => {
+            const atText = `@${item.name || (item.seat + '號')}`;
+            const start = mentionMsg.length;
+            mentionMsg += atText;
+            const end = mentionMsg.length;
+            mentionMsg += (item.name ? ` (${item.seat}號)` : '') + (idx < assignedList.length - 1 ? '、' : '');
+            if (item.userId && String(item.userId).startsWith('U')) {
+              mentions.push({
+                start,
+                end,
+                mid: String(item.userId).trim()
+              });
+            }
+          });
+
+          if (reminder.content && reminder.content.trim()) {
+            mentionMsg += `\n\n任務說明：\n${reminder.content.trim()}`;
+          }
+
+          const secRes = await sendViaSecondaryBot(target, mentionMsg, { mentions });
+          console.log(`[SeatReminder] 已由副帳號成功發送藍字標註提醒:`, secRes);
+          secondaryBotSent = true;
+        }
+      } catch (secErr) {
+        console.warn('[SeatReminder] 副帳號發送標註失敗，切換回主機官方 Push:', secErr.message);
+      }
     }
 
-    console.log('[SeatReminder] 推播 payload debug:');
-    console.log(JSON.stringify(messagesToSend, null, 2));
+    // 2. 官方主機器人推播：若副帳號已發送文字，則僅補發卡片；若未發送則發送完整 messagesToSend
+    let officialMessages = messagesToSend;
+    if (secondaryBotSent) {
+      officialMessages = reminder.send_format === 'both' ? [flexMessage] : [];
+    }
 
-    linePushResult = await sendLinePushMessage(token, groupId, messagesToSend);
+    if (officialMessages.length > 0) {
+      const token = await getSetting('line_channel_access_token');
+      const groupId = await getSetting('line_group_id');
+
+      if (!token || !groupId) {
+        throw new Error('未設定完整的 LINE Token 或目標 Group ID，無法推播');
+      }
+
+      console.log('[SeatReminder] 主機器人官方推播 payload debug:');
+      console.log(JSON.stringify(officialMessages, null, 2));
+
+      linePushResult = await sendLinePushMessage(token, groupId, officialMessages);
+    }
   }
 
   return {
@@ -687,6 +734,109 @@ async function setSeatReminderNextSeat(id, nextSeat) {
   return await getSeatReminderById(id);
 }
 
+/**
+ * 取得目標日預計排定的班級輪值名單（如值日生、排打掃等）
+ * 用於在每日主要課表卡片中一併呈現
+ */
+async function getScheduledDutiesForDate(targetDate = new Date()) {
+  const d = targetDate instanceof Date ? targetDate : new Date(targetDate);
+  const jsDay = d.getDay(); // 0 is Sun, 1 is Mon...
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const targetDateKey = `${yyyy}-${mm}-${dd}`;
+
+  const allReminders = await getAllSeatReminders();
+  const activeReminders = allReminders.filter(r => r.is_active === 1);
+
+  if (activeReminders.length === 0) return [];
+
+  // 比對 users 資料表取得座號對應之學生姓名
+  const users = await db.all('SELECT user_id, seat_number, display_name FROM users WHERE seat_number IS NOT NULL');
+  const userMap = new Map();
+  users.forEach(u => {
+    if (u.seat_number != null) {
+      const seatKey = parseInt(u.seat_number, 10);
+      if (!isNaN(seatKey)) {
+        userMap.set(seatKey, {
+          userId: u.user_id || null,
+          displayName: u.display_name || ''
+        });
+      }
+    }
+  });
+
+  const duties = [];
+
+  for (const reminder of activeReminders) {
+    const days = (reminder.schedule_days || '1,2,3,4,5')
+      .split(',')
+      .map(s => parseInt(s.trim(), 10))
+      .filter(n => !isNaN(n));
+
+    // 若目標日星期不在推播日中，則略過
+    if (!days.includes(jsDay)) continue;
+
+    const pool = getSeatPool(reminder.seat_min, reminder.seat_max, reminder.exclude_seats);
+    if (pool.length === 0) continue;
+
+    const count = Math.min(reminder.count_per_time || 1, pool.length);
+    const state = reminder.current_state || {};
+    let pickedSeats = [];
+
+    // 若該提醒當日已執行過，直接沿用當日已排定名單
+    if (state.last_assigned && state.last_assigned_date === targetDateKey) {
+      pickedSeats = state.last_assigned;
+    } else if (reminder.mode === 'order') {
+      // 依序輪替：預測下一次排定的號碼
+      let startIndex = 0;
+      if (state.next_seat !== undefined && state.next_seat !== null && String(state.next_seat).trim() !== '') {
+        const targetSeat = parseInt(state.next_seat, 10);
+        const idx = pool.indexOf(targetSeat);
+        startIndex = idx !== -1 ? idx : (pool.findIndex(s => s >= targetSeat) !== -1 ? pool.findIndex(s => s >= targetSeat) : 0);
+      } else if (state.last_seat !== undefined && state.last_seat !== null) {
+        const idx = pool.indexOf(state.last_seat);
+        if (idx !== -1) {
+          startIndex = (idx + 1) % pool.length;
+        }
+      }
+      for (let i = 0; i < count; i++) {
+        pickedSeats.push(pool[(startIndex + i) % pool.length]);
+      }
+    } else {
+      // 隨機或循環抽籤
+      if (Array.isArray(state.last_assigned) && state.last_assigned.length > 0) {
+        pickedSeats = state.last_assigned;
+      } else {
+        pickedSeats = pool.slice(0, count);
+      }
+    }
+
+    const assignedList = pickedSeats.map(seat => {
+      const matched = userMap.get(seat);
+      const name = matched ? matched.displayName : '';
+      return {
+        seat,
+        name,
+        label: name ? `${seat} 號 (${name})` : `${seat} 號`
+      };
+    });
+
+    duties.push({
+      id: reminder.id,
+      title: reminder.title,
+      content: reminder.content || '',
+      mode: reminder.mode,
+      modeLabel: reminder.mode_label || reminder.mode,
+      pickedSeats,
+      assignedList,
+      summaryText: `${reminder.title}：${assignedList.map(a => a.label).join('、')}`
+    });
+  }
+
+  return duties;
+}
+
 module.exports = {
   getAllSeatReminders,
   getSeatReminderById,
@@ -699,6 +849,7 @@ module.exports = {
   buildSeatReminderTextMessage,
   buildSeatReminderFlexMessage,
   executeSeatReminder,
+  getScheduledDutiesForDate,
   MODE_LABELS,
   FORMAT_LABELS
 };

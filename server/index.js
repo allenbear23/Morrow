@@ -29,6 +29,18 @@ const {
   setSeatReminderNextSeat,
   executeSeatReminder
 } = require('./seatReminders');
+const { parseSeatReminderLogicWithGemini } = require('./seatRemindersAi');
+const {
+  initSecondaryBot,
+  checkSecondaryBotStatus,
+  startSecondaryBotQrLogin,
+  getSecondaryBotQrStatus,
+  logoutSecondaryBot,
+  sendViaSecondaryBot,
+  triggerScheduleViaSecondaryBot,
+  getSecondaryBotJoinedGroups,
+  unsendSecondaryBotMessage
+} = require('./secondaryBot');
 const {
   sendLinePushMessage,
   sendLineReplyMessage,
@@ -1220,6 +1232,121 @@ app.post('/api/seat-reminders/:id/trigger', pushMessageLimiter, requireAdmin, as
   });
 }));
 
+// 9.2 Gemini 智慧排人設定 API (AI 解析排程邏輯並預覽或直接套用)
+app.post('/api/seat-reminders/ai-plan', writeMutationLimiter, requireAdmin, asyncHandler(async (req, res) => {
+  const instruction = req.body && req.body.instruction;
+  if (!instruction || !String(instruction).trim()) {
+    return res.status(400).json({ success: false, error: '請提供排人邏輯（例如：幫我排平日值日生每天2人，從5號開始輪，排除3號和18號，早上 07:30 提醒）' });
+  }
+
+  const plannedSetting = await parseSeatReminderLogicWithGemini(instruction);
+  res.json({
+    success: true,
+    data: plannedSetting,
+    message: 'Gemini 已成功分析排人邏輯！'
+  });
+}));
+
+app.post('/api/seat-reminders/ai-apply', writeMutationLimiter, requireAdmin, asyncHandler(async (req, res) => {
+  const instruction = req.body && req.body.instruction;
+  if (!instruction || !String(instruction).trim()) {
+    return res.status(400).json({ success: false, error: '請提供排人邏輯（例如：幫我排平日值日生每天2人，從5號開始輪，排除3號和18號，早上 07:30 提醒）' });
+  }
+
+  const planned = await parseSeatReminderLogicWithGemini(instruction);
+
+  let resultItem = null;
+  if (planned.action === 'update' && planned.target_id) {
+    resultItem = await updateSeatReminder(planned.target_id, planned);
+  } else {
+    resultItem = await createSeatReminder(planned);
+  }
+
+  await initSeatRemindersScheduler();
+
+  res.json({
+    success: true,
+    data: resultItem,
+    plan: planned,
+    message: `Gemini 已成功為您設定「${resultItem.title}」！`
+  });
+}));
+
+// 9.3 副機器人 (Secondary Bot) 自動化聯動 API (管理員專用)
+app.get('/api/secondary-bot/status', requireAdmin, asyncHandler(async (req, res) => {
+  const status = await checkSecondaryBotStatus();
+  res.json({ success: true, data: status });
+}));
+
+app.get('/api/secondary-bot/login-qr', requireAdmin, asyncHandler(async (req, res) => {
+  const force = req.query.force === '1' || req.query.force === 'true';
+  const data = await startSecondaryBotQrLogin(force);
+  res.json({ success: true, data });
+}));
+
+app.get('/api/secondary-bot/poll-status', requireAdmin, asyncHandler(async (req, res) => {
+  const data = await getSecondaryBotQrStatus();
+  res.json({ success: true, data });
+}));
+
+app.get('/api/secondary-bot/groups', requireAdmin, asyncHandler(async (req, res) => {
+  const groups = await getSecondaryBotJoinedGroups();
+  res.json({ success: true, data: groups });
+}));
+
+app.post('/api/secondary-bot/logout', requireAdmin, asyncHandler(async (req, res) => {
+  const result = await logoutSecondaryBot();
+  res.json({ success: true, data: result, message: '副機器人已成功登出並清除 Token' });
+}));
+
+app.post('/api/secondary-bot/trigger', requireAdmin, asyncHandler(async (req, res) => {
+  try {
+    const target = req.body && req.body.target;
+    console.log('[SecondaryBot Trigger] 收到測試發送請求，指定目標:', target);
+    const result = await triggerScheduleViaSecondaryBot({ target, force: true });
+    if (result.skipped) {
+      return res.status(400).json({
+        success: false,
+        error: `發送略過：副帳號自動推播未啟用 (原因: ${result.reason})`
+      });
+    }
+    res.json({
+      success: true,
+      data: result,
+      message: `已由副帳號成功向「${result.target || target}」發送查詢指令，主機器人已回傳課表！`
+    });
+  } catch (err) {
+    console.error('[SecondaryBot Trigger] 失敗錯誤:', err);
+    res.status(500).json({
+      success: false,
+      error: `副帳號發送失敗：${err.message || String(err)}`
+    });
+  }
+}));
+
+app.post('/api/secondary-bot/send', writeMutationLimiter, requireAdmin, asyncHandler(async (req, res) => {
+  const target = req.body && req.body.target;
+  const message = req.body && req.body.message;
+  if (!target || !message) {
+    return res.status(400).json({ success: false, error: '請提供目標群組名稱與訊息文字' });
+  }
+  const result = await sendViaSecondaryBot(target, message);
+  res.json({
+    success: true,
+    data: result,
+    message: `副機器人已成功發送訊息至「${target}」！`
+  });
+}));
+
+app.post('/api/secondary-bot/unsend', requireAdmin, asyncHandler(async (req, res) => {
+  const { messageId } = req.body || {};
+  if (!messageId) {
+    return res.status(400).json({ success: false, error: '請提供要收回的 messageId' });
+  }
+  const ok = await unsendSecondaryBotMessage(messageId);
+  res.json({ success: ok, message: ok ? '訊息已收回' : '訊息收回失敗' });
+}));
+
 // 輔助函式：記錄或更新已加入的 LINE 群組資訊
 async function recordLineGroup(token, groupId) {
   if (!groupId) return;
@@ -1669,6 +1796,8 @@ app.get('/confirm-task', (req, res) => {
   res.sendFile(path.join(__dirname, '../public/confirm-task.html'));
 });
 
+const processedWebhookTokens = new Set();
+
 // 10. LINE Webhook (防惡意洪水攻擊限流，支援群組查詢指令與 AI 偵測)
 app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
   const settings = await getSettings();
@@ -1697,6 +1826,17 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
     `, [key, value]);
 
     for (const evt of events) {
+      if (evt.replyToken) {
+        if (processedWebhookTokens.has(evt.replyToken)) {
+          console.warn(`[LINE Webhook] 略過重複之 replyToken 事件: ${evt.replyToken}`);
+          continue;
+        }
+        processedWebhookTokens.add(evt.replyToken);
+        if (processedWebhookTokens.size > 500) {
+          const first = processedWebhookTokens.values().next().value;
+          processedWebhookTokens.delete(first);
+        }
+      }
       const source = evt.source || {};
       const groupId = source.groupId || source.roomId;
 
@@ -1781,6 +1921,16 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
             try {
               const data = await getTomorrowScheduleData();
               await sendLineReplyMessage(token, evt.replyToken, data.flexMessage);
+
+              // 記錄免額度回覆並更新當日發送標記
+              const twNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Taipei' }));
+              const twYear = twNow.getFullYear();
+              const twMonth = String(twNow.getMonth() + 1).padStart(2, '0');
+              const twDate = String(twNow.getDate()).padStart(2, '0');
+              const todayKey = `${twYear}-${twMonth}-${twDate}`;
+              await upsertSetting('last_daily_schedule_date', todayKey);
+              settings.last_daily_schedule_date = todayKey;
+              await recordPushLog({ targetId: groupId, messageType: 'secondary_bot_reply', status: 'success' });
             } catch (err) {
               console.error('[LINE Webhook] 課表查詢卡片回覆失敗:', err.message);
             }
@@ -2110,6 +2260,8 @@ app.get(/^(?!\/api).*/, (req, res) => {
 app.listen(PORT, async () => {
   console.log(`[Server] 安全強化後端服務已啟動於 http://localhost:${PORT}`);
   await initScheduler();
+  // 開機自動嘗試以持久化 Token 登入副機器人 (不阻塞啟動)
+  initSecondaryBot().catch(err => console.warn('[SecondaryBot] 初始化警告:', err.message));
   // 開機回填既有 todos 的貢獻分數 (不阻塞啟動)
   backfillContributions().catch(err => console.warn('[Contributions] 回填失敗:', err.message));
 });

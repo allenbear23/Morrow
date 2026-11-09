@@ -10,7 +10,10 @@ const ENV_MAP = {
   is_active: 'LINE_IS_ACTIVE',
   site_url: 'SITE_URL',
   weather_enabled: 'WEATHER_ENABLED',
-  weather_location: 'WEATHER_LOCATION'
+  weather_location: 'WEATHER_LOCATION',
+  secondary_bot_url: 'SECONDARY_BOT_URL',
+  secondary_bot_target: 'SECONDARY_BOT_TARGET',
+  secondary_bot_enabled: 'SECONDARY_BOT_ENABLED'
 };
 
 async function getSetting(key) {
