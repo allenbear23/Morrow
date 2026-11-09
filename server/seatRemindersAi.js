@@ -1,5 +1,14 @@
 const { getSetting } = require('./config');
-const { getAllSeatReminders } = require('./seatReminders');
+const {
+  getAllSeatReminders,
+  getSeatReminderById,
+  createSeatReminder,
+  updateSeatReminder,
+  deleteSeatReminder,
+  resetSeatReminderState,
+  setSeatReminderNextSeat
+} = require('./seatReminders');
+const { getUsersList } = require('./security');
 const db = require('./db');
 
 /**
@@ -30,12 +39,121 @@ async function getPreferredGeminiModel(apiKey) {
 }
 
 /**
+ * Gemini Tools 函式宣告列表
+ */
+const SEAT_REMINDER_TOOLS = [
+  {
+    name: 'list_seat_reminders',
+    description: '查詢目前系統中所有的座號提醒排程（包含各項目的 ID、名稱、任務內容、模式、每次人數、推播時間、星期、下次起始座號、排除座號與啟用狀態）。',
+    parameters: {
+      type: 'object',
+      properties: {}
+    }
+  },
+  {
+    name: 'get_student_roster',
+    description: '查詢班級目前的學生名冊（包含座號與姓名對照表），當使用者以學生姓名（例如小明、王大明）要求排定或排除時，請務必先透過此工具查出其座號。',
+    parameters: {
+      type: 'object',
+      properties: {}
+    }
+  },
+  {
+    name: 'create_seat_reminder',
+    description: '建立一個新的座號提醒/輪值項目。',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: '提醒名稱（例如：今日值日生、放學大掃除、作業抽查、午餐抬餐）' },
+        content: { type: 'string', description: '任務內容與職責說明（例如：負責擦黑板與開關門窗）' },
+        mode: {
+          type: 'string',
+          enum: ['order', 'random', 'random_cycle'],
+          description: '輪替模式：order（按座號依序循環）、random_cycle（循環抽籤不重複，抽完一輪才重置）、random（每次純隨機抽籤）'
+        },
+        count_per_time: { type: 'integer', description: '每次選取人數（預設 1，範圍 1~20）' },
+        seat_min: { type: 'integer', description: '最小座號（預設 1）' },
+        seat_max: { type: 'integer', description: '最大座號（預設 45 或班級最大座號）' },
+        exclude_seats: { type: 'string', description: '排除的座號（以逗號分隔，例如 "3, 18, 25"；若無則為 ""）' },
+        next_seat: { type: 'integer', description: '若為順序輪替 (order)，指定下次預計起始座號（預設 1）' },
+        schedule_time: { type: 'string', description: '每日提醒時間（24小時制 HH:MM 格式，例如 "07:30"、"16:00"）' },
+        schedule_days: {
+          type: 'string',
+          description: '推播星期（數字以逗號分隔，0=週日, 1=週一, 2=週二, 3=週三, 4=週四, 5=週五, 6=週六。平日上課日請填 "1,2,3,4,5"，每天填 "0,1,2,3,4,5,6"）'
+        },
+        send_format: {
+          type: 'string',
+          enum: ['text', 'both', 'card'],
+          description: '發送格式（推薦 text，支援副帳號官方藍字@標記）'
+        }
+      },
+      required: ['title']
+    }
+  },
+  {
+    name: 'update_seat_reminder',
+    description: '修改現有座號提醒項目的設定參數。',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'integer', description: '要修改的提醒項目 ID' },
+        title: { type: 'string', description: '提醒名稱' },
+        content: { type: 'string', description: '任務說明' },
+        mode: { type: 'string', enum: ['order', 'random', 'random_cycle'], description: '輪替模式' },
+        count_per_time: { type: 'integer', description: '每次人數' },
+        seat_min: { type: 'integer', description: '最小座號' },
+        seat_max: { type: 'integer', description: '最大座號' },
+        exclude_seats: { type: 'string', description: '排除座號' },
+        schedule_time: { type: 'string', description: '提醒時間 (HH:MM)' },
+        schedule_days: { type: 'string', description: '推播星期 (例如 "1,2,3,4,5")' },
+        send_format: { type: 'string', enum: ['text', 'both', 'card'] },
+        is_active: { type: 'integer', description: '1 為啟用，0 為停用' }
+      },
+      required: ['id']
+    }
+  },
+  {
+    name: 'set_reminder_next_seat',
+    description: '指定特定輪替提醒項目的「下次預計起始座號」（僅適用於順序輪替 order 模式）。',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'integer', description: '提醒項目 ID' },
+        next_seat: { type: 'integer', description: '指定的下次起始座號' }
+      },
+      required: ['id', 'next_seat']
+    }
+  },
+  {
+    name: 'delete_seat_reminder',
+    description: '刪除指定的座號提醒項目。',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'integer', description: '要刪除的提醒項目 ID' }
+      },
+      required: ['id']
+    }
+  },
+  {
+    name: 'reset_reminder_state',
+    description: '重置指定提醒項目的歷史抽籤紀錄或輪值進度。',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'integer', description: '要重設的提醒項目 ID' }
+      },
+      required: ['id']
+    }
+  }
+];
+
+/**
  * 規則輔助備用解析器 (當未設定 Gemini API Key 或 API 逾時時之高可用保底)
  */
 function ruleBasedFallbackParse(text, maxSeat = 45) {
   const t = String(text || '').trim();
 
-  // 1. 標題與預設任務
   let title = '班級輪值提醒';
   let content = '請依照排定座號執行任務。';
   if (/值日/i.test(t)) {
@@ -52,7 +170,6 @@ function ruleBasedFallbackParse(text, maxSeat = 45) {
     content = '中午第4節下課請前往餐梯領取班級午餐餐桶。';
   }
 
-  // 2. 模式
   let mode = 'order';
   if (/不重複|循環/i.test(t)) {
     mode = 'random_cycle';
@@ -60,7 +177,6 @@ function ruleBasedFallbackParse(text, maxSeat = 45) {
     mode = 'random';
   }
 
-  // 3. 每次人數
   let count = 1;
   const countMatch = t.match(/(\d+|一|二|兩|三|四|五|六|七|八|九|十)\s*(?:個)?人/);
   if (countMatch) {
@@ -71,14 +187,12 @@ function ruleBasedFallbackParse(text, maxSeat = 45) {
     count = 2;
   }
 
-  // 4. 起始座號
   let nextSeat = 1;
   const nextMatch = t.match(/(?:從|由)\s*(\d+)\s*號/);
   if (nextMatch) {
     nextSeat = parseInt(nextMatch[1], 10) || 1;
   }
 
-  // 5. 排除座號
   let excludeSeats = '';
   const excludeMatch = t.match(/(?:排除|除外|扣除|不含)\s*([0-9\s,，和與及到\-號]+)/);
   if (excludeMatch) {
@@ -88,7 +202,6 @@ function ruleBasedFallbackParse(text, maxSeat = 45) {
     }
   }
 
-  // 6. 時間
   let time = /打掃|放學/i.test(t) ? '16:00' : '07:30';
   const timeMatch = t.match(/(\d{1,2})[:：](\d{2})/);
   if (timeMatch) {
@@ -103,7 +216,6 @@ function ruleBasedFallbackParse(text, maxSeat = 45) {
     }
   }
 
-  // 7. 推播星期
   let days = '1,2,3,4,5';
   if (/平日|上課日|平日上課/i.test(t)) {
     days = '1,2,3,4,5';
@@ -135,17 +247,245 @@ function ruleBasedFallbackParse(text, maxSeat = 45) {
 }
 
 /**
- * 以 Gemini 自動解析使用者輸入的排人/排值日生/打掃等自然語言邏輯
- * @param {string} userInstruction 使用者自然語言邏輯
- * @param {object} context 額外上下文（如既有提醒清單、學生名單等）
+ * 執行 Agent 工具調用
  */
-async function parseSeatReminderLogicWithGemini(userInstruction, context = {}) {
+async function dispatchToolCall(name, args, actionLogs) {
+  try {
+    switch (name) {
+      case 'list_seat_reminders': {
+        const list = await getAllSeatReminders();
+        const simplified = list.map(r => ({
+          id: r.id,
+          title: r.title,
+          content: r.content,
+          mode: r.mode,
+          count_per_time: r.count_per_time,
+          schedule_time: r.schedule_time,
+          schedule_days: r.schedule_days,
+          exclude_seats: r.exclude_seats,
+          seat_min: r.seat_min,
+          seat_max: r.seat_max,
+          next_seat: r.current_state ? (typeof r.current_state === 'string' ? JSON.parse(r.current_state || '{}').next_seat : r.current_state.next_seat) : null,
+          is_active: r.is_active
+        }));
+        return { success: true, count: simplified.length, reminders: simplified };
+      }
+
+      case 'get_student_roster': {
+        let users = [];
+        try {
+          users = await getUsersList();
+        } catch (e) {
+          const rows = await db.all('SELECT user_id, display_name, real_name, seat_number FROM users ORDER BY seat_number ASC');
+          users = rows || [];
+        }
+        const roster = users
+          .filter(u => u.seat_number != null)
+          .map(u => ({
+            seat_number: u.seat_number,
+            name: u.real_name || u.display_name || `座號 ${u.seat_number}`,
+            userId: u.user_id
+          }));
+        return { success: true, total: roster.length, roster };
+      }
+
+      case 'create_seat_reminder': {
+        const item = await createSeatReminder(args);
+        actionLogs.push({ action: 'create', id: item.id, title: item.title, details: args });
+        return { success: true, created_id: item.id, item };
+      }
+
+      case 'update_seat_reminder': {
+        const item = await updateSeatReminder(args.id, args);
+        actionLogs.push({ action: 'update', id: item.id, title: item.title, details: args });
+        return { success: true, updated_id: item.id, item };
+      }
+
+      case 'set_reminder_next_seat': {
+        const item = await setSeatReminderNextSeat(args.id, args.next_seat);
+        actionLogs.push({ action: 'set_next_seat', id: item.id, title: item.title, next_seat: args.next_seat });
+        return { success: true, id: item.id, next_seat: args.next_seat, item };
+      }
+
+      case 'delete_seat_reminder': {
+        const existing = await getSeatReminderById(args.id);
+        const title = existing ? existing.title : `ID ${args.id}`;
+        await deleteSeatReminder(args.id);
+        actionLogs.push({ action: 'delete', id: args.id, title });
+        return { success: true, deleted_id: args.id };
+      }
+
+      case 'reset_reminder_state': {
+        const item = await resetSeatReminderState(args.id);
+        actionLogs.push({ action: 'reset_state', id: item.id, title: item.title });
+        return { success: true, id: item.id };
+      }
+
+      default:
+        return { error: `未知的工具名稱: ${name}` };
+    }
+  } catch (err) {
+    return { error: err.message || String(err) };
+  }
+}
+
+/**
+ * 完整 Agent 調用迴圈（Function Calling Loop）
+ */
+async function runSeatRemindersAgent(userInstruction) {
   const cleanInstruction = String(userInstruction || '').trim();
   if (!cleanInstruction) {
-    throw new Error('請輸入排人邏輯（例如：「幫我排平日值日生每天2人，從5號開始輪流，排除3號和18號，早上 07:30 提醒」）');
+    throw new Error('請輸入排程指令');
   }
 
-  // 取得目前班級學生座號最大值與已有提醒項目，協助 AI 精準對齊
+  const apiKey = await getGeminiApiKey();
+  const actionLogs = [];
+
+  // 若無 API Key，直接採用保底規則執行
+  if (!apiKey) {
+    console.log('[SeatReminders AI] 無 Gemini API Key，採用規則解析器保底');
+    const fallbackPlan = ruleBasedFallbackParse(cleanInstruction);
+    const created = await createSeatReminder(fallbackPlan);
+    actionLogs.push({ action: 'create', id: created.id, title: created.title });
+    return {
+      success: true,
+      summary: fallbackPlan.summary,
+      actionLogs,
+      plan: fallbackPlan
+    };
+  }
+
+  const modelInfo = await getPreferredGeminiModel(apiKey);
+  const endpoint = `https://generativelanguage.googleapis.com/${modelInfo.version}/models/${modelInfo.name}:generateContent?key=${apiKey}`;
+
+  const systemInstructionText = `你是一個班級座號輪值排程 AI 助理。
+你擁有系統中操作座號提醒排程與名冊的完整工具。
+當使用者提出排程要求時，請依據需求主動調用工具完成任務。
+
+工作指引：
+1. 若使用者提及修改、刪除、重置、設定特定號碼，或有指名現有提醒，可先呼叫 list_seat_reminders 確認現有項目與 ID。
+2. 若使用者以人名（如「排除小明」、「讓王大明輪值」）指定，可先呼叫 get_student_roster 查明對應座號。
+3. 若使用者要求新增或修改提醒：
+   - 模式包含 order（順序輪替）、random_cycle（循環不重複抽籤）、random（純隨機抽籤）。
+   - 推播時間必須為 HH:MM 24小時制（如 07:30 或 16:00）。
+   - 推播星期以逗號分隔（平日為 "1,2,3,4,5"，每天為 "0,1,2,3,4,5,6"）。
+   - 排除座號以逗號分隔（例如 "3, 18"）。
+   - 格式預設推薦 "text"，支援官方藍字 @ 標註。
+4. 執行完畢後，請用理性、簡短的繁體中文說明已完成的操作，不要使用任何表情符號，不要輸出多餘的廢話。`;
+
+  const contents = [
+    {
+      role: 'user',
+      parts: [{ text: cleanInstruction }]
+    }
+  ];
+
+  const toolsPayload = [
+    {
+      function_declarations: SEAT_REMINDER_TOOLS
+    }
+  ];
+
+  let turns = 0;
+  const maxTurns = 6;
+  let finalSummary = '';
+
+  while (turns < maxTurns) {
+    turns++;
+
+    const payload = {
+      system_instruction: {
+        parts: [{ text: systemInstructionText }]
+      },
+      contents,
+      tools: toolsPayload,
+      generationConfig: {
+        temperature: 0.1
+      }
+    };
+
+    let resp;
+    try {
+      resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+    } catch (netErr) {
+      console.warn('[SeatReminders AI Agent] 網路異常:', netErr.message);
+      break;
+    }
+
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      console.warn(`[SeatReminders AI Agent] API 回應失敗 (${resp.status}): ${errText}`);
+      break;
+    }
+
+    const data = await resp.json();
+    const candidate = data?.candidates?.[0];
+    if (!candidate || !candidate.content) {
+      break;
+    }
+
+    const modelParts = candidate.content.parts || [];
+    contents.push({
+      role: 'model',
+      parts: modelParts
+    });
+
+    // 檢查是否有 functionCall
+    const functionCalls = modelParts.filter(p => p.functionCall);
+    if (functionCalls.length === 0) {
+      // 模型給出了最終文字回覆
+      const textPart = modelParts.find(p => p.text);
+      if (textPart && textPart.text) {
+        finalSummary = textPart.text.trim();
+      }
+      break;
+    }
+
+    // 依序執行工具調用
+    const responseParts = [];
+    for (const fc of functionCalls) {
+      const { name, args } = fc.functionCall;
+      const toolResult = await dispatchToolCall(name, args || {}, actionLogs);
+      responseParts.push({
+        functionResponse: {
+          name,
+          response: toolResult
+        }
+      });
+    }
+
+    // 推入工具回應以進入下一輪
+    contents.push({
+      role: 'function',
+      parts: responseParts
+    });
+  }
+
+  // 若經過 Agent 未執行任何操作且無最終回覆，啟用規則保底解析並建立
+  if (actionLogs.length === 0 && !finalSummary) {
+    console.log('[SeatReminders AI Agent] Agent 未產出操作，切換規則保底');
+    const fallbackPlan = ruleBasedFallbackParse(cleanInstruction);
+    const created = await createSeatReminder(fallbackPlan);
+    actionLogs.push({ action: 'create', id: created.id, title: created.title });
+    finalSummary = fallbackPlan.summary;
+  }
+
+  return {
+    success: true,
+    summary: finalSummary || (actionLogs.length > 0 ? `已成功完成 ${actionLogs.length} 項操作。` : '操作已完成。'),
+    actionLogs
+  };
+}
+
+/**
+ * 舊版相容介面（向下相容 /api/seat-reminders/ai-plan 與 fallback）
+ */
+async function parseSeatReminderLogicWithGemini(userInstruction) {
+  const cleanInstruction = String(userInstruction || '').trim();
   let maxSeatNumber = 45;
   try {
     const users = await db.all('SELECT seat_number FROM users WHERE seat_number IS NOT NULL');
@@ -157,154 +497,12 @@ async function parseSeatReminderLogicWithGemini(userInstruction, context = {}) {
     }
   } catch (e) {}
 
-  const apiKey = await getGeminiApiKey();
-  if (!apiKey) {
-    // 降級使用規則解析保底，確保完全可用
-    console.log('[SeatReminders AI] 未設定 GEMINI_API_KEY，啟用智慧規則保底解析');
-    return ruleBasedFallbackParse(cleanInstruction, maxSeatNumber);
-  }
-
-  const existingReminders = (await getAllSeatReminders()).map(r => ({
-    id: r.id,
-    title: r.title,
-    mode: r.mode,
-    count_per_time: r.count_per_time,
-    schedule_time: r.schedule_time,
-    schedule_days: r.schedule_days
-  }));
-
-  const systemPrompt = `你是一個班級座號提醒排程設定專家。
-你的任務是將使用者提供的自然語言「排人 / 排值日生 / 排打掃 / 抽籤」邏輯，轉化為系統嚴格所需的設定參數 JSON。
-
-【班級資訊與上下文】：
-- 目前班級座號範圍大約為：1 ~ ${maxSeatNumber} 號
-- 系統中現有的提醒項目清單：${JSON.stringify(existingReminders)}
-
-【排程欄位規範】：
-1. action: "create" (建立新提醒) 或 "update" (修改現有提醒，若使用者的指令是針對已存在的項目如「修改值日生為...」)
-2. target_id: 若 action 為 "update"，填寫現有提醒的 id；若為 "create" 則填 null
-3. title: 提醒名稱（字串，如 "今日值日生"、"環境整潔打掃"、"作業抽查"、"午餐抬餐人員" 等）
-4. content: 任務內容說明（字串，若使用者未特別描述，請根據職責生成簡明具體的提示，例如 "負責擦黑板、維護教室整潔"、"放學負責掃地倒垃圾"）
-5. mode: "order"（依序輪替 1->2->3循環）、"random"（每次純隨機抽籤）、"random_cycle"（循環抽籤不重複抽完一輪才重置）
-   - 若使用者提到「輪流」、「依序」、「照順序」、「輪替」，選擇 "order"
-   - 若使用者提到「抽籤」、「隨機」、「不要重複」，選擇 "random_cycle" 或 "random"
-6. count_per_time: 每次選取人數（整數，通常為 1、2、3 等，範圍 1~20，若未提及預設 1 或 2）
-7. seat_min: 座號最小值（整數，預設 1）
-8. seat_max: 座號最大值（整數，預設 ${maxSeatNumber}）
-9. exclude_seats: 排除的座號（以逗號分隔的字串，例如 "3, 18, 25"，若無則為 ""）
-10. next_seat: 若為 order 且有指定起始號碼（例如「從5號開始」），填入整數（如 5）；若未提及預設填 seat_min
-11. schedule_time: 定時發送時間，必須為 "HH:MM" 24小時制格式（例如 "07:30"、"16:00"、"12:30"；若未指定值日生預設 "07:30"，打掃預設 "16:00"）
-12. schedule_days: 推播星期，以逗號分隔數字（0=日, 1=一, 2=二, 3=三, 4=四, 5=五, 6=六）
-    - 平日 / 上課日 / 週一到週五: "1,2,3,4,5"
-    - 每天: "0,1,2,3,4,5,6"
-    - 特定星期: 例如週五為 "5"，週二與週四為 "2,4"
-13. send_format: "text" (文字提醒支援@標註，預設推薦), "both" (文字+卡片), "card" (僅視覺卡片)
-14. summary: 簡短的繁體中文一句話總結（例如：「已設定平日 07:30 依序輪替 2 位值日生，排除 3、18 號，從 5 號開始輪。」）
-
-【輸出格式】：
-請直接輸出單一合法的 JSON 物件，勿包含 Markdown 代碼標籤（例如 \`\`\`json），亦勿包含任何多餘文字。`;
-
-  const modelInfo = await getPreferredGeminiModel(apiKey);
-  const endpoint = `https://generativelanguage.googleapis.com/${modelInfo.version}/models/${modelInfo.name}:generateContent?key=${apiKey}`;
-
-  const payload = {
-    system_instruction: {
-      parts: [{ text: systemPrompt }]
-    },
-    contents: [
-      {
-        role: 'user',
-        parts: [{ text: cleanInstruction }]
-      }
-    ],
-    generationConfig: {
-      temperature: 0.1,
-      response_mime_type: 'application/json'
-    }
-  };
-
-  let data;
-  try {
-    const resp = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-
-    if (!resp.ok) {
-      console.warn(`[SeatReminders AI] Gemini API 回應異常 (${resp.status})，切換至智慧規則解析`);
-      return ruleBasedFallbackParse(cleanInstruction, maxSeatNumber);
-    }
-    data = await resp.json();
-  } catch (err) {
-    console.warn('[SeatReminders AI] 呼叫 Gemini 網路失敗，切換至智慧規則解析:', err.message);
-    return ruleBasedFallbackParse(cleanInstruction, maxSeatNumber);
-  }
-
-  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-  if (!rawText) {
-    return ruleBasedFallbackParse(cleanInstruction, maxSeatNumber);
-  }
-
-  let parsed = null;
-  try {
-    const cleaned = rawText.replace(/```json/gi, '').replace(/```/g, '').trim();
-    parsed = JSON.parse(cleaned);
-  } catch (err) {
-    return ruleBasedFallbackParse(cleanInstruction, maxSeatNumber);
-  }
-
-  // 防呆與預設值正規化
-  const seatMin = Math.max(1, parseInt(parsed.seat_min, 10) || 1);
-  const seatMax = Math.max(seatMin, parseInt(parsed.seat_max, 10) || maxSeatNumber);
-  const countPerTime = Math.max(1, Math.min(20, parseInt(parsed.count_per_time, 10) || 1));
-  const mode = ['order', 'random', 'random_cycle'].includes(parsed.mode) ? parsed.mode : 'order';
-
-  let nextSeat = parseInt(parsed.next_seat, 10);
-  if (isNaN(nextSeat) || nextSeat < seatMin || nextSeat > seatMax) {
-    nextSeat = seatMin;
-  }
-
-  let scheduleTime = String(parsed.schedule_time || '07:30').trim();
-  if (!/^\d{1,2}:\d{2}$/.test(scheduleTime)) {
-    scheduleTime = '07:30';
-  } else {
-    const [h, m] = scheduleTime.split(':');
-    scheduleTime = `${String(parseInt(h, 10)).padStart(2, '0')}:${m}`;
-  }
-
-  let scheduleDays = String(parsed.schedule_days || '1,2,3,4,5').trim();
-  const validDays = scheduleDays.split(/[,，\s]+/).filter(d => ['0', '1', '2', '3', '4', '5', '6'].includes(d));
-  if (validDays.length === 0) {
-    scheduleDays = '1,2,3,4,5';
-  } else {
-    scheduleDays = Array.from(new Set(validDays)).join(',');
-  }
-
-  const sendFormat = ['text', 'both', 'card'].includes(parsed.send_format) ? parsed.send_format : 'text';
-
-  const normalizedResult = {
-    action: parsed.action === 'update' ? 'update' : 'create',
-    target_id: parsed.target_id ? parseInt(parsed.target_id, 10) : null,
-    title: String(parsed.title || '班級座號提醒').trim(),
-    content: String(parsed.content || '').trim(),
-    mode,
-    count_per_time: countPerTime,
-    seat_min: seatMin,
-    seat_max: seatMax,
-    exclude_seats: String(parsed.exclude_seats || '').trim(),
-    next_seat: nextSeat,
-    schedule_time: scheduleTime,
-    schedule_days: scheduleDays,
-    send_format: sendFormat,
-    is_active: 1,
-    summary: String(parsed.summary || `已設定「${parsed.title}」排程`).trim()
-  };
-
-  return normalizedResult;
+  return ruleBasedFallbackParse(cleanInstruction, maxSeatNumber);
 }
 
 module.exports = {
+  runSeatRemindersAgent,
   parseSeatReminderLogicWithGemini,
-  getGeminiApiKey
+  getGeminiApiKey,
+  SEAT_REMINDER_TOOLS
 };

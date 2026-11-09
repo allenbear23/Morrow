@@ -1109,7 +1109,7 @@
     let currentWeek = ACTUAL_CURRENT_WEEK;              // 目前使用者正在查看的週次
     let todosData = {};
     let currentSlotKey = null;
-    let systemSettings = { remind_time: '17:00', is_active: '1' };
+    let systemSettings = { remind_time: '15:00', is_active: '1' };
 
     // 本地儲存載入
     try {
@@ -2453,7 +2453,7 @@
         warnBar.style.display = "none";
       } else if (diffDays === 1) {
         relTag.className = "modal-date-tag tag-is-next-week";
-        relTag.innerText = "明天 (今日17:00推播)";
+        relTag.innerText = "明天 (今日15:00推播)";
         warnBar.style.display = "none";
       } else if (currentWeek === ACTUAL_CURRENT_WEEK) {
         relTag.className = "modal-date-tag tag-is-current-week";
@@ -2775,7 +2775,7 @@
           }
           const json = await res.json();
           if (json.success && json.data) {
-            document.getElementById("inputRemindTime").value = json.data.remind_time || "17:00";
+            document.getElementById("inputRemindTime").value = json.data.remind_time || "15:00";
             document.getElementById("inputIsActive").value = json.data.is_active || "1";
 
             const weatherEnabledEl = document.getElementById("inputWeatherEnabled");
@@ -4031,9 +4031,18 @@
         if (json.success) {
           if (input) input.value = "";
           await loadSeatRemindersList();
-          const plan = json.plan || {};
-          const modeLabel = plan.mode === 'order' ? '依序輪替' : (plan.mode === 'random_cycle' ? '循環抽籤' : '隨機抽籤');
-          const msg = `${json.message}\n\n模式：${modeLabel}\n每次：${plan.count_per_time} 人\n時間：${plan.schedule_time}\n說明：${plan.summary || ''}`;
+          let msg = json.message || "Gemini 已完成操作。";
+          if (json.actionLogs && json.actionLogs.length > 0) {
+            const logSummary = json.actionLogs.map(l => {
+              if (l.action === 'create') return `新增提醒：${l.title}`;
+              if (l.action === 'update') return `修改提醒：${l.title}`;
+              if (l.action === 'set_next_seat') return `指定起始號碼：${l.title} (下次 ${l.next_seat} 號)`;
+              if (l.action === 'delete') return `刪除提醒：${l.title}`;
+              if (l.action === 'reset_state') return `重置進度：${l.title}`;
+              return `${l.action}：${l.title || ''}`;
+            }).join('\n');
+            msg = `${msg}\n\n已執行操作：\n${logSummary}`;
+          }
           await customAlert(msg, "Gemini 設定完成");
         } else {
           await customAlert("Gemini 分析設定失敗：" + (json.error || "未知錯誤"), "設定失敗");

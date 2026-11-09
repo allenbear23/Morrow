@@ -1124,7 +1124,12 @@ async function initScheduler() {
     return;
   }
 
-  const remindTime = await getSetting('remind_time') || '17:00';
+  let remindTime = await getSetting('remind_time') || '15:00';
+  if (remindTime === '17:00') {
+    remindTime = '15:00';
+    await setSetting('remind_time', '15:00');
+    console.log('[Scheduler] 課表推播時間已自動更新為 15:00');
+  }
   const [hour, minute] = remindTime.split(':').map((v) => parseInt(v, 10));
 
   if (isNaN(hour) || isNaN(minute)) {

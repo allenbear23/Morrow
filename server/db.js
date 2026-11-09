@@ -176,7 +176,7 @@ if (mode === 'sqlite') {
     const defaultSettings = [
       { key: 'line_channel_access_token', value: '' },
       { key: 'line_group_id', value: 'C564521f67b22a69898f091bfe27a9a26' },
-      { key: 'remind_time', value: '17:00' },
+      { key: 'remind_time', value: '15:00' },
       { key: 'is_active', value: '1' }
     ];
     const insertSetting = sqlite.prepare(`
@@ -380,7 +380,7 @@ if (mode === 'sqlite') {
     const defaultSettings = [
       { key: 'line_channel_access_token', value: '' },
       { key: 'line_group_id', value: 'C564521f67b22a69898f091bfe27a9a26' },
-      { key: 'remind_time', value: '17:00' },
+      { key: 'remind_time', value: '15:00' },
       { key: 'is_active', value: '1' }
     ];
     for (const setting of defaultSettings) {

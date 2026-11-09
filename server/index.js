@@ -29,7 +29,7 @@ const {
   setSeatReminderNextSeat,
   executeSeatReminder
 } = require('./seatReminders');
-const { parseSeatReminderLogicWithGemini } = require('./seatRemindersAi');
+const { parseSeatReminderLogicWithGemini, runSeatRemindersAgent } = require('./seatRemindersAi');
 const {
   initSecondaryBot,
   checkSecondaryBotStatus,
@@ -1253,22 +1253,16 @@ app.post('/api/seat-reminders/ai-apply', writeMutationLimiter, requireAdmin, asy
     return res.status(400).json({ success: false, error: '請提供排人邏輯（例如：幫我排平日值日生每天2人，從5號開始輪，排除3號和18號，早上 07:30 提醒）' });
   }
 
-  const planned = await parseSeatReminderLogicWithGemini(instruction);
-
-  let resultItem = null;
-  if (planned.action === 'update' && planned.target_id) {
-    resultItem = await updateSeatReminder(planned.target_id, planned);
-  } else {
-    resultItem = await createSeatReminder(planned);
-  }
-
+  const agentResult = await runSeatRemindersAgent(instruction);
   await initSeatRemindersScheduler();
+
+  const allReminders = await getAllSeatReminders();
 
   res.json({
     success: true,
-    data: resultItem,
-    plan: planned,
-    message: `Gemini 已成功為您設定「${resultItem.title}」！`
+    message: agentResult.summary || 'Gemini 已成功完成座號排程操作',
+    actionLogs: agentResult.actionLogs || [],
+    reminders: allReminders
   });
 }));
 
@@ -1859,50 +1853,8 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
         }
       }
 
-      // 2. 班級推播群組：每日 14:00 後被動課表回覆機制（免 Push 額度）
-      // 收到群組任何訊息（文字、貼圖、照片等），若為 14:00 後且今日未傳送過，優先以 replyToken 回覆明日課表
+      // 2. 處理文字與群組指令 (已改為定時由副機器人觸發，不再被動監聽 14:00 後群組訊息)
       if (evt.type === 'message' && evt.replyToken && token) {
-        const pushGroupId = (settings.line_group_id || '').trim();
-        const isFromPushGroup = !!(pushGroupId && groupId && groupId === pushGroupId);
-
-        if (isFromPushGroup) {
-          const rawText = (evt.message && evt.message.type === 'text') ? (evt.message.text || '').trim() : '';
-          const isSlashAdminCmd = rawText.startsWith('/') || rawText.startsWith('／');
-
-          // 若非管理員斜線系統指令，檢查是否需要觸發 14:00 後被動課表回覆
-          if (!isSlashAdminCmd) {
-            const twNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Taipei' }));
-            const twHour = twNow.getHours();
-            const twYear = twNow.getFullYear();
-            const twMonth = String(twNow.getMonth() + 1).padStart(2, '0');
-            const twDate = String(twNow.getDate()).padStart(2, '0');
-            const todayKey = `${twYear}-${twMonth}-${twDate}`;
-
-            const isScheduleActive = settings.is_active !== '0';
-            const lastDailyScheduleDate = settings.last_daily_schedule_date || (await getSetting('last_daily_schedule_date'));
-
-            if (isScheduleActive && twHour >= 14 && lastDailyScheduleDate !== todayKey) {
-              try {
-                const reminderPayload = await getTomorrowReminderPayload(twNow);
-                if (!reminderPayload.skipped && reminderPayload.flexMessage) {
-                  await sendLineReplyMessage(token, evt.replyToken, reminderPayload.flexMessage);
-                  await upsertSetting('last_daily_schedule_date', todayKey);
-                  settings.last_daily_schedule_date = todayKey;
-                  await recordPushLog({ targetId: groupId, messageType: 'passive_reply', status: 'success' });
-                  console.log(`[LINE Webhook] 成功觸發 14:00 後被動回覆明日課表 (日期: ${todayKey}, 免額度 Reply)`);
-                  continue; // replyToken 已消耗，結束此事件處理
-                } else if (reminderPayload.skipped) {
-                  await upsertSetting('last_daily_schedule_date', todayKey);
-                  settings.last_daily_schedule_date = todayKey;
-                  console.log(`[LINE Webhook] 今日 (${todayKey}) ${reminderPayload.reason} 無需發送課表，標記今日已處理`);
-                }
-              } catch (err) {
-                console.error('[LINE Webhook] 被動回覆課表失敗:', err.message);
-              }
-            }
-          }
-        }
-
         // 若不是文字訊息（如貼圖、圖片等），至此結束
         if (!evt.message || evt.message.type !== 'text') {
           continue;
