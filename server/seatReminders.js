@@ -687,6 +687,109 @@ async function setSeatReminderNextSeat(id, nextSeat) {
   return await getSeatReminderById(id);
 }
 
+/**
+ * 取得目標日預計排定的班級輪值名單（如值日生、排打掃等）
+ * 用於在每日主要課表卡片中一併呈現
+ */
+async function getScheduledDutiesForDate(targetDate = new Date()) {
+  const d = targetDate instanceof Date ? targetDate : new Date(targetDate);
+  const jsDay = d.getDay(); // 0 is Sun, 1 is Mon...
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const targetDateKey = `${yyyy}-${mm}-${dd}`;
+
+  const allReminders = await getAllSeatReminders();
+  const activeReminders = allReminders.filter(r => r.is_active === 1);
+
+  if (activeReminders.length === 0) return [];
+
+  // 比對 users 資料表取得座號對應之學生姓名
+  const users = await db.all('SELECT user_id, seat_number, display_name FROM users WHERE seat_number IS NOT NULL');
+  const userMap = new Map();
+  users.forEach(u => {
+    if (u.seat_number != null) {
+      const seatKey = parseInt(u.seat_number, 10);
+      if (!isNaN(seatKey)) {
+        userMap.set(seatKey, {
+          userId: u.user_id || null,
+          displayName: u.display_name || ''
+        });
+      }
+    }
+  });
+
+  const duties = [];
+
+  for (const reminder of activeReminders) {
+    const days = (reminder.schedule_days || '1,2,3,4,5')
+      .split(',')
+      .map(s => parseInt(s.trim(), 10))
+      .filter(n => !isNaN(n));
+
+    // 若目標日星期不在推播日中，則略過
+    if (!days.includes(jsDay)) continue;
+
+    const pool = getSeatPool(reminder.seat_min, reminder.seat_max, reminder.exclude_seats);
+    if (pool.length === 0) continue;
+
+    const count = Math.min(reminder.count_per_time || 1, pool.length);
+    const state = reminder.current_state || {};
+    let pickedSeats = [];
+
+    // 若該提醒當日已執行過，直接沿用當日已排定名單
+    if (state.last_assigned && state.last_assigned_date === targetDateKey) {
+      pickedSeats = state.last_assigned;
+    } else if (reminder.mode === 'order') {
+      // 依序輪替：預測下一次排定的號碼
+      let startIndex = 0;
+      if (state.next_seat !== undefined && state.next_seat !== null && String(state.next_seat).trim() !== '') {
+        const targetSeat = parseInt(state.next_seat, 10);
+        const idx = pool.indexOf(targetSeat);
+        startIndex = idx !== -1 ? idx : (pool.findIndex(s => s >= targetSeat) !== -1 ? pool.findIndex(s => s >= targetSeat) : 0);
+      } else if (state.last_seat !== undefined && state.last_seat !== null) {
+        const idx = pool.indexOf(state.last_seat);
+        if (idx !== -1) {
+          startIndex = (idx + 1) % pool.length;
+        }
+      }
+      for (let i = 0; i < count; i++) {
+        pickedSeats.push(pool[(startIndex + i) % pool.length]);
+      }
+    } else {
+      // 隨機或循環抽籤
+      if (Array.isArray(state.last_assigned) && state.last_assigned.length > 0) {
+        pickedSeats = state.last_assigned;
+      } else {
+        pickedSeats = pool.slice(0, count);
+      }
+    }
+
+    const assignedList = pickedSeats.map(seat => {
+      const matched = userMap.get(seat);
+      const name = matched ? matched.displayName : '';
+      return {
+        seat,
+        name,
+        label: name ? `${seat} 號 (${name})` : `${seat} 號`
+      };
+    });
+
+    duties.push({
+      id: reminder.id,
+      title: reminder.title,
+      content: reminder.content || '',
+      mode: reminder.mode,
+      modeLabel: reminder.mode_label || reminder.mode,
+      pickedSeats,
+      assignedList,
+      summaryText: `${reminder.title}：${assignedList.map(a => a.label).join('、')}`
+    });
+  }
+
+  return duties;
+}
+
 module.exports = {
   getAllSeatReminders,
   getSeatReminderById,
@@ -699,6 +802,7 @@ module.exports = {
   buildSeatReminderTextMessage,
   buildSeatReminderFlexMessage,
   executeSeatReminder,
+  getScheduledDutiesForDate,
   MODE_LABELS,
   FORMAT_LABELS
 };

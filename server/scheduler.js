@@ -2,6 +2,7 @@ const cron = require('node-cron');
 const db = require('./db');
 const { getSetting, setSetting } = require('./config');
 const { getWeatherForecast } = require('./weather');
+const { getScheduledDutiesForDate } = require('./seatReminders');
 /**
  * 日期 / 假日工具 (公開、可直接被 server/index.js 與 UI 使用)
  */
@@ -373,6 +374,12 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
     weather = await getWeatherForecast(targetDateStr, weatherLocation);
   }
 
+  // 取得目標上課日預計排定之班級輪值（值日生、排打掃等）
+  const scheduledDuties = await getScheduledDutiesForDate(targetDate).catch(err => {
+    console.warn('[Scheduler] 取得目標日輪值名單失敗:', err.message);
+    return [];
+  });
+
   // 格式化為純文字 (清晰、無贅字，直接列出堂次與事項)
   const examCountdown = getNextExamCountdown(targetDateStr);
   let text = `${displayDateTitle}\n`;
@@ -417,6 +424,14 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
   if (!exam && examCountdown) {
     const { exam: nextExam, days } = examCountdown;
     text += `\n距 ${nextExam.name} 還有 ${days} 天\n`;
+  }
+
+  // 班級輪值（值日生、排打掃等）
+  if (scheduledDuties && scheduledDuties.length > 0) {
+    text += `\n━━━━━━━━━━━━━━━\n【班級輪值】\n`;
+    scheduledDuties.forEach(d => {
+      text += `${d.title}：${d.assignedList.map(a => a.label).join('、')}\n`;
+    });
   }
 
   // 大字清晰極簡留白版 Flex Message 卡片
@@ -788,6 +803,80 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
               ]
             }
           ] : []),
+          ...(scheduledDuties && scheduledDuties.length > 0 ? [
+            {
+              type: 'box',
+              layout: 'vertical',
+              backgroundColor: '#F8FAFC',
+              borderColor: '#E2E8F0',
+              borderWidth: '1px',
+              cornerRadius: 'md',
+              paddingAll: 'md',
+              margin: 'md',
+              contents: [
+                {
+                  type: 'box',
+                  layout: 'horizontal',
+                  alignItems: 'center',
+                  contents: [
+                    {
+                      type: 'box',
+                      layout: 'vertical',
+                      width: '3px',
+                      height: '11px',
+                      backgroundColor: '#4F46E5',
+                      cornerRadius: 'xs',
+                      flex: 0,
+                      contents: []
+                    },
+                    {
+                      type: 'text',
+                      text: '班級輪值',
+                      size: 'xs',
+                      weight: 'bold',
+                      color: '#4F46E5',
+                      margin: 'sm',
+                      flex: 1
+                    }
+                  ]
+                },
+                ...scheduledDuties.map(d => ({
+                  type: 'box',
+                  layout: 'horizontal',
+                  margin: 'sm',
+                  alignItems: 'center',
+                  contents: [
+                    {
+                      type: 'text',
+                      text: d.title,
+                      size: 'xs',
+                      weight: 'bold',
+                      color: '#0F172A',
+                      flex: 0
+                    },
+                    {
+                      type: 'text',
+                      text: '·',
+                      size: 'xs',
+                      color: '#94A3B8',
+                      margin: 'xs',
+                      flex: 0
+                    },
+                    {
+                      type: 'text',
+                      text: d.assignedList.map(a => a.label).join('、'),
+                      size: 'xs',
+                      weight: 'bold',
+                      color: '#334155',
+                      margin: 'xs',
+                      flex: 1,
+                      wrap: true
+                    }
+                  ]
+                }))
+              ]
+            }
+          ] : []),
           {
             type: 'separator',
             margin: 'lg',
@@ -835,6 +924,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
     holidayName: isHoliday ? HOLIDAYS[targetDateStr] : null,
     classes: classesWithTodos,
     importantTasks,
+    scheduledDuties: scheduledDuties || [],
     exam: exam || null,
     examCountdown: (!exam && examCountdown) ? examCountdown : null,
     textMessage: { type: 'text', text },

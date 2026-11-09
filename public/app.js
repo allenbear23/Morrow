@@ -3697,6 +3697,59 @@
     }
     window.loadSeatRemindersList = loadSeatRemindersList;
 
+    function setSrAiLogicPrompt(text) {
+      const input = document.getElementById("srAiLogicInput");
+      if (input) {
+        input.value = text;
+        input.focus();
+      }
+    }
+    window.setSrAiLogicPrompt = setSrAiLogicPrompt;
+
+    async function handleAiApplySeatReminder() {
+      const input = document.getElementById("srAiLogicInput");
+      const logic = input ? input.value.trim() : "";
+      if (!logic) {
+        await customAlert("請輸入排人邏輯（例如：「幫我排平日值日生每天2人，從5號開始輪流，排除3號和18號，早上 07:30 提醒」）", "提示");
+        return;
+      }
+
+      const btn = document.getElementById("srAiApplyBtn");
+      btn.disabled = true;
+      btn.innerText = "Gemini 分析中...";
+
+      try {
+        const res = await fetch('/api/seat-reminders/ai-apply', {
+          method: 'POST',
+          headers: getAdminHeaders(),
+          body: JSON.stringify({ instruction: logic })
+        });
+
+        if (res.status === 403) {
+          handleAdminAuthBlocked("管理員登入已失效，請重新登入後再進行操作。");
+          return;
+        }
+
+        const json = await res.json();
+        if (json.success) {
+          if (input) input.value = "";
+          await loadSeatRemindersList();
+          const plan = json.plan || {};
+          const modeLabel = plan.mode === 'order' ? '依序輪替' : (plan.mode === 'random_cycle' ? '循環抽籤' : '隨機抽籤');
+          const msg = `${json.message}\n\n模式：${modeLabel}\n每次：${plan.count_per_time} 人\n時間：${plan.schedule_time}\n說明：${plan.summary || ''}`;
+          await customAlert(msg, "Gemini 設定完成");
+        } else {
+          await customAlert("Gemini 分析設定失敗：" + (json.error || "未知錯誤"), "設定失敗");
+        }
+      } catch (err) {
+        await customAlert("連線錯誤，請確認網路與服務運作中。", "連線錯誤");
+      } finally {
+        btn.disabled = false;
+        btn.innerText = "✨ 自動設定";
+      }
+    }
+    window.handleAiApplySeatReminder = handleAiApplySeatReminder;
+
     function updateSrNextSeatVisibility() {
       const mode = document.getElementById("srMode") ? document.getElementById("srMode").value : "order";
       const grp = document.getElementById("srNextSeatGroup");

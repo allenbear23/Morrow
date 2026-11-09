@@ -719,6 +719,43 @@
           </button>
         </div>
 
+        <!-- ✨ Gemini 智慧排人區塊 -->
+        <div style="background:#F5F3FF; border:1px solid #DDD6FE; border-radius:8px; padding:12px; margin-bottom:14px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+            <div style="font-weight:700; font-size:13px; color:#5B21B6; display:inline-flex; align-items:center; gap:5px;">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M4.93 19.07l14.14-14.14"/></svg>
+              Gemini 智慧排人設定
+            </div>
+            <span style="font-size:11px; color:#7C3AED; background:#EDE9FE; padding:1px 6px; border-radius:4px; font-weight:600;">自動分析邏輯</span>
+          </div>
+          <div style="font-size:12px; color:#4C1D95; margin-bottom:8px; line-height:1.4;">
+            只要用白話描述你的排人規則，Gemini 就會自動分析並設定好提醒項目！
+          </div>
+          <div style="display:flex; gap:6px; margin-bottom:8px;">
+            <input type="text" id="srAiLogicInput" class="form-control" style="font-size:12.5px; background:#FFFFFF; border-color:#C4B5FD;"
+              placeholder="例：排平日值日生每天2人，從5號開始輪流，排除3號和18號，早上07:30提醒" />
+            <button type="button" class="add-btn" id="srAiApplyBtn" onclick="handleAiApplySeatReminder()"
+              style="padding:6px 14px; font-size:12.5px; white-space:nowrap; background:#6D28D9; border-color:#5B21B6; display:inline-flex; align-items:center; gap:4px;">
+              ✨ 自動設定
+            </button>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:5px; align-items:center;">
+            <span style="font-size:11px; color:#6B21A8; font-weight:600;">範例：</span>
+            <button type="button" class="sec-btn" style="padding:2px 7px; font-size:11px; background:#FFFFFF; border-color:#DDD6FE; color:#5B21B6;"
+              onclick="setSrAiLogicPrompt('幫我排平日值日生每天2人，從1號開始依序輪流，排除3號，早上 07:30 提醒')">
+              平日雙人值日生輪流
+            </button>
+            <button type="button" class="sec-btn" style="padding:2px 7px; font-size:11px; background:#FFFFFF; border-color:#DDD6FE; color:#5B21B6;"
+              onclick="setSrAiLogicPrompt('排平日放學環境打掃3人，按照座號順序輪替，放學 16:00 提醒')">
+              放學3人打掃依序輪替
+            </button>
+            <button type="button" class="sec-btn" style="padding:2px 7px; font-size:11px; background:#FFFFFF; border-color:#DDD6FE; color:#5B21B6;"
+              onclick="setSrAiLogicPrompt('每週五作業抽查5人，隨機抽籤不重複')">
+              週五作業抽查隨機抽
+            </button>
+          </div>
+        </div>
+
         <!-- 座號提醒清單容器 -->
         <div id="seatRemindersListContainer" style="min-height:160px; max-height:480px; overflow-y:auto; padding-right:2px;">
           <div style="text-align:center; padding:30px 10px; color:#94a3b8; font-size:13px;">載入中...</div>

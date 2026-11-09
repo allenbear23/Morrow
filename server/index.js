@@ -29,6 +29,7 @@ const {
   setSeatReminderNextSeat,
   executeSeatReminder
 } = require('./seatReminders');
+const { parseSeatReminderLogicWithGemini } = require('./seatRemindersAi');
 const {
   sendLinePushMessage,
   sendLineReplyMessage,
@@ -1217,6 +1218,46 @@ app.post('/api/seat-reminders/:id/trigger', pushMessageLimiter, requireAdmin, as
     success: true,
     data: result,
     message: sendLine ? `已排定號碼（${result.assignedList.map(a => a.label).join('、')}）並成功推播至 LINE 群組！` : `已排定號碼：${result.assignedList.map(a => a.label).join('、')}`
+  });
+}));
+
+// 9.2 Gemini 智慧排人設定 API (AI 解析排程邏輯並預覽或直接套用)
+app.post('/api/seat-reminders/ai-plan', writeMutationLimiter, requireAdmin, asyncHandler(async (req, res) => {
+  const instruction = req.body && req.body.instruction;
+  if (!instruction || !String(instruction).trim()) {
+    return res.status(400).json({ success: false, error: '請提供排人邏輯（例如：幫我排平日值日生每天2人，從5號開始輪，排除3號和18號，早上 07:30 提醒）' });
+  }
+
+  const plannedSetting = await parseSeatReminderLogicWithGemini(instruction);
+  res.json({
+    success: true,
+    data: plannedSetting,
+    message: 'Gemini 已成功分析排人邏輯！'
+  });
+}));
+
+app.post('/api/seat-reminders/ai-apply', writeMutationLimiter, requireAdmin, asyncHandler(async (req, res) => {
+  const instruction = req.body && req.body.instruction;
+  if (!instruction || !String(instruction).trim()) {
+    return res.status(400).json({ success: false, error: '請提供排人邏輯（例如：幫我排平日值日生每天2人，從5號開始輪，排除3號和18號，早上 07:30 提醒）' });
+  }
+
+  const planned = await parseSeatReminderLogicWithGemini(instruction);
+
+  let resultItem = null;
+  if (planned.action === 'update' && planned.target_id) {
+    resultItem = await updateSeatReminder(planned.target_id, planned);
+  } else {
+    resultItem = await createSeatReminder(planned);
+  }
+
+  await initSeatRemindersScheduler();
+
+  res.json({
+    success: true,
+    data: resultItem,
+    plan: planned,
+    message: `Gemini 已成功為您設定「${resultItem.title}」！`
   });
 }));
 
