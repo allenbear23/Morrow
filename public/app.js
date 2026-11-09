@@ -2787,6 +2787,22 @@
               weatherLocationEl.value = json.data.weather_location || "臺北市";
             }
 
+            // 副機器人設定
+            const secBotEnabledEl = document.getElementById("inputSecondaryBotEnabled");
+            if (secBotEnabledEl) {
+              secBotEnabledEl.value = json.data.secondary_bot_enabled === "1" ? "1" : "0";
+            }
+            const secBotTargetEl = document.getElementById("inputSecondaryBotTarget");
+            if (secBotTargetEl) {
+              secBotTargetEl.value = json.data.secondary_bot_target || "";
+            }
+            const secBotUrlEl = document.getElementById("inputSecondaryBotUrl");
+            if (secBotUrlEl) {
+              secBotUrlEl.value = json.data.secondary_bot_url || "http://127.0.0.1:8989";
+            }
+            checkSecondaryBotStatusUI();
+            loadSecondaryBotGroupsList(json.data.secondary_bot_target || "");
+
             const currentGrp = json.data.line_group_id || "";
             loadGroupsList(currentGrp);
           }
@@ -3450,6 +3466,9 @@
       const isActive = document.getElementById("inputIsActive").value;
       const weatherEnabled = document.getElementById("inputWeatherEnabled") ? document.getElementById("inputWeatherEnabled").value : "1";
       const weatherLocation = document.getElementById("inputWeatherLocation") ? document.getElementById("inputWeatherLocation").value : "臺北市";
+      const secBotEnabled = document.getElementById("inputSecondaryBotEnabled") ? document.getElementById("inputSecondaryBotEnabled").value : "0";
+      const secBotTarget = document.getElementById("inputSecondaryBotTarget") ? document.getElementById("inputSecondaryBotTarget").value.trim() : "";
+      const secBotUrl = document.getElementById("inputSecondaryBotUrl") ? document.getElementById("inputSecondaryBotUrl").value.trim() : "http://127.0.0.1:8989";
 
       try {
         const res = await fetch('/api/settings', {
@@ -3460,7 +3479,10 @@
             remind_time: remindTime,
             is_active: isActive,
             weather_enabled: weatherEnabled,
-            weather_location: weatherLocation
+            weather_location: weatherLocation,
+            secondary_bot_enabled: secBotEnabled,
+            secondary_bot_target: secBotTarget,
+            secondary_bot_url: secBotUrl
           })
         });
         const json = await res.json();
@@ -3473,6 +3495,281 @@
       } catch (e) {
         await customAlert("儲存失敗，請檢查後端連線。", "連線錯誤");
       }
+    }
+
+    // --- 副機器人 (Secondary Bot Bridge) 前端狀態檢查與測試發送 ---
+    let secBotPollTimer = null;
+
+    async function checkSecondaryBotStatusUI() {
+      const badge = document.getElementById("secBotStatusBadge");
+      if (!badge) return;
+      badge.innerHTML = '檢查中...';
+      badge.style.color = '#666';
+      badge.style.background = '#fff';
+      badge.style.border = '1px solid #999';
+
+      try {
+        const res = await fetch('/api/secondary-bot/status', { headers: getAdminHeaders() });
+        const json = await res.json();
+        if (json.success && json.data) {
+          if (json.data.online) {
+            const userName = json.data.user ? json.data.user.displayName : '副帳號';
+            badge.innerHTML = `已就緒 (${userName})`;
+            badge.style.color = '#000';
+            badge.style.background = '#fff';
+            badge.style.border = '1px solid #000';
+          } else {
+            badge.innerHTML = '未登入';
+            badge.style.color = '#666';
+            badge.style.background = '#fff';
+            badge.style.border = '1px solid #999';
+          }
+        } else {
+          badge.innerHTML = '連線失敗';
+          badge.style.color = '#666';
+          badge.style.background = '#fff';
+          badge.style.border = '1px solid #999';
+        }
+      } catch (e) {
+        badge.innerHTML = '無法連線';
+        badge.style.color = '#666';
+        badge.style.background = '#fff';
+        badge.style.border = '1px solid #999';
+      }
+    }
+    window.checkSecondaryBotStatusUI = checkSecondaryBotStatusUI;
+
+    function onSecondaryBotGroupSelect(val) {
+      const targetInput = document.getElementById("inputSecondaryBotTarget");
+      if (targetInput && val !== undefined) {
+        targetInput.value = val;
+      }
+    }
+    window.onSecondaryBotGroupSelect = onSecondaryBotGroupSelect;
+
+    async function loadSecondaryBotGroupsList(preferredValue = null) {
+      const select = document.getElementById("selectSecondaryBotTarget");
+      if (!select) return;
+
+      const targetInput = document.getElementById("inputSecondaryBotTarget");
+      const currentVal = (preferredValue !== null ? preferredValue : (targetInput ? targetInput.value : "")).trim();
+
+      select.innerHTML = '<option value="">群組載入中...</option>';
+
+      try {
+        const res = await fetch('/api/secondary-bot/groups', { headers: getAdminHeaders() });
+        const json = await res.json();
+        if (json.success && Array.isArray(json.data)) {
+          if (json.data.length === 0) {
+            select.innerHTML = '<option value="">-- 副帳號尚未加入任何群組 --</option>';
+            return;
+          }
+
+          let optionsHtml = '<option value="">-- 請選擇副帳號所在群組 --</option>';
+          let matched = false;
+
+          json.data.forEach(g => {
+            const isSelected = (currentVal && (currentVal === g.name || currentVal === g.id));
+            if (isSelected) matched = true;
+            optionsHtml += `<option value="${escapeHtml(g.name)}" ${isSelected ? 'selected' : ''}>${escapeHtml(g.name)}</option>`;
+          });
+
+          if (currentVal && !matched) {
+            optionsHtml += `<option value="${escapeHtml(currentVal)}" selected>${escapeHtml(currentVal)} (目前設定)</option>`;
+          }
+
+          select.innerHTML = optionsHtml;
+        } else {
+          select.innerHTML = `<option value="">-- 未取得群組 (${json.error || '未登入'}) --</option>`;
+        }
+      } catch (err) {
+        select.innerHTML = '<option value="">-- 群組載入失敗 --</option>';
+      }
+    }
+    window.loadSecondaryBotGroupsList = loadSecondaryBotGroupsList;
+
+    let isSecBotTriggering = false;
+
+    async function handleSecondaryBotTestTrigger() {
+      if (isSecBotTriggering) return;
+
+      const targetInput = document.getElementById("inputSecondaryBotTarget");
+      const targetSelect = document.getElementById("selectSecondaryBotTarget");
+      const targetVal = (targetInput && targetInput.value.trim()) || (targetSelect && targetSelect.value.trim()) || "";
+
+      if (!targetVal) {
+        await customAlert("請先由下拉選單選擇目標群組，或手動填寫群組名稱後再進行測試發送。", "未選擇目標群組");
+        return;
+      }
+
+      const ok = await customConfirm(
+        `確認要透過副帳號向「${targetVal}」發送課表查詢指令，並由主機器人免費回覆課表嗎？`, 
+        "副帳號測試發送"
+      );
+      if (!ok) return;
+
+      isSecBotTriggering = true;
+      try {
+        const res = await fetch('/api/secondary-bot/trigger', {
+          method: 'POST',
+          headers: getAdminHeaders(),
+          body: JSON.stringify({ target: targetVal })
+        });
+        const json = await res.json();
+        if (json.success && json.data && !json.data.skipped) {
+          await customAlert(json.message || "已成功發送！請至 LINE 群組查看主機器人回覆。", "發送成功");
+        } else {
+          await customAlert("發送失敗：" + (json.error || (json.data && json.data.reason) || "未知錯誤"), "發送失敗");
+        }
+      } catch (e) {
+        await customAlert("網路錯誤，無法連線至伺服器。", "連線錯誤");
+      } finally {
+        isSecBotTriggering = false;
+      }
+    }
+    window.handleSecondaryBotTestTrigger = handleSecondaryBotTestTrigger;
+
+    async function handleSecondaryBotLogout() {
+      const ok = await customConfirm("確定要登出副機器人並清除儲存的 Token 嗎？", "登出副帳號");
+      if (!ok) return;
+
+      try {
+        const res = await fetch('/api/secondary-bot/logout', {
+          method: 'POST',
+          headers: getAdminHeaders()
+        });
+        const json = await res.json();
+        if (json.success) {
+          showActionDone("副帳號已成功登出。", { label: "已登出" });
+          checkSecondaryBotStatusUI();
+        } else {
+          await customAlert("登出失敗：" + (json.error || "未知錯誤"), "登出失敗");
+        }
+      } catch (e) {
+        await customAlert("網路錯誤，無法連線至伺服器。", "連線錯誤");
+      }
+    }
+    window.handleSecondaryBotLogout = handleSecondaryBotLogout;
+
+    async function openSecondaryBotQrModal() {
+      const modal = document.getElementById("secBotQrModal");
+      if (!modal) return;
+      modal.style.display = "flex";
+
+      document.getElementById("secBotQrLoading").style.display = "block";
+      document.getElementById("secBotQrBox").style.display = "none";
+      document.getElementById("secBotQrSuccess").style.display = "none";
+      document.getElementById("secBotQrError").style.display = "none";
+
+      await requestSecondaryBotQr(false);
+      startSecondaryBotPolling();
+    }
+    window.openSecondaryBotQrModal = openSecondaryBotQrModal;
+
+    function closeSecondaryBotQrModal() {
+      const modal = document.getElementById("secBotQrModal");
+      if (modal) modal.style.display = "none";
+      if (secBotPollTimer) {
+        clearInterval(secBotPollTimer);
+        secBotPollTimer = null;
+      }
+      checkSecondaryBotStatusUI();
+    }
+    window.closeSecondaryBotQrModal = closeSecondaryBotQrModal;
+
+    async function requestNewSecondaryBotQr() {
+      document.getElementById("secBotQrLoading").style.display = "block";
+      document.getElementById("secBotQrBox").style.display = "none";
+      document.getElementById("secBotQrSuccess").style.display = "none";
+      document.getElementById("secBotQrError").style.display = "none";
+      await requestSecondaryBotQr(true);
+    }
+    window.requestNewSecondaryBotQr = requestNewSecondaryBotQr;
+
+    async function requestSecondaryBotQr(force = false) {
+      try {
+        const res = await fetch(`/api/secondary-bot/login-qr?force=${force ? '1' : '0'}`, {
+          headers: getAdminHeaders()
+        });
+        const json = await res.json();
+        if (json.success && json.data) {
+          renderSecondaryBotQrState(json.data);
+        } else {
+          showSecondaryBotQrError(json.error || "取得 QR Code 失敗");
+        }
+      } catch (err) {
+        showSecondaryBotQrError("連線伺服器失敗: " + err.message);
+      }
+    }
+
+    function renderSecondaryBotQrState(data) {
+      const loadingEl = document.getElementById("secBotQrLoading");
+      const boxEl = document.getElementById("secBotQrBox");
+      const successEl = document.getElementById("secBotQrSuccess");
+      const errEl = document.getElementById("secBotQrError");
+      const pinBox = document.getElementById("secBotPinBox");
+      const pinCode = document.getElementById("secBotPinCode");
+      const imgEl = document.getElementById("secBotQrImg");
+
+      if (data.status === 'error') {
+        showSecondaryBotQrError(data.error || "取得條碼失敗，請點選重新整理條碼。");
+        return;
+      }
+
+      if (data.status === 'logged_in') {
+        loadingEl.style.display = "none";
+        boxEl.style.display = "none";
+        errEl.style.display = "none";
+        successEl.style.display = "block";
+        const name = data.user ? data.user.displayName : "副帳號";
+        document.getElementById("secBotLoggedInUser").innerText = `登入者: ${name} (已連線)`;
+        if (secBotPollTimer) {
+          clearInterval(secBotPollTimer);
+          secBotPollTimer = null;
+        }
+        checkSecondaryBotStatusUI();
+        loadSecondaryBotGroupsList();
+        return;
+      }
+
+      if (data.qrDataUrl) {
+        loadingEl.style.display = "none";
+        errEl.style.display = "none";
+        boxEl.style.display = "block";
+        imgEl.src = data.qrDataUrl;
+
+        if (data.pin) {
+          pinBox.style.display = "block";
+          pinCode.innerText = data.pin;
+        } else {
+          pinBox.style.display = "none";
+        }
+      } else {
+        loadingEl.style.display = "block";
+        boxEl.style.display = "none";
+        errEl.style.display = "none";
+      }
+    }
+
+    function showSecondaryBotQrError(msg) {
+      document.getElementById("secBotQrLoading").style.display = "none";
+      document.getElementById("secBotQrBox").style.display = "none";
+      const errEl = document.getElementById("secBotQrError");
+      errEl.style.display = "block";
+      errEl.innerText = msg;
+    }
+
+    function startSecondaryBotPolling() {
+      if (secBotPollTimer) clearInterval(secBotPollTimer);
+      secBotPollTimer = setInterval(async () => {
+        try {
+          const res = await fetch('/api/secondary-bot/poll-status', { headers: getAdminHeaders() });
+          const json = await res.json();
+          if (json.success && json.data) {
+            renderSecondaryBotQrState(json.data);
+          }
+        } catch (e) {}
+      }, 2000);
     }
 
     // --- 客製化座號提醒系統前端邏輯 ---
@@ -3625,8 +3922,8 @@
         loadedSeatReminders.forEach(item => {
           const modeBadgeClass = item.mode === 'random' ? 'seat-badge-random' : (item.mode === 'random_cycle' ? 'seat-badge-cycle' : 'seat-badge-order');
           const statusBadge = item.is_active
-            ? '<span class="seat-status-active">● 啟用中</span>'
-            : '<span class="seat-status-paused">○ 已暫停</span>';
+            ? '<span class="seat-status-active">啟用中</span>'
+            : '<span class="seat-status-paused">已暫停</span>';
 
           const state = item.current_state || {};
           const lastAssigned = Array.isArray(state.last_assigned) && state.last_assigned.length > 0
@@ -3651,17 +3948,17 @@
 
               <div class="seat-reminder-meta">
                 <div>定時時間：<b>${daysDesc} ${escapeHtml(item.schedule_time || '07:30')}</b> ｜ 格式：<b>${escapeHtml(item.send_format_label || '純文字 (@標註)')}</b> ｜ 每次 <b>${item.count_per_time || 1}</b> 人 ｜ 座號範圍 <b>${item.seat_min || 1} ~ ${item.seat_max || 45}</b>${excludeText}</div>
-                ${item.content ? `<div style="margin-top:4px; color:#0f172a; background:#FEF3C7; padding:5px 8px; border-radius:4px; font-size:12px; border:1px solid #fde68a;"><b>任務說明：</b>${escapeHtml(item.content)}</div>` : ''}
+                ${item.content ? `<div style="margin-top:4px; color:#000; background:#f8fafc; padding:6px 8px; border-radius:2px; font-size:12px; border:1px solid #000;"><b>任務說明：</b>${escapeHtml(item.content)}</div>` : ''}
               </div>
 
               <div class="seat-current-assigned" style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px;">
                 <div>
-                  <span style="font-weight:700; color:#475569;">目前排定號碼：</span>
-                  <span style="font-weight:800; color:#0F172A;">${lastAssigned}</span>
-                  ${state.last_assigned_at ? `<span style="font-size:11px; color:#94A3B8; margin-left:6px;">(${new Date(state.last_assigned_at).toLocaleDateString()})</span>` : ''}
+                  <span style="font-weight:700; color:#333;">目前排定號碼：</span>
+                  <span style="font-weight:800; color:#000;">${lastAssigned}</span>
+                  ${state.last_assigned_at ? `<span style="font-size:11px; color:#666; margin-left:6px;">(${new Date(state.last_assigned_at).toLocaleDateString()})</span>` : ''}
                 </div>
-                <div style="font-size:12px; color:#475569; display:inline-flex; align-items:center; gap:6px; background:#f1f5f9; padding:3px 8px; border-radius:4px; border:1px solid #cbd5e1;">
-                  <span>下次預計：<b style="color:#2563eb;">${item.next_seat != null ? item.next_seat + ' 號' : (item.mode === 'order' ? '—' : '隨機')}</b> 起</span>
+                <div style="font-size:12px; color:#000; display:inline-flex; align-items:center; gap:6px; background:#f8fafc; padding:3px 8px; border-radius:2px; border:1px solid #000;">
+                  <span>下次預計：<b style="color:#000;">${item.next_seat != null ? item.next_seat + ' 號' : (item.mode === 'order' ? '—' : '隨機')}</b> 起</span>
                   <button type="button" class="sec-btn" style="padding:2px 6px; font-size:11px; line-height:1.2; background:#fff;" onclick="promptSetNextSeat(${item.id}, '${escapeHtml(item.title)}', ${item.next_seat || item.seat_min || 1}, ${item.seat_min || 1}, ${item.seat_max || 45})">
                     設定起始號碼
                   </button>
@@ -3696,6 +3993,59 @@
       }
     }
     window.loadSeatRemindersList = loadSeatRemindersList;
+
+    function setSrAiLogicPrompt(text) {
+      const input = document.getElementById("srAiLogicInput");
+      if (input) {
+        input.value = text;
+        input.focus();
+      }
+    }
+    window.setSrAiLogicPrompt = setSrAiLogicPrompt;
+
+    async function handleAiApplySeatReminder() {
+      const input = document.getElementById("srAiLogicInput");
+      const logic = input ? input.value.trim() : "";
+      if (!logic) {
+        await customAlert("請輸入排人邏輯（例如：「幫我排平日值日生每天2人，從5號開始輪流，排除3號和18號，早上 07:30 提醒」）", "提示");
+        return;
+      }
+
+      const btn = document.getElementById("srAiApplyBtn");
+      btn.disabled = true;
+      btn.innerText = "Gemini 分析中...";
+
+      try {
+        const res = await fetch('/api/seat-reminders/ai-apply', {
+          method: 'POST',
+          headers: getAdminHeaders(),
+          body: JSON.stringify({ instruction: logic })
+        });
+
+        if (res.status === 403) {
+          handleAdminAuthBlocked("管理員登入已失效，請重新登入後再進行操作。");
+          return;
+        }
+
+        const json = await res.json();
+        if (json.success) {
+          if (input) input.value = "";
+          await loadSeatRemindersList();
+          const plan = json.plan || {};
+          const modeLabel = plan.mode === 'order' ? '依序輪替' : (plan.mode === 'random_cycle' ? '循環抽籤' : '隨機抽籤');
+          const msg = `${json.message}\n\n模式：${modeLabel}\n每次：${plan.count_per_time} 人\n時間：${plan.schedule_time}\n說明：${plan.summary || ''}`;
+          await customAlert(msg, "Gemini 設定完成");
+        } else {
+          await customAlert("Gemini 分析設定失敗：" + (json.error || "未知錯誤"), "設定失敗");
+        }
+      } catch (err) {
+        await customAlert("連線錯誤，請確認網路與服務運作中。", "連線錯誤");
+      } finally {
+        btn.disabled = false;
+        btn.innerText = "自動設定";
+      }
+    }
+    window.handleAiApplySeatReminder = handleAiApplySeatReminder;
 
     function updateSrNextSeatVisibility() {
       const mode = document.getElementById("srMode") ? document.getElementById("srMode").value : "order";
