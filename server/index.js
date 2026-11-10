@@ -1267,18 +1267,21 @@ app.post('/api/seat-reminders/ai-apply', writeMutationLimiter, requireAdmin, asy
 }));
 
 // 9.3 副機器人 (Secondary Bot) 自動化聯動 API (管理員專用)
-app.get('/api/secondary-bot/status', requireAdmin, asyncHandler(async (req, res) => {
+app.get('/api/secondary-bot/status', asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   const status = await checkSecondaryBotStatus();
   res.json({ success: true, data: status });
 }));
 
 app.get('/api/secondary-bot/login-qr', requireAdmin, asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   const force = req.query.force === '1' || req.query.force === 'true';
   const data = await startSecondaryBotQrLogin(force);
   res.json({ success: true, data });
 }));
 
-app.get('/api/secondary-bot/poll-status', requireAdmin, asyncHandler(async (req, res) => {
+app.get('/api/secondary-bot/poll-status', asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   const data = await getSecondaryBotQrStatus();
   res.json({ success: true, data });
 }));

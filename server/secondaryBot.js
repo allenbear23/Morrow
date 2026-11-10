@@ -23,38 +23,54 @@ let isLoggingIn = false;
 /**
  * 伺服器啟動時自動嘗試以持久化 Token 登入
  */
-async function initSecondaryBot() {
-  try {
-    const savedToken = (await getSetting('secondary_bot_token')) || process.env.SECONDARY_BOT_TOKEN;
-    if (!savedToken || !savedToken.trim()) {
-      console.log('[SecondaryBot] 尚未設定副機器人 Token，處於待掃碼狀態');
-      return;
-    }
+let initPromise = null;
 
-    console.log('[SecondaryBot] 發現副機器人持久化 Token，正在嘗試直接登入...');
-    const { loginWithAuthToken } = await import('@evex-dev/linejs');
-    client = await loginWithAuthToken(savedToken.trim(), { device: 'DESKTOPWIN' });
-    currentProfile = await client.getMyProfile();
-    qrStatus = {
-      status: 'logged_in',
-      url: null,
-      qrDataUrl: null,
-      pin: null,
-      error: null,
-      updatedAt: new Date().toISOString()
-    };
-    console.log(`[SecondaryBot] 自動登入成功！副帳號: ${currentProfile.displayName} (MID: ${currentProfile.mid})`);
-  } catch (err) {
-    console.warn('[SecondaryBot] Token 登入失效或過期，請重新掃碼登入:', err.message);
-    qrStatus.status = 'idle';
-    qrStatus.error = err.message;
-  }
+async function initSecondaryBot() {
+  if (initPromise) return initPromise;
+  initPromise = (async () => {
+    try {
+      const savedToken = (await getSetting('secondary_bot_token')) || process.env.SECONDARY_BOT_TOKEN;
+      if (!savedToken || !savedToken.trim()) {
+        console.log('[SecondaryBot] 尚未設定副機器人 Token，處於待掃碼狀態');
+        return;
+      }
+
+      console.log('[SecondaryBot] 發現副機器人持久化 Token，正在嘗試直接登入...');
+      const { loginWithAuthToken } = await import('@evex-dev/linejs');
+      client = await loginWithAuthToken(savedToken.trim(), { device: 'DESKTOPWIN' });
+      currentProfile = await client.getMyProfile();
+      qrStatus = {
+        status: 'logged_in',
+        url: null,
+        qrDataUrl: null,
+        pin: null,
+        error: null,
+        updatedAt: new Date().toISOString()
+      };
+      console.log(`[SecondaryBot] 自動登入成功！副帳號: ${currentProfile.displayName} (MID: ${currentProfile.mid})`);
+    } catch (err) {
+      console.warn('[SecondaryBot] Token 登入失效或過期，請重新掃碼登入:', err.message);
+      qrStatus.status = 'idle';
+      qrStatus.error = err.message;
+    } finally {
+      initPromise = null;
+    }
+  })();
+  return initPromise;
 }
 
 /**
  * 取得當前副機器人狀態
  */
 async function checkSecondaryBotStatus() {
+  // 若尚未登入且未在掃碼中，嘗試從資料庫 Token 自動連線恢復
+  if (qrStatus.status !== 'logged_in' && !isLoggingIn) {
+    const savedToken = await getSetting('secondary_bot_token');
+    if (savedToken && savedToken.trim()) {
+      await initSecondaryBot();
+    }
+  }
+
   return {
     online: qrStatus.status === 'logged_in',
     status: qrStatus.status === 'logged_in' ? 'online' : 'offline',

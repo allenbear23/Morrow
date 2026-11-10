@@ -3509,7 +3509,10 @@
       badge.style.border = '1px solid #999';
 
       try {
-        const res = await fetch('/api/secondary-bot/status', { headers: getAdminHeaders() });
+        const res = await fetch(`/api/secondary-bot/status?_t=${Date.now()}`, {
+          headers: getAdminHeaders(),
+          cache: 'no-store'
+        });
         const json = await res.json();
         if (json.success && json.data) {
           if (json.data.online) {
@@ -3557,7 +3560,10 @@
       select.innerHTML = '<option value="">群組載入中...</option>';
 
       try {
-        const res = await fetch('/api/secondary-bot/groups', { headers: getAdminHeaders() });
+        const res = await fetch(`/api/secondary-bot/groups?_t=${Date.now()}`, {
+          headers: getAdminHeaders(),
+          cache: 'no-store'
+        });
         const json = await res.json();
         if (json.success && Array.isArray(json.data)) {
           if (json.data.length === 0) {
@@ -3743,6 +3749,14 @@
           pinCode.innerText = data.pin;
         } else {
           pinBox.style.display = "none";
+        }
+
+        const directLink = document.getElementById("secBotDirectLink");
+        if (data.url && directLink) {
+          directLink.href = data.url;
+          directLink.style.display = "inline-block";
+        } else if (directLink) {
+          directLink.style.display = "none";
         }
       } else {
         loadingEl.style.display = "block";
