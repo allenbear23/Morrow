@@ -29,6 +29,9 @@ if (mode === 'sqlite') {
 
   const sqlite = new Database(dbPath);
   sqlite.pragma('journal_mode = WAL');
+  sqlite.pragma('synchronous = NORMAL');
+  sqlite.pragma('cache_size = -64000');
+  sqlite.pragma('temp_store = MEMORY');
 
   function applySqliteSchema() {
     sqlite.exec(`
@@ -134,6 +137,10 @@ if (mode === 'sqlite') {
       CREATE INDEX IF NOT EXISTS idx_contributions_user_id ON contributions(user_id);
       CREATE INDEX IF NOT EXISTS idx_contributions_created_at ON contributions(created_at);
       CREATE INDEX IF NOT EXISTS idx_line_push_logs_created_at ON line_push_logs(created_at);
+      CREATE INDEX IF NOT EXISTS idx_users_seat_number ON users(seat_number);
+      CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
+      CREATE INDEX IF NOT EXISTS idx_seat_reminders_is_active ON seat_reminders(is_active);
+      CREATE INDEX IF NOT EXISTS idx_schedules_day_of_week ON schedules(day_of_week);
     `);
 
     try {
@@ -347,6 +354,10 @@ if (mode === 'sqlite') {
       CREATE INDEX IF NOT EXISTS idx_contributions_user_id ON contributions(user_id);
       CREATE INDEX IF NOT EXISTS idx_contributions_created_at ON contributions(created_at);
       CREATE INDEX IF NOT EXISTS idx_line_push_logs_created_at ON line_push_logs(created_at);
+      CREATE INDEX IF NOT EXISTS idx_users_seat_number ON users(seat_number);
+      CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
+      CREATE INDEX IF NOT EXISTS idx_seat_reminders_is_active ON seat_reminders(is_active);
+      CREATE INDEX IF NOT EXISTS idx_schedules_day_of_week ON schedules(day_of_week);
     `);
 
     try {

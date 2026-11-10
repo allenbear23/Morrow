@@ -419,10 +419,27 @@ function asyncHandler(fn) {
 
 // --- API 路由 ---
 
+// 行程快取 (15 秒，大幅降低高頻併發對資料庫負擔；管理員更動時自動失效)
+const schedulesCache = new Map();
+let schedulesCacheTime = 0;
+const SCHEDULES_CACHE_TTL = 15 * 1000;
+
+function invalidateSchedulesCache() {
+  schedulesCache.clear();
+  schedulesCacheTime = 0;
+}
+
 // 1. 取得所有行程 (公開讀取，支援可選參數 ?day_of_week=X)
 app.get('/api/schedules', asyncHandler(async (req, res) => {
   try {
     const { day_of_week } = req.query;
+    const cacheKey = (day_of_week !== undefined && day_of_week !== null && day_of_week !== '') ? String(day_of_week) : 'all';
+    const now = Date.now();
+
+    if (now - schedulesCacheTime < SCHEDULES_CACHE_TTL && schedulesCache.has(cacheKey)) {
+      return res.json({ success: true, data: schedulesCache.get(cacheKey) });
+    }
+
     let query = 'SELECT * FROM schedules';
     const params = [];
 
@@ -436,6 +453,8 @@ app.get('/api/schedules', asyncHandler(async (req, res) => {
     query += ' ORDER BY day_of_week ASC, start_time ASC';
 
     const schedules = await db.all(query, params);
+    schedulesCache.set(cacheKey, schedules);
+    schedulesCacheTime = now;
     res.json({ success: true, data: schedules });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -553,6 +572,7 @@ app.put('/api/schedules/:id', writeMutationLimiter, requireAdmin, asyncHandler(a
       id
     ]);
 
+    invalidateSchedulesCache();
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -567,6 +587,7 @@ app.delete('/api/schedules/:id', writeMutationLimiter, requireAdmin, asyncHandle
       return res.status(400).json({ success: false, error: '無效的行程 ID' });
     }
     await db.run('DELETE FROM schedules WHERE id = ?', [id]);
+    invalidateSchedulesCache();
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -958,23 +979,10 @@ app.post('/api/auth/logout', asyncHandler(async (req, res) => {
   res.json({ success: true, message: '已安全登出並撤銷授權' });
 }));
 
-// 5. 取得系統設定 (對機敏 Token 進行脫敏遮罩；非管理員僅回傳公開欄位)
-app.get('/api/settings', asyncHandler(async (req, res) => {
+// 5. 取得系統設定 (嚴格限制管理員存取，對機敏 Token 進行脫敏遮罩)
+app.get('/api/settings', requireAdmin, asyncHandler(async (req, res) => {
   try {
     const raw = await getSettings();
-    const isAdmin = await checkRequestIsAdmin(req);
-
-    if (!isAdmin) {
-      return res.json({
-        success: true,
-        data: {
-          line_liff_id: (raw.line_liff_id || '').trim(),
-          site_url: await getSetting('site_url'),
-          requires_admin: true
-        }
-      });
-    }
-
     const safeData = { ...raw };
     const hasEnvToken = !!(process.env.LINE_CHANNEL_ACCESS_TOKEN || raw.line_channel_access_token);
     const hasGeminiKey = !!(process.env.GEMINI_API_KEY || raw.gemini_api_key);
@@ -2242,3 +2250,5 @@ app.listen(PORT, async () => {
   // 開機回填既有 todos 的貢獻分數 (不阻塞啟動)
   backfillContributions().catch(err => console.warn('[Contributions] 回填失敗:', err.message));
 });
+
+module.exports = app;

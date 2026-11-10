@@ -1213,13 +1213,6 @@
       } catch (e) {
         console.warn('同步待辦事項失敗:', e);
       } finally {
-        try {
-          const res = await fetch('/api/settings');
-          const json = await res.json();
-          if (json.success && json.data) {
-            systemSettings = json.data;
-          }
-        } catch (e) { }
         syncInFlight = false;
       }
     }
