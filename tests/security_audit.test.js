@@ -38,19 +38,22 @@ test('Security Audit Test Suite', async (t) => {
   // 等待伺服器啟動就緒
   await new Promise(r => setTimeout(r, 600));
 
-  // createSession 回傳的是 token 字串
+  // 確保測試啟動前無殘留測試帳號
+  await db.run('DELETE FROM users WHERE user_id LIKE ?', ['U_TEST_%']);
+
+  // createSession 回傳的是 token 字串 (測試帳號不指派班級座號，避免污染名冊)
   const normalToken = await createSession({
     userId: 'U_TEST_NORMAL_STUDENT_001',
     displayName: '一般學生小明',
     isAdmin: false,
-    seatNumber: 15
+    seatNumber: null
   });
 
   const adminToken = await createSession({
     userId: 'U_TEST_ADMIN_USER_999',
     displayName: '系統管理員',
     isAdmin: true,
-    seatNumber: 1
+    seatNumber: null
   });
 
   await t.test('1. 未授權（無 Token）存取敏感管理員端點必須回傳 403 Forbidden', async () => {
