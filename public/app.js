@@ -1109,7 +1109,7 @@
     let currentWeek = ACTUAL_CURRENT_WEEK;              // 目前使用者正在查看的週次
     let todosData = {};
     let currentSlotKey = null;
-    let systemSettings = { remind_time: '17:00', is_active: '1' };
+    let systemSettings = { remind_time: '15:00', is_active: '1' };
 
     // 本地儲存載入
     try {
@@ -1213,13 +1213,6 @@
       } catch (e) {
         console.warn('同步待辦事項失敗:', e);
       } finally {
-        try {
-          const res = await fetch('/api/settings');
-          const json = await res.json();
-          if (json.success && json.data) {
-            systemSettings = json.data;
-          }
-        } catch (e) { }
         syncInFlight = false;
       }
     }
@@ -2453,7 +2446,7 @@
         warnBar.style.display = "none";
       } else if (diffDays === 1) {
         relTag.className = "modal-date-tag tag-is-next-week";
-        relTag.innerText = "明天 (今日17:00推播)";
+        relTag.innerText = "明天 (今日15:00推播)";
         warnBar.style.display = "none";
       } else if (currentWeek === ACTUAL_CURRENT_WEEK) {
         relTag.className = "modal-date-tag tag-is-current-week";
@@ -2681,9 +2674,23 @@
         ? stripSeatPrefix(currentUser.displayName || currentUser.name)
         : "使用者";
 
-      if (nameEl) nameEl.innerText = currentName;
+      if (nameEl) {
+        nameEl.innerText = isUserLoggedIn() ? currentName : "訪客 (未登入)";
+      }
       if (roleBadge) {
-        roleBadge.innerText = isCurrentUserAdmin() ? "管理員" : "已登入";
+        if (!isUserLoggedIn()) {
+          roleBadge.innerText = "未登入";
+          roleBadge.style.background = "#f1f5f9";
+          roleBadge.style.color = "#475569";
+        } else if (isCurrentUserAdmin()) {
+          roleBadge.innerText = "管理員";
+          roleBadge.style.background = "#000";
+          roleBadge.style.color = "#fff";
+        } else {
+          roleBadge.innerText = "已登入";
+          roleBadge.style.background = "#000";
+          roleBadge.style.color = "#fff";
+        }
       }
       if (seatDisplay) {
         seatDisplay.innerText = seatNum ? `目前座號：${seatNum} 號` : "目前座號：尚未設定";
@@ -2701,8 +2708,101 @@
           avatarFallback.style.display = "flex";
         }
       }
+
+      const adminEntryBox = document.getElementById("adminPortalEntryBox");
+      const adminPortalBtn = document.getElementById("goToAdminPortalBtn");
+      const adminStatusBadge = document.getElementById("adminPortalStatusBadge");
+      if (adminEntryBox) {
+        adminEntryBox.style.display = "block";
+        const isAdmin = isCurrentUserAdmin();
+        if (isAdmin) {
+          if (adminStatusBadge) {
+            adminStatusBadge.innerText = "已授權管理員";
+            adminStatusBadge.style.background = "#000";
+            adminStatusBadge.style.color = "#fff";
+          }
+          if (adminPortalBtn) {
+            const token = getSessionToken();
+            adminPortalBtn.innerText = "開啟系統與推播管理後台";
+            adminPortalBtn.className = "add-btn";
+            adminPortalBtn.style.background = "#000";
+            adminPortalBtn.style.color = "#fff";
+            adminPortalBtn.href = token ? ("/admin?admin_token=" + encodeURIComponent(token)) : "/admin";
+          }
+        } else {
+          if (adminStatusBadge) {
+            adminStatusBadge.innerText = "需管理員權限";
+            adminStatusBadge.style.background = "#f1f5f9";
+            adminStatusBadge.style.color = "#475569";
+          }
+          if (adminPortalBtn) {
+            adminPortalBtn.innerText = "管理員登入 / 進入管理後台";
+            adminPortalBtn.className = "sec-btn";
+            adminPortalBtn.style.background = "#f8fafc";
+            adminPortalBtn.style.color = "#000";
+            adminPortalBtn.href = "#";
+          }
+        }
+      }
     }
     window.updateProfileSettingsTabUI = updateProfileSettingsTabUI;
+
+    async function handleAdminPortalClick(event) {
+      if (event) event.preventDefault();
+      const token = getSessionToken();
+
+      // 若前端已是管理員，直接導向 /admin
+      if (isCurrentUserAdmin()) {
+        const dest = token ? ("/admin?admin_token=" + encodeURIComponent(token)) : "/admin";
+        window.location.href = dest;
+        return;
+      }
+
+      // 若有 Session Token，向伺服器驗證是否已為管理員
+      if (token) {
+        try {
+          const res = await fetch('/api/auth/check-admin', {
+            headers: { 'Authorization': `Bearer ${token}` }
+          });
+          const json = await res.json();
+          if (json && json.isAdmin) {
+            setIsAdmin(true);
+            updateProfileSettingsTabUI();
+            window.location.href = "/admin?admin_token=" + encodeURIComponent(token);
+            return;
+          }
+        } catch (e) { }
+      }
+
+      // 尚未取得管理員授權：提示輸入管理員金鑰 (ADMIN_KEY)
+      const key = await customPrompt("此頁面僅供管理員使用。\n請輸入管理員金鑰 (ADMIN_KEY) 登入：", "", "管理員登入驗證");
+      if (!key) return;
+
+      try {
+        const res = await fetch('/api/auth/login-admin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            adminKey: key.trim(),
+            customName: currentUser ? (currentUser.displayName || currentUser.name) : '管理員'
+          })
+        });
+        const json = await res.json();
+        if (json.success && json.sessionToken) {
+          setSessionToken(json.sessionToken);
+          setIsAdmin(true);
+          updateUserUI();
+          updateProfileSettingsTabUI();
+          await customAlert("管理員金鑰驗證成功，即將前往管理頁面。", "驗證通過");
+          window.location.href = "/admin?admin_token=" + encodeURIComponent(json.sessionToken);
+        } else {
+          await customAlert("驗證失敗：" + (json.error || "金鑰不正確"), "存取拒絕");
+        }
+      } catch (err) {
+        await customAlert("連線錯誤：" + err.message, "錯誤");
+      }
+    }
+    window.handleAdminPortalClick = handleAdminPortalClick;
 
     async function handleSaveSeatFromSettings(event) {
       if (event) event.preventDefault();
@@ -2737,11 +2837,6 @@
     window.handleLogoutFromSettings = handleLogoutFromSettings;
 
     async function openSettingsModal() {
-      if (!isUserLoggedIn()) {
-        showLoginGate("進入設定請先使用 LINE 帳號登入。");
-        return;
-      }
-
       const modalEl = document.getElementById("settingsModal");
       const contentEl = document.getElementById("settingsModalContent");
       if (!modalEl || !contentEl) return;
@@ -2757,412 +2852,37 @@
       // 載入個人資訊與座號
       updateProfileSettingsTabUI();
 
-      const isAdmin = isCurrentUserAdmin();
       const statusSummary = document.getElementById("statusSummary");
-      const tabBtnLine = document.getElementById("tabBtnLineSettings");
-      const tabBtnSeat = document.getElementById("tabBtnSeatReminders");
+      if (statusSummary) {
+        statusSummary.innerText = isCurrentUserAdmin()
+          ? "個人帳號與座號設定（管理員）"
+          : "個人帳號與班級座號設定";
+      }
 
-      if (isAdmin) {
-        if (statusSummary) statusSummary.innerText = "管理員專屬設定面板";
-        if (tabBtnLine) tabBtnLine.style.display = "inline-flex";
-        if (tabBtnSeat) tabBtnSeat.style.display = "inline-flex";
-
-        try {
-          const res = await fetch('/api/settings', { headers: getAdminHeaders() });
-          if (res.status === 403) {
-            handleAdminAuthBlocked("管理員登入已失效，請重新登入後再進入設定。");
-            return;
+      // 背景向伺服器同步管理員最新權限狀態
+      const token = getSessionToken();
+      if (token) {
+        fetch('/api/auth/check-admin', {
+          headers: { 'Authorization': `Bearer ${token}` }
+        }).then(r => r.json()).then(data => {
+          if (data && typeof data.isAdmin === 'boolean') {
+            setIsAdmin(data.isAdmin);
+            updateProfileSettingsTabUI();
+            if (statusSummary) {
+              statusSummary.innerText = data.isAdmin
+                ? "個人帳號與座號設定（管理員）"
+                : "個人帳號與班級座號設定";
+            }
           }
-          const json = await res.json();
-          if (json.success && json.data) {
-            document.getElementById("inputRemindTime").value = json.data.remind_time || "17:00";
-            document.getElementById("inputIsActive").value = json.data.is_active || "1";
-
-            const weatherEnabledEl = document.getElementById("inputWeatherEnabled");
-            if (weatherEnabledEl) {
-              weatherEnabledEl.value = (json.data.weather_enabled !== '0' && json.data.weather_enabled !== 0) ? "1" : "0";
-            }
-            const weatherLocationEl = document.getElementById("inputWeatherLocation");
-            if (weatherLocationEl) {
-              weatherLocationEl.value = json.data.weather_location || "臺北市";
-            }
-
-            // 副機器人設定
-            const secBotEnabledEl = document.getElementById("inputSecondaryBotEnabled");
-            if (secBotEnabledEl) {
-              secBotEnabledEl.value = json.data.secondary_bot_enabled === "1" ? "1" : "0";
-            }
-            const secBotTargetEl = document.getElementById("inputSecondaryBotTarget");
-            if (secBotTargetEl) {
-              secBotTargetEl.value = json.data.secondary_bot_target || "";
-            }
-            const secBotUrlEl = document.getElementById("inputSecondaryBotUrl");
-            if (secBotUrlEl) {
-              secBotUrlEl.value = json.data.secondary_bot_url || "http://127.0.0.1:8989";
-            }
-            checkSecondaryBotStatusUI();
-            loadSecondaryBotGroupsList(json.data.secondary_bot_target || "");
-
-            const currentGrp = json.data.line_group_id || "";
-            loadGroupsList(currentGrp);
-          }
-        } catch (e) { }
-        loadPreview();
-        loadUserList();
-        loadSeatRemindersList();
-        fetchAndRenderLineQuota();
-
-        // 顯示管理員綁定狀態
-        const bindStatus = document.getElementById("adminBindStatus");
-        if (bindStatus) {
-          bindStatus.innerHTML = currentUser && /^U/i.test(String(currentUser.userId || ""))
-            ? `<br>目前 LINE User ID: <code>${escapeHtml(currentUser.userId)}</code>`
-            : "";
-        }
-      } else {
-        if (statusSummary) statusSummary.innerText = "個人帳號與班級座號設定";
-        if (tabBtnLine) tabBtnLine.style.display = "none";
-        if (tabBtnSeat) tabBtnSeat.style.display = "none";
-      }
-
-      // 預設切換至「個人與座號」分頁
-      switchSettingsTab('profile');
-    }
-
-    async function bindCurrentAdmin() {
-      const inputEl = document.getElementById("inputAdminBindUserId");
-      const userId = (inputEl ? inputEl.value : "").trim();
-      if (!userId || !/^U[0-9a-fA-F-]{4,}$/.test(userId)) {
-        await customAlert("請貼上有效的 LINE User ID（以 U 開頭）。", "提示");
-        return;
-      }
-      try {
-        const res = await fetch('/api/auth/claim-admin', {
-          method: 'POST',
-          headers: getAdminHeaders(),
-          body: JSON.stringify({ targetUserId: userId })
-        });
-        const json = await res.json();
-        if (json.success) {
-          await customAlert(
-            json.alreadyAdmin ? "該帳號已是管理員。" : "已將該 LINE 帳號設為管理員。該帳號重新以 LINE 登入後即可取得管理權限。",
-            "綁定成功"
-          );
-        } else {
-          await customAlert("綁定失敗: " + (json.error || "未知錯誤"), "綁定失敗");
-        }
-      } catch (e) {
-        await customAlert("伺服器連線失敗。", "連線錯誤");
+        }).catch(() => {});
       }
     }
-    window.bindCurrentAdmin = bindCurrentAdmin;
-
-    let loadedUsers = [];
-    function handleAdminAuthBlocked(message) {
-      setIsAdmin(false);
-      closeSettingsModal();
-      customAlert(message || "管理員登入已失效，請重新登入。", "權限已失效").then(() => {
-        showLoginGate("請重新使用 LINE 帳號登入。");
-      });
-    }
-
-    async function loadUserList() {
-      const container = document.getElementById("userListContainer");
-      const countEl = document.getElementById("userListCount");
-      if (!container) return;
-      try {
-        const res = await fetch('/api/users', { headers: getAdminHeaders() });
-        const json = await res.json();
-        if (json.success && Array.isArray(json.data)) {
-          loadedUsers = json.data;
-          if (countEl) countEl.innerText = `(${loadedUsers.length})`;
-          if (loadedUsers.length === 0) {
-            container.innerHTML = '<div style="font-size:12px; color:#94a3b8; padding:10px; text-align:center;">尚無使用者（LINE 登入後自動記錄）</div>';
-            return;
-          }
-          container.innerHTML = "";
-          loadedUsers.forEach(u => {
-            const row = document.createElement("div");
-            row.style.cssText = "display:flex; flex-direction:column; gap:4px; padding:8px 6px; border-bottom:1px solid #E2E8F0;";
-
-            const topRow = document.createElement("div");
-            topRow.style.cssText = "display:flex; align-items:center; gap:8px;";
-
-            if (u.picture_url) {
-              const img = document.createElement("img");
-              img.src = u.picture_url;
-              img.style.cssText = "width:30px; height:30px; border-radius:50%; flex:none; border:1px solid #000;";
-              img.onerror = () => { img.style.display = 'none'; };
-              topRow.appendChild(img);
-            }
-
-            const name = escapeHtml(u.display_name || u.user_id || '未知使用者');
-            const info = document.createElement("div");
-            info.style.cssText = "flex:1; min-width:0;";
-
-            const seatBadge = (u.seat_number !== null && u.seat_number !== undefined && u.seat_number !== '')
-              ? `<span style="display:inline-block; border:1px solid #000; background:#000; color:#fff; font-size:11px; font-weight:bold; padding:0 5px; margin-right:4px;">${escapeHtml(String(u.seat_number))} 號</span>`
-              : `<span style="display:inline-block; border:1px solid #cbd5e1; background:#f8fafc; color:#94a3b8; font-size:10px; padding:0 4px; margin-right:4px;">未設座號</span>`;
-
-            info.innerHTML = `
-              <div style="font-size:13px; font-weight:600; display:flex; align-items:center; flex-wrap:wrap; gap:2px;">
-                ${seatBadge}
-                <span>${name}</span>
-                ${u.is_admin ? '<span style="color:#059669; font-size:11px; font-weight:bold; margin-left:3px;">[管理員]</span>' : ''}
-                ${u.is_env_admin ? '<span style="color:#7C3AED; font-size:11px; font-weight:bold; margin-left:3px;">[環境變數]</span>' : ''}
-              </div>
-              <div style="font-size:10.5px; color:#64748b; margin-top:2px;">
-                ${escapeHtml(u.user_id)}${u.last_seen ? ' · 最後上線: ' + escapeHtml(String(u.last_seen).slice(0, 10)) : ''}
-              </div>
-            `;
-            topRow.appendChild(info);
-
-            // 操作按鈕群
-            const btnGroup = document.createElement("div");
-            btnGroup.style.cssText = "display:flex; align-items:center; gap:4px; flex-wrap:wrap; justify-content:flex-end; margin-top:2px;";
-
-            // 1. 編輯按鈕
-            const editBtn = document.createElement("button");
-            editBtn.type = "button";
-            editBtn.className = "small-settings-btn";
-            editBtn.innerText = "編輯";
-            editBtn.title = "編輯該使用者座號與暱稱";
-            btnGroup.appendChild(editBtn);
-
-            // 2. 管理員權限按鈕
-            const adminBtn = document.createElement("button");
-            adminBtn.type = "button";
-            const isMgr = !!(u.is_admin || u.is_env_admin);
-            adminBtn.className = "small-settings-btn";
-            if (u.is_env_admin) {
-              adminBtn.innerText = "環境管理";
-              adminBtn.disabled = true;
-              adminBtn.style.opacity = "0.5";
-              adminBtn.title = "此帳號由 ADMIN_USER_IDS 環境變數管理";
-            } else if (isMgr) {
-              adminBtn.innerText = "取消管理員";
-              adminBtn.onclick = () => toggleUserAdmin(u.user_id, false, adminBtn);
-            } else {
-              adminBtn.innerText = "設為管理員";
-              adminBtn.onclick = () => toggleUserAdmin(u.user_id, true, adminBtn);
-            }
-            btnGroup.appendChild(adminBtn);
-
-            // 3. 刪除按鈕
-            if (!u.is_env_admin) {
-              const delBtn = document.createElement("button");
-              delBtn.type = "button";
-              delBtn.className = "small-settings-btn";
-              delBtn.style.color = "#dc2626";
-              delBtn.style.borderColor = "#dc2626";
-              delBtn.innerText = "刪除";
-              delBtn.title = "從系統中刪除此使用者";
-              delBtn.onclick = () => deleteUserByAdminAction(u.user_id, u.display_name || u.user_id, delBtn);
-              btnGroup.appendChild(delBtn);
-            }
-
-            // 行內編輯表單容器 (預設隱藏)
-            const editForm = document.createElement("div");
-            editForm.style.cssText = "display:none; align-items:center; gap:6px; margin-top:6px; padding:6px; background:#f8fafc; border:1px solid #000; flex-wrap:wrap;";
-            editForm.innerHTML = `
-              <span style="font-size:12px; font-weight:bold;">座號:</span>
-              <input type="number" min="1" max="99" class="edit-user-seat" value="${u.seat_number || ''}" placeholder="1-99" style="width:55px; font-size:12px; padding:2px 4px; border:1px solid #000; font-family:inherit;" />
-              <span style="font-size:12px; font-weight:bold; margin-left:4px;">姓名:</span>
-              <input type="text" class="edit-user-name" value="${escapeHtml(u.display_name || '')}" placeholder="顯示名稱" style="width:110px; font-size:12px; padding:2px 4px; border:1px solid #000; font-family:inherit;" />
-              <button type="button" class="small-settings-btn save-edit-btn" style="background:#000; color:#fff;">儲存</button>
-              <button type="button" class="small-settings-btn cancel-edit-btn">取消</button>
-            `;
-
-            editBtn.onclick = () => {
-              const isVisible = editForm.style.display === "flex";
-              editForm.style.display = isVisible ? "none" : "flex";
-              editBtn.innerText = isVisible ? "編輯" : "收合";
-            };
-
-            const cancelBtn = editForm.querySelector(".cancel-edit-btn");
-            cancelBtn.onclick = () => {
-              editForm.style.display = "none";
-              editBtn.innerText = "編輯";
-            };
-
-            const saveBtn = editForm.querySelector(".save-edit-btn");
-            saveBtn.onclick = async () => {
-              const seatVal = editForm.querySelector(".edit-user-seat").value.trim();
-              const nameVal = editForm.querySelector(".edit-user-name").value.trim();
-              if (!nameVal) {
-                await customAlert("使用者姓名不可為空。", "輸入錯誤");
-                return;
-              }
-              if (seatVal !== '') {
-                const sNum = parseInt(seatVal, 10);
-                if (isNaN(sNum) || sNum < 1 || sNum > 99) {
-                  await customAlert("座號必須為 1 至 99 的數字。", "輸入錯誤");
-                  return;
-                }
-              }
-              saveBtn.disabled = true;
-              saveBtn.innerText = "儲存中...";
-              try {
-                const res = await fetch(`/api/users/${encodeURIComponent(u.user_id)}`, {
-                  method: 'PUT',
-                  headers: Object.assign({}, getAdminHeaders(), { 'Content-Type': 'application/json' }),
-                  body: JSON.stringify({ displayName: nameVal, seatNumber: seatVal || null })
-                });
-                const json = await res.json();
-                if (json.success) {
-                  await loadUserList();
-                  showActionDone("使用者資料已成功更新。", { label: "設定完成" });
-                } else {
-                  saveBtn.disabled = false;
-                  saveBtn.innerText = "儲存";
-                  await customAlert("更新失敗：" + (json.error || "未知錯誤"), "更新失敗");
-                }
-              } catch (e) {
-                saveBtn.disabled = false;
-                saveBtn.innerText = "儲存";
-                await customAlert("連線錯誤，無法更新資料。", "連線錯誤");
-              }
-            };
-
-            row.appendChild(topRow);
-            row.appendChild(btnGroup);
-            row.appendChild(editForm);
-            container.appendChild(row);
-          });
-        } else {
-          if (res.status === 403 || json.code === 'FORBIDDEN') {
-            handleAdminAuthBlocked(json.error || "需要管理員權限才能執行此操作");
-            return;
-          }
-          container.innerHTML = '<div style="font-size:12px; color:#DC2626; padding:10px; text-align:center;">載入失敗' + (json.error ? ': ' + escapeHtml(json.error) : '') + '</div>';
-        }
-      } catch (e) {
-        container.innerHTML = '<div style="font-size:12px; color:#DC2626; padding:10px; text-align:center;">無法載入使用者清單</div>';
-      }
-    }
-
-    async function deleteUserByAdminAction(userId, userName, btnEl) {
-      const ok = await customConfirm(
-        `確定要刪除使用者「${userName}」嗎？\n\n刪除後該使用者將從名單中移除，其現有的登入憑證也將一併失效。`,
-        "刪除使用者確認"
-      );
-      if (!ok) return;
-      if (btnEl) {
-        btnEl.disabled = true;
-        btnEl.innerText = "刪除中...";
-      }
-      try {
-        const res = await fetch(`/api/users/${encodeURIComponent(userId)}`, {
-          method: 'DELETE',
-          headers: getAdminHeaders()
-        });
-        const json = await res.json();
-        if (json.success) {
-          await loadUserList();
-          showActionDone(`已刪除使用者「${userName}」。`, { label: "刪除成功" });
-        } else {
-          if (btnEl) {
-            btnEl.disabled = false;
-            btnEl.innerText = "刪除";
-          }
-          await customAlert("刪除失敗：" + (json.error || "未知錯誤"), "刪除失敗");
-        }
-      } catch (e) {
-        if (btnEl) {
-          btnEl.disabled = false;
-          btnEl.innerText = "刪除";
-        }
-        await customAlert("連線錯誤，無法刪除使用者。", "連線錯誤");
-      }
-    }
-
-    async function toggleUserAdmin(userId, isAdmin, btnEl) {
-      const label = isAdmin ? "設為管理員" : "取消管理員";
-      const ok = await customConfirm(
-        `確定要${label}嗎？\n\n${label === "設為管理員" ? "該使用者下次 LINE 登入即取得管理權限。" : "該使用者下次 LINE 登入將不再具管理權限。"}`,
-        "權限變更確認"
-      );
-      if (!ok) return;
-      if (btnEl) {
-        btnEl.disabled = true;
-        btnEl.innerText = "處理中...";
-      }
-      try {
-        const res = await fetch(`/api/users/${encodeURIComponent(userId)}/admin`, {
-          method: 'POST',
-          headers: getAdminHeaders(),
-          body: JSON.stringify({ isAdmin })
-        });
-        const json = await res.json();
-        if (json.success) {
-          await loadUserList();
-          showActionDone(label + "成功。", { label: "設定完成" });
-        } else {
-          if (json.code === 'FORBIDDEN' || res.status === 403) {
-            handleAdminAuthBlocked(json.error || "需要管理員權限才能執行此操作");
-            return;
-          }
-          if (btnEl) { btnEl.disabled = false; btnEl.innerText = label; }
-          await customAlert("操作失敗：" + (json.error || "未知錯誤"), "操作失敗");
-        }
-      } catch (e) {
-        if (btnEl) { btnEl.disabled = false; btnEl.innerText = label; }
-        await customAlert("伺服器連線失敗。", "連線錯誤");
-      }
-    }
-    window.toggleUserAdmin = toggleUserAdmin;
-    window.loadUserList = loadUserList;
-
-    let loadedGroups = [];
-    async function loadGroupsList(currentGroupId) {
-      const dropdown = document.getElementById("groupSelectDropdown");
-      if (!dropdown) return;
-      try {
-        const res = await fetch('/api/groups', { headers: getAdminHeaders() });
-        const json = await res.json();
-        if (json.success && Array.isArray(json.data)) {
-          loadedGroups = json.data;
-          dropdown.innerHTML = "";
-
-          const defaultOpt = document.createElement("option");
-          defaultOpt.value = "";
-          defaultOpt.innerText = loadedGroups.length > 0 ? "-- 請選擇推播目標群組 --" : "-- 尚未偵測到群組 (請先拉機器人入群) --";
-          dropdown.appendChild(defaultOpt);
-
-          let matched = false;
-          loadedGroups.forEach(g => {
-            const opt = document.createElement("option");
-            opt.value = g.group_id;
-            const name = g.group_name ? g.group_name.trim() : "";
-            opt.innerText = name || `LINE 群組`;
-            if (currentGroupId && g.group_id === currentGroupId) {
-              opt.selected = true;
-              matched = true;
-            }
-            dropdown.appendChild(opt);
-          });
-
-          if (currentGroupId && !matched) {
-            const customOpt = document.createElement("option");
-            customOpt.value = currentGroupId;
-            customOpt.innerText = `目前設定的群組`;
-            customOpt.selected = true;
-            dropdown.appendChild(customOpt);
-          }
-        }
-      } catch (e) {
-        console.warn('載入群組列表失敗', e);
-      }
-    }
-
-    function onGroupSelectChange(val) {
-      // 選擇群組即為目標，無需其他輸入欄位
-      return val;
-    }
+    window.openSettingsModal = openSettingsModal;
 
     function closeSettingsModal() {
       const modalEl = document.getElementById("settingsModal");
       const contentEl = document.getElementById("settingsModalContent");
+      if (!modalEl || !contentEl) return;
       modalEl.classList.add("is-closing");
       contentEl.classList.add("is-closing");
       setTimeout(() => {
@@ -3171,1126 +2891,14 @@
         contentEl.classList.remove("is-closing");
       }, 180);
     }
+    window.closeSettingsModal = closeSettingsModal;
 
-    document.getElementById("settingsModal").onclick = (e) => {
-      if (e.target.id === "settingsModal") closeSettingsModal();
-    };
-
-    const srModal = document.getElementById("seatReminderEditModal");
-    if (srModal) {
-      srModal.onclick = (e) => {
-        if (e.target.id === "seatReminderEditModal") closeSeatReminderFormModal();
+    const settingsModalBackdrop = document.getElementById("settingsModal");
+    if (settingsModalBackdrop) {
+      settingsModalBackdrop.onclick = (e) => {
+        if (e.target.id === "settingsModal") closeSettingsModal();
       };
     }
-
-    let currentPreviewMode = 'card';
-    function switchPreviewMode(mode) {
-      currentPreviewMode = mode;
-      const cardContainer = document.getElementById("previewCardContainer");
-      const textContainer = document.getElementById("previewTextContainer");
-      const cardBtn = document.getElementById("previewModeCardBtn");
-      const textBtn = document.getElementById("previewModeTextBtn");
-
-      if (mode === 'card') {
-        cardContainer.style.display = "flex";
-        textContainer.style.display = "none";
-        cardContainer.classList.remove("tab-animate");
-        void cardContainer.offsetWidth;
-        cardContainer.classList.add("tab-animate");
-        cardBtn.style.background = "#0f172a";
-        cardBtn.style.color = "#fff";
-        textBtn.style.background = "#fff";
-        textBtn.style.color = "#000";
-      } else {
-        cardContainer.style.display = "none";
-        textContainer.style.display = "block";
-        textContainer.classList.remove("tab-animate");
-        void textContainer.offsetWidth;
-        textContainer.classList.add("tab-animate");
-        cardBtn.style.background = "#fff";
-        cardBtn.style.color = "#000";
-        textBtn.style.background = "#0f172a";
-        textBtn.style.color = "#fff";
-      }
-    }
-
-    async function loadPreview() {
-      document.getElementById("previewTextContent").innerText = "載入明日預覽中...";
-      document.getElementById("flexCardLargeDate").innerText = "載入中...";
-      const weatherBarInit = document.getElementById("flexCardWeatherBar");
-      if (weatherBarInit) weatherBarInit.style.display = "none";
-      document.getElementById("flexCardBody").innerHTML = '<div style="color:#64748b; font-size:12px; text-align:center; padding:16px 0;">載入明日資料中...</div>';
-
-      try {
-        const res = await fetch('/api/preview-tomorrow', { headers: getAdminHeaders() });
-        const data = await res.json();
-        if (data.success) {
-          document.getElementById("previewTextContent").innerText = data.previewText;
-
-          // 大字日期與星期幾 (例如：9月28日 星期一，與實際卡片完全一致)
-          const dateTitle = data.displayDateTitle || (() => {
-            const parts = data.targetDate.split("-");
-            const m = parseInt(parts[1], 10);
-            const d = parseInt(parts[2], 10);
-            const fullDay = data.dayName.replace("週", "星期");
-            return `${m}月${d}日 ${fullDay}`;
-          })();
-          document.getElementById("flexCardLargeDate").innerText = dateTitle;
-
-          // 天氣資訊顯示
-          const weatherBar = document.getElementById("flexCardWeatherBar");
-          if (data.weather && weatherBar) {
-            weatherBar.style.display = "block";
-            weatherBar.innerHTML = `
-              <div style="background:#f8fafc; border-radius:8px; padding:8px 10px; border:1px solid #f1f5f9;">
-                <div style="font-size:11.5px; font-weight:700; color:#0f172a; line-height:1.4;">
-                  ${escapeHtml(data.weather.cityName)} ${escapeHtml(data.weather.condition)} · ${data.weather.tempMin}~${data.weather.tempMax}°C · <span style="color:${data.weather.rainProb >= 40 ? '#0284c7' : '#64748b'};">降雨率 ${data.weather.rainProb}%</span>
-                </div>
-                ${data.weather.tip ? `<div style="font-size:10.5px; color:${data.weather.rainProb >= 50 ? '#0284c7' : '#64748b'}; margin-top:3px;">${escapeHtml(data.weather.tip)}</div>` : ''}
-              </div>
-            `;
-          } else if (weatherBar) {
-            weatherBar.style.display = "none";
-          }
-
-          let bodyHtml = "";
-          if (data.isHoliday) {
-            bodyHtml += `
-            <div class="line-flex-exam-banner">
-              明日為 ${escapeHtml(data.holidayName || '國定假日')}，國定假日放假
-            </div>
-          `;
-          } else if (data.exam) {
-            bodyHtml += `
-            <div class="line-flex-exam-banner">
-              明日為 ${escapeHtml(data.exam.name)}
-            </div>
-          `;
-          }
-          if (!data.isHoliday && data.classes && data.classes.length > 0) {
-            data.classes.forEach((c, idx) => {
-              const classTitle = c.period === 9 ? '其他事項' : `${c.periodName} ${c.subject}`;
-              let todosHtml = "";
-              (c.todos || []).forEach(t => {
-                const cat = getItemCategory(t.text);
-                const displayText = cleanTaskText(t.text, cat);
-                let badgeColor = "#334155";
-                let badgeBg = "#F1F5F9";
-                let badgeLabel = "事項";
-                if (cat === 'exam') {
-                  badgeColor = "#DC2626";
-                  badgeBg = "#FEE2E2";
-                  badgeLabel = "考試";
-                } else if (cat === 'homework') {
-                  badgeColor = "#D97706";
-                  badgeBg = "#FEF3C7";
-                  badgeLabel = "作業";
-                } else if (cat === 'bring') {
-                  badgeColor = "#059669";
-                  badgeBg = "#D1FAE5";
-                  badgeLabel = "帶東西";
-                }
-
-                let authorChipHtml = "";
-                if (t.author && (t.author.displayName || t.author.name)) {
-                  const aName = escapeHtml(stripSeatPrefix(t.author.displayName || t.author.name));
-                  let aAvatar = "";
-                  if (t.author.pictureUrl) {
-                    aAvatar = `<img src="${escapeHtml(t.author.pictureUrl)}" class="line-flex-author-avatar" alt="${aName}" onerror="this.style.display='none';" />`;
-                  }
-                  authorChipHtml = `
-                  <span class="line-flex-author-chip" title="發布者: ${aName}">
-                    ${aAvatar}
-                    <span>${aName}</span>
-                  </span>
-                `;
-                }
-
-                todosHtml += `
-                <div class="line-flex-todo-row">
-                  <span class="line-flex-todo-badge" style="background:${badgeBg}; color:${badgeColor};">${badgeLabel}</span>
-                  <span class="line-flex-todo-text">${escapeHtml(displayText)}</span>
-                  ${authorChipHtml}
-                </div>
-              `;
-              });
-
-              const separatorHtml = idx < data.classes.length - 1 ? '<div class="line-flex-separator"></div>' : '';
-
-              bodyHtml += `
-              <div class="line-flex-period-block">
-                <div class="line-flex-period-title" style="display:flex; align-items:center; gap:6px;">
-                  <span style="display:inline-block; width:3px; height:13px; background:#0f172a; border-radius:2px; flex-shrink:0;"></span>
-                  <span>${escapeHtml(classTitle)}</span>
-                </div>
-                ${todosHtml}
-              </div>
-              ${separatorHtml}
-            `;
-            });
-          } else if (!data.isHoliday) {
-            bodyHtml = `
-            <div class="line-flex-empty-notice" style="background:#f8fafc; border-radius:8px; padding:16px; text-align:center; color:#64748b; font-size:13px;">
-              明日無排定待辦事項
-            </div>
-          `;
-          }
-
-          // 段考倒數：非段考日且非假日，卡片底部顯示距下一次段考天數
-          if (!data.isHoliday && !data.exam && data.examCountdown) {
-            bodyHtml += `
-            <div class="line-flex-countdown">
-              距 ${escapeHtml(data.examCountdown.exam.name)} 還有 ${data.examCountdown.days} 天
-            </div>
-          `;
-          }
-
-          document.getElementById("flexCardBody").innerHTML = bodyHtml;
-        } else {
-          document.getElementById("previewTextContent").innerText = "預覽失敗：" + (data.error || "未知錯誤");
-          document.getElementById("flexCardBody").innerText = "預覽失敗：" + (data.error || "未知錯誤");
-        }
-      } catch (e) {
-        document.getElementById("previewTextContent").innerText = "無法連線至伺服器";
-        document.getElementById("flexCardBody").innerText = "無法連線至伺服器";
-      }
-    }
-
-    async function handleSendTest() {
-      const ok = await customConfirm("確認要立即發送明日課表測試訊息至指定的 LINE 群組嗎？", "發送測試確認");
-      if (!ok) {
-        return;
-      }
-
-      const btn = document.getElementById("testSendBtn");
-      btn.disabled = true;
-      btn.innerText = "發送中...";
-      try {
-        const res = await fetch('/api/send-test', {
-          method: 'POST',
-          headers: Object.assign({}, getAdminHeaders(), { 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ force: true })
-        });
-        const json = await res.json();
-        if (json.success) {
-          showActionDone(json.message || "明日課表與提醒已成功推播至 LINE 群組。", { label: "發送成功" });
-        } else {
-          await customAlert("發送失敗：" + (json.error || "未知錯誤"), "發送失敗");
-        }
-      } catch (e) {
-        await customAlert("網路連線錯誤，請確認後端服務運作中。", "連線錯誤");
-      } finally {
-        btn.disabled = false;
-        btn.innerText = "發送測試至 LINE";
-        fetchAndRenderLineQuota();
-      }
-    }
-
-    async function fetchAndRenderLineQuota() {
-      const badge = document.getElementById('quotaStatusBadge');
-      const bar = document.getElementById('quotaProgressBar');
-      const usedEl = document.getElementById('quotaUsedText');
-      const remEl = document.getElementById('quotaRemainingText');
-      const limEl = document.getElementById('quotaLimitText');
-      if (!badge) return;
-
-      try {
-        const res = await fetch('/api/line-quota', {
-          headers: getAdminHeaders()
-        });
-        const json = await res.json();
-        if (!json.success || !json.data) {
-          badge.textContent = '無法取得';
-          badge.style.background = '#F1F5F9';
-          badge.style.color = '#64748B';
-          return;
-        }
-
-        const { official, local } = json.data;
-        let limit = 200;
-        let used = local ? (local.thisMonthSuccess || 0) : 0;
-
-        if (official && official.limit !== null && official.limit !== undefined) {
-          limit = official.limit >= 0 ? official.limit : '無限制';
-          used = typeof official.used === 'number' ? official.used : used;
-        }
-
-        usedEl.textContent = `${used}`;
-        limEl.textContent = typeof limit === 'number' ? `${limit}` : limit;
-
-        if (typeof limit === 'number' && limit > 0) {
-          const remaining = Math.max(0, limit - used);
-          remEl.textContent = `${remaining}`;
-          const pct = Math.min(100, Math.round((used / limit) * 100));
-          bar.style.width = `${pct}%`;
-
-          if (remaining === 0 || used >= limit) {
-            bar.style.backgroundColor = '#DC2626';
-            badge.textContent = '額度已耗盡 (429)';
-            badge.style.backgroundColor = '#FEE2E2';
-            badge.style.color = '#DC2626';
-          } else if (remaining <= 30) {
-            bar.style.backgroundColor = '#EA580C';
-            badge.textContent = `即將耗盡 (剩 ${remaining} 則)`;
-            badge.style.backgroundColor = '#FFEDD5';
-            badge.style.color = '#EA580C';
-          } else {
-            bar.style.backgroundColor = '#0F172A';
-            badge.textContent = `額度正常 (剩 ${remaining} 則)`;
-            badge.style.backgroundColor = '#DCFCE7';
-            badge.style.color = '#15803D';
-          }
-        } else {
-          remEl.textContent = '無限量';
-          bar.style.width = '15%';
-          bar.style.backgroundColor = '#15803D';
-          badge.textContent = '無上限方案';
-          badge.style.backgroundColor = '#DCFCE7';
-          badge.style.color = '#15803D';
-        }
-      } catch (e) {
-        badge.textContent = '取得異常';
-      }
-    }
-    window.fetchAndRenderLineQuota = fetchAndRenderLineQuota;
-
-    async function handleSaveSettings(e) {
-      e.preventDefault();
-      const ok = await customConfirm("確認要儲存目前的 LINE 提醒設定並套用排程嗎？", "儲存設定確認");
-      if (!ok) {
-        return;
-      }
-
-      const groupId = document.getElementById("groupSelectDropdown").value.trim();
-      const remindTime = document.getElementById("inputRemindTime").value;
-      const isActive = document.getElementById("inputIsActive").value;
-      const weatherEnabled = document.getElementById("inputWeatherEnabled") ? document.getElementById("inputWeatherEnabled").value : "1";
-      const weatherLocation = document.getElementById("inputWeatherLocation") ? document.getElementById("inputWeatherLocation").value : "臺北市";
-      const secBotEnabled = document.getElementById("inputSecondaryBotEnabled") ? document.getElementById("inputSecondaryBotEnabled").value : "0";
-      const secBotTarget = document.getElementById("inputSecondaryBotTarget") ? document.getElementById("inputSecondaryBotTarget").value.trim() : "";
-      const secBotUrl = document.getElementById("inputSecondaryBotUrl") ? document.getElementById("inputSecondaryBotUrl").value.trim() : "http://127.0.0.1:8989";
-
-      try {
-        const res = await fetch('/api/settings', {
-          method: 'POST',
-          headers: getAdminHeaders(),
-          body: JSON.stringify({
-            line_group_id: groupId,
-            remind_time: remindTime,
-            is_active: isActive,
-            weather_enabled: weatherEnabled,
-            weather_location: weatherLocation,
-            secondary_bot_enabled: secBotEnabled,
-            secondary_bot_target: secBotTarget,
-            secondary_bot_url: secBotUrl
-          })
-        });
-        const json = await res.json();
-        if (json.success) {
-          showActionDone("LINE 設定已儲存。", { label: "設定成功" });
-          closeSettingsModal();
-        } else {
-          await customAlert("儲存失敗：" + json.error, "儲存失敗");
-        }
-      } catch (e) {
-        await customAlert("儲存失敗，請檢查後端連線。", "連線錯誤");
-      }
-    }
-
-    // --- 副機器人 (Secondary Bot Bridge) 前端狀態檢查與測試發送 ---
-    let secBotPollTimer = null;
-
-    async function checkSecondaryBotStatusUI() {
-      const badge = document.getElementById("secBotStatusBadge");
-      if (!badge) return;
-      badge.innerHTML = '檢查中...';
-      badge.style.color = '#666';
-      badge.style.background = '#fff';
-      badge.style.border = '1px solid #999';
-
-      try {
-        const res = await fetch('/api/secondary-bot/status', { headers: getAdminHeaders() });
-        const json = await res.json();
-        if (json.success && json.data) {
-          if (json.data.online) {
-            const userName = json.data.user ? json.data.user.displayName : '副帳號';
-            badge.innerHTML = `已就緒 (${userName})`;
-            badge.style.color = '#000';
-            badge.style.background = '#fff';
-            badge.style.border = '1px solid #000';
-          } else {
-            badge.innerHTML = '未登入';
-            badge.style.color = '#666';
-            badge.style.background = '#fff';
-            badge.style.border = '1px solid #999';
-          }
-        } else {
-          badge.innerHTML = '連線失敗';
-          badge.style.color = '#666';
-          badge.style.background = '#fff';
-          badge.style.border = '1px solid #999';
-        }
-      } catch (e) {
-        badge.innerHTML = '無法連線';
-        badge.style.color = '#666';
-        badge.style.background = '#fff';
-        badge.style.border = '1px solid #999';
-      }
-    }
-    window.checkSecondaryBotStatusUI = checkSecondaryBotStatusUI;
-
-    function onSecondaryBotGroupSelect(val) {
-      const targetInput = document.getElementById("inputSecondaryBotTarget");
-      if (targetInput && val !== undefined) {
-        targetInput.value = val;
-      }
-    }
-    window.onSecondaryBotGroupSelect = onSecondaryBotGroupSelect;
-
-    async function loadSecondaryBotGroupsList(preferredValue = null) {
-      const select = document.getElementById("selectSecondaryBotTarget");
-      if (!select) return;
-
-      const targetInput = document.getElementById("inputSecondaryBotTarget");
-      const currentVal = (preferredValue !== null ? preferredValue : (targetInput ? targetInput.value : "")).trim();
-
-      select.innerHTML = '<option value="">群組載入中...</option>';
-
-      try {
-        const res = await fetch('/api/secondary-bot/groups', { headers: getAdminHeaders() });
-        const json = await res.json();
-        if (json.success && Array.isArray(json.data)) {
-          if (json.data.length === 0) {
-            select.innerHTML = '<option value="">-- 副帳號尚未加入任何群組 --</option>';
-            return;
-          }
-
-          let optionsHtml = '<option value="">-- 請選擇副帳號所在群組 --</option>';
-          let matched = false;
-
-          json.data.forEach(g => {
-            const isSelected = (currentVal && (currentVal === g.name || currentVal === g.id));
-            if (isSelected) matched = true;
-            optionsHtml += `<option value="${escapeHtml(g.name)}" ${isSelected ? 'selected' : ''}>${escapeHtml(g.name)}</option>`;
-          });
-
-          if (currentVal && !matched) {
-            optionsHtml += `<option value="${escapeHtml(currentVal)}" selected>${escapeHtml(currentVal)} (目前設定)</option>`;
-          }
-
-          select.innerHTML = optionsHtml;
-        } else {
-          select.innerHTML = `<option value="">-- 未取得群組 (${json.error || '未登入'}) --</option>`;
-        }
-      } catch (err) {
-        select.innerHTML = '<option value="">-- 群組載入失敗 --</option>';
-      }
-    }
-    window.loadSecondaryBotGroupsList = loadSecondaryBotGroupsList;
-
-    let isSecBotTriggering = false;
-
-    async function handleSecondaryBotTestTrigger() {
-      if (isSecBotTriggering) return;
-
-      const targetInput = document.getElementById("inputSecondaryBotTarget");
-      const targetSelect = document.getElementById("selectSecondaryBotTarget");
-      const targetVal = (targetInput && targetInput.value.trim()) || (targetSelect && targetSelect.value.trim()) || "";
-
-      if (!targetVal) {
-        await customAlert("請先由下拉選單選擇目標群組，或手動填寫群組名稱後再進行測試發送。", "未選擇目標群組");
-        return;
-      }
-
-      const ok = await customConfirm(
-        `確認要透過副帳號向「${targetVal}」發送課表查詢指令，並由主機器人免費回覆課表嗎？`, 
-        "副帳號測試發送"
-      );
-      if (!ok) return;
-
-      isSecBotTriggering = true;
-      try {
-        const res = await fetch('/api/secondary-bot/trigger', {
-          method: 'POST',
-          headers: getAdminHeaders(),
-          body: JSON.stringify({ target: targetVal })
-        });
-        const json = await res.json();
-        if (json.success && json.data && !json.data.skipped) {
-          await customAlert(json.message || "已成功發送！請至 LINE 群組查看主機器人回覆。", "發送成功");
-        } else {
-          await customAlert("發送失敗：" + (json.error || (json.data && json.data.reason) || "未知錯誤"), "發送失敗");
-        }
-      } catch (e) {
-        await customAlert("網路錯誤，無法連線至伺服器。", "連線錯誤");
-      } finally {
-        isSecBotTriggering = false;
-      }
-    }
-    window.handleSecondaryBotTestTrigger = handleSecondaryBotTestTrigger;
-
-    async function handleSecondaryBotLogout() {
-      const ok = await customConfirm("確定要登出副機器人並清除儲存的 Token 嗎？", "登出副帳號");
-      if (!ok) return;
-
-      try {
-        const res = await fetch('/api/secondary-bot/logout', {
-          method: 'POST',
-          headers: getAdminHeaders()
-        });
-        const json = await res.json();
-        if (json.success) {
-          showActionDone("副帳號已成功登出。", { label: "已登出" });
-          checkSecondaryBotStatusUI();
-        } else {
-          await customAlert("登出失敗：" + (json.error || "未知錯誤"), "登出失敗");
-        }
-      } catch (e) {
-        await customAlert("網路錯誤，無法連線至伺服器。", "連線錯誤");
-      }
-    }
-    window.handleSecondaryBotLogout = handleSecondaryBotLogout;
-
-    async function openSecondaryBotQrModal() {
-      const modal = document.getElementById("secBotQrModal");
-      if (!modal) return;
-      modal.style.display = "flex";
-
-      document.getElementById("secBotQrLoading").style.display = "block";
-      document.getElementById("secBotQrBox").style.display = "none";
-      document.getElementById("secBotQrSuccess").style.display = "none";
-      document.getElementById("secBotQrError").style.display = "none";
-
-      await requestSecondaryBotQr(false);
-      startSecondaryBotPolling();
-    }
-    window.openSecondaryBotQrModal = openSecondaryBotQrModal;
-
-    function closeSecondaryBotQrModal() {
-      const modal = document.getElementById("secBotQrModal");
-      if (modal) modal.style.display = "none";
-      if (secBotPollTimer) {
-        clearInterval(secBotPollTimer);
-        secBotPollTimer = null;
-      }
-      checkSecondaryBotStatusUI();
-    }
-    window.closeSecondaryBotQrModal = closeSecondaryBotQrModal;
-
-    async function requestNewSecondaryBotQr() {
-      document.getElementById("secBotQrLoading").style.display = "block";
-      document.getElementById("secBotQrBox").style.display = "none";
-      document.getElementById("secBotQrSuccess").style.display = "none";
-      document.getElementById("secBotQrError").style.display = "none";
-      await requestSecondaryBotQr(true);
-    }
-    window.requestNewSecondaryBotQr = requestNewSecondaryBotQr;
-
-    async function requestSecondaryBotQr(force = false) {
-      try {
-        const res = await fetch(`/api/secondary-bot/login-qr?force=${force ? '1' : '0'}`, {
-          headers: getAdminHeaders()
-        });
-        const json = await res.json();
-        if (json.success && json.data) {
-          renderSecondaryBotQrState(json.data);
-        } else {
-          showSecondaryBotQrError(json.error || "取得 QR Code 失敗");
-        }
-      } catch (err) {
-        showSecondaryBotQrError("連線伺服器失敗: " + err.message);
-      }
-    }
-
-    function renderSecondaryBotQrState(data) {
-      const loadingEl = document.getElementById("secBotQrLoading");
-      const boxEl = document.getElementById("secBotQrBox");
-      const successEl = document.getElementById("secBotQrSuccess");
-      const errEl = document.getElementById("secBotQrError");
-      const pinBox = document.getElementById("secBotPinBox");
-      const pinCode = document.getElementById("secBotPinCode");
-      const imgEl = document.getElementById("secBotQrImg");
-
-      if (data.status === 'error') {
-        showSecondaryBotQrError(data.error || "取得條碼失敗，請點選重新整理條碼。");
-        return;
-      }
-
-      if (data.status === 'logged_in') {
-        loadingEl.style.display = "none";
-        boxEl.style.display = "none";
-        errEl.style.display = "none";
-        successEl.style.display = "block";
-        const name = data.user ? data.user.displayName : "副帳號";
-        document.getElementById("secBotLoggedInUser").innerText = `登入者: ${name} (已連線)`;
-        if (secBotPollTimer) {
-          clearInterval(secBotPollTimer);
-          secBotPollTimer = null;
-        }
-        checkSecondaryBotStatusUI();
-        loadSecondaryBotGroupsList();
-        return;
-      }
-
-      if (data.qrDataUrl) {
-        loadingEl.style.display = "none";
-        errEl.style.display = "none";
-        boxEl.style.display = "block";
-        imgEl.src = data.qrDataUrl;
-
-        if (data.pin) {
-          pinBox.style.display = "block";
-          pinCode.innerText = data.pin;
-        } else {
-          pinBox.style.display = "none";
-        }
-      } else {
-        loadingEl.style.display = "block";
-        boxEl.style.display = "none";
-        errEl.style.display = "none";
-      }
-    }
-
-    function showSecondaryBotQrError(msg) {
-      document.getElementById("secBotQrLoading").style.display = "none";
-      document.getElementById("secBotQrBox").style.display = "none";
-      const errEl = document.getElementById("secBotQrError");
-      errEl.style.display = "block";
-      errEl.innerText = msg;
-    }
-
-    function startSecondaryBotPolling() {
-      if (secBotPollTimer) clearInterval(secBotPollTimer);
-      secBotPollTimer = setInterval(async () => {
-        try {
-          const res = await fetch('/api/secondary-bot/poll-status', { headers: getAdminHeaders() });
-          const json = await res.json();
-          if (json.success && json.data) {
-            renderSecondaryBotQrState(json.data);
-          }
-        } catch (e) {}
-      }, 2000);
-    }
-
-    // --- 客製化座號提醒系統前端邏輯 ---
-    let loadedSeatReminders = [];
-
-    function switchSettingsTab(tab) {
-      const profileTabBtn = document.getElementById("tabBtnProfileSettings");
-      const lineTabBtn = document.getElementById("tabBtnLineSettings");
-      const seatTabBtn = document.getElementById("tabBtnSeatReminders");
-      const profileTabContent = document.getElementById("tabContentProfileSettings");
-      const lineTabContent = document.getElementById("tabContentLineSettings");
-      const seatTabContent = document.getElementById("tabContentSeatReminders");
-
-      [profileTabBtn, lineTabBtn, seatTabBtn].forEach(btn => { if (btn) btn.classList.remove("active"); });
-      [profileTabContent, lineTabContent, seatTabContent].forEach(c => { if (c) c.style.display = "none"; });
-
-      if (tab === 'seat') {
-        if (seatTabBtn) seatTabBtn.classList.add("active");
-        if (seatTabContent) seatTabContent.style.display = "block";
-        loadSeatRemindersList();
-      } else if (tab === 'line') {
-        if (lineTabBtn) lineTabBtn.classList.add("active");
-        if (lineTabContent) lineTabContent.style.display = "block";
-      } else {
-        if (profileTabBtn) profileTabBtn.classList.add("active");
-        if (profileTabContent) profileTabContent.style.display = "block";
-        updateProfileSettingsTabUI();
-      }
-    }
-    window.switchSettingsTab = switchSettingsTab;
-
-    function formatScheduleDaysText(daysStr) {
-      if (!daysStr && daysStr !== '0') return '未設定推播日';
-      const raw = String(daysStr).split(',')
-        .map(s => parseInt(s.trim(), 10))
-        .filter(n => !isNaN(n) && n >= 0 && n <= 6)
-        .sort((a, b) => a - b);
-      if (raw.length === 0) return '未設定推播日';
-      if (raw.length === 7) return '每天';
-      if (raw.length === 5 && [1, 2, 3, 4, 5].every(d => raw.includes(d))) return '平日 (週一至五)';
-      if (raw.length === 2 && [0, 6].every(d => raw.includes(d))) return '週末 (週六、日)';
-      const dayMap = { 1: '週一', 2: '週二', 3: '週三', 4: '週四', 5: '週五', 6: '週六', 0: '週日' };
-      const missing = [1, 2, 3, 4, 5, 6, 0].filter(d => !raw.includes(d)).map(d => dayMap[d]);
-      const activeDesc = raw.map(d => dayMap[d]).join('、');
-      if (missing.length > 0 && missing.length <= 3) {
-        return `${activeDesc}（${missing.join('、')}不推播）`;
-      }
-      return activeDesc;
-    }
-    window.formatScheduleDaysText = formatScheduleDaysText;
-
-    function toggleSrDayChip(btn) {
-      btn.classList.toggle('active');
-      syncSrDaysPicker();
-    }
-    window.toggleSrDayChip = toggleSrDayChip;
-
-    function setScheduleDaysPreset(preset) {
-      const chips = document.querySelectorAll('#srDaysPicker .sr-day-chip');
-      chips.forEach(chip => {
-        const day = parseInt(chip.getAttribute('data-day'), 10);
-        if (preset === 'all') {
-          chip.classList.add('active');
-        } else if (preset === 'weekday') {
-          if (day >= 1 && day <= 5) chip.classList.add('active');
-          else chip.classList.remove('active');
-        } else if (preset === 'none') {
-          chip.classList.remove('active');
-        }
-      });
-      syncSrDaysPicker();
-    }
-    window.setScheduleDaysPreset = setScheduleDaysPreset;
-
-    function syncSrDaysPicker() {
-      const chips = document.querySelectorAll('#srDaysPicker .sr-day-chip');
-      const activeDays = [];
-      chips.forEach(chip => {
-        if (chip.classList.contains('active')) {
-          activeDays.push(parseInt(chip.getAttribute('data-day'), 10));
-        }
-      });
-      const daysVal = activeDays.join(',');
-      const hiddenInput = document.getElementById('srScheduleDays');
-      if (hiddenInput) hiddenInput.value = daysVal;
-      const summaryEl = document.getElementById('srScheduleDaysSummary');
-      if (summaryEl) {
-        summaryEl.textContent = '目前設定：' + formatScheduleDaysText(daysVal);
-      }
-    }
-    window.syncSrDaysPicker = syncSrDaysPicker;
-
-    function loadSrDaysPickerFromValue(daysStr = '1,2,3,4,5') {
-      const list = String(daysStr || '')
-        .split(',')
-        .map(s => parseInt(s.trim(), 10))
-        .filter(n => !isNaN(n));
-      const chips = document.querySelectorAll('#srDaysPicker .sr-day-chip');
-      chips.forEach(chip => {
-        const day = parseInt(chip.getAttribute('data-day'), 10);
-        if (list.includes(day)) {
-          chip.classList.add('active');
-        } else {
-          chip.classList.remove('active');
-        }
-      });
-      const hiddenInput = document.getElementById('srScheduleDays');
-      if (hiddenInput) hiddenInput.value = list.join(',');
-      const summaryEl = document.getElementById('srScheduleDaysSummary');
-      if (summaryEl) {
-        summaryEl.textContent = '目前設定：' + formatScheduleDaysText(list.join(','));
-      }
-    }
-    window.loadSrDaysPickerFromValue = loadSrDaysPickerFromValue;
-
-    async function loadSeatRemindersList() {
-      const container = document.getElementById("seatRemindersListContainer");
-      if (!container) return;
-
-      container.innerHTML = '<div style="text-align:center; padding:30px 10px; color:#94a3b8; font-size:13px;">載入中...</div>';
-
-      try {
-        const res = await fetch('/api/seat-reminders', { headers: getAdminHeaders() });
-        if (res.status === 403) {
-          handleAdminAuthBlocked("管理員登入已失效，請重新登入後再進行操作。");
-          return;
-        }
-        const json = await res.json();
-        if (!json.success || !Array.isArray(json.data)) {
-          container.innerHTML = `<div style="text-align:center; padding:20px; color:#ef4444; font-size:13px;">載入失敗：${escapeHtml(json.error || '未知錯誤')}</div>`;
-          return;
-        }
-
-        loadedSeatReminders = json.data;
-
-        if (loadedSeatReminders.length === 0) {
-          container.innerHTML = `
-            <div style="text-align:center; padding:35px 20px; border:1px solid #000; background:#f8fafc; margin-top:6px;">
-              <div style="display:flex; justify-content:center; margin-bottom:8px; color:#475569;">
-                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-              </div>
-              <div style="font-weight:700; color:#000; font-size:14px;">目前尚無客製化座號提醒</div>
-              <div style="font-size:12px; color:#475569; margin-top:4px; line-height:1.5;">點選右上角「+ 新增提醒」建立值日生、整潔輪值或抽籤項目。</div>
-            </div>
-          `;
-          return;
-        }
-
-        let html = '';
-        loadedSeatReminders.forEach(item => {
-          const modeBadgeClass = item.mode === 'random' ? 'seat-badge-random' : (item.mode === 'random_cycle' ? 'seat-badge-cycle' : 'seat-badge-order');
-          const statusBadge = item.is_active
-            ? '<span class="seat-status-active">啟用中</span>'
-            : '<span class="seat-status-paused">已暫停</span>';
-
-          const state = item.current_state || {};
-          const lastAssigned = Array.isArray(state.last_assigned) && state.last_assigned.length > 0
-            ? state.last_assigned.map(s => {
-                const matchedUser = (loadedUsers || []).find(u => u.seat_number === s);
-                return matchedUser && matchedUser.display_name ? `${s} 號 (${escapeHtml(matchedUser.display_name)})` : `${s} 號`;
-              }).join('、')
-            : '（尚未排定）';
-
-          const daysDesc = formatScheduleDaysText(item.schedule_days);
-          const excludeText = item.exclude_seats ? ` ｜ 排除座號：${escapeHtml(item.exclude_seats)}` : '';
-
-          html += `
-            <div class="seat-reminder-card">
-              <div class="seat-reminder-card-header">
-                <div class="seat-reminder-title">
-                  <span>${escapeHtml(item.title)}</span>
-                  <span class="seat-badge ${modeBadgeClass}">${escapeHtml(item.mode_label || item.mode)}</span>
-                </div>
-                <div>${statusBadge}</div>
-              </div>
-
-              <div class="seat-reminder-meta">
-                <div>定時時間：<b>${daysDesc} ${escapeHtml(item.schedule_time || '07:30')}</b> ｜ 格式：<b>${escapeHtml(item.send_format_label || '純文字 (@標註)')}</b> ｜ 每次 <b>${item.count_per_time || 1}</b> 人 ｜ 座號範圍 <b>${item.seat_min || 1} ~ ${item.seat_max || 45}</b>${excludeText}</div>
-                ${item.content ? `<div style="margin-top:4px; color:#000; background:#f8fafc; padding:6px 8px; border-radius:2px; font-size:12px; border:1px solid #000;"><b>任務說明：</b>${escapeHtml(item.content)}</div>` : ''}
-              </div>
-
-              <div class="seat-current-assigned" style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px;">
-                <div>
-                  <span style="font-weight:700; color:#333;">目前排定號碼：</span>
-                  <span style="font-weight:800; color:#000;">${lastAssigned}</span>
-                  ${state.last_assigned_at ? `<span style="font-size:11px; color:#666; margin-left:6px;">(${new Date(state.last_assigned_at).toLocaleDateString()})</span>` : ''}
-                </div>
-                <div style="font-size:12px; color:#000; display:inline-flex; align-items:center; gap:6px; background:#f8fafc; padding:3px 8px; border-radius:2px; border:1px solid #000;">
-                  <span>下次預計：<b style="color:#000;">${item.next_seat != null ? item.next_seat + ' 號' : (item.mode === 'order' ? '—' : '隨機')}</b> 起</span>
-                  <button type="button" class="sec-btn" style="padding:2px 6px; font-size:11px; line-height:1.2; background:#fff;" onclick="promptSetNextSeat(${item.id}, '${escapeHtml(item.title)}', ${item.next_seat || item.seat_min || 1}, ${item.seat_min || 1}, ${item.seat_max || 45})">
-                    設定起始號碼
-                  </button>
-                </div>
-              </div>
-
-              <div class="seat-actions-row">
-                <div style="display:flex; gap:6px;">
-                  <button type="button" class="sec-btn" style="padding:4px 8px; font-size:12px;" onclick="triggerSeatReminderPrompt(${item.id})">
-                    即刻排定 / 抽籤
-                  </button>
-                  <button type="button" class="sec-btn" style="padding:4px 8px; font-size:12px;" onclick="handleResetSeatReminder(${item.id})">
-                    重置進度
-                  </button>
-                </div>
-                <div style="display:flex; gap:6px;">
-                  <button type="button" class="sec-btn" style="padding:4px 8px; font-size:12px;" onclick="openSeatReminderFormModal(${item.id})">
-                    編輯
-                  </button>
-                  <button type="button" class="sec-btn" style="padding:4px 8px; font-size:12px; color:#dc2626;" onclick="handleDeleteSeatReminder(${item.id}, '${escapeHtml(item.title)}')">
-                    刪除
-                  </button>
-                </div>
-              </div>
-            </div>
-          `;
-        });
-
-        container.innerHTML = html;
-      } catch (err) {
-        container.innerHTML = `<div style="text-align:center; padding:20px; color:#ef4444; font-size:13px;">無法載入座號提醒：${escapeHtml(err.message)}</div>`;
-      }
-    }
-    window.loadSeatRemindersList = loadSeatRemindersList;
-
-    function setSrAiLogicPrompt(text) {
-      const input = document.getElementById("srAiLogicInput");
-      if (input) {
-        input.value = text;
-        input.focus();
-      }
-    }
-    window.setSrAiLogicPrompt = setSrAiLogicPrompt;
-
-    async function handleAiApplySeatReminder() {
-      const input = document.getElementById("srAiLogicInput");
-      const logic = input ? input.value.trim() : "";
-      if (!logic) {
-        await customAlert("請輸入排人邏輯（例如：「幫我排平日值日生每天2人，從5號開始輪流，排除3號和18號，早上 07:30 提醒」）", "提示");
-        return;
-      }
-
-      const btn = document.getElementById("srAiApplyBtn");
-      btn.disabled = true;
-      btn.innerText = "Gemini 分析中...";
-
-      try {
-        const res = await fetch('/api/seat-reminders/ai-apply', {
-          method: 'POST',
-          headers: getAdminHeaders(),
-          body: JSON.stringify({ instruction: logic })
-        });
-
-        if (res.status === 403) {
-          handleAdminAuthBlocked("管理員登入已失效，請重新登入後再進行操作。");
-          return;
-        }
-
-        const json = await res.json();
-        if (json.success) {
-          if (input) input.value = "";
-          await loadSeatRemindersList();
-          const plan = json.plan || {};
-          const modeLabel = plan.mode === 'order' ? '依序輪替' : (plan.mode === 'random_cycle' ? '循環抽籤' : '隨機抽籤');
-          const msg = `${json.message}\n\n模式：${modeLabel}\n每次：${plan.count_per_time} 人\n時間：${plan.schedule_time}\n說明：${plan.summary || ''}`;
-          await customAlert(msg, "Gemini 設定完成");
-        } else {
-          await customAlert("Gemini 分析設定失敗：" + (json.error || "未知錯誤"), "設定失敗");
-        }
-      } catch (err) {
-        await customAlert("連線錯誤，請確認網路與服務運作中。", "連線錯誤");
-      } finally {
-        btn.disabled = false;
-        btn.innerText = "自動設定";
-      }
-    }
-    window.handleAiApplySeatReminder = handleAiApplySeatReminder;
-
-    function updateSrNextSeatVisibility() {
-      const mode = document.getElementById("srMode") ? document.getElementById("srMode").value : "order";
-      const grp = document.getElementById("srNextSeatGroup");
-      if (grp) {
-        grp.style.display = (mode === 'order') ? 'block' : 'none';
-      }
-    }
-    window.updateSrNextSeatVisibility = updateSrNextSeatVisibility;
-
-    function openSeatReminderFormModal(id = null) {
-      const modal = document.getElementById("seatReminderEditModal");
-      const titleEl = document.getElementById("srModalTitle");
-      const formIdEl = document.getElementById("srFormId");
-
-      if (id) {
-        const item = loadedSeatReminders.find(r => r.id == id);
-        if (!item) return;
-        titleEl.innerText = "編輯客製化座號提醒";
-        formIdEl.value = item.id;
-        document.getElementById("srTitle").value = item.title || "";
-        document.getElementById("srContent").value = item.content || "";
-        document.getElementById("srMode").value = item.mode || "order";
-        document.getElementById("srSendFormat").value = item.send_format || "text";
-        document.getElementById("srCountPerTime").value = item.count_per_time || 1;
-        document.getElementById("srScheduleTime").value = item.schedule_time || "07:30";
-        document.getElementById("srSeatMin").value = item.seat_min || 1;
-        document.getElementById("srSeatMax").value = item.seat_max || 45;
-        document.getElementById("srExcludeSeats").value = item.exclude_seats || "";
-        document.getElementById("srNextSeat").value = (item.next_seat != null) ? item.next_seat : (item.seat_min || 1);
-        loadSrDaysPickerFromValue(item.schedule_days || "1,2,3,4,5");
-        document.getElementById("srIsActive").value = item.is_active ? "1" : "0";
-      } else {
-        titleEl.innerText = "新增客製化座號提醒";
-        formIdEl.value = "";
-        document.getElementById("srTitle").value = "";
-        document.getElementById("srContent").value = "";
-        document.getElementById("srMode").value = "order";
-        document.getElementById("srSendFormat").value = "text";
-        document.getElementById("srCountPerTime").value = 1;
-        document.getElementById("srScheduleTime").value = "07:30";
-        document.getElementById("srSeatMin").value = 1;
-        const maxUserSeat = loadedUsers && loadedUsers.length > 0
-          ? Math.max(...loadedUsers.map(u => u.seat_number || 0), 45)
-          : 45;
-        document.getElementById("srSeatMax").value = maxUserSeat;
-        document.getElementById("srExcludeSeats").value = "";
-        document.getElementById("srNextSeat").value = 1;
-        loadSrDaysPickerFromValue("1,2,3,4,5");
-        document.getElementById("srIsActive").value = "1";
-      }
-
-      updateSrNextSeatVisibility();
-      modal.style.display = "flex";
-    }
-    window.openSeatReminderFormModal = openSeatReminderFormModal;
-
-    function closeSeatReminderFormModal() {
-      const modal = document.getElementById("seatReminderEditModal");
-      if (modal) modal.style.display = "none";
-    }
-    window.closeSeatReminderFormModal = closeSeatReminderFormModal;
-
-    async function handleSaveSeatReminder(e) {
-      e.preventDefault();
-      const id = document.getElementById("srFormId").value;
-      const title = document.getElementById("srTitle").value.trim();
-      if (!title) {
-        await customAlert("請輸入提醒名稱。", "提示");
-        return;
-      }
-
-      const nextSeatVal = document.getElementById("srNextSeat").value.trim();
-      const daysVal = document.getElementById("srScheduleDays").value.trim();
-      const payload = {
-        title,
-        content: document.getElementById("srContent").value.trim(),
-        mode: document.getElementById("srMode").value,
-        send_format: document.getElementById("srSendFormat").value || "text",
-        count_per_time: parseInt(document.getElementById("srCountPerTime").value, 10) || 1,
-        schedule_time: document.getElementById("srScheduleTime").value,
-        seat_min: parseInt(document.getElementById("srSeatMin").value, 10) || 1,
-        seat_max: parseInt(document.getElementById("srSeatMax").value, 10) || 45,
-        exclude_seats: document.getElementById("srExcludeSeats").value.trim(),
-        next_seat: nextSeatVal ? parseInt(nextSeatVal, 10) : undefined,
-        schedule_days: daysVal,
-        is_active: document.getElementById("srIsActive").value === "1" ? 1 : 0
-      };
-
-      const btn = document.getElementById("srSubmitBtn");
-      btn.disabled = true;
-      btn.innerText = "儲存中...";
-
-      try {
-        const url = id ? `/api/seat-reminders/${id}` : '/api/seat-reminders';
-        const method = id ? 'PUT' : 'POST';
-        const res = await fetch(url, {
-          method,
-          headers: getAdminHeaders(),
-          body: JSON.stringify(payload)
-        });
-        const json = await res.json();
-        if (json.success) {
-          closeSeatReminderFormModal();
-          await loadSeatRemindersList();
-          showActionDone(json.message || "座號提醒設定已儲存。", { label: "設定成功" });
-        } else {
-          await customAlert("儲存失敗：" + (json.error || "未知錯誤"), "儲存失敗");
-        }
-      } catch (err) {
-        await customAlert("網路連線錯誤，請確認後端服務運作中。", "連線錯誤");
-      } finally {
-        btn.disabled = false;
-        btn.innerText = "儲存提醒設定";
-      }
-    }
-    window.handleSaveSeatReminder = handleSaveSeatReminder;
-
-    async function promptSetNextSeat(id, title, currentNext, min, max) {
-      const input = await customPrompt(
-        `請輸入「${title}」下一次排定要從幾號開始（有效範圍：${min} ~ ${max} 號）：`,
-        String(currentNext || min || 1),
-        "設定起始座號"
-      );
-      if (input === null) return;
-      const val = parseInt(String(input).trim(), 10);
-      if (isNaN(val) || val < min || val > max) {
-        await customAlert(`請輸入 ${min} 至 ${max} 之間的有效座號。`, "輸入錯誤");
-        return;
-      }
-
-      try {
-        const res = await fetch(`/api/seat-reminders/${id}/next-seat`, {
-          method: 'POST',
-          headers: getAdminHeaders(),
-          body: JSON.stringify({ nextSeat: val })
-        });
-        const json = await res.json();
-        if (json.success) {
-          await loadSeatRemindersList();
-          showActionDone(json.message || `已將「${title}」下次起始座號設定為 ${val} 號。`, { label: "設定完成" });
-        } else {
-          await customAlert("設定失敗：" + (json.error || "未知錯誤"), "失敗");
-        }
-      } catch (e) {
-        await customAlert("伺服器連線錯誤。", "連線錯誤");
-      }
-    }
-    window.promptSetNextSeat = promptSetNextSeat;
-
-    async function triggerSeatReminderPrompt(id) {
-      const item = loadedSeatReminders.find(r => r.id == id);
-      if (!item) return;
-
-      const manualInput = await customPrompt(
-        `即將為「${item.title}」執行排號。\n\n如欲【自訂指定座號】（例如讓 1 號在本週期再當一次值日生），請輸入座號（例：1）；\n若欲【依系統規則自動排定】，請直接點選確認。`,
-        "",
-        "即刻排定 / 抽籤"
-      );
-      if (manualInput === null) return;
-
-      let manualSeats = null;
-      if (manualInput && String(manualInput).trim() !== '') {
-        const parsed = parseInt(String(manualInput).trim(), 10);
-        if (isNaN(parsed) || parsed < (item.seat_min || 1) || parsed > (item.seat_max || 45)) {
-          await customAlert(`請輸入 ${item.seat_min || 1} 至 ${item.seat_max || 45} 之間的有效座號。`, "座號錯誤");
-          return;
-        }
-        manualSeats = [parsed];
-      }
-
-      const targetDesc = manualSeats ? `指定 ${manualSeats[0]} 號` : '系統自動排定號碼';
-      const sendLine = await customConfirm(
-        `即將以【${targetDesc}】執行「${item.title}」。\n\n是否要【同步推播卡片訊息至 LINE 群組】？\n\n點選「確認」立即發送推播至 LINE\n點選「取消」則僅在系統內更新號碼不推播。`,
-        "推播確認"
-      );
-
-      try {
-        const res = await fetch(`/api/seat-reminders/${id}/trigger`, {
-          method: 'POST',
-          headers: getAdminHeaders(),
-          body: JSON.stringify({ sendLine, manualSeats })
-        });
-        const json = await res.json();
-        if (json.success) {
-          await loadSeatRemindersList();
-          const assignedStr = json.data.assignedList.map(a => a.label).join('、');
-          showActionDone(
-            `最新排定號碼：${assignedStr}${sendLine ? '（已推播至 LINE 群組）' : ''}`,
-            { label: "排定結果" }
-          );
-        } else {
-          await customAlert("排定失敗：" + (json.error || "未知錯誤"), "失敗");
-        }
-      } catch (e) {
-        await customAlert("伺服器連線錯誤。", "連線錯誤");
-      }
-    }
-    window.triggerSeatReminderPrompt = triggerSeatReminderPrompt;
-
-    async function handleResetSeatReminder(id) {
-      const item = loadedSeatReminders.find(r => r.id == id);
-      const title = item ? item.title : "";
-      const ok = await customConfirm(`確認要重置「${title}」的輪替/抽籤進度紀錄嗎？\n\n重置後，依序輪替將從起始座號重新開始；循環抽籤將清空已抽過名單。`, "重置確認");
-      if (!ok) return;
-
-      try {
-        const res = await fetch(`/api/seat-reminders/${id}/reset`, {
-          method: 'POST',
-          headers: getAdminHeaders()
-        });
-        const json = await res.json();
-        if (json.success) {
-          await loadSeatRemindersList();
-          showActionDone("進度已重置完成。", { label: "重置成功" });
-        } else {
-          await customAlert("重置失敗：" + (json.error || "未知錯誤"), "失敗");
-        }
-      } catch (e) {
-        await customAlert("伺服器連線錯誤。", "連線錯誤");
-      }
-    }
-    window.handleResetSeatReminder = handleResetSeatReminder;
-
-    async function handleDeleteSeatReminder(id, title) {
-      const ok = await customConfirm(`確認要刪除「${title}」這項座號提醒嗎？\n\n刪除後排程將自動停止且無法復原。`, "刪除確認");
-      if (!ok) return;
-
-      try {
-        const res = await fetch(`/api/seat-reminders/${id}`, {
-          method: 'DELETE',
-          headers: getAdminHeaders()
-        });
-        const json = await res.json();
-        if (json.success) {
-          await loadSeatRemindersList();
-          showActionDone("已刪除該座號提醒。", { label: "刪除成功" });
-        } else {
-          await customAlert("刪除失敗：" + (json.error || "未知錯誤"), "失敗");
-        }
-      } catch (e) {
-        await customAlert("伺服器連線錯誤。", "連線錯誤");
-      }
-    }
-    window.handleDeleteSeatReminder = handleDeleteSeatReminder;
 
     // --- AI 智慧解析課堂事項 ---
     let aiParsedTasks = [];

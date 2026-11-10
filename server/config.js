@@ -16,13 +16,24 @@ const ENV_MAP = {
   secondary_bot_enabled: 'SECONDARY_BOT_ENABLED'
 };
 
+let cachedSettings = null;
+let cachedSettingsTime = 0;
+const CACHE_TTL_MS = 30 * 1000; // 30 秒快取
+
+function invalidateSettingsCache() {
+  cachedSettings = null;
+  cachedSettingsTime = 0;
+}
+
 async function getSetting(key) {
   const envKey = ENV_MAP[key];
   if (envKey && process.env[envKey] !== undefined && process.env[envKey] !== '') {
     return process.env[envKey];
   }
-  const row = await db.get('SELECT value FROM settings WHERE key = ?', [key]);
-  if (row && row.value !== undefined && row.value !== null && row.value !== '') return row.value;
+  const all = await getSettings();
+  if (all && all[key] !== undefined && all[key] !== null && all[key] !== '') {
+    return all[key];
+  }
   if (key === 'site_url') return 'https://smartreminder-cwaw.onrender.com';
   if (key === 'weather_enabled') return '1';
   if (key === 'weather_location') return '臺北市';
@@ -30,6 +41,11 @@ async function getSetting(key) {
 }
 
 async function getSettings() {
+  const now = Date.now();
+  if (cachedSettings && (now - cachedSettingsTime < CACHE_TTL_MS)) {
+    return { ...cachedSettings };
+  }
+
   const rows = await db.all('SELECT key, value FROM settings');
   const settings = {};
   rows.forEach(r => { settings[r.key] = r.value; });
@@ -39,7 +55,9 @@ async function getSettings() {
       settings[`${key}_from_env`] = true;
     }
   }
-  return settings;
+  cachedSettings = settings;
+  cachedSettingsTime = now;
+  return { ...settings };
 }
 
 async function setSetting(key, value) {
@@ -49,7 +67,8 @@ async function setSetting(key, value) {
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
     [key, strVal]
   );
+  invalidateSettingsCache();
   return strVal;
 }
 
-module.exports = { getSetting, getSettings, setSetting, ENV_MAP };
+module.exports = { getSetting, getSettings, setSetting, invalidateSettingsCache, ENV_MAP };

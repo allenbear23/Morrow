@@ -2976,6 +2976,14 @@
       outline: none;
     }
 
+    textarea.form-control {
+      height: auto !important;
+      min-height: 80px;
+      resize: vertical;
+      line-height: 1.5;
+      padding: 6px 8px;
+    }
+
     .form-control:focus {
       border-color: #000;
     }
