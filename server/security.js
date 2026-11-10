@@ -387,6 +387,28 @@ async function checkRequestIsAdmin(req) {
     }
   }
 
+  // 2.1 驗證 Cookie 中的 ckhs_admin_session
+  const rawCookie = req.headers['cookie'] || '';
+  const cookieMatch = rawCookie.match(/(?:^|;\s*)ckhs_admin_session=([^;]+)/);
+  if (cookieMatch) {
+    const token = decodeURIComponent(cookieMatch[1].trim());
+    const session = await verifySession(token);
+    if (session && session.isAdmin) {
+      req.user = session;
+      return true;
+    }
+  }
+
+  // 2.2 驗證 Query Parameter 中的 admin_token
+  if (req.query && req.query.admin_token) {
+    const token = String(req.query.admin_token).trim();
+    const session = await verifySession(token);
+    if (session && session.isAdmin) {
+      req.user = session;
+      return true;
+    }
+  }
+
   // 3. 如果 session 檢查失敗，但請求有 userId，則直接查詢資料庫中的最新 admin 狀態
   // 這可以處理 session 中的 is_admin 值過時的問題（例如在管理員權限授予後但未重新登入的情況）
   if (req.user && req.user.userId) {

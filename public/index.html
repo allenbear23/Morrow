@@ -467,29 +467,16 @@
 
   <!-- 系統設定與明日推播彈窗 (由右上角小按鈕觸發) -->
   <div class="modal-overlay" id="settingsModal">
-    <div class="modal-content" id="settingsModalContent" style="max-width:580px; width:95%; max-height:90vh; overflow-y:auto;">
+    <div class="modal-content" id="settingsModalContent" style="max-width:440px; width:95%; max-height:90vh; overflow-y:auto;">
       <div class="modal-header" style="margin-bottom:12px;">
         <div>
-          <div class="modal-title">系統與推播管理</div>
-          <div class="modal-week-indicator" id="statusSummary">管理員專屬設定面板</div>
+          <div class="modal-title">個人與座號設定</div>
+          <div class="modal-week-indicator" id="statusSummary">個人帳號與班級座號設定</div>
         </div>
         <button class="close-btn" onclick="closeSettingsModal()">&times;</button>
       </div>
 
-      <!-- 分頁切換選單 -->
-      <div class="settings-tabs">
-        <button type="button" class="settings-tab-btn active" id="tabBtnProfileSettings" onclick="switchSettingsTab('profile')">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>個人與座號
-        </button>
-        <button type="button" class="settings-tab-btn" id="tabBtnLineSettings" onclick="switchSettingsTab('line')" style="display:none;">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>每日課表推播
-        </button>
-        <button type="button" class="settings-tab-btn" id="tabBtnSeatReminders" onclick="switchSettingsTab('seat')" style="display:none;">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>客製化座號提醒
-        </button>
-      </div>
-
-      <!-- 分頁 0: 個人與座號設定 (所有登入者可見) -->
+      <!-- 個人與座號設定 -->
       <div id="tabContentProfileSettings">
         <!-- 登入身分資訊卡片 -->
         <div style="border:1.5px solid #000; padding:12px; margin-bottom:12px; background:#fff; box-shadow:2px 2px 0 #000;">
@@ -507,6 +494,12 @@
               </div>
               <div id="settingsProfileSeatDisplay" style="font-size:12px; color:#475569; margin-top:2px;">目前座號：未設定</div>
             </div>
+          </div>
+          <!-- 若為管理員，顯示前往獨立後台按鈕 -->
+          <div id="adminPortalEntryBox" style="display:none; margin-top:10px; padding-top:8px; border-top:1px dashed #000;">
+            <a id="goToAdminPortalBtn" href="/admin" class="add-btn" style="display:block; text-align:center; text-decoration:none; padding:7px 12px; font-size:12.5px;">
+              開啟系統與推播管理後台
+            </a>
           </div>
         </div>
 
@@ -534,289 +527,6 @@
         </div>
       </div>
 
-      <!-- 分頁 1: 原有 LINE 課表與群組設定 -->
-      <div id="tabContentLineSettings" style="display:none;">
-        <form onsubmit="handleSaveSettings(event)">
-          <!-- LINE 推播額度即時監控儀表板 -->
-          <div class="form-row" id="lineQuotaMonitorBox"
-            style="background:#F8FAFC; border:1px solid #E2E8F0; border-radius:8px; padding:12px; margin-bottom:14px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-              <div style="display:flex; align-items:center; gap:6px;">
-                <span style="font-weight:700; font-size:13px; color:#0F172A;">本月主動推播額度</span>
-                <span id="quotaStatusBadge"
-                  style="font-size:11px; padding:1px 6px; border-radius:4px; font-weight:600; background:#E2E8F0; color:#475569;">檢查中...</span>
-              </div>
-              <button type="button" onclick="fetchAndRenderLineQuota()"
-                style="background:none; border:none; color:#0284C7; font-size:11.5px; cursor:pointer; font-weight:600; padding:0;">重新整理</button>
-            </div>
-
-            <!-- 進度條 -->
-            <div style="width:100%; height:8px; background:#E2E8F0; border-radius:4px; overflow:hidden; margin:8px 0;">
-              <div id="quotaProgressBar"
-                style="width:0%; height:100%; background:#0F172A; transition:width 0.3s ease;"></div>
-            </div>
-
-            <div style="display:flex; justify-content:space-between; font-size:12px; color:#475569; margin-bottom:6px;">
-              <span>已使用：<b id="quotaUsedText" style="color:#0F172A;">-</b> 則</span>
-              <span>剩餘額度：<b id="quotaRemainingText" style="color:#0F172A;">-</b> 則</span>
-              <span>每月上限：<b id="quotaLimitText" style="color:#0F172A;">-</b> 則</span>
-            </div>
-
-            <div style="font-size:11.5px; color:#64748B; line-height:1.45; border-top:1px dashed #CBD5E1; padding-top:6px; margin-top:6px;">
-              * 僅「每日定時推播」與「測試發送」計入額度（免費方案上限 200 則/月）。<br>
-              * 群組即時問答與待辦回覆屬於「回覆訊息 (Reply)」，完全不扣額度。每月 1 號自動重置。
-            </div>
-          </div>
-
-          <div class="form-row">
-            <label class="form-label">推播發送目標群組</label>
-            <select id="groupSelectDropdown" class="form-control" onchange="onGroupSelectChange(this.value)">
-              <option value="">-- 請選擇推播目標群組 --</option>
-            </select>
-            <div style="font-size:11.5px; color:#555; margin-top:3px; line-height:1.4;">機器人加入群組並輸入「綁定」或「課表」後，此處即可選擇推播目標群組。
-            </div>
-          </div>
-
-          <div class="form-row" id="adminBindingRow">
-            <label class="form-label">管理員帳號綁定</label>
-            <div style="display:flex; gap:6px; align-items:stretch;">
-              <input type="text" id="inputAdminBindUserId" class="form-control" placeholder="貼上 LINE User ID (U 開頭)"
-                style="flex:1;" />
-              <button type="button" class="add-btn" onclick="bindCurrentAdmin()"
-                style="white-space:nowrap;">設為管理員</button>
-            </div>
-            <div style="font-size:11.5px; color:#555; margin-top:3px; line-height:1.4;">
-              需先以管理員金鑰登入。將指定 LINE 帳號加入管理員名單，即可用 LINE 登入取得管理權限。你的 User ID 可在 LINE 群組對機器人輸入「綁定」查詢。<span
-                id="adminBindStatus"></span>
-            </div>
-          </div>
-
-          <div class="form-row">
-            <label class="form-label">已註冊使用者 <span id="userListCount"
-                style="color:#94a3b8; font-weight:400;"></span></label>
-            <div id="userListContainer"
-              style="max-height:180px; overflow-y:auto; border:1px solid #E2E8F0; border-radius:6px; padding:6px;">
-              <div style="font-size:12px; color:#94a3b8; padding:10px; text-align:center;">載入中...</div>
-            </div>
-            <div style="font-size:11.5px; color:#555; margin-top:3px; line-height:1.4;">
-              所有曾以 LINE 登入本服務的使用者。可快速授予或移除其管理員權限；「環境變數管理」帳號需在 Render 環境變數中調整。
-            </div>
-          </div>
-
-          <div class="settings-grid-row">
-            <div class="form-row">
-              <label class="form-label">每日提醒時間</label>
-              <input type="time" id="inputRemindTime" class="form-control" value="15:00" required />
-            </div>
-            <div class="form-row">
-              <label class="form-label">自動推播狀態</label>
-              <select id="inputIsActive" class="form-control">
-                <option value="1">啟用自動推播</option>
-                <option value="0">暫停推播</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="settings-grid-row">
-            <div class="form-row">
-              <label class="form-label">推播天氣預報</label>
-              <select id="inputWeatherEnabled" class="form-control">
-                <option value="1">包含隔天天氣預報</option>
-                <option value="0">不包含天氣預報</option>
-              </select>
-            </div>
-            <div class="form-row">
-              <label class="form-label">預報所在縣市</label>
-              <select id="inputWeatherLocation" class="form-control">
-                <option value="臺北市">臺北市</option>
-                <option value="新北市">新北市</option>
-                <option value="基隆市">基隆市</option>
-                <option value="桃園市">桃園市</option>
-                <option value="新竹市">新竹市</option>
-                <option value="新竹縣">新竹縣</option>
-                <option value="苗栗縣">苗栗縣</option>
-                <option value="臺中市">臺中市</option>
-                <option value="彰化縣">彰化縣</option>
-                <option value="南投縣">南投縣</option>
-                <option value="雲林縣">雲林縣</option>
-                <option value="嘉義市">嘉義市</option>
-                <option value="嘉義縣">嘉義縣</option>
-                <option value="臺南市">臺南市</option>
-                <option value="高雄市">高雄市</option>
-                <option value="屏東縣">屏東縣</option>
-                <option value="宜蘭縣">宜蘭縣</option>
-                <option value="花蓮縣">花蓮縣</option>
-                <option value="臺東縣">臺東縣</option>
-                <option value="澎湖縣">澎湖縣</option>
-                <option value="金門縣">金門縣</option>
-                <option value="連江縣">連江縣</option>
-              </select>
-            </div>
-          </div>
-
-          <!-- 副機器人零額度聯動推播區塊 -->
-          <div class="seat-reminder-card" style="margin-top:12px; margin-bottom:14px; background:#fff;">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-              <div style="font-weight:800; font-size:13.5px; color:#000;">
-                副帳號自動推播設定
-              </div>
-              <span id="secBotStatusBadge" style="font-size:11px; color:#000; background:#fff; border:1px solid #000; padding:1px 6px; border-radius:2px; font-weight:700;">
-                檢查中...
-              </span>
-            </div>
-            <div style="font-size:12px; color:#333; margin-bottom:10px; line-height:1.5;">
-              副帳號於群組發送指令觸發主機器人回傳課表，發送後 2.5 秒自動收回指令訊息；早晨輪值提醒亦會由副帳號直接於群組發送藍字標記 (@)。
-            </div>
-            <div class="settings-grid-row">
-              <div class="form-row">
-                <label class="form-label">推播機制</label>
-                <select id="inputSecondaryBotEnabled" class="form-control">
-                  <option value="0">停用 (使用主機器人官方推播)</option>
-                  <option value="1">啟用 (由副帳號發送指令回傳)</option>
-                </select>
-              </div>
-              <div class="form-row">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-                  <label class="form-label" style="margin-bottom:0;">目標群組 (選擇已加入群組)</label>
-                  <button type="button" onclick="loadSecondaryBotGroupsList()" style="background:none; border:none; color:#000; font-size:11px; cursor:pointer; text-decoration:underline; padding:0;">
-                    重新整理群組
-                  </button>
-                </div>
-                <select id="selectSecondaryBotTarget" class="form-control" onchange="onSecondaryBotGroupSelect(this.value)">
-                  <option value="">-- 請選擇副帳號所在群組 --</option>
-                </select>
-                <input type="text" id="inputSecondaryBotTarget" class="form-control" placeholder="或直接指定群組名稱" style="margin-top:5px; font-size:12px;" />
-              </div>
-            </div>
-            <div style="display:flex; gap:6px; margin-top:8px; align-items:center; flex-wrap:wrap;">
-              <button type="button" class="add-btn" onclick="openSecondaryBotQrModal()" style="font-size:12px; padding:6px 12px;">
-                掃碼登入副帳號
-              </button>
-              <button type="button" class="sec-btn" onclick="handleSecondaryBotTestTrigger()" style="font-size:12px; padding:6px 12px;">
-                測試發送
-              </button>
-              <button type="button" class="sec-btn" onclick="handleSecondaryBotLogout()" style="font-size:12px; padding:6px 12px;">
-                登出副帳號
-              </button>
-              <button type="button" class="sec-btn" onclick="checkSecondaryBotStatusUI()" style="font-size:12px; padding:6px 10px;">
-                重新檢查
-              </button>
-            </div>
-          </div>
-
-          <!-- 明日推播內容預覽區塊 (支援 LINE 卡片視覺與純文字) -->
-          <div style="margin-top:10px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-              <label class="form-label" style="margin-bottom:0;">明日推播訊息預覽</label>
-              <div style="display:flex; gap:5px;">
-                <button type="button" class="sec-btn" id="previewModeCardBtn"
-                  style="padding:3px 9px; font-size:12px; background:#0f172a; color:#fff;"
-                  onclick="switchPreviewMode('card')">LINE 卡片視覺</button>
-                <button type="button" class="sec-btn" id="previewModeTextBtn" style="padding:3px 9px; font-size:12px;"
-                  onclick="switchPreviewMode('text')">純文字</button>
-                <button type="button" class="sec-btn" style="padding:3px 8px; font-size:12px;"
-                  onclick="loadPreview()">重整</button>
-              </div>
-            </div>
-
-            <!-- LINE 聊天室卡片視覺容器 -->
-            <div id="previewCardContainer" class="line-chat-bg">
-              <div class="line-flex-card">
-                <div class="line-flex-header-clean">
-                  <div style="font-size:10px; font-weight:700; color:#94a3b8; text-transform:uppercase; letter-spacing:0.5px; margin-bottom:2px;">班級行程提醒</div>
-                  <div class="line-flex-large-date" id="flexCardLargeDate">載入中...</div>
-                  <div class="line-flex-weather-bar" id="flexCardWeatherBar" style="display:none; margin-top:8px;"></div>
-                </div>
-                <div class="line-flex-body-clean" id="flexCardBody">
-                  載入中...
-                </div>
-                <!-- 卡片按鈕 (與真實 LINE 卡片 Footer 100% 一致) -->
-                <div style="padding:12px 0 0; background:#fff; text-align:center;">
-                  <a href="#" onclick="window.open('https://smartreminder-cwaw.onrender.com', '_blank'); return false;"
-                    style="display:block; width:100%; height:38px; line-height:38px; background:#0F172A; color:#fff; text-decoration:none; font-size:14px; font-weight:bold; border-radius:4px; text-align:center;">開啟課表與待辦事項</a>
-                </div>
-              </div>
-            </div>
-
-            <!-- 純文字容器 (預設隱藏，可切換) -->
-            <div id="previewTextContainer" class="line-preview-box" style="display:none;">
-              <div class="line-msg-bubble" id="previewTextContent">載入中...</div>
-            </div>
-          </div>
-
-          <div
-            style="display:flex; justify-content:space-between; gap:6px; margin-top:14px; padding-top:10px; border-top:1px solid #000; position:sticky; bottom:-16px; background:#fff; z-index:10;">
-            <button type="button" class="sec-btn" id="testSendBtn" onclick="handleSendTest()">發送測試至 LINE</button>
-            <div style="display:flex; gap:6px;">
-              <button type="button" class="sec-btn" onclick="closeSettingsModal()">關閉</button>
-              <button type="submit" class="add-btn">儲存設定</button>
-            </div>
-          </div>
-        </form>
-      </div>
-
-      <!-- 分頁 2: 客製化座號提醒系統 -->
-      <div id="tabContentSeatReminders" style="display:none;">
-        <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:12px; gap:8px;">
-          <div>
-            <div style="font-weight:800; font-size:14px; color:#0F172A;">座號定時發送工具</div>
-            <div style="font-size:12px; color:#64748B; margin-top:2px;">以學生座號為基準，自訂依序輪替或抽籤定時提醒（如值日生、環境整潔、作業抽查等）</div>
-          </div>
-          <button type="button" class="add-btn" onclick="openSeatReminderFormModal()"
-            style="padding:6px 12px; font-size:12.5px; white-space:nowrap; display:inline-flex; align-items:center; gap:4px;">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-            新增提醒
-          </button>
-        </div>
-
-        <!-- 自然語言智慧排人設定區塊 -->
-        <div class="seat-reminder-card" style="margin-bottom:14px; background:#fff;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-            <div style="font-weight:800; font-size:13.5px; color:#000;">
-              智慧排人自然語言設定
-            </div>
-            <span style="font-size:11px; color:#000; background:#fff; border:1px solid #000; padding:1px 6px; border-radius:2px; font-weight:700;">
-              AI 分析
-            </span>
-          </div>
-          <div style="font-size:12px; color:#333; margin-bottom:8px; line-height:1.5;">
-            輸入中文排班需求（如值日生、環境整潔、作業抽查等），系統將自動解析規則並建立提醒項目。
-          </div>
-          <div style="display:flex; gap:6px; margin-bottom:8px;">
-            <input type="text" id="srAiLogicInput" class="form-control" style="font-size:12.5px;"
-              placeholder="例：排平日值日生每天2人，從5號開始輪流，排除3號和18號，早上07:30提醒" />
-            <button type="button" class="add-btn" id="srAiApplyBtn" onclick="handleAiApplySeatReminder()"
-              style="padding:6px 14px; font-size:12px; white-space:nowrap;">
-              自動設定
-            </button>
-          </div>
-          <div style="display:flex; flex-wrap:wrap; gap:5px; align-items:center;">
-            <span style="font-size:11px; color:#555; font-weight:700;">範例：</span>
-            <button type="button" class="sec-btn" style="padding:2px 7px; font-size:11px;"
-              onclick="setSrAiLogicPrompt('幫我排平日值日生每天2人，從1號開始依序輪流，排除3號，早上 07:30 提醒')">
-              平日雙人值日生輪流
-            </button>
-            <button type="button" class="sec-btn" style="padding:2px 7px; font-size:11px;"
-              onclick="setSrAiLogicPrompt('排平日放學環境打掃3人，按照座號順序輪替，放學 16:00 提醒')">
-              放學3人打掃依序輪替
-            </button>
-            <button type="button" class="sec-btn" style="padding:2px 7px; font-size:11px;"
-              onclick="setSrAiLogicPrompt('每週五作業抽查5人，隨機抽籤不重複')">
-              週五作業抽查隨機抽
-            </button>
-          </div>
-        </div>
-
-        <!-- 座號提醒清單容器 -->
-        <div id="seatRemindersListContainer" style="min-height:160px; max-height:480px; overflow-y:auto; padding-right:2px;">
-          <div style="text-align:center; padding:30px 10px; color:#94a3b8; font-size:13px;">載入中...</div>
-        </div>
-
-        <div style="display:flex; justify-content:flex-end; margin-top:14px; padding-top:10px; border-top:1px solid #e2e8f0;">
-          <button type="button" class="sec-btn" onclick="closeSettingsModal()">關閉</button>
-        </div>
-      </div>
-
       <!-- 法律宣告與系統資訊 (收納於設定彈窗內，維持主頁面清爽) -->
       <footer class="app-footer settings-modal-footer">
         <div class="footer-links">
@@ -835,15 +545,6 @@
       </footer>
     </div>
   </div>
-
-  <!-- 新增 / 編輯客製化座號提醒彈窗 -->
-  <div class="modal-overlay" id="seatReminderEditModal" style="display:none; z-index:10005;">
-    <div class="modal-content" style="max-width:480px; width:94%; max-height:90vh; overflow-y:auto;">
-      <div class="modal-header">
-        <div>
-          <div class="modal-title" id="srModalTitle">新增客製化座號提醒</div>
-          <div class="modal-week-indicator">設定提醒名稱、任務內容與排號碼方式</div>
-        </div>
         <button class="close-btn" onclick="closeSeatReminderFormModal()">&times;</button>
       </div>
 
@@ -1118,60 +819,6 @@
 
           <!-- 我的排名 -->
           <div class="lb-myrank" id="lbMyRank" style="display:none;"></div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- 副帳號掃碼登入彈窗 -->
-  <div class="modal-overlay" id="secBotQrModal" style="display:none; z-index:10006;">
-    <div class="modal-content" style="max-width:400px; width:92%; text-align:center;">
-      <div class="modal-header" style="justify-content:space-between; display:flex;">
-        <div style="text-align:left;">
-          <div class="modal-title" style="font-size:16px;">副帳號掃碼登入</div>
-          <div class="modal-week-indicator" id="secBotModalSub">Node.js 協定直接登入</div>
-        </div>
-        <button type="button" class="btn-close" onclick="closeSecondaryBotQrModal()">✕</button>
-      </div>
-
-      <div style="padding:14px 6px 6px;">
-        <div id="secBotQrLoading" style="padding:24px 0; color:#555;">
-          <div style="font-size:14px; font-weight:700; margin-bottom:6px;">正在請求 LINE 登入條碼...</div>
-          <div style="font-size:12px; color:#666;">初次連線約需 2 至 5 秒</div>
-        </div>
-
-        <div id="secBotQrBox" style="display:none;">
-          <div style="background:#fff; border:1px solid #000; padding:10px; display:inline-block; margin-bottom:10px;">
-            <img id="secBotQrImg" src="" alt="LINE QR Code" style="width:220px; height:220px; display:block;" />
-          </div>
-          <div style="font-size:13px; font-weight:700; color:#000; margin-bottom:6px;">
-            請使用副帳號手機掃描條碼，或直接點擊下方登入
-          </div>
-          <div style="margin-top:6px; margin-bottom:8px;">
-            <a id="secBotDirectLink" href="#" target="_blank" class="add-btn" style="display:none; text-decoration:none; padding:7px 16px; font-size:12px; margin:0 auto;">
-              手機直接點此授權登入
-            </a>
-          </div>
-          <div id="secBotPinBox" style="display:none; background:#f8fafc; border:1px solid #000; padding:8px; margin-top:8px;">
-            <div style="font-size:12px; color:#333; margin-bottom:3px;">若手機要求輸入驗證碼，請於 LINE 輸入：</div>
-            <div id="secBotPinCode" style="font-size:22px; font-weight:800; letter-spacing:4px; color:#000;">------</div>
-          </div>
-        </div>
-
-        <div id="secBotQrSuccess" style="display:none; padding:16px 0;">
-          <div style="font-size:15px; font-weight:800; color:#000; margin-bottom:4px;">副帳號登入成功</div>
-          <div id="secBotLoggedInUser" style="font-size:13px; color:#555;">已連線就緒</div>
-        </div>
-
-        <div id="secBotQrError" style="display:none; padding:14px 0; color:#dc2626; font-size:13px;"></div>
-
-        <div style="margin-top:14px; display:flex; justify-content:center; gap:8px;">
-          <button type="button" class="sec-btn" onclick="requestNewSecondaryBotQr()" style="font-size:12px; padding:6px 12px;">
-            重新整理條碼
-          </button>
-          <button type="button" class="add-btn" onclick="closeSecondaryBotQrModal()" style="font-size:12px; padding:6px 14px;">
-            完成關閉
-          </button>
         </div>
       </div>
     </div>

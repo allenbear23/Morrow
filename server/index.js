@@ -270,6 +270,21 @@ function staticCacheHeaders(res, filePath) {
     res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
   }
 }
+// 管理員專屬獨立後台路由 (非管理員一律阻擋，無法存取或下載前端程式碼)
+app.get('/admin', requireAdmin, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  if (req.query && req.query.admin_token && req.user && req.user.isAdmin) {
+    res.setHeader('Set-Cookie', `ckhs_admin_session=${encodeURIComponent(req.query.admin_token)}; Path=/; SameSite=Lax; HttpOnly; Max-Age=2592000`);
+  }
+  res.sendFile(path.join(__dirname, 'admin_views/admin.html'));
+});
+
+app.get('/admin/admin.js', requireAdmin, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.sendFile(path.join(__dirname, 'admin_views/admin.js'));
+});
+
 app.use(express.static(publicDir, { setHeaders: staticCacheHeaders }));
 app.use(express.static(clientDist, { setHeaders: staticCacheHeaders }));
 
@@ -867,6 +882,12 @@ app.post('/api/auth/session', async (req, res) => {
       seatNumber: parsedSeat
     });
 
+    if (isAdmin) {
+      res.setHeader('Set-Cookie', `ckhs_admin_session=${encodeURIComponent(sessionToken)}; Path=/; SameSite=Lax; HttpOnly; Max-Age=2592000`);
+    } else {
+      res.setHeader('Set-Cookie', 'ckhs_admin_session=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT');
+    }
+
     res.json({
       success: true,
       data: {
@@ -933,6 +954,7 @@ app.post('/api/auth/logout', asyncHandler(async (req, res) => {
   if (req.sessionToken) {
     await revokeSession(req.sessionToken);
   }
+  res.setHeader('Set-Cookie', 'ckhs_admin_session=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT');
   res.json({ success: true, message: '已安全登出並撤銷授權' });
 }));
 
@@ -1267,7 +1289,7 @@ app.post('/api/seat-reminders/ai-apply', writeMutationLimiter, requireAdmin, asy
 }));
 
 // 9.3 副機器人 (Secondary Bot) 自動化聯動 API (管理員專用)
-app.get('/api/secondary-bot/status', asyncHandler(async (req, res) => {
+app.get('/api/secondary-bot/status', requireAdmin, asyncHandler(async (req, res) => {
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   const status = await checkSecondaryBotStatus();
   res.json({ success: true, data: status });
@@ -1280,7 +1302,7 @@ app.get('/api/secondary-bot/login-qr', requireAdmin, asyncHandler(async (req, re
   res.json({ success: true, data });
 }));
 
-app.get('/api/secondary-bot/poll-status', asyncHandler(async (req, res) => {
+app.get('/api/secondary-bot/poll-status', requireAdmin, asyncHandler(async (req, res) => {
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   const data = await getSecondaryBotQrStatus();
   res.json({ success: true, data });
