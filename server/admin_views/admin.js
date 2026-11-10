@@ -1344,7 +1344,7 @@
       title: document.getElementById("srTitle").value.trim(),
       content: document.getElementById("srContent").value.trim(),
       mode: document.getElementById("srMode").value,
-      send_format: document.getElementById("srSendFormat").value,
+      send_format: 'text',
       count_per_time: parseInt(document.getElementById("srCountPerTime").value, 10) || 1,
       schedule_time: document.getElementById("srScheduleTime").value,
       seat_min: parseInt(document.getElementById("srSeatMin").value, 10) || 1,

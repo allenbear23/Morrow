@@ -418,11 +418,9 @@
             </select>
           </div>
           <div class="form-row">
-            <label class="form-label">發送格式</label>
-            <select id="srSendFormat" class="form-control">
-              <option value="text">文字提醒 (支援副帳號官方藍字@)</option>
-              <option value="both">文字與視覺卡片並行</option>
-              <option value="card">僅視覺卡片</option>
+            <label class="form-label">推播管道與格式</label>
+            <select id="srSendFormat" class="form-control" disabled style="background:#f8fafc; cursor:not-allowed;">
+              <option value="text" selected>副機器人專屬推播 (文字 + 官方藍字 @標記)</option>
             </select>
           </div>
         </div>

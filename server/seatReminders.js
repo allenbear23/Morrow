@@ -636,63 +636,43 @@ async function executeSeatReminder(id, options = { sendLine: true, dryRun: false
   }
 
   if (options.sendLine) {
-    let secondaryBotSent = false;
-    const isSecondaryBotEnabled = (await getSetting('secondary_bot_enabled')) === '1';
-
-    // 1. 若啟用副帳號，優先以副帳號在群組發送具有官方藍字 @標記 (Mention) 的文字提醒
-    if (isSecondaryBotEnabled && reminder.send_format !== 'card') {
-      try {
-        const { sendViaSecondaryBot } = require('./secondaryBot');
-        const target = (await getSetting('secondary_bot_target')) || (await getSetting('line_group_id'));
-        if (target) {
-          let mentionMsg = `【${reminder.title}】\n今日排定人員：\n`;
-          const mentions = [];
-          assignedList.forEach((item, idx) => {
-            const atText = `@${item.name || (item.seat + '號')}`;
-            const start = mentionMsg.length;
-            mentionMsg += atText;
-            const end = mentionMsg.length;
-            mentionMsg += (item.name ? ` (${item.seat}號)` : '') + (idx < assignedList.length - 1 ? '、' : '');
-            mentions.push({
-              start,
-              end,
-              mid: item.userId ? String(item.userId).trim() : undefined,
-              name: item.name
-            });
-          });
-
-          if (reminder.content && reminder.content.trim()) {
-            mentionMsg += `\n\n任務說明：\n${reminder.content.trim()}`;
-          }
-
-          const secRes = await sendViaSecondaryBot(target, mentionMsg, { mentions });
-          console.log(`[SeatReminder] 已由副帳號成功發送藍字標註提醒:`, secRes);
-          secondaryBotSent = true;
-        }
-      } catch (secErr) {
-        console.warn('[SeatReminder] 副帳號發送標註失敗，切換回主機官方 Push:', secErr.message);
+    const { sendViaSecondaryBot } = require('./secondaryBot');
+    let target = (await getSetting('secondary_bot_target')) || '';
+    if (!target) {
+      target = (await getSetting('line_group_id')) || '';
+    }
+    if (!target) {
+      const defaultGroup = await db.get('SELECT group_name, group_id FROM line_groups WHERE (group_name IS NOT NULL OR group_id IS NOT NULL) ORDER BY updated_at DESC LIMIT 1');
+      if (defaultGroup) {
+        target = defaultGroup.group_name || defaultGroup.group_id;
       }
     }
-
-    // 2. 官方主機器人推播：若副帳號已發送文字，則僅補發卡片；若未發送則發送完整 messagesToSend
-    let officialMessages = messagesToSend;
-    if (secondaryBotSent) {
-      officialMessages = reminder.send_format === 'both' ? [flexMessage] : [];
+    if (!target) {
+      throw new Error('未設定副帳號發送目標群組，請先於管理後台「副帳號自動推播設定」指定目標群組名稱或 ID');
     }
 
-    if (officialMessages.length > 0) {
-      const token = await getSetting('line_channel_access_token');
-      const groupId = await getSetting('line_group_id');
+    let mentionMsg = `【${reminder.title}】\n今日排定人員：\n`;
+    const mentions = [];
+    assignedList.forEach((item, idx) => {
+      const atText = `@${item.name || (item.seat + '號')}`;
+      const start = mentionMsg.length;
+      mentionMsg += atText;
+      const end = mentionMsg.length;
+      mentionMsg += (item.name ? ` (${item.seat}號)` : '') + (idx < assignedList.length - 1 ? '、' : '');
+      mentions.push({
+        start,
+        end,
+        mid: item.userId ? String(item.userId).trim() : undefined,
+        name: item.name
+      });
+    });
 
-      if (!token || !groupId) {
-        throw new Error('未設定完整的 LINE Token 或目標 Group ID，無法推播');
-      }
-
-      console.log('[SeatReminder] 主機器人官方推播 payload debug:');
-      console.log(JSON.stringify(officialMessages, null, 2));
-
-      linePushResult = await sendLinePushMessage(token, groupId, officialMessages);
+    if (reminder.content && reminder.content.trim()) {
+      mentionMsg += `\n\n任務說明：\n${reminder.content.trim()}`;
     }
+
+    linePushResult = await sendViaSecondaryBot(target, mentionMsg, { mentions });
+    console.log(`[SeatReminder] 已由副帳號成功發送藍字標註提醒:`, linePushResult);
   }
 
   return {
