@@ -29,7 +29,7 @@ const {
   setSeatReminderNextSeat,
   executeSeatReminder
 } = require('./seatReminders');
-const { parseSeatReminderLogicWithGemini } = require('./seatRemindersAi');
+const { parseSeatReminderLogicWithGemini, runSeatRemindersAgent } = require('./seatRemindersAi');
 const {
   initSecondaryBot,
   checkSecondaryBotStatus,
@@ -270,6 +270,21 @@ function staticCacheHeaders(res, filePath) {
     res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
   }
 }
+// 管理員專屬獨立後台路由 (非管理員一律阻擋，無法存取或下載前端程式碼)
+app.get('/admin', requireAdmin, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  if (req.query && req.query.admin_token && req.user && req.user.isAdmin) {
+    res.setHeader('Set-Cookie', `ckhs_admin_session=${encodeURIComponent(req.query.admin_token)}; Path=/; SameSite=Lax; HttpOnly; Max-Age=2592000`);
+  }
+  res.sendFile(path.join(__dirname, 'admin_views/admin.html'));
+});
+
+app.get('/admin/admin.js', requireAdmin, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.sendFile(path.join(__dirname, 'admin_views/admin.js'));
+});
+
 app.use(express.static(publicDir, { setHeaders: staticCacheHeaders }));
 app.use(express.static(clientDist, { setHeaders: staticCacheHeaders }));
 
@@ -404,10 +419,27 @@ function asyncHandler(fn) {
 
 // --- API 路由 ---
 
+// 行程快取 (15 秒，大幅降低高頻併發對資料庫負擔；管理員更動時自動失效)
+const schedulesCache = new Map();
+let schedulesCacheTime = 0;
+const SCHEDULES_CACHE_TTL = 15 * 1000;
+
+function invalidateSchedulesCache() {
+  schedulesCache.clear();
+  schedulesCacheTime = 0;
+}
+
 // 1. 取得所有行程 (公開讀取，支援可選參數 ?day_of_week=X)
 app.get('/api/schedules', asyncHandler(async (req, res) => {
   try {
     const { day_of_week } = req.query;
+    const cacheKey = (day_of_week !== undefined && day_of_week !== null && day_of_week !== '') ? String(day_of_week) : 'all';
+    const now = Date.now();
+
+    if (now - schedulesCacheTime < SCHEDULES_CACHE_TTL && schedulesCache.has(cacheKey)) {
+      return res.json({ success: true, data: schedulesCache.get(cacheKey) });
+    }
+
     let query = 'SELECT * FROM schedules';
     const params = [];
 
@@ -421,6 +453,8 @@ app.get('/api/schedules', asyncHandler(async (req, res) => {
     query += ' ORDER BY day_of_week ASC, start_time ASC';
 
     const schedules = await db.all(query, params);
+    schedulesCache.set(cacheKey, schedules);
+    schedulesCacheTime = now;
     res.json({ success: true, data: schedules });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -538,6 +572,7 @@ app.put('/api/schedules/:id', writeMutationLimiter, requireAdmin, asyncHandler(a
       id
     ]);
 
+    invalidateSchedulesCache();
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -552,6 +587,7 @@ app.delete('/api/schedules/:id', writeMutationLimiter, requireAdmin, asyncHandle
       return res.status(400).json({ success: false, error: '無效的行程 ID' });
     }
     await db.run('DELETE FROM schedules WHERE id = ?', [id]);
+    invalidateSchedulesCache();
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -585,10 +621,10 @@ app.post('/api/auth/login-admin', adminLoginLimiter, asyncHandler(async (req, re
 }));
 
 // 4.55 管理員綁定指定 LINE 帳號為管理員 (需管理員 Session 授權)
-app.post('/api/auth/claim-admin', requireAdmin, asyncHandler(async (req, res) => {
+app.post(['/api/auth/claim-admin', '/api/admin/bind'], requireAdmin, asyncHandler(async (req, res) => {
   try {
-    const { targetUserId } = req.body || {};
-    const cleanUid = String(targetUserId || '').trim();
+    const { targetUserId, userId } = req.body || {};
+    const cleanUid = String(targetUserId || userId || '').trim();
     if (!cleanUid || !/^U[0-9a-fA-F-]{4,}$/.test(cleanUid)) {
       return res.status(400).json({ success: false, error: '請提供有效的 LINE userId (U 開頭)' });
     }
@@ -712,7 +748,7 @@ app.get('/api/public-config', asyncHandler(async (req, res) => {
 }));
 
 // 4.65 LINE 推播額度與歷史使用紀錄查詢 (需管理員權限)
-app.get('/api/line-quota', requireAdmin, asyncHandler(async (req, res) => {
+app.get(['/api/line-quota', '/api/line/quota'], requireAdmin, asyncHandler(async (req, res) => {
   const settings = await getSettings();
   const token = (process.env.LINE_CHANNEL_ACCESS_TOKEN || settings.line_channel_access_token || '').trim();
   const officialQuota = await getLineQuotaInfo(token);
@@ -867,6 +903,12 @@ app.post('/api/auth/session', async (req, res) => {
       seatNumber: parsedSeat
     });
 
+    if (isAdmin) {
+      res.setHeader('Set-Cookie', `ckhs_admin_session=${encodeURIComponent(sessionToken)}; Path=/; SameSite=Lax; HttpOnly; Max-Age=2592000`);
+    } else {
+      res.setHeader('Set-Cookie', 'ckhs_admin_session=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT');
+    }
+
     res.json({
       success: true,
       data: {
@@ -933,26 +975,14 @@ app.post('/api/auth/logout', asyncHandler(async (req, res) => {
   if (req.sessionToken) {
     await revokeSession(req.sessionToken);
   }
+  res.setHeader('Set-Cookie', 'ckhs_admin_session=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT');
   res.json({ success: true, message: '已安全登出並撤銷授權' });
 }));
 
-// 5. 取得系統設定 (對機敏 Token 進行脫敏遮罩；非管理員僅回傳公開欄位)
-app.get('/api/settings', asyncHandler(async (req, res) => {
+// 5. 取得系統設定 (嚴格限制管理員存取，對機敏 Token 進行脫敏遮罩)
+app.get('/api/settings', requireAdmin, asyncHandler(async (req, res) => {
   try {
     const raw = await getSettings();
-    const isAdmin = await checkRequestIsAdmin(req);
-
-    if (!isAdmin) {
-      return res.json({
-        success: true,
-        data: {
-          line_liff_id: (raw.line_liff_id || '').trim(),
-          site_url: await getSetting('site_url'),
-          requires_admin: true
-        }
-      });
-    }
-
     const safeData = { ...raw };
     const hasEnvToken = !!(process.env.LINE_CHANNEL_ACCESS_TOKEN || raw.line_channel_access_token);
     const hasGeminiKey = !!(process.env.GEMINI_API_KEY || raw.gemini_api_key);
@@ -1145,7 +1175,7 @@ app.post('/api/todos', writeMutationLimiter, requireAuth, asyncHandler(async (re
 }));
 
 // 8. 預覽明日課表推播內容 (需管理員權限)
-app.get('/api/preview-tomorrow', requireAdmin, asyncHandler(async (req, res) => {
+app.get(['/api/preview-tomorrow', '/api/reminder/preview'], requireAdmin, asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
     const data = await getTomorrowScheduleData();
@@ -1171,7 +1201,7 @@ app.get('/api/preview-tomorrow', requireAdmin, asyncHandler(async (req, res) => 
 }));
 
 // 9. 手動發送測試訊息到 LINE (需管理員權限，防洗版與限額保護)
-app.post('/api/send-test', pushMessageLimiter, requireAdmin, asyncHandler(async (req, res) => {
+app.post(['/api/send-test', '/api/reminder/send'], pushMessageLimiter, requireAdmin, asyncHandler(async (req, res) => {
   try {
     // 手動測試發送一律強制發送 (forceSend: true)，不被週末略過限制攔截
     const result = await sendTomorrowReminder(new Date(), { forceSend: true });
@@ -1253,38 +1283,35 @@ app.post('/api/seat-reminders/ai-apply', writeMutationLimiter, requireAdmin, asy
     return res.status(400).json({ success: false, error: '請提供排人邏輯（例如：幫我排平日值日生每天2人，從5號開始輪，排除3號和18號，早上 07:30 提醒）' });
   }
 
-  const planned = await parseSeatReminderLogicWithGemini(instruction);
-
-  let resultItem = null;
-  if (planned.action === 'update' && planned.target_id) {
-    resultItem = await updateSeatReminder(planned.target_id, planned);
-  } else {
-    resultItem = await createSeatReminder(planned);
-  }
-
+  const agentResult = await runSeatRemindersAgent(instruction);
   await initSeatRemindersScheduler();
+
+  const allReminders = await getAllSeatReminders();
 
   res.json({
     success: true,
-    data: resultItem,
-    plan: planned,
-    message: `Gemini 已成功為您設定「${resultItem.title}」！`
+    message: agentResult.summary || 'Gemini 已成功完成座號排程操作',
+    actionLogs: agentResult.actionLogs || [],
+    reminders: allReminders
   });
 }));
 
 // 9.3 副機器人 (Secondary Bot) 自動化聯動 API (管理員專用)
 app.get('/api/secondary-bot/status', requireAdmin, asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   const status = await checkSecondaryBotStatus();
   res.json({ success: true, data: status });
 }));
 
 app.get('/api/secondary-bot/login-qr', requireAdmin, asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   const force = req.query.force === '1' || req.query.force === 'true';
   const data = await startSecondaryBotQrLogin(force);
   res.json({ success: true, data });
 }));
 
 app.get('/api/secondary-bot/poll-status', requireAdmin, asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   const data = await getSecondaryBotQrStatus();
   res.json({ success: true, data });
 }));
@@ -1325,17 +1352,73 @@ app.post('/api/secondary-bot/trigger', requireAdmin, asyncHandler(async (req, re
 }));
 
 app.post('/api/secondary-bot/send', writeMutationLimiter, requireAdmin, asyncHandler(async (req, res) => {
-  const target = req.body && req.body.target;
-  const message = req.body && req.body.message;
-  if (!target || !message) {
-    return res.status(400).json({ success: false, error: '請提供目標群組名稱與訊息文字' });
+  try {
+    let target = req.body && req.body.target;
+    let message = (req.body && req.body.message) || '';
+    const mentionType = req.body && (req.body.mentionType || req.body.mention);
+    const mentionMid = req.body && req.body.mentionMid;
+    const mentionName = req.body && (req.body.mentionName || '同學');
+    const unsendAfterMs = req.body && req.body.unsendAfterMs ? parseInt(req.body.unsendAfterMs, 10) : 0;
+
+    if (!target) {
+      target = (await getSetting('secondary_bot_target')) || (await getSetting('line_group_id'));
+    }
+    if (!target) {
+      return res.status(400).json({ success: false, error: '請提供或選擇目標群組名稱' });
+    }
+
+    let mentions = [];
+    if (Array.isArray(req.body && req.body.mentions) && req.body.mentions.length > 0) {
+      mentions = req.body.mentions;
+    } else if (mentionType === 'all') {
+      // 標記全體 @All
+      if (!message.includes('@All')) {
+        message = `@All ${message}`.trim();
+      }
+      const idx = message.indexOf('@All');
+      mentions.push({
+        start: idx,
+        end: idx + 4,
+        all: true
+      });
+    } else if ((mentionMid && String(mentionMid).toLowerCase().startsWith('u')) || mentionName) {
+      // 標記指定特定成員 (LINE 協定 MID 需為小寫，並傳入名稱以利智慧比對真實 MID)
+      const targetDisplayName = mentionName || '成員';
+      const tag = `@${targetDisplayName}`;
+      if (!message.includes(tag)) {
+        message = `${tag} ${message}`.trim();
+      }
+      const idx = message.indexOf(tag);
+      mentions.push({
+        start: idx,
+        end: idx + tag.length,
+        mid: mentionMid ? String(mentionMid).trim().toLowerCase() : undefined,
+        name: targetDisplayName
+      });
+    }
+
+    if (!message) {
+      message = '【副帳號測試發送】這是一則由副帳號發送的測試訊息。';
+    }
+
+    const result = await sendViaSecondaryBot(target, message, {
+      mentions: mentions.length > 0 ? mentions : undefined,
+      mentionName,
+      unsendAfterMs: unsendAfterMs > 0 ? unsendAfterMs : undefined
+    });
+
+    res.json({
+      success: true,
+      data: result,
+      message: `副機器人已成功發送訊息至「${target}」！${unsendAfterMs > 0 ? ` (${unsendAfterMs / 1000} 秒後自動收回)` : ''}`
+    });
+  } catch (err) {
+    console.error('[SecondaryBot Send] 發送失敗:', err);
+    res.status(500).json({
+      success: false,
+      error: err.message || '副帳號發送失敗'
+    });
   }
-  const result = await sendViaSecondaryBot(target, message);
-  res.json({
-    success: true,
-    data: result,
-    message: `副機器人已成功發送訊息至「${target}」！`
-  });
 }));
 
 app.post('/api/secondary-bot/unsend', requireAdmin, asyncHandler(async (req, res) => {
@@ -1859,50 +1942,8 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
         }
       }
 
-      // 2. 班級推播群組：每日 14:00 後被動課表回覆機制（免 Push 額度）
-      // 收到群組任何訊息（文字、貼圖、照片等），若為 14:00 後且今日未傳送過，優先以 replyToken 回覆明日課表
+      // 2. 處理文字與群組指令 (已改為定時由副機器人觸發，不再被動監聽 14:00 後群組訊息)
       if (evt.type === 'message' && evt.replyToken && token) {
-        const pushGroupId = (settings.line_group_id || '').trim();
-        const isFromPushGroup = !!(pushGroupId && groupId && groupId === pushGroupId);
-
-        if (isFromPushGroup) {
-          const rawText = (evt.message && evt.message.type === 'text') ? (evt.message.text || '').trim() : '';
-          const isSlashAdminCmd = rawText.startsWith('/') || rawText.startsWith('／');
-
-          // 若非管理員斜線系統指令，檢查是否需要觸發 14:00 後被動課表回覆
-          if (!isSlashAdminCmd) {
-            const twNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Taipei' }));
-            const twHour = twNow.getHours();
-            const twYear = twNow.getFullYear();
-            const twMonth = String(twNow.getMonth() + 1).padStart(2, '0');
-            const twDate = String(twNow.getDate()).padStart(2, '0');
-            const todayKey = `${twYear}-${twMonth}-${twDate}`;
-
-            const isScheduleActive = settings.is_active !== '0';
-            const lastDailyScheduleDate = settings.last_daily_schedule_date || (await getSetting('last_daily_schedule_date'));
-
-            if (isScheduleActive && twHour >= 14 && lastDailyScheduleDate !== todayKey) {
-              try {
-                const reminderPayload = await getTomorrowReminderPayload(twNow);
-                if (!reminderPayload.skipped && reminderPayload.flexMessage) {
-                  await sendLineReplyMessage(token, evt.replyToken, reminderPayload.flexMessage);
-                  await upsertSetting('last_daily_schedule_date', todayKey);
-                  settings.last_daily_schedule_date = todayKey;
-                  await recordPushLog({ targetId: groupId, messageType: 'passive_reply', status: 'success' });
-                  console.log(`[LINE Webhook] 成功觸發 14:00 後被動回覆明日課表 (日期: ${todayKey}, 免額度 Reply)`);
-                  continue; // replyToken 已消耗，結束此事件處理
-                } else if (reminderPayload.skipped) {
-                  await upsertSetting('last_daily_schedule_date', todayKey);
-                  settings.last_daily_schedule_date = todayKey;
-                  console.log(`[LINE Webhook] 今日 (${todayKey}) ${reminderPayload.reason} 無需發送課表，標記今日已處理`);
-                }
-              } catch (err) {
-                console.error('[LINE Webhook] 被動回覆課表失敗:', err.message);
-              }
-            }
-          }
-        }
-
         // 若不是文字訊息（如貼圖、圖片等），至此結束
         if (!evt.message || evt.message.type !== 'text') {
           continue;
@@ -2257,6 +2298,23 @@ app.get(/^(?!\/api).*/, (req, res) => {
   });
 });
 
+// 全域 API 錯誤處理中介層 (防止拋出 HTML 導致前端 JSON parse 失敗)
+app.use((err, req, res, next) => {
+  console.error('[Unhandled Server Error]', err);
+  if (res.headersSent) {
+    return next(err);
+  }
+  const status = err.status || err.statusCode || 500;
+  if (req.path && req.path.startsWith('/api/')) {
+    return res.status(status).json({
+      success: false,
+      error: err.message || '伺服器內部錯誤',
+      code: 'INTERNAL_SERVER_ERROR'
+    });
+  }
+  res.status(status).send(`Error: ${err.message}`);
+});
+
 app.listen(PORT, async () => {
   console.log(`[Server] 安全強化後端服務已啟動於 http://localhost:${PORT}`);
   await initScheduler();
@@ -2265,3 +2323,5 @@ app.listen(PORT, async () => {
   // 開機回填既有 todos 的貢獻分數 (不阻塞啟動)
   backfillContributions().catch(err => console.warn('[Contributions] 回填失敗:', err.message));
 });
+
+module.exports = app;
