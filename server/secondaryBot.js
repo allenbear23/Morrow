@@ -332,15 +332,92 @@ async function sendViaSecondaryBot(target, message, options = {}) {
   // 構造官方 Mention 標註 metadata
   let contentMetadata = undefined;
   if (Array.isArray(options.mentions) && options.mentions.length > 0) {
-    const mentionees = options.mentions.map(m => {
-      if (m.all) {
-        return { S: String(m.start || 0), E: String(m.end || 4), A: "1" };
+    let groupContacts = [];
+    try {
+      const chatInfo = await client.base.talk.getChats({ chatMids: [targetChat.mid], withMembers: true });
+      const rawMids = chatInfo.chats?.[0]?.extra?.groupExtra?.memberMids;
+      if (rawMids && typeof rawMids === 'object') {
+        const mids = Object.keys(rawMids);
+        if (mids.length > 0) {
+          groupContacts = await client.base.talk.getContacts({ mids });
+        }
       }
-      return { S: String(m.start), E: String(m.end), M: String(m.mid) };
-    });
-    contentMetadata = {
-      MENTION: JSON.stringify({ MENTIONEES: mentionees })
-    };
+    } catch (e) {
+      console.warn('[SecondaryBot] 取得群組成員聯絡資訊略過:', e.message);
+    }
+
+    const mentionees = [];
+    for (const m of options.mentions) {
+      if (m.all) {
+        mentionees.push({ S: String(m.start || 0), E: String(m.end || 4), A: "1" });
+      } else {
+        let matchedMid = null;
+        const targetMid = String(m.mid || '').trim().toLowerCase();
+        const targetName = String(m.name || options.mentionName || '').trim();
+
+        // 1. 若傳入之 MID 正好在群組成員中
+        if (targetMid && groupContacts.some(c => c.mid?.toLowerCase() === targetMid)) {
+          matchedMid = targetMid;
+        }
+
+        // 2. 若傳入的是 LIFF 虛擬 ID，或未直接比對到 MID，則以名稱智慧比對群組成員真實 MID
+        if (!matchedMid && targetName && groupContacts.length > 0) {
+          const cleanTargetName = targetName.replace(/^[0-9\s號]+/, '').trim();
+          let found = groupContacts.find(c => c.displayName?.trim() === cleanTargetName || c.displayName?.trim() === targetName);
+          if (!found) {
+            found = groupContacts.find(c => c.displayName?.includes(cleanTargetName) || cleanTargetName.includes(c.displayName));
+          }
+          if (found) {
+            matchedMid = found.mid.toLowerCase();
+            console.log(`[SecondaryBot] 成功智慧比對到成員「${targetName}」之真實群組 MID: ${matchedMid} (${found.displayName})`);
+          }
+        }
+
+        // 若成功找到真實群組 MID，檢查並自動校準 S/E 偏移量（必須以 @ 開頭，防止 LINE Thrift 伺服器拒絕並拋出 invalid mention）
+        if (matchedMid) {
+          let s = Number(m.start);
+          let e = Number(m.end);
+          if (isNaN(s) || isNaN(e) || s < 0 || e <= s || !message.slice(s, e).startsWith('@')) {
+            const cleanName = targetName.replace(/^[0-9\s號]+/, '').trim();
+            const searchCandidates = [
+              `@${targetName}`,
+              `@${cleanName}`,
+              '@'
+            ];
+            let foundIdx = -1;
+            let tagLen = 0;
+            for (const cand of searchCandidates) {
+              if (!cand || cand === '@') continue;
+              const idx = message.indexOf(cand);
+              if (idx !== -1) {
+                foundIdx = idx;
+                tagLen = cand.length;
+                break;
+              }
+            }
+            if (foundIdx !== -1) {
+              s = foundIdx;
+              e = foundIdx + tagLen;
+            }
+          }
+
+          // 只有當切片確實以 @ 開頭時才構造 metadata
+          if (s >= 0 && e > s && message.slice(s, e).startsWith('@')) {
+            mentionees.push({ S: String(s), E: String(e), M: matchedMid });
+          } else {
+            console.warn(`[SecondaryBot] 標記區間 [${s}, ${e}) 未以 @ 開頭，略過 MENTION metadata 防護崩潰`);
+          }
+        } else {
+          console.warn(`[SecondaryBot] 無法在群組中比對到成員「${targetName || targetMid}」，保留純文字標註`);
+        }
+      }
+    }
+
+    if (mentionees.length > 0) {
+      contentMetadata = {
+        MENTION: JSON.stringify({ MENTIONEES: mentionees })
+      };
+    }
   }
 
   console.log(`[SecondaryBot] 找到群組: "${targetChat.name || targetChat.mid}"，直接發送訊息一次...`);

@@ -653,13 +653,12 @@ async function executeSeatReminder(id, options = { sendLine: true, dryRun: false
             mentionMsg += atText;
             const end = mentionMsg.length;
             mentionMsg += (item.name ? ` (${item.seat}號)` : '') + (idx < assignedList.length - 1 ? '、' : '');
-            if (item.userId && String(item.userId).startsWith('U')) {
-              mentions.push({
-                start,
-                end,
-                mid: String(item.userId).trim()
-              });
-            }
+            mentions.push({
+              start,
+              end,
+              mid: item.userId ? String(item.userId).trim() : undefined,
+              name: item.name
+            });
           });
 
           if (reminder.content && reminder.content.trim()) {

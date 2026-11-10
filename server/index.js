@@ -1381,9 +1381,10 @@ app.post('/api/secondary-bot/send', writeMutationLimiter, requireAdmin, asyncHan
         end: idx + 4,
         all: true
       });
-    } else if (mentionMid && String(mentionMid).startsWith('U')) {
-      // 標記指定特定成員
-      const tag = `@${mentionName}`;
+    } else if ((mentionMid && String(mentionMid).toLowerCase().startsWith('u')) || mentionName) {
+      // 標記指定特定成員 (LINE 協定 MID 需為小寫，並傳入名稱以利智慧比對真實 MID)
+      const targetDisplayName = mentionName || '成員';
+      const tag = `@${targetDisplayName}`;
       if (!message.includes(tag)) {
         message = `${tag} ${message}`.trim();
       }
@@ -1391,7 +1392,8 @@ app.post('/api/secondary-bot/send', writeMutationLimiter, requireAdmin, asyncHan
       mentions.push({
         start: idx,
         end: idx + tag.length,
-        mid: String(mentionMid).trim()
+        mid: mentionMid ? String(mentionMid).trim().toLowerCase() : undefined,
+        name: targetDisplayName
       });
     }
 
@@ -1401,6 +1403,7 @@ app.post('/api/secondary-bot/send', writeMutationLimiter, requireAdmin, asyncHan
 
     const result = await sendViaSecondaryBot(target, message, {
       mentions: mentions.length > 0 ? mentions : undefined,
+      mentionName,
       unsendAfterMs: unsendAfterMs > 0 ? unsendAfterMs : undefined
     });
 
