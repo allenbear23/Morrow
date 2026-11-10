@@ -1352,16 +1352,61 @@ app.post('/api/secondary-bot/trigger', requireAdmin, asyncHandler(async (req, re
 }));
 
 app.post('/api/secondary-bot/send', writeMutationLimiter, requireAdmin, asyncHandler(async (req, res) => {
-  const target = req.body && req.body.target;
-  const message = req.body && req.body.message;
-  if (!target || !message) {
-    return res.status(400).json({ success: false, error: '請提供目標群組名稱與訊息文字' });
+  let target = req.body && req.body.target;
+  let message = (req.body && req.body.message) || '';
+  const mentionType = req.body && (req.body.mentionType || req.body.mention);
+  const mentionMid = req.body && req.body.mentionMid;
+  const mentionName = req.body && (req.body.mentionName || '同學');
+  const unsendAfterMs = req.body && req.body.unsendAfterMs ? parseInt(req.body.unsendAfterMs, 10) : 0;
+
+  if (!target) {
+    target = (await getSetting('secondary_bot_target')) || (await getSetting('line_group_id'));
   }
-  const result = await sendViaSecondaryBot(target, message);
+  if (!target) {
+    return res.status(400).json({ success: false, error: '請提供或選擇目標群組名稱' });
+  }
+
+  let mentions = [];
+  if (Array.isArray(req.body && req.body.mentions) && req.body.mentions.length > 0) {
+    mentions = req.body.mentions;
+  } else if (mentionType === 'all') {
+    // 標記全體 @All
+    if (!message.includes('@All')) {
+      message = `@All ${message}`.trim();
+    }
+    const idx = message.indexOf('@All');
+    mentions.push({
+      start: idx,
+      end: idx + 4,
+      all: true
+    });
+  } else if (mentionMid && String(mentionMid).startsWith('U')) {
+    // 標記指定特定成員
+    const tag = `@${mentionName}`;
+    if (!message.includes(tag)) {
+      message = `${tag} ${message}`.trim();
+    }
+    const idx = message.indexOf(tag);
+    mentions.push({
+      start: idx,
+      end: idx + tag.length,
+      mid: String(mentionMid).trim()
+    });
+  }
+
+  if (!message) {
+    message = '【副帳號測試發送】這是一則由副帳號發送的測試訊息。';
+  }
+
+  const result = await sendViaSecondaryBot(target, message, {
+    mentions: mentions.length > 0 ? mentions : undefined,
+    unsendAfterMs: unsendAfterMs > 0 ? unsendAfterMs : undefined
+  });
+
   res.json({
     success: true,
     data: result,
-    message: `副機器人已成功發送訊息至「${target}」！`
+    message: `副機器人已成功發送訊息至「${target}」！${unsendAfterMs > 0 ? ` (${unsendAfterMs / 1000} 秒後自動收回)` : ''}`
   });
 }));
 

@@ -421,6 +421,170 @@
     checkSecondaryBotStatusUI();
   };
 
+  // --- 副帳號測試 @ 標記發送邏輯 ---
+  let cachedRosterForMention = [];
+
+  window.openSecondaryBotMentionModal = async function () {
+    const modal = document.getElementById("secBotMentionModal");
+    if (!modal) return;
+
+    // 自動帶入當前目標群組
+    const targetInput = document.getElementById("inputSecondaryBotTarget");
+    const targetSelect = document.getElementById("selectSecondaryBotTarget");
+    const targetVal = (targetInput && targetInput.value.trim()) || (targetSelect && targetSelect.value.trim()) || "";
+    const mentionTargetInput = document.getElementById("secMentionTarget");
+    if (mentionTargetInput && targetVal) {
+      mentionTargetInput.value = targetVal;
+    }
+
+    // 重設提示與回饋
+    const feedback = document.getElementById("secMentionFeedback");
+    if (feedback) feedback.style.display = "none";
+    const btn = document.getElementById("secMentionSubmitBtn");
+    if (btn) { btn.disabled = false; btn.innerText = "立即發送測試"; }
+
+    // 載入名冊以供學生選擇
+    await loadStudentsForMention();
+
+    modal.style.display = "flex";
+  };
+
+  window.closeSecondaryBotMentionModal = function () {
+    const modal = document.getElementById("secBotMentionModal");
+    if (modal) modal.style.display = "none";
+  };
+
+  async function loadStudentsForMention() {
+    const sel = document.getElementById("secMentionStudentSelect");
+    if (!sel) return;
+    try {
+      const res = await fetch(`/api/users?_t=${Date.now()}`, { headers: getHeaders() });
+      const json = await res.json();
+      if (json.success && Array.isArray(json.data)) {
+        cachedRosterForMention = json.data;
+        let html = '<option value="">-- 請選擇學生 (已顯示 LINE 狀態) --</option>';
+        json.data.forEach(u => {
+          const seatStr = u.seat_number != null ? `${u.seat_number} 號 ` : '';
+          const name = u.display_name || u.real_name || '未命名';
+          const hasMid = !!(u.user_id && String(u.user_id).startsWith('U'));
+          html += `<option value="${escapeHtml(u.user_id)}" data-name="${escapeHtml(name)}" data-has-mid="${hasMid ? '1' : '0'}">
+            ${escapeHtml(seatStr + name)} ${hasMid ? '✓' : '(未綁定LINE)'}
+          </option>`;
+        });
+        sel.innerHTML = html;
+      }
+    } catch (e) {
+      console.warn('載入學生名冊失敗:', e);
+    }
+  }
+
+  window.onSecMentionTypeChange = function (val) {
+    const studentGroup = document.getElementById("secMentionStudentGroup");
+    const customGroup = document.getElementById("secMentionCustomGroup");
+    if (studentGroup) studentGroup.style.display = val === 'student' ? 'block' : 'none';
+    if (customGroup) customGroup.style.display = val === 'custom' ? 'block' : 'none';
+  };
+
+  window.onSecMentionStudentSelect = function (uid) {
+    const sel = document.getElementById("secMentionStudentSelect");
+    const hint = document.getElementById("secMentionStudentHint");
+    if (!sel || !hint) return;
+    const opt = sel.options[sel.selectedIndex];
+    if (!opt || !uid) {
+      hint.innerText = '';
+      return;
+    }
+    const hasMid = opt.getAttribute("data-has-mid") === '1';
+    if (hasMid) {
+      hint.style.color = "#16a34a";
+      hint.innerText = `LINE User ID: ${uid} (支援藍字官方 @標註)`;
+    } else {
+      hint.style.color = "#dc2626";
+      hint.innerText = `此帳號非 LINE U 開頭識別碼，將以純文字標註。`;
+    }
+  };
+
+  window.handleSendSecBotMention = async function (e) {
+    if (e) e.preventDefault();
+    const target = document.getElementById("secMentionTarget").value.trim();
+    const type = document.getElementById("secMentionType").value;
+    const message = document.getElementById("secMentionMessage").value.trim();
+    const unsendMs = parseInt(document.getElementById("secMentionUnsend").value, 10) || 0;
+    const feedback = document.getElementById("secMentionFeedback");
+    const btn = document.getElementById("secMentionSubmitBtn");
+
+    if (!target) {
+      alert("請輸入目標群組名稱。");
+      return;
+    }
+
+    let payload = {
+      target,
+      message,
+      unsendAfterMs: unsendMs
+    };
+
+    if (type === 'all') {
+      payload.mentionType = 'all';
+    } else if (type === 'student') {
+      const sel = document.getElementById("secMentionStudentSelect");
+      const uid = sel.value;
+      if (!uid) {
+        alert("請選擇要標記的學生。");
+        return;
+      }
+      const opt = sel.options[sel.selectedIndex];
+      const name = opt ? opt.getAttribute("data-name") : "同學";
+      payload.mentionType = 'user';
+      payload.mentionMid = uid;
+      payload.mentionName = name;
+    } else if (type === 'custom') {
+      const mid = document.getElementById("secMentionCustomMid").value.trim();
+      const name = document.getElementById("secMentionCustomName").value.trim() || "同學";
+      if (!mid || !mid.startsWith("U")) {
+        alert("請輸入有效的 LINE User ID (U 開頭)");
+        return;
+      }
+      payload.mentionType = 'user';
+      payload.mentionMid = mid;
+      payload.mentionName = name;
+    }
+
+    if (btn) { btn.disabled = true; btn.innerText = "正在由副帳號發送..."; }
+    if (feedback) {
+      feedback.style.display = "block";
+      feedback.style.color = "#000";
+      feedback.innerText = "發送中，請稍候...";
+    }
+
+    try {
+      const res = await fetch('/api/secondary-bot/send', {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify(payload)
+      });
+      const json = await res.json();
+      if (json.success) {
+        if (feedback) {
+          feedback.style.color = "#16a34a";
+          feedback.innerText = `發送成功！\n目標: ${target}\n訊息 ID: ${json.data?.messageId || '已發送'}${unsendMs > 0 ? ` (${unsendMs/1000} 秒後將自動收回)` : ''}`;
+        }
+      } else {
+        if (feedback) {
+          feedback.style.color = "#dc2626";
+          feedback.innerText = `發送失敗：${json.error || '未知錯誤'}`;
+        }
+      }
+    } catch (err) {
+      if (feedback) {
+        feedback.style.color = "#dc2626";
+        feedback.innerText = `連線失敗：${err.message}`;
+      }
+    } finally {
+      if (btn) { btn.disabled = false; btn.innerText = "立即發送測試"; }
+    }
+  };
+
   window.requestNewSecondaryBotQr = async function () {
     document.getElementById("secBotQrLoading").style.display = "block";
     document.getElementById("secBotQrBox").style.display = "none";

@@ -154,7 +154,8 @@
           </div>
           <div style="display:flex; gap:6px; margin-top:12px; flex-wrap:wrap;">
             <button type="button" class="add-btn" onclick="openSecondaryBotQrModal()" style="font-size:12px; padding:6px 14px;">掃碼登入副帳號</button>
-            <button type="button" class="sec-btn" onclick="handleSecondaryBotTestTrigger()" style="font-size:12px; padding:6px 14px;">測試發送</button>
+            <button type="button" class="sec-btn" onclick="handleSecondaryBotTestTrigger()" style="font-size:12px; padding:6px 14px;">測試發送課表</button>
+            <button type="button" class="add-btn" onclick="openSecondaryBotMentionModal()" style="font-size:12px; padding:6px 14px; background:#000; color:#fff;">測試 @人標記發送</button>
             <button type="button" class="sec-btn" onclick="handleSecondaryBotLogout()" style="font-size:12px; padding:6px 14px; color:#dc2626; border-color:#dc2626;">登出副帳號</button>
             <button type="button" class="sec-btn" onclick="checkSecondaryBotStatusUI()" style="font-size:12px; padding:6px 10px;">重新檢查狀態</button>
           </div>
@@ -392,6 +393,67 @@
         <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
           <button type="button" class="sec-btn" onclick="closeSeatReminderFormModal()">取消</button>
           <button type="submit" class="add-btn">儲存提醒項目</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 副帳號測試 @ 標記發送彈窗 -->
+  <div id="secBotMentionModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card" style="max-width:480px;">
+      <div class="modal-header">
+        <h3 style="font-size:16px; font-weight:700; margin:0;">測試副機器人 @ 標記發送</h3>
+        <button type="button" class="modal-close-btn" onclick="closeSecondaryBotMentionModal()">&times;</button>
+      </div>
+      <form onsubmit="handleSendSecBotMention(event)">
+        <div class="form-row">
+          <label class="form-label">發送目標群組</label>
+          <input type="text" id="secMentionTarget" class="form-control" required placeholder="群組名稱或 MID" />
+        </div>
+
+        <div class="form-row">
+          <label class="form-label">標記對象類型</label>
+          <select id="secMentionType" class="form-control" onchange="onSecMentionTypeChange(this.value)">
+            <option value="all">@All 全體成員標記 (官方全體藍字 Tag)</option>
+            <option value="student">@指定學生 (從班級名冊選擇)</option>
+            <option value="custom">自訂 LINE User ID (手動輸入 U 開頭)</option>
+          </select>
+        </div>
+
+        <div class="form-row" id="secMentionStudentGroup" style="display:none;">
+          <label class="form-label">選擇學生</label>
+          <select id="secMentionStudentSelect" class="form-control" onchange="onSecMentionStudentSelect(this.value)">
+            <option value="">-- 請選擇學生 --</option>
+          </select>
+          <div id="secMentionStudentHint" style="font-size:11px; color:#666; margin-top:4px;"></div>
+        </div>
+
+        <div class="form-row" id="secMentionCustomGroup" style="display:none;">
+          <label class="form-label">指定 LINE User ID (MID)</label>
+          <input type="text" id="secMentionCustomMid" class="form-control" placeholder="以 U 開頭之 33 碼 ID" />
+          <input type="text" id="secMentionCustomName" class="form-control" placeholder="顯示暱稱 (例如: 小明)" style="margin-top:4px;" />
+        </div>
+
+        <div class="form-row">
+          <label class="form-label">訊息文字內容</label>
+          <textarea id="secMentionMessage" class="form-control" rows="3" required placeholder="輸入訊息內容，若未輸入 @ 符號系統會自動補於開頭">【系統測試】這是一則由副帳號發送的 @ 標記測試訊息，收到請確認藍字標註是否正常。</textarea>
+        </div>
+
+        <div class="form-row">
+          <label class="form-label">發送後自動收回 (Unsend)</label>
+          <select id="secMentionUnsend" class="form-control">
+            <option value="0">不收回 (永久保留訊息)</option>
+            <option value="3000">3 秒後自動收回</option>
+            <option value="5000">5 秒後自動收回</option>
+            <option value="10000">10 秒後自動收回</option>
+          </select>
+        </div>
+
+        <div id="secMentionFeedback" style="font-size:12px; margin-top:8px; display:none; padding:8px; border:1px solid #000;"></div>
+
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
+          <button type="button" class="sec-btn" onclick="closeSecondaryBotMentionModal()">取消</button>
+          <button type="submit" id="secMentionSubmitBtn" class="add-btn">立即發送測試</button>
         </div>
       </form>
     </div>
