@@ -2674,9 +2674,23 @@
         ? stripSeatPrefix(currentUser.displayName || currentUser.name)
         : "使用者";
 
-      if (nameEl) nameEl.innerText = currentName;
+      if (nameEl) {
+        nameEl.innerText = isUserLoggedIn() ? currentName : "訪客 (未登入)";
+      }
       if (roleBadge) {
-        roleBadge.innerText = isCurrentUserAdmin() ? "管理員" : "已登入";
+        if (!isUserLoggedIn()) {
+          roleBadge.innerText = "未登入";
+          roleBadge.style.background = "#f1f5f9";
+          roleBadge.style.color = "#475569";
+        } else if (isCurrentUserAdmin()) {
+          roleBadge.innerText = "管理員";
+          roleBadge.style.background = "#000";
+          roleBadge.style.color = "#fff";
+        } else {
+          roleBadge.innerText = "已登入";
+          roleBadge.style.background = "#000";
+          roleBadge.style.color = "#fff";
+        }
       }
       if (seatDisplay) {
         seatDisplay.innerText = seatNum ? `目前座號：${seatNum} 號` : "目前座號：尚未設定";
@@ -2697,19 +2711,98 @@
 
       const adminEntryBox = document.getElementById("adminPortalEntryBox");
       const adminPortalBtn = document.getElementById("goToAdminPortalBtn");
+      const adminStatusBadge = document.getElementById("adminPortalStatusBadge");
       if (adminEntryBox) {
-        if (isCurrentUserAdmin()) {
-          adminEntryBox.style.display = "block";
+        adminEntryBox.style.display = "block";
+        const isAdmin = isCurrentUserAdmin();
+        if (isAdmin) {
+          if (adminStatusBadge) {
+            adminStatusBadge.innerText = "已授權管理員";
+            adminStatusBadge.style.background = "#000";
+            adminStatusBadge.style.color = "#fff";
+          }
           if (adminPortalBtn) {
             const token = getSessionToken();
+            adminPortalBtn.innerText = "開啟系統與推播管理後台";
+            adminPortalBtn.className = "add-btn";
+            adminPortalBtn.style.background = "#000";
+            adminPortalBtn.style.color = "#fff";
             adminPortalBtn.href = token ? ("/admin?admin_token=" + encodeURIComponent(token)) : "/admin";
           }
         } else {
-          adminEntryBox.style.display = "none";
+          if (adminStatusBadge) {
+            adminStatusBadge.innerText = "需管理員權限";
+            adminStatusBadge.style.background = "#f1f5f9";
+            adminStatusBadge.style.color = "#475569";
+          }
+          if (adminPortalBtn) {
+            adminPortalBtn.innerText = "管理員登入 / 進入管理後台";
+            adminPortalBtn.className = "sec-btn";
+            adminPortalBtn.style.background = "#f8fafc";
+            adminPortalBtn.style.color = "#000";
+            adminPortalBtn.href = "#";
+          }
         }
       }
     }
     window.updateProfileSettingsTabUI = updateProfileSettingsTabUI;
+
+    async function handleAdminPortalClick(event) {
+      if (event) event.preventDefault();
+      const token = getSessionToken();
+
+      // 若前端已是管理員，直接導向 /admin
+      if (isCurrentUserAdmin()) {
+        const dest = token ? ("/admin?admin_token=" + encodeURIComponent(token)) : "/admin";
+        window.location.href = dest;
+        return;
+      }
+
+      // 若有 Session Token，向伺服器驗證是否已為管理員
+      if (token) {
+        try {
+          const res = await fetch('/api/auth/check-admin', {
+            headers: { 'Authorization': `Bearer ${token}` }
+          });
+          const json = await res.json();
+          if (json && json.isAdmin) {
+            setIsAdmin(true);
+            updateProfileSettingsTabUI();
+            window.location.href = "/admin?admin_token=" + encodeURIComponent(token);
+            return;
+          }
+        } catch (e) { }
+      }
+
+      // 尚未取得管理員授權：提示輸入管理員金鑰 (ADMIN_KEY)
+      const key = await customPrompt("此頁面僅供管理員使用。\n請輸入管理員金鑰 (ADMIN_KEY) 登入：", "", "管理員登入驗證");
+      if (!key) return;
+
+      try {
+        const res = await fetch('/api/auth/login-admin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            adminKey: key.trim(),
+            customName: currentUser ? (currentUser.displayName || currentUser.name) : '管理員'
+          })
+        });
+        const json = await res.json();
+        if (json.success && json.sessionToken) {
+          setSessionToken(json.sessionToken);
+          setIsAdmin(true);
+          updateUserUI();
+          updateProfileSettingsTabUI();
+          await customAlert("管理員金鑰驗證成功，即將前往管理頁面。", "驗證通過");
+          window.location.href = "/admin?admin_token=" + encodeURIComponent(json.sessionToken);
+        } else {
+          await customAlert("驗證失敗：" + (json.error || "金鑰不正確"), "存取拒絕");
+        }
+      } catch (err) {
+        await customAlert("連線錯誤：" + err.message, "錯誤");
+      }
+    }
+    window.handleAdminPortalClick = handleAdminPortalClick;
 
     async function handleSaveSeatFromSettings(event) {
       if (event) event.preventDefault();
@@ -2744,11 +2837,6 @@
     window.handleLogoutFromSettings = handleLogoutFromSettings;
 
     async function openSettingsModal() {
-      if (!isUserLoggedIn()) {
-        showLoginGate("進入設定請先使用 LINE 帳號登入。");
-        return;
-      }
-
       const modalEl = document.getElementById("settingsModal");
       const contentEl = document.getElementById("settingsModalContent");
       if (!modalEl || !contentEl) return;
@@ -2769,6 +2857,24 @@
         statusSummary.innerText = isCurrentUserAdmin()
           ? "個人帳號與座號設定（管理員）"
           : "個人帳號與班級座號設定";
+      }
+
+      // 背景向伺服器同步管理員最新權限狀態
+      const token = getSessionToken();
+      if (token) {
+        fetch('/api/auth/check-admin', {
+          headers: { 'Authorization': `Bearer ${token}` }
+        }).then(r => r.json()).then(data => {
+          if (data && typeof data.isAdmin === 'boolean') {
+            setIsAdmin(data.isAdmin);
+            updateProfileSettingsTabUI();
+            if (statusSummary) {
+              statusSummary.innerText = data.isAdmin
+                ? "個人帳號與座號設定（管理員）"
+                : "個人帳號與班級座號設定";
+            }
+          }
+        }).catch(() => {});
       }
     }
     window.openSettingsModal = openSettingsModal;

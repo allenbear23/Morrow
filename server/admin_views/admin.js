@@ -1,29 +1,216 @@
 (function () {
   'use strict';
 
+  // ===== 自訂確認、通知與輸入彈窗 (取代系統原生 alert / confirm) =====
+  function customConfirm(message, title = "操作確認") {
+    return new Promise((resolve) => {
+      const overlay = document.getElementById("customConfirmOverlay");
+      const card = document.getElementById("customConfirmCard");
+      const titleEl = document.getElementById("customConfirmTitle");
+      const bodyEl = document.getElementById("customConfirmBody");
+      const badgeEl = document.getElementById("customConfirmBadge");
+      const cancelBtn = document.getElementById("customCancelBtn");
+      const okBtn = document.getElementById("customOkBtn");
+
+      if (!overlay || !card) {
+        // 退水防禦
+        resolve(window.confirm ? window.confirm(message) : true);
+        return;
+      }
+
+      titleEl.innerText = title;
+      bodyEl.innerText = message;
+      badgeEl.innerText = "確認";
+      badgeEl.style.background = "#f1f5f9";
+      badgeEl.style.color = "#0f172a";
+      badgeEl.style.borderColor = "#0f172a";
+      cancelBtn.style.display = "inline-block";
+      cancelBtn.innerText = "取消";
+      okBtn.innerText = "確認";
+
+      card.classList.remove("is-closing");
+      overlay.classList.remove("is-closing");
+      card.style.animation = 'none';
+      card.offsetHeight;
+      card.style.animation = '';
+
+      overlay.style.display = "flex";
+
+      const cleanup = () => {
+        overlay.classList.add("is-closing");
+        card.classList.add("is-closing");
+        setTimeout(() => {
+          overlay.style.display = "none";
+          overlay.classList.remove("is-closing");
+          card.classList.remove("is-closing");
+        }, 160);
+        okBtn.onclick = null;
+        cancelBtn.onclick = null;
+      };
+
+      okBtn.onclick = () => {
+        cleanup();
+        resolve(true);
+      };
+
+      cancelBtn.onclick = () => {
+        cleanup();
+        resolve(false);
+      };
+    });
+  }
+
+  function customAlert(message, title = "系統通知") {
+    return new Promise((resolve) => {
+      const overlay = document.getElementById("customConfirmOverlay");
+      const card = document.getElementById("customConfirmCard");
+      const titleEl = document.getElementById("customConfirmTitle");
+      const bodyEl = document.getElementById("customConfirmBody");
+      const badgeEl = document.getElementById("customConfirmBadge");
+      const cancelBtn = document.getElementById("customCancelBtn");
+      const okBtn = document.getElementById("customOkBtn");
+
+      if (!overlay || !card) {
+        if (typeof window !== 'undefined') alert(message);
+        resolve(true);
+        return;
+      }
+
+      titleEl.innerText = title;
+      bodyEl.innerText = message;
+      badgeEl.innerText = "通知";
+      badgeEl.style.background = "#0f172a";
+      badgeEl.style.color = "#ffffff";
+      badgeEl.style.borderColor = "#0f172a";
+      cancelBtn.style.display = "none";
+      okBtn.innerText = "確定";
+
+      card.classList.remove("is-closing");
+      overlay.classList.remove("is-closing");
+      card.style.animation = 'none';
+      card.offsetHeight;
+      card.style.animation = '';
+
+      overlay.style.display = "flex";
+
+      const cleanup = () => {
+        overlay.classList.add("is-closing");
+        card.classList.add("is-closing");
+        setTimeout(() => {
+          overlay.style.display = "none";
+          overlay.classList.remove("is-closing");
+          card.classList.remove("is-closing");
+        }, 160);
+        okBtn.onclick = null;
+      };
+
+      okBtn.onclick = () => {
+        cleanup();
+        resolve(true);
+      };
+    });
+  }
+
+  function customPrompt(message, defaultValue = "", title = "輸入") {
+    return new Promise((resolve) => {
+      const overlay = document.getElementById("customPromptOverlay");
+      const card = document.getElementById("customPromptCard");
+      const titleEl = document.getElementById("customPromptTitle");
+      const bodyEl = document.getElementById("customPromptBody");
+      const inputEl = document.getElementById("customPromptInput");
+      const cancelBtn = document.getElementById("customPromptCancelBtn");
+      const okBtn = document.getElementById("customPromptOkBtn");
+
+      if (!overlay || !card || !inputEl) {
+        resolve(null);
+        return;
+      }
+
+      titleEl.innerText = title;
+      bodyEl.innerText = message;
+      inputEl.value = defaultValue;
+
+      card.classList.remove("is-closing");
+      overlay.classList.remove("is-closing");
+      card.style.animation = 'none';
+      card.offsetHeight;
+      card.style.animation = '';
+
+      overlay.style.display = "flex";
+      inputEl.focus();
+
+      const cleanup = () => {
+        overlay.classList.add("is-closing");
+        card.classList.add("is-closing");
+        setTimeout(() => {
+          overlay.style.display = "none";
+          overlay.classList.remove("is-closing");
+          card.classList.remove("is-closing");
+        }, 160);
+        okBtn.onclick = null;
+        cancelBtn.onclick = null;
+      };
+
+      okBtn.onclick = () => {
+        const val = inputEl.value;
+        cleanup();
+        resolve(val);
+      };
+
+      cancelBtn.onclick = () => {
+        cleanup();
+        resolve(null);
+      };
+    });
+  }
+
+  window.customAlert = customAlert;
+  window.customConfirm = customConfirm;
+  window.customPrompt = customPrompt;
+  // 覆蓋 window.alert 以避免意外漏調
+  window.alert = function (msg, title) {
+    return customAlert(msg, title);
+  };
+
   // 取得認證 Token (支援 URL 參數、localStorage、sessionStorage)
   function getAdminToken() {
     const urlParams = new URLSearchParams(window.location.search);
     const urlToken = urlParams.get('admin_token');
     if (urlToken) {
+      const clean = String(urlToken).trim().replace(/^["']|["']$/g, '');
       try {
-        localStorage.setItem("ckhs_session_token", urlToken);
-        sessionStorage.setItem("ckhs_session_token", urlToken);
+        localStorage.setItem("ckhs_session_token", clean);
+        sessionStorage.setItem("ckhs_session_token", clean);
       } catch (e) {}
       // 清除網址列中的 token 參數避免外洩
       const cleanUrl = window.location.pathname;
       window.history.replaceState({}, document.title, cleanUrl);
-      return urlToken;
+      return clean;
     }
-    return localStorage.getItem("ckhs_session_token") || sessionStorage.getItem("ckhs_session_token") || "";
+    const token = localStorage.getItem("ckhs_session_token") || sessionStorage.getItem("ckhs_session_token") || "";
+    if (token) {
+      const clean = String(token).trim().replace(/^["']|["']$/g, '');
+      // 清除非 ASCII 髒資料（例如舊版遺留之中文字串，避免引發 WebKit fetch 標頭模式校驗崩潰）
+      if (!/^[A-Za-z0-9_\-\.]+$/.test(clean)) {
+        try {
+          localStorage.removeItem("ckhs_session_token");
+          sessionStorage.removeItem("ckhs_session_token");
+        } catch (e) {}
+        return "";
+      }
+      return clean;
+    }
+    return "";
   }
 
   function getHeaders() {
-    const token = getAdminToken();
     const h = { 'Content-Type': 'application/json' };
-    if (token) {
-      h['Authorization'] = `Bearer ${token}`;
-    }
+    try {
+      const token = getAdminToken();
+      if (token && typeof token === 'string' && /^[A-Za-z0-9_\-\.]+$/.test(token)) {
+        h['Authorization'] = `Bearer ${token}`;
+      }
+    } catch (e) {}
     return h;
   }
 
@@ -37,30 +224,86 @@
       .replace(/'/g, '&#39;');
   }
 
-  // 標籤頁切換
+  // 去除姓名中既有的座號前綴 (如「13號 林祺倫」)
+  function stripSeatPrefix(name) {
+    return String(name || '').replace(/^\s*\d{1,3}\s*號\s*/, '').trim();
+  }
+
+  // 判斷事項類型 (支援物件、明確標籤與中英文關鍵字)
+  function getItemCategory(target) {
+    if (!target) return 'other';
+    let txt = '';
+    if (typeof target === 'object') {
+      if (target.category) return target.category;
+      if (target.type) return target.type;
+      txt = target.text || '';
+    } else {
+      txt = String(target);
+    }
+    if (!txt) return 'other';
+
+    if (/^(\[考試\]|【考試】|\[考\]|【考】)/i.test(txt)) return 'exam';
+    if (/^(\[作業\]|【作業】|\[作\]|【作】)/i.test(txt)) return 'homework';
+    if (/^(\[帶東西\]|【帶東西】|\[帶\]|【帶】)/i.test(txt)) return 'bring';
+    if (/^(\[事項\]|【事項】|\[待辦\]|【待辦】|\[事\]|【事】)/i.test(txt)) return 'other';
+
+    const lower = txt.toLowerCase();
+    if (
+      txt.includes('考') || txt.includes('測驗') || txt.includes('小考') || txt.includes('段考') || txt.includes('模考') || txt.includes('聽寫') || txt.includes('默寫') ||
+      lower.includes('test') || lower.includes('exam') || lower.includes('quiz')
+    ) return 'exam';
+    if (
+      txt.includes('作業') || txt.includes('報告') || txt.includes('功課') || txt.includes('習作') || txt.includes('學習單') || txt.includes('練習') || txt.includes('卷') || txt.includes('講義') ||
+      lower.includes('hw') || lower.includes('homework') || lower.includes('report') || lower.includes('assignment')
+    ) return 'homework';
+    if (
+      txt.includes('帶') || txt.includes('準備') || txt.includes('講義') || txt.includes('器材') || txt.includes('用具') || txt.includes('課本') || txt.includes('球拍') || txt.includes('泳衣') ||
+      lower.includes('bring') || lower.includes('prepare') || lower.includes('take')
+    ) return 'bring';
+    return 'other';
+  }
+
+  // 清理重複的類別文字前綴
+  function cleanTaskText(text, cat) {
+    if (!text) return "";
+    let cleaned = text.trim();
+    cleaned = cleaned.replace(/^(\[考\]|【考】|\[考試\]|【考試】|考試[:：\s]*)/i, '');
+    cleaned = cleaned.replace(/^(\[作\]|【作】|\[作業\]|【作業】|作業[:：\s]*)/i, '');
+    cleaned = cleaned.replace(/^(\[帶\]|【帶】|\[帶東西\]|【帶東西】|帶東西[:：\s]*|帶來[:：\s]*)/i, '');
+    cleaned = cleaned.replace(/^(\[事\]|【事】|\[事項\]|【事項】|\[待辦\]|【待辦】|待辦[:：\s]*|事項[:：\s]*)/i, '');
+    cleaned = cleaned.trim();
+    if (cat === 'exam') {
+      cleaned = cleaned.replace(/^考[:：\s]*/i, '');
+    } else if (cat === 'homework') {
+      cleaned = cleaned.replace(/^作業[:：\s]*/i, '');
+    } else if (cat === 'bring') {
+      cleaned = cleaned.replace(/^(帶|帶東西|帶來)[:：\s]*/i, '');
+    }
+    return cleaned;
+  }
+
+  // 分頁切換 (推播設定 / 座號排程 / 名冊管理)
   window.switchAdminTab = function (tab) {
-    const tabLine = document.getElementById("tabContentLine");
-    const tabSeat = document.getElementById("tabContentSeat");
-    const btnLine = document.getElementById("tabBtnLine");
-    const btnSeat = document.getElementById("tabBtnSeat");
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("is-active"));
+    document.querySelectorAll(".admin-tab-pane").forEach(p => p.classList.remove("is-active"));
+
+    const btn = document.getElementById(`tabBtn_${tab}`);
+    const pane = document.getElementById(`tabPane_${tab}`);
+    if (btn) btn.classList.add("is-active");
+    if (pane) pane.classList.add("is-active");
 
     if (tab === 'seat') {
-      tabLine.style.display = "none";
-      tabSeat.style.display = "block";
-      btnLine.classList.remove("active");
-      btnSeat.classList.add("active");
       loadSeatRemindersList();
-    } else {
-      tabLine.style.display = "block";
-      tabSeat.style.display = "none";
-      btnLine.classList.add("active");
-      btnSeat.classList.remove("active");
+    } else if (tab === 'users') {
+      loadUserList();
     }
   };
+  window.switchSettingsTab = window.switchAdminTab;
 
   // 登出管理員
   window.handleAdminLogout = async function () {
-    if (!confirm("確定要登出管理員帳號嗎？")) return;
+    const ok = await customConfirm("確定要登出管理員帳號嗎？", "登出確認");
+    if (!ok) return;
     try {
       await fetch('/api/auth/logout', { method: 'POST', headers: getHeaders() });
     } catch (e) {}
@@ -80,24 +323,48 @@
     const limitText = document.getElementById("quotaLimitText");
 
     try {
-      const res = await fetch(`/api/line/quota?_t=${Date.now()}`, { headers: getHeaders() });
+      const res = await fetch(`/api/line-quota?_t=${Date.now()}`, { headers: getHeaders() });
       if (res.status === 403) {
-        alert("管理員授權失效，請重新登入。");
+        await customAlert("管理員授權失效，請重新登入。", "授權過期");
         window.location.href = '/';
         return;
       }
       const json = await res.json();
       if (json.success && json.data) {
-        const d = json.data;
-        badge.innerText = d.isUnlimited ? "無上限" : `剩餘 ${d.remaining} 則`;
-        usedText.innerText = d.used;
-        remText.innerText = d.isUnlimited ? "無限制" : d.remaining;
-        limitText.innerText = d.isUnlimited ? "無限制" : d.monthlyLimit;
-        const pct = d.isUnlimited ? 0 : Math.min(100, Math.round((d.used / d.monthlyLimit) * 100));
-        pBar.style.width = `${pct}%`;
+        const { official, local } = json.data;
+        let limit = 200;
+        let used = local ? (local.thisMonthSuccess || 0) : 0;
+        let isUnlimited = false;
+
+        if (official) {
+          if (official.limit === -1 || official.type === 'none') {
+            isUnlimited = true;
+          } else if (typeof official.limit === 'number' && official.limit >= 0) {
+            limit = official.limit;
+          }
+          if (typeof official.used === 'number') {
+            used = official.used;
+          }
+        }
+
+        if (isUnlimited) {
+          badge.innerText = "無上限";
+          usedText.innerText = `${used}`;
+          remText.innerText = "無限制";
+          limitText.innerText = "無限制";
+          pBar.style.width = "0%";
+        } else {
+          const remaining = Math.max(0, limit - used);
+          badge.innerText = `剩餘 ${remaining} 則`;
+          usedText.innerText = `${used}`;
+          remText.innerText = `${remaining}`;
+          limitText.innerText = `${limit}`;
+          const pct = Math.min(100, Math.round((used / limit) * 100));
+          pBar.style.width = `${pct}%`;
+        }
       }
     } catch (e) {
-      badge.innerText = "查詢失敗";
+      if (badge) badge.innerText = "查詢失敗";
     }
   };
 
@@ -106,7 +373,7 @@
     try {
       const res = await fetch(`/api/settings?_t=${Date.now()}`, { headers: getHeaders() });
       if (res.status === 403) {
-        alert("需要管理員身分才能存取此頁面。");
+        await customAlert("需要管理員身分才能存取此頁面。", "存取受限");
         window.location.href = '/';
         return;
       }
@@ -154,13 +421,13 @@
       });
       const json = await res.json();
       if (json.success) {
-        alert("推播設定已成功儲存！");
+        await customAlert("推播設定已成功儲存！", "儲存成功");
         checkSecondaryBotStatusUI();
       } else {
-        alert("儲存失敗：" + (json.error || "未知錯誤"));
+        await customAlert("儲存失敗：" + (json.error || "未知錯誤"), "儲存失敗");
       }
     } catch (err) {
-      alert("連線失敗，請檢查網路。");
+      await customAlert("連線失敗，請檢查網路。", "連線錯誤");
     }
   };
 
@@ -223,7 +490,8 @@
   }
 
   window.toggleAdmin = async function (uid, makeAdmin) {
-    if (!confirm(`確定要${makeAdmin ? '設為' : '移除'}此使用者的管理員權限嗎？`)) return;
+    const ok = await customConfirm(`確定要${makeAdmin ? '設為' : '移除'}此使用者的管理員權限嗎？`, "管理員權限調整");
+    if (!ok) return;
     try {
       const res = await fetch(`/api/users/${encodeURIComponent(uid)}/admin`, {
         method: 'POST',
@@ -234,15 +502,16 @@
       if (json.success) {
         loadUserList();
       } else {
-        alert("操作失敗: " + (json.error || "未知錯誤"));
+        await customAlert("操作失敗: " + (json.error || "未知錯誤"), "錯誤");
       }
     } catch (e) {
-      alert("連線錯誤");
+      await customAlert("連線錯誤", "連線錯誤");
     }
   };
 
   window.deleteUser = async function (uid, uname) {
-    if (!confirm(`確定要刪除使用者「${uname}」嗎？\n刪除後該使用者資料與登入憑證將被移除。`)) return;
+    const ok = await customConfirm(`確定要刪除使用者「${uname}」嗎？\n刪除後該使用者資料與登入憑證將被移除。`, "刪除使用者確認");
+    if (!ok) return;
     try {
       const res = await fetch(`/api/users/${encodeURIComponent(uid)}`, {
         method: 'DELETE',
@@ -252,10 +521,10 @@
       if (json.success) {
         loadUserList();
       } else {
-        alert("刪除失敗: " + (json.error || "未知錯誤"));
+        await customAlert("刪除失敗: " + (json.error || "未知錯誤"), "刪除失敗");
       }
     } catch (e) {
-      alert("連線錯誤");
+      await customAlert("連線錯誤", "連線錯誤");
     }
   };
 
@@ -263,25 +532,25 @@
     const input = document.getElementById("inputAdminBindUserId");
     const uid = input ? input.value.trim() : "";
     if (!uid) {
-      alert("請輸入 LINE User ID (U 開頭)");
+      await customAlert("請輸入 LINE User ID (U 開頭)", "提示");
       return;
     }
     try {
-      const res = await fetch('/api/admin/bind', {
+      const res = await fetch('/api/auth/claim-admin', {
         method: 'POST',
         headers: getHeaders(),
-        body: JSON.stringify({ userId: uid })
+        body: JSON.stringify({ targetUserId: uid })
       });
       const json = await res.json();
       if (json.success) {
-        alert("已成功設定管理員！");
+        await customAlert(json.alreadyAdmin ? "此使用者已是管理員！" : "已成功設定管理員！", "完成");
         if (input) input.value = "";
         loadUserList();
       } else {
-        alert("設定失敗：" + (json.error || "未知錯誤"));
+        await customAlert("設定失敗：" + (json.error || "未知錯誤"), "設定失敗");
       }
     } catch (e) {
-      alert("連線錯誤");
+      await customAlert("連線錯誤", "連線錯誤");
     }
   };
 
@@ -291,78 +560,73 @@
   window.checkSecondaryBotStatusUI = async function () {
     const badge = document.getElementById("secBotStatusBadge");
     if (!badge) return;
-    badge.innerText = '檢查中...';
     try {
       const res = await fetch(`/api/secondary-bot/status?_t=${Date.now()}`, { headers: getHeaders() });
       const json = await res.json();
       if (json.success && json.data) {
-        if (json.data.online) {
-          const name = json.data.user ? json.data.user.displayName : '副帳號';
-          badge.innerText = `已就緒 (${name})`;
-          badge.style.background = '#fff';
-          badge.style.color = '#000';
+        const st = json.data;
+        const loginStatus = st.login_status || st.status;
+        if (st.online || loginStatus === 'logged_in') {
+          const uName = st.user?.displayName || st.profile?.displayName || '副帳號';
+          badge.innerText = `已登入 (${uName})`;
+          badge.style.background = "#16a34a";
+        } else if (loginStatus === 'qr_ready') {
+          badge.innerText = "等待掃碼登入";
+          badge.style.background = "#d97706";
+        } else if (loginStatus === 'logging_in') {
+          badge.innerText = "登入中...";
+          badge.style.background = "#2563eb";
         } else {
-          badge.innerText = '未登入';
-          badge.style.color = '#666';
+          badge.innerText = "未登入";
+          badge.style.background = "#dc2626";
         }
-      } else {
-        badge.innerText = '離線或無權限';
-        badge.style.color = '#dc2626';
       }
     } catch (e) {
-      badge.innerText = '無法連線';
-      badge.style.color = '#dc2626';
+      badge.innerText = "離線";
+      badge.style.background = "#94a3b8";
     }
   };
 
-  window.loadSecondaryBotGroupsList = async function (preferredVal = null) {
-    const select = document.getElementById("selectSecondaryBotTarget");
-    if (!select) return;
-    const targetInput = document.getElementById("inputSecondaryBotTarget");
-    const currentVal = (preferredVal !== null ? preferredVal : (targetInput ? targetInput.value : "")).trim();
-    select.innerHTML = '<option value="">群組載入中...</option>';
-
+  async function loadSecondaryBotGroupsList(currentVal = "") {
+    const sel = document.getElementById("selectSecondaryBotTarget");
+    if (!sel) return;
     try {
       const res = await fetch(`/api/secondary-bot/groups?_t=${Date.now()}`, { headers: getHeaders() });
       const json = await res.json();
-      if (json.success && Array.isArray(json.data)) {
-        if (json.data.length === 0) {
-          select.innerHTML = '<option value="">-- 副帳號尚未加入任何群組 --</option>';
-          return;
-        }
-        let html = '<option value="">-- 請選擇副帳號所在群組 --</option>';
-        let matched = false;
+      if (json.success && Array.isArray(json.data) && json.data.length > 0) {
+        let html = '<option value="">-- 從副帳號已加入群組選取 --</option>';
         json.data.forEach(g => {
-          const isSel = (currentVal && (currentVal === g.name || currentVal === g.id));
-          if (isSel) matched = true;
-          html += `<option value="${escapeHtml(g.name)}" ${isSel ? 'selected' : ''}>${escapeHtml(g.name)}</option>`;
+          const gName = g.groupName || g.name || g.id || '';
+          const isSel = (currentVal && currentVal === gName);
+          html += `<option value="${escapeHtml(gName)}" ${isSel ? 'selected' : ''}>${escapeHtml(gName)}</option>`;
         });
-        if (currentVal && !matched) {
-          html += `<option value="${escapeHtml(currentVal)}" selected>${escapeHtml(currentVal)} (目前設定)</option>`;
-        }
-        select.innerHTML = html;
+        sel.innerHTML = html;
+        sel.style.display = "block";
       } else {
-        select.innerHTML = `<option value="">-- 未取得群組 (${json.error || '未登入'}) --</option>`;
+        sel.style.display = "none";
       }
     } catch (e) {
-      select.innerHTML = '<option value="">-- 群組載入失敗 --</option>';
+      sel.style.display = "none";
+    }
+  }
+
+  window.onSelectSecondaryBotTarget = function (val) {
+    if (val) {
+      const input = document.getElementById("inputSecondaryBotTarget");
+      if (input) input.value = val;
     }
   };
 
-  window.onSecondaryBotGroupSelect = function (val) {
-    const input = document.getElementById("inputSecondaryBotTarget");
-    if (input && val !== undefined) input.value = val;
-  };
-
-  window.handleSecondaryBotTestTrigger = async function () {
+  window.handleTestSecondaryBotTrigger = async function () {
     const targetInput = document.getElementById("inputSecondaryBotTarget");
     const targetSelect = document.getElementById("selectSecondaryBotTarget");
     const targetVal = (targetInput && targetInput.value.trim()) || (targetSelect && targetSelect.value.trim()) || "";
     if (!targetVal) {
-      alert("請先選擇或填寫目標群組名稱。");
+      await customAlert("請先選擇或填寫目標群組名稱。", "提示");
       return;
     }
-    if (!confirm(`確認要透過副帳號向「${targetVal}」發送課表觸發指令（2.5秒後自動收回）嗎？`)) return;
+    const ok = await customConfirm(`確認要透過副帳號向「${targetVal}」發送課表觸發指令（2.5秒後自動收回）嗎？`, "發送確認");
+    if (!ok) return;
 
     try {
       const res = await fetch('/api/secondary-bot/trigger', {
@@ -372,28 +636,30 @@
       });
       const json = await res.json();
       if (json.success && json.data && !json.data.skipped) {
-        alert(json.message || "已成功發送！指令將於 2.5 秒後自動收回。");
+        await customAlert(json.message || "已成功發送！指令將於 2.5 秒後自動收回。", "發送成功");
       } else {
-        alert("發送失敗: " + (json.error || (json.data && json.data.reason) || "未知錯誤"));
+        await customAlert("發送失敗: " + (json.error || (json.data && json.data.reason) || "未知錯誤"), "發送失敗");
       }
     } catch (e) {
-      alert("網路連線錯誤");
+      await customAlert("網路連線錯誤", "連線錯誤");
     }
   };
+  window.handleSecondaryBotTestTrigger = window.handleTestSecondaryBotTrigger;
 
   window.handleSecondaryBotLogout = async function () {
-    if (!confirm("確定要登出副帳號並清除保存的 Token 嗎？")) return;
+    const ok = await customConfirm("確定要登出副帳號並清除保存的 Token 嗎？", "副帳號登出");
+    if (!ok) return;
     try {
       const res = await fetch('/api/secondary-bot/logout', { method: 'POST', headers: getHeaders() });
       const json = await res.json();
       if (json.success) {
-        alert("副帳號已成功登出。");
+        await customAlert("副帳號已成功登出。", "登出成功");
         checkSecondaryBotStatusUI();
       } else {
-        alert("登出失敗: " + (json.error || "未知錯誤"));
+        await customAlert("登出失敗: " + (json.error || "未知錯誤"), "登出失敗");
       }
     } catch (e) {
-      alert("網路連線錯誤");
+      await customAlert("網路連線錯誤", "連線錯誤");
     }
   };
 
@@ -406,9 +672,8 @@
     document.getElementById("secBotQrBox").style.display = "none";
     document.getElementById("secBotQrSuccess").style.display = "none";
     document.getElementById("secBotQrError").style.display = "none";
-
-    await requestSecondaryBotQr(false);
-    startSecondaryBotPolling();
+    await requestSecondaryBotQr();
+    startPollingSecondaryBotQr();
   };
 
   window.closeSecondaryBotQrModal = function () {
@@ -421,32 +686,91 @@
     checkSecondaryBotStatusUI();
   };
 
-  // --- 副帳號測試 @ 標記發送邏輯 ---
-  let cachedRosterForMention = [];
+  async function requestSecondaryBotQr(force = false) {
+    try {
+      const res = await fetch('/api/secondary-bot/login-qr', {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify({ force })
+      });
+      const json = await res.json();
+      renderSecondaryBotQrState(json.data || json);
+    } catch (e) {
+      renderSecondaryBotQrState({ status: 'error', error: e.message });
+    }
+  }
 
+  function renderSecondaryBotQrState(data) {
+    const loading = document.getElementById("secBotQrLoading");
+    const box = document.getElementById("secBotQrBox");
+    const img = document.getElementById("secBotQrImage");
+    const urlText = document.getElementById("secBotQrUrlText");
+    const pinBox = document.getElementById("secBotPinBox");
+    const pinCode = document.getElementById("secBotPinCode");
+    const success = document.getElementById("secBotQrSuccess");
+    const err = document.getElementById("secBotQrError");
+    const errMsg = document.getElementById("secBotQrErrorMsg");
+
+    loading.style.display = "none";
+
+    if (!data) return;
+
+    if (data.status === 'logged_in') {
+      box.style.display = "none";
+      err.style.display = "none";
+      success.style.display = "block";
+      document.getElementById("secBotSuccessUser").innerText = data.profile ? `已登入: ${data.profile.displayName}` : '登入完成！';
+      return;
+    }
+
+    if (data.status === 'qr_ready') {
+      success.style.display = "none";
+      err.style.display = "none";
+      box.style.display = "block";
+      if (img && data.qrDataUrl) {
+        img.src = data.qrDataUrl;
+      }
+      if (urlText && data.loginUrl) {
+        urlText.value = data.loginUrl;
+      }
+      if (data.pinCode) {
+        pinBox.style.display = "block";
+        pinCode.innerText = data.pinCode;
+      } else {
+        pinBox.style.display = "none";
+      }
+      return;
+    }
+
+    if (data.status === 'error' || data.error) {
+      box.style.display = "none";
+      success.style.display = "none";
+      err.style.display = "block";
+      errMsg.innerText = data.error || 'QR Code 產生失敗，請確認 secondary-bot 是否在背景運行。';
+    }
+  }
+
+  // 測試副機器人 @ 標記發送彈窗
   window.openSecondaryBotMentionModal = async function () {
     const modal = document.getElementById("secBotMentionModal");
     if (!modal) return;
+    modal.style.display = "flex";
 
-    // 自動帶入當前目標群組
-    const targetInput = document.getElementById("inputSecondaryBotTarget");
-    const targetSelect = document.getElementById("selectSecondaryBotTarget");
-    const targetVal = (targetInput && targetInput.value.trim()) || (targetSelect && targetSelect.value.trim()) || "";
-    const mentionTargetInput = document.getElementById("secMentionTarget");
-    if (mentionTargetInput && targetVal) {
-      mentionTargetInput.value = targetVal;
+    const targetInput = document.getElementById("secMentionTarget");
+    const curTarget = document.getElementById("inputSecondaryBotTarget").value.trim() ||
+      document.getElementById("selectSecondaryBotTarget").value.trim();
+    if (targetInput && curTarget) {
+      targetInput.value = curTarget;
     }
 
-    // 重設提示與回饋
-    const feedback = document.getElementById("secMentionFeedback");
-    if (feedback) feedback.style.display = "none";
-    const btn = document.getElementById("secMentionSubmitBtn");
-    if (btn) { btn.disabled = false; btn.innerText = "立即發送測試"; }
+    const fb = document.getElementById("secMentionFeedback");
+    if (fb) {
+      fb.style.display = "none";
+      fb.innerText = "";
+    }
 
-    // 載入名冊以供學生選擇
-    await loadStudentsForMention();
-
-    modal.style.display = "flex";
+    // 載入學生清單供選擇
+    await loadSecMentionStudents();
   };
 
   window.closeSecondaryBotMentionModal = function () {
@@ -454,21 +778,27 @@
     if (modal) modal.style.display = "none";
   };
 
-  async function loadStudentsForMention() {
+  async function loadSecMentionStudents() {
     const sel = document.getElementById("secMentionStudentSelect");
     if (!sel) return;
     try {
       const res = await fetch(`/api/users?_t=${Date.now()}`, { headers: getHeaders() });
       const json = await res.json();
       if (json.success && Array.isArray(json.data)) {
-        cachedRosterForMention = json.data;
-        let html = '<option value="">-- 請選擇學生 (已顯示 LINE 狀態) --</option>';
-        json.data.forEach(u => {
-          const seatStr = u.seat_number != null ? `${u.seat_number} 號 ` : '';
-          const name = u.display_name || u.real_name || '未命名';
-          const hasMid = !!(u.user_id && String(u.user_id).startsWith('U'));
-          html += `<option value="${escapeHtml(u.user_id)}" data-name="${escapeHtml(name)}" data-has-mid="${hasMid ? '1' : '0'}">
-            ${escapeHtml(seatStr + name)} ${hasMid ? '✓' : '(未綁定LINE)'}
+        let html = '<option value="">-- 請選擇班級學生 (顯示 LINE User ID) --</option>';
+        const sorted = json.data.slice().sort((a, b) => {
+          const sa = a.seat_number != null ? a.seat_number : 999;
+          const sb = b.seat_number != null ? b.seat_number : 999;
+          return sa - sb;
+        });
+
+        sorted.forEach(u => {
+          const seatLabel = u.seat_number != null ? `${u.seat_number} 號 ` : '';
+          const name = u.display_name || '未具名';
+          const uid = u.user_id || '';
+          const hasMid = /^U[0-9a-fA-F]{32}$/i.test(uid);
+          html += `<option value="${escapeHtml(uid)}" data-name="${escapeHtml(name)}" data-has-mid="${hasMid ? '1' : '0'}">
+            ${escapeHtml(seatLabel)}${escapeHtml(name)} ${hasMid ? '✓' : '(非官方 ID)'}
           </option>`;
         });
         sel.innerHTML = html;
@@ -514,7 +844,7 @@
     const btn = document.getElementById("secMentionSubmitBtn");
 
     if (!target) {
-      alert("請輸入目標群組名稱。");
+      await customAlert("請輸入目標群組名稱。", "提示");
       return;
     }
 
@@ -530,7 +860,7 @@
       const sel = document.getElementById("secMentionStudentSelect");
       const uid = sel.value;
       if (!uid) {
-        alert("請選擇要標記的學生。");
+        await customAlert("請選擇要標記的學生。", "提示");
         return;
       }
       const opt = sel.options[sel.selectedIndex];
@@ -542,7 +872,7 @@
       const mid = document.getElementById("secMentionCustomMid").value.trim();
       const name = document.getElementById("secMentionCustomName").value.trim() || "同學";
       if (!mid || !mid.startsWith("U")) {
-        alert("請輸入有效的 LINE User ID (U 開頭)");
+        await customAlert("請輸入有效的 LINE User ID (U 開頭)", "格式錯誤");
         return;
       }
       payload.mentionType = 'user';
@@ -563,7 +893,15 @@
         headers: getHeaders(),
         body: JSON.stringify(payload)
       });
-      const json = await res.json();
+      let json;
+      const cType = res.headers.get('content-type') || '';
+      if (cType.includes('application/json')) {
+        json = await res.json();
+      } else {
+        const raw = await res.text();
+        const cleanMsg = raw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        json = { success: false, error: `伺服器回應錯誤 (HTTP ${res.status}): ${cleanMsg.slice(0, 120) || '非 JSON 回應'}` };
+      }
       if (json.success) {
         if (feedback) {
           feedback.style.color = "#16a34a";
@@ -593,82 +931,7 @@
     await requestSecondaryBotQr(true);
   };
 
-  async function requestSecondaryBotQr(force = false) {
-    try {
-      const res = await fetch(`/api/secondary-bot/login-qr?force=${force ? '1' : '0'}&_t=${Date.now()}`, { headers: getHeaders() });
-      const json = await res.json();
-      if (json.success && json.data) {
-        renderSecondaryBotQrState(json.data);
-      } else {
-        showSecondaryBotQrError(json.error || "取得條碼失敗");
-      }
-    } catch (e) {
-      showSecondaryBotQrError("連線錯誤: " + e.message);
-    }
-  }
-
-  function renderSecondaryBotQrState(data) {
-    const loadingEl = document.getElementById("secBotQrLoading");
-    const boxEl = document.getElementById("secBotQrBox");
-    const successEl = document.getElementById("secBotQrSuccess");
-    const errEl = document.getElementById("secBotQrError");
-    const pinBox = document.getElementById("secBotPinBox");
-    const pinCode = document.getElementById("secBotPinCode");
-    const imgEl = document.getElementById("secBotQrImg");
-    const directLink = document.getElementById("secBotDirectLink");
-
-    if (data.status === 'error') {
-      showSecondaryBotQrError(data.error || "條碼取得異常，請重新整理。");
-      return;
-    }
-
-    if (data.status === 'logged_in') {
-      loadingEl.style.display = "none";
-      boxEl.style.display = "none";
-      errEl.style.display = "none";
-      successEl.style.display = "block";
-      const name = data.user ? data.user.displayName : "副帳號";
-      document.getElementById("secBotLoggedInUser").innerText = `已登入: ${name} (連線就緒)`;
-      if (secBotPollTimer) {
-        clearInterval(secBotPollTimer);
-        secBotPollTimer = null;
-      }
-      checkSecondaryBotStatusUI();
-      loadSecondaryBotGroupsList();
-      return;
-    }
-
-    if (data.qrDataUrl) {
-      loadingEl.style.display = "none";
-      errEl.style.display = "none";
-      boxEl.style.display = "block";
-      imgEl.src = data.qrDataUrl;
-
-      if (data.pin) {
-        pinBox.style.display = "block";
-        pinCode.innerText = data.pin;
-      } else {
-        pinBox.style.display = "none";
-      }
-
-      if (data.url && directLink) {
-        directLink.href = data.url;
-        directLink.style.display = "inline-block";
-      } else if (directLink) {
-        directLink.style.display = "none";
-      }
-    }
-  }
-
-  function showSecondaryBotQrError(msg) {
-    document.getElementById("secBotQrLoading").style.display = "none";
-    document.getElementById("secBotQrBox").style.display = "none";
-    const errEl = document.getElementById("secBotQrError");
-    errEl.style.display = "block";
-    errEl.innerText = msg;
-  }
-
-  function startSecondaryBotPolling() {
+  function startPollingSecondaryBotQr() {
     if (secBotPollTimer) clearInterval(secBotPollTimer);
     secBotPollTimer = setInterval(async () => {
       try {
@@ -685,31 +948,148 @@
     }, 2000);
   }
 
-  // 明日推播預覽
+  // ===== 明日推播預覽 (100% 還原原版 LINE Flex 卡片視覺) =====
   window.loadPreview = async function () {
     const cardBody = document.getElementById("flexCardBody");
     const largeDate = document.getElementById("flexCardLargeDate");
     const txtContent = document.getElementById("previewTextContent");
+    const weatherBar = document.getElementById("flexCardWeatherBar");
+
+    if (largeDate) largeDate.innerText = "載入中...";
+    if (weatherBar) weatherBar.style.display = "none";
+    if (cardBody) cardBody.innerHTML = '<div style="color:#64748b; font-size:12px; text-align:center; padding:16px 0;">載入明日資料中...</div>';
+    if (txtContent) txtContent.innerText = "載入明日預覽中...";
 
     try {
-      const res = await fetch(`/api/reminder/preview?_t=${Date.now()}`, { headers: getHeaders() });
-      const json = await res.json();
-      if (json.success && json.data) {
-        const d = json.data;
-        if (largeDate) largeDate.innerText = `${d.date} (${d.dayName})`;
-        if (cardBody) {
-          let sHtml = '';
-          (d.schedules || []).forEach(s => {
-            sHtml += `<div style="padding:4px 0; border-bottom:1px solid #f1f5f9; font-size:12px;"><b>第${s.period}節</b> ${escapeHtml(s.title)} <span style="color:#888;">${escapeHtml(s.time || '')}</span></div>`;
-          });
-          cardBody.innerHTML = sHtml || '<div style="font-size:12px; color:#888;">當日無課程排定</div>';
-        }
+      const res = await fetch(`/api/preview-tomorrow?_t=${Date.now()}`, { headers: getHeaders() });
+      const data = await res.json();
+      if (data.success) {
         if (txtContent) {
-          txtContent.innerText = d.textMessage || '當日無行程。';
+          txtContent.innerText = data.previewText || data.textMessage || '當日無行程。';
         }
+
+        // 大字日期與星期幾 (例如：11月11日 星期三)
+        const dateTitle = data.displayDateTitle || (() => {
+          if (data.targetDate) {
+            const parts = data.targetDate.split("-");
+            const m = parseInt(parts[1], 10);
+            const d = parseInt(parts[2], 10);
+            const fullDay = (data.dayName || '').replace("週", "星期");
+            return `${m}月${d}日 ${fullDay}`;
+          }
+          return '明日課表';
+        })();
+        if (largeDate) largeDate.innerText = dateTitle;
+
+        // 天氣橫條
+        if (data.weather && weatherBar) {
+          weatherBar.style.display = "block";
+          weatherBar.innerHTML = `
+            <div style="background:#f8fafc; border-radius:8px; padding:8px 10px; border:1px solid #f1f5f9;">
+              <div style="font-size:11.5px; font-weight:700; color:#0f172a; line-height:1.4;">
+                ${escapeHtml(data.weather.cityName)} ${escapeHtml(data.weather.condition)} · ${data.weather.tempMin}~${data.weather.tempMax}°C · <span style="color:${data.weather.rainProb >= 40 ? '#0284c7' : '#64748b'};">降雨率 ${data.weather.rainProb}%</span>
+              </div>
+              ${data.weather.tip ? `<div style="font-size:10.5px; color:${data.weather.rainProb >= 50 ? '#0284c7' : '#64748b'}; margin-top:3px;">${escapeHtml(data.weather.tip)}</div>` : ''}
+            </div>
+          `;
+        } else if (weatherBar) {
+          weatherBar.style.display = "none";
+        }
+
+        // 卡片主體
+        let bodyHtml = "";
+        if (data.isHoliday) {
+          bodyHtml += `
+            <div class="line-flex-exam-banner" style="background:#f1f5f9; padding:8px; font-weight:bold; font-size:12px; margin-bottom:8px; border-radius:4px;">
+              明日為 ${escapeHtml(data.holidayName || '國定假日')}，國定假日放假
+            </div>
+          `;
+        } else if (data.exam) {
+          bodyHtml += `
+            <div class="line-flex-exam-banner" style="background:#fee2e2; color:#dc2626; padding:8px; font-weight:bold; font-size:12px; margin-bottom:8px; border-radius:4px;">
+              明日為 ${escapeHtml(data.exam.name)}
+            </div>
+          `;
+        }
+
+        const classList = data.classes || data.schedules || [];
+        if (!data.isHoliday && classList.length > 0) {
+          classList.forEach((c, idx) => {
+            // 第 9 節只顯示「其他事項」，不重複科目名稱
+            const classTitle = c.period === 9 ? '其他事項' : `${c.periodName || `第${c.period}節`} ${c.subject || ''}`.trim();
+            const timeStr = c.time ? `<span class="line-flex-class-time" style="font-size:11px; color:#64748b; margin-left:6px; font-weight:normal;">${escapeHtml(c.time)}</span>` : '';
+
+            let todosHtml = "";
+            (c.todos || []).forEach(t => {
+              const cat = getItemCategory(t.text);
+              const displayText = cleanTaskText(t.text, cat);
+              let badgeColor = "#334155";
+              let badgeBg = "#F1F5F9";
+              let badgeLabel = "事項";
+              if (cat === 'exam') {
+                badgeColor = "#DC2626";
+                badgeBg = "#FEE2E2";
+                badgeLabel = "考試";
+              } else if (cat === 'homework') {
+                badgeColor = "#D97706";
+                badgeBg = "#FEF3C7";
+                badgeLabel = "作業";
+              } else if (cat === 'bring') {
+                badgeColor = "#059669";
+                badgeBg = "#D1FAE5";
+                badgeLabel = "帶東西";
+              }
+
+              let authorChipHtml = "";
+              if (t.author && (t.author.displayName || t.author.name)) {
+                const aName = escapeHtml(stripSeatPrefix(t.author.displayName || t.author.name));
+                let aAvatar = "";
+                if (t.author.pictureUrl) {
+                  aAvatar = `<img src="${escapeHtml(t.author.pictureUrl)}" class="line-flex-author-avatar" alt="${aName}" onerror="this.style.display='none';" />`;
+                }
+                authorChipHtml = `
+                  <span class="line-flex-author-chip" title="發布者: ${aName}">
+                    ${aAvatar}
+                    <span>${aName}</span>
+                  </span>
+                `;
+              }
+
+              todosHtml += `
+                <div class="line-flex-todo-row">
+                  <span class="line-flex-todo-badge" style="background:${badgeBg}; color:${badgeColor};">${badgeLabel}</span>
+                  <span class="line-flex-todo-text">${escapeHtml(displayText)}</span>
+                  ${authorChipHtml}
+                </div>
+              `;
+            });
+
+            const separatorHtml = idx < classList.length - 1 ? '<div class="line-flex-separator"></div>' : '';
+
+            bodyHtml += `
+              <div class="line-flex-period-block">
+                <div class="line-flex-period-title" style="display:flex; align-items:center; gap:6px;">
+                  <span style="display:inline-block; width:3px; height:13px; background:#0f172a; border-radius:2px; flex-shrink:0;"></span>
+                  <span>${escapeHtml(classTitle)}</span>
+                  ${timeStr}
+                </div>
+                ${todosHtml}
+              </div>
+              ${separatorHtml}
+            `;
+          });
+        } else if (!data.isHoliday) {
+          bodyHtml = `
+            <div class="line-flex-empty-notice" style="background:#f8fafc; border-radius:8px; padding:16px; text-align:center; color:#64748b; font-size:13px;">
+              明日無排定待辦事項
+            </div>
+          `;
+        }
+
+        if (cardBody) cardBody.innerHTML = bodyHtml;
       }
     } catch (e) {
-      if (cardBody) cardBody.innerText = '預覽載入失敗';
+      if (cardBody) cardBody.innerHTML = '<div style="color:#dc2626; font-size:12px; text-align:center; padding:16px 0;">預覽載入失敗</div>';
     }
   };
 
@@ -737,22 +1117,23 @@
   };
 
   window.handleSendTest = async function () {
-    if (!confirm("確定要立即發送測試訊息至設定的 LINE 群組嗎？")) return;
+    const ok = await customConfirm("確定要立即發送測試訊息至設定的 LINE 群組嗎？", "發送測試推播");
+    if (!ok) return;
     try {
-      const res = await fetch('/api/reminder/send', {
+      const res = await fetch('/api/send-test', {
         method: 'POST',
         headers: getHeaders(),
         body: JSON.stringify({ forceSend: true })
       });
       const json = await res.json();
       if (json.success) {
-        alert(json.message || "測試推播已發送！請至 LINE 群組查看。");
+        await customAlert(json.message || "測試推播已發送！請至 LINE 群組查看。", "推播成功");
         fetchAndRenderLineQuota();
       } else {
-        alert("發送失敗: " + (json.error || "未知錯誤"));
+        await customAlert("發送失敗: " + (json.error || "未知錯誤"), "發送失敗");
       }
     } catch (e) {
-      alert("連線錯誤");
+      await customAlert("連線錯誤", "連線錯誤");
     }
   };
 
@@ -819,7 +1200,7 @@
     const input = document.getElementById("srAiLogicInput");
     const logic = input ? input.value.trim() : "";
     if (!logic) {
-      alert("請輸入排人指令（例如：幫我排平日值日生每天2人，從5號開始輪流，早上07:30提醒）");
+      await customAlert("請輸入排人指令（例如：幫我排平日值日生每天2人，從5號開始輪流，早上07:30提醒）", "提示");
       return;
     }
 
@@ -849,12 +1230,12 @@
           }).join('\n');
           msg = `${msg}\n\n已執行操作：\n${logSummary}`;
         }
-        alert(msg);
+        await customAlert(msg, "Gemini 設定完成");
       } else {
-        alert("設定失敗: " + (json.error || "未知錯誤"));
+        await customAlert("設定失敗: " + (json.error || "未知錯誤"), "設定失敗");
       }
     } catch (e) {
-      alert("連線失敗");
+      await customAlert("連線失敗", "連線錯誤");
     } finally {
       btn.disabled = false;
       btn.innerText = "自動執行設定";
@@ -960,46 +1341,49 @@
         closeSeatReminderFormModal();
         loadSeatRemindersList();
       } else {
-        alert("儲存失敗: " + (json.error || "未知錯誤"));
+        await customAlert("儲存失敗: " + (json.error || "未知錯誤"), "儲存失敗");
       }
     } catch (err) {
-      alert("連線錯誤");
+      await customAlert("連線錯誤", "連線錯誤");
     }
   };
 
   window.handleDeleteSeatReminder = async function (id) {
-    if (!confirm("確定要刪除此提醒項目嗎？")) return;
+    const ok = await customConfirm("確定要刪除此提醒項目嗎？", "刪除提醒確認");
+    if (!ok) return;
     try {
       const res = await fetch(`/api/seat-reminders/${id}`, { method: 'DELETE', headers: getHeaders() });
       const json = await res.json();
       if (json.success) {
         loadSeatRemindersList();
       } else {
-        alert("刪除失敗: " + (json.error || "未知錯誤"));
+        await customAlert("刪除失敗: " + (json.error || "未知錯誤"), "刪除失敗");
       }
     } catch (e) {
-      alert("連線錯誤");
+      await customAlert("連線錯誤", "連線錯誤");
     }
   };
 
   window.handleResetSeatReminder = async function (id) {
-    if (!confirm("確定要重設該項目的抽籤/輪替進度嗎？")) return;
+    const ok = await customConfirm("確定要重設該項目的抽籤/輪替進度嗎？", "重設進度確認");
+    if (!ok) return;
     try {
       const res = await fetch(`/api/seat-reminders/${id}/reset`, { method: 'POST', headers: getHeaders() });
       const json = await res.json();
       if (json.success) {
-        alert("已重設進度紀錄");
+        await customAlert("已重設進度紀錄", "完成");
         loadSeatRemindersList();
       } else {
-        alert("重設失敗: " + (json.error || "未知錯誤"));
+        await customAlert("重設失敗: " + (json.error || "未知錯誤"), "重設失敗");
       }
     } catch (e) {
-      alert("連線錯誤");
+      await customAlert("連線錯誤", "連線錯誤");
     }
   };
 
   window.handleTriggerSeatReminder = async function (id) {
-    if (!confirm("確定要立即觸發此項目的號碼選取並發送至 LINE 嗎？")) return;
+    const ok = await customConfirm("確定要立即觸發此項目的號碼選取並發送至 LINE 嗎？", "推播確認");
+    if (!ok) return;
     try {
       const res = await fetch(`/api/seat-reminders/${id}/trigger`, {
         method: 'POST',
@@ -1008,13 +1392,13 @@
       });
       const json = await res.json();
       if (json.success) {
-        alert(json.message || "已成功推播！");
+        await customAlert(json.message || "已成功推播！", "推播成功");
         loadSeatRemindersList();
       } else {
-        alert("推播失敗: " + (json.error || "未知錯誤"));
+        await customAlert("推播失敗: " + (json.error || "未知錯誤"), "推播失敗");
       }
     } catch (e) {
-      alert("連線錯誤");
+      await customAlert("連線錯誤", "連線錯誤");
     }
   };
 

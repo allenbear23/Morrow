@@ -621,10 +621,10 @@ app.post('/api/auth/login-admin', adminLoginLimiter, asyncHandler(async (req, re
 }));
 
 // 4.55 管理員綁定指定 LINE 帳號為管理員 (需管理員 Session 授權)
-app.post('/api/auth/claim-admin', requireAdmin, asyncHandler(async (req, res) => {
+app.post(['/api/auth/claim-admin', '/api/admin/bind'], requireAdmin, asyncHandler(async (req, res) => {
   try {
-    const { targetUserId } = req.body || {};
-    const cleanUid = String(targetUserId || '').trim();
+    const { targetUserId, userId } = req.body || {};
+    const cleanUid = String(targetUserId || userId || '').trim();
     if (!cleanUid || !/^U[0-9a-fA-F-]{4,}$/.test(cleanUid)) {
       return res.status(400).json({ success: false, error: '請提供有效的 LINE userId (U 開頭)' });
     }
@@ -748,7 +748,7 @@ app.get('/api/public-config', asyncHandler(async (req, res) => {
 }));
 
 // 4.65 LINE 推播額度與歷史使用紀錄查詢 (需管理員權限)
-app.get('/api/line-quota', requireAdmin, asyncHandler(async (req, res) => {
+app.get(['/api/line-quota', '/api/line/quota'], requireAdmin, asyncHandler(async (req, res) => {
   const settings = await getSettings();
   const token = (process.env.LINE_CHANNEL_ACCESS_TOKEN || settings.line_channel_access_token || '').trim();
   const officialQuota = await getLineQuotaInfo(token);
@@ -1175,7 +1175,7 @@ app.post('/api/todos', writeMutationLimiter, requireAuth, asyncHandler(async (re
 }));
 
 // 8. 預覽明日課表推播內容 (需管理員權限)
-app.get('/api/preview-tomorrow', requireAdmin, asyncHandler(async (req, res) => {
+app.get(['/api/preview-tomorrow', '/api/reminder/preview'], requireAdmin, asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
     const data = await getTomorrowScheduleData();
@@ -1201,7 +1201,7 @@ app.get('/api/preview-tomorrow', requireAdmin, asyncHandler(async (req, res) => 
 }));
 
 // 9. 手動發送測試訊息到 LINE (需管理員權限，防洗版與限額保護)
-app.post('/api/send-test', pushMessageLimiter, requireAdmin, asyncHandler(async (req, res) => {
+app.post(['/api/send-test', '/api/reminder/send'], pushMessageLimiter, requireAdmin, asyncHandler(async (req, res) => {
   try {
     // 手動測試發送一律強制發送 (forceSend: true)，不被週末略過限制攔截
     const result = await sendTomorrowReminder(new Date(), { forceSend: true });
@@ -1352,62 +1352,70 @@ app.post('/api/secondary-bot/trigger', requireAdmin, asyncHandler(async (req, re
 }));
 
 app.post('/api/secondary-bot/send', writeMutationLimiter, requireAdmin, asyncHandler(async (req, res) => {
-  let target = req.body && req.body.target;
-  let message = (req.body && req.body.message) || '';
-  const mentionType = req.body && (req.body.mentionType || req.body.mention);
-  const mentionMid = req.body && req.body.mentionMid;
-  const mentionName = req.body && (req.body.mentionName || '同學');
-  const unsendAfterMs = req.body && req.body.unsendAfterMs ? parseInt(req.body.unsendAfterMs, 10) : 0;
+  try {
+    let target = req.body && req.body.target;
+    let message = (req.body && req.body.message) || '';
+    const mentionType = req.body && (req.body.mentionType || req.body.mention);
+    const mentionMid = req.body && req.body.mentionMid;
+    const mentionName = req.body && (req.body.mentionName || '同學');
+    const unsendAfterMs = req.body && req.body.unsendAfterMs ? parseInt(req.body.unsendAfterMs, 10) : 0;
 
-  if (!target) {
-    target = (await getSetting('secondary_bot_target')) || (await getSetting('line_group_id'));
-  }
-  if (!target) {
-    return res.status(400).json({ success: false, error: '請提供或選擇目標群組名稱' });
-  }
-
-  let mentions = [];
-  if (Array.isArray(req.body && req.body.mentions) && req.body.mentions.length > 0) {
-    mentions = req.body.mentions;
-  } else if (mentionType === 'all') {
-    // 標記全體 @All
-    if (!message.includes('@All')) {
-      message = `@All ${message}`.trim();
+    if (!target) {
+      target = (await getSetting('secondary_bot_target')) || (await getSetting('line_group_id'));
     }
-    const idx = message.indexOf('@All');
-    mentions.push({
-      start: idx,
-      end: idx + 4,
-      all: true
-    });
-  } else if (mentionMid && String(mentionMid).startsWith('U')) {
-    // 標記指定特定成員
-    const tag = `@${mentionName}`;
-    if (!message.includes(tag)) {
-      message = `${tag} ${message}`.trim();
+    if (!target) {
+      return res.status(400).json({ success: false, error: '請提供或選擇目標群組名稱' });
     }
-    const idx = message.indexOf(tag);
-    mentions.push({
-      start: idx,
-      end: idx + tag.length,
-      mid: String(mentionMid).trim()
+
+    let mentions = [];
+    if (Array.isArray(req.body && req.body.mentions) && req.body.mentions.length > 0) {
+      mentions = req.body.mentions;
+    } else if (mentionType === 'all') {
+      // 標記全體 @All
+      if (!message.includes('@All')) {
+        message = `@All ${message}`.trim();
+      }
+      const idx = message.indexOf('@All');
+      mentions.push({
+        start: idx,
+        end: idx + 4,
+        all: true
+      });
+    } else if (mentionMid && String(mentionMid).startsWith('U')) {
+      // 標記指定特定成員
+      const tag = `@${mentionName}`;
+      if (!message.includes(tag)) {
+        message = `${tag} ${message}`.trim();
+      }
+      const idx = message.indexOf(tag);
+      mentions.push({
+        start: idx,
+        end: idx + tag.length,
+        mid: String(mentionMid).trim()
+      });
+    }
+
+    if (!message) {
+      message = '【副帳號測試發送】這是一則由副帳號發送的測試訊息。';
+    }
+
+    const result = await sendViaSecondaryBot(target, message, {
+      mentions: mentions.length > 0 ? mentions : undefined,
+      unsendAfterMs: unsendAfterMs > 0 ? unsendAfterMs : undefined
+    });
+
+    res.json({
+      success: true,
+      data: result,
+      message: `副機器人已成功發送訊息至「${target}」！${unsendAfterMs > 0 ? ` (${unsendAfterMs / 1000} 秒後自動收回)` : ''}`
+    });
+  } catch (err) {
+    console.error('[SecondaryBot Send] 發送失敗:', err);
+    res.status(500).json({
+      success: false,
+      error: err.message || '副帳號發送失敗'
     });
   }
-
-  if (!message) {
-    message = '【副帳號測試發送】這是一則由副帳號發送的測試訊息。';
-  }
-
-  const result = await sendViaSecondaryBot(target, message, {
-    mentions: mentions.length > 0 ? mentions : undefined,
-    unsendAfterMs: unsendAfterMs > 0 ? unsendAfterMs : undefined
-  });
-
-  res.json({
-    success: true,
-    data: result,
-    message: `副機器人已成功發送訊息至「${target}」！${unsendAfterMs > 0 ? ` (${unsendAfterMs / 1000} 秒後自動收回)` : ''}`
-  });
 }));
 
 app.post('/api/secondary-bot/unsend', requireAdmin, asyncHandler(async (req, res) => {
@@ -2285,6 +2293,23 @@ app.get(/^(?!\/api).*/, (req, res) => {
       });
     }
   });
+});
+
+// 全域 API 錯誤處理中介層 (防止拋出 HTML 導致前端 JSON parse 失敗)
+app.use((err, req, res, next) => {
+  console.error('[Unhandled Server Error]', err);
+  if (res.headersSent) {
+    return next(err);
+  }
+  const status = err.status || err.statusCode || 500;
+  if (req.path && req.path.startsWith('/api/')) {
+    return res.status(status).json({
+      success: false,
+      error: err.message || '伺服器內部錯誤',
+      code: 'INTERNAL_SERVER_ERROR'
+    });
+  }
+  res.status(status).send(`Error: ${err.message}`);
 });
 
 app.listen(PORT, async () => {

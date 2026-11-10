@@ -67,6 +67,10 @@
           * 點擊登入後將前往 LINE 官方授權頁面，確認後自動跳轉返回本系統。
         </div>
 
+        <div style="text-align:center; margin-top:10px; padding-top:6px; border-top:1px dashed #cbd5e1;">
+          <a href="#" onclick="handleAdminPortalClick(event)" style="font-size:12px; color:#0f172a; text-decoration:underline; font-weight:600;">管理員金鑰登入 / 前往管理後台</a>
+        </div>
+
         <div class="login-gate-legal">
           登入即代表您已閱讀並同意本系統之<br>
           <a href="/terms" target="_blank" rel="noopener noreferrer">《服務條款》</a>與<a href="/privacy" target="_blank"
@@ -495,9 +499,13 @@
               <div id="settingsProfileSeatDisplay" style="font-size:12px; color:#475569; margin-top:2px;">目前座號：未設定</div>
             </div>
           </div>
-          <!-- 若為管理員，顯示前往獨立後台按鈕 -->
-          <div id="adminPortalEntryBox" style="display:none; margin-top:10px; padding-top:8px; border-top:1px dashed #000;">
-            <a id="goToAdminPortalBtn" href="/admin" class="add-btn" style="display:block; text-align:center; text-decoration:none; padding:7px 12px; font-size:12.5px;">
+          <!-- 前往獨立管理後台按鈕 -->
+          <div id="adminPortalEntryBox" style="margin-top:10px; padding-top:8px; border-top:1px dashed #000;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+              <span style="font-size:12px; font-weight:700; color:#000;">系統管理</span>
+              <span id="adminPortalStatusBadge" style="font-size:10px; font-weight:700; padding:1px 5px; border:1px solid #000; background:#f1f5f9; color:#000;">管理後台</span>
+            </div>
+            <a id="goToAdminPortalBtn" href="/admin" class="add-btn" style="display:block; text-align:center; text-decoration:none; padding:7px 12px; font-size:12.5px;" onclick="handleAdminPortalClick(event)">
               開啟系統與推播管理後台
             </a>
           </div>
@@ -543,113 +551,6 @@
           <span id="appVersion" class="footer-version"></span>
         </div>
       </footer>
-    </div>
-  </div>
-        <button class="close-btn" onclick="closeSeatReminderFormModal()">&times;</button>
-      </div>
-
-      <form onsubmit="handleSaveSeatReminder(event)">
-        <input type="hidden" id="srFormId" value="" />
-
-        <div class="form-row">
-          <label class="form-label">提醒名稱 <span style="color:#ef4444;">*</span></label>
-          <input type="text" id="srTitle" class="form-control" placeholder="例：今日值日生、環境整潔輪值、作業抽查" required />
-        </div>
-
-        <div class="form-row">
-          <label class="form-label">提醒任務內容 / 說明</label>
-          <textarea id="srContent" class="form-control" rows="3" placeholder="例：負責擦黑板、維護教室整潔，放學前請確認門窗鎖妥。"></textarea>
-          <div style="font-size:11.5px; color:#64748B; margin-top:2px;">將在推播卡片中完整展示任務細節。</div>
-        </div>
-
-        <div class="form-row">
-          <label class="form-label">排號碼方式 <span style="color:#ef4444;">*</span></label>
-          <select id="srMode" class="form-control" onchange="updateSrNextSeatVisibility()">
-            <option value="order">按照順序輪替 (1 -> 2 -> 3 ... 循環)</option>
-            <option value="random">每次純隨機抽籤 (每次皆有相同機率)</option>
-            <option value="random_cycle">循環抽籤 (不重複抽完一整輪才重置)</option>
-          </select>
-        </div>
-
-        <div class="form-row">
-          <label class="form-label">LINE 推播發送格式 <span style="color:#ef4444;">*</span></label>
-          <select id="srSendFormat" class="form-control">
-            <option value="text">以文字發送提醒 (支援 @該座號的使用者)</option>
-            <option value="both">文字提醒 (@標註) + 視覺卡片</option>
-            <option value="card">僅發送視覺卡片 (無 @標註通知)</option>
-          </select>
-          <div style="font-size:11.5px; color:#64748B; margin-top:2px;">依據 LINE 官方規範，文字訊息才能標註 (@) 並發送震動通知給該座號同學。</div>
-        </div>
-
-        <div class="settings-grid-row">
-          <div class="form-row">
-            <label class="form-label">每次選取人數</label>
-            <input type="number" id="srCountPerTime" class="form-control" min="1" max="20" value="1" required />
-          </div>
-          <div class="form-row">
-            <label class="form-label">定時發送時間</label>
-            <input type="time" id="srScheduleTime" class="form-control" value="07:30" required />
-          </div>
-        </div>
-
-        <div class="settings-grid-row">
-          <div class="form-row">
-            <label class="form-label">座號起始 (最小)</label>
-            <input type="number" id="srSeatMin" class="form-control" min="1" value="1" required />
-          </div>
-          <div class="form-row">
-            <label class="form-label">座號結束 (最大)</label>
-            <input type="number" id="srSeatMax" class="form-control" min="1" value="45" required />
-          </div>
-        </div>
-
-        <div class="form-row">
-          <label class="form-label">排除座號 (選填)</label>
-          <input type="text" id="srExcludeSeats" class="form-control" placeholder="例：3, 14, 25（以逗號分隔）" />
-          <div style="font-size:11.5px; color:#64748B; margin-top:2px;">請假、轉學生或特殊職務不列入排定者。</div>
-        </div>
-
-        <div class="form-row" id="srNextSeatGroup">
-          <label class="form-label">目前要從幾號開始排（下次起始座號）</label>
-          <input type="number" id="srNextSeat" class="form-control" min="1" placeholder="留空則自動從座號起始值開始輪替" />
-          <div style="font-size:11.5px; color:#64748B; margin-top:2px;">依序輪替時生效。設定下一次排定或定時推播時要從哪一號開始排。</div>
-        </div>
-
-        <div class="form-row">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-            <label class="form-label" style="margin-bottom:0;">推播星期（可自訂不要推播的星期）</label>
-            <div style="display:flex; gap:6px;">
-              <button type="button" class="sec-btn" style="padding:2px 8px; font-size:11.5px;" onclick="setScheduleDaysPreset('weekday')">平日 (週一~五)</button>
-              <button type="button" class="sec-btn" style="padding:2px 8px; font-size:11.5px;" onclick="setScheduleDaysPreset('all')">每天</button>
-              <button type="button" class="sec-btn" style="padding:2px 8px; font-size:11.5px;" onclick="setScheduleDaysPreset('none')">清空</button>
-            </div>
-          </div>
-          <div class="sr-days-picker" id="srDaysPicker">
-            <button type="button" class="sr-day-chip active" data-day="1" onclick="toggleSrDayChip(this)">一</button>
-            <button type="button" class="sr-day-chip active" data-day="2" onclick="toggleSrDayChip(this)">二</button>
-            <button type="button" class="sr-day-chip active" data-day="3" onclick="toggleSrDayChip(this)">三</button>
-            <button type="button" class="sr-day-chip active" data-day="4" onclick="toggleSrDayChip(this)">四</button>
-            <button type="button" class="sr-day-chip active" data-day="5" onclick="toggleSrDayChip(this)">五</button>
-            <button type="button" class="sr-day-chip" data-day="6" onclick="toggleSrDayChip(this)">六</button>
-            <button type="button" class="sr-day-chip" data-day="0" onclick="toggleSrDayChip(this)">日</button>
-          </div>
-          <input type="hidden" id="srScheduleDays" value="1,2,3,4,5" />
-          <div id="srScheduleDaysSummary" style="font-size:11.5px; color:#64748B; margin-top:4px;">目前設定：每週一、二、三、四、五推播</div>
-        </div>
-
-        <div class="form-row">
-          <label class="form-label">排程啟用狀態</label>
-          <select id="srIsActive" class="form-control">
-            <option value="1">啟用定時排程</option>
-            <option value="0">暫停排程</option>
-          </select>
-        </div>
-
-        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px; padding-top:12px; border-top:1px solid #e2e8f0;">
-          <button type="button" class="sec-btn" onclick="closeSeatReminderFormModal()">取消</button>
-          <button type="submit" class="add-btn" id="srSubmitBtn">儲存提醒設定</button>
-        </div>
-      </form>
     </div>
   </div>
 
