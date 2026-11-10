@@ -426,14 +426,6 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
     text += `\n距 ${nextExam.name} 還有 ${days} 天\n`;
   }
 
-  // 班級輪值（值日生、排打掃等）
-  if (scheduledDuties && scheduledDuties.length > 0) {
-    text += `\n━━━━━━━━━━━━━━━\n【班級輪值】\n`;
-    scheduledDuties.forEach(d => {
-      text += `${d.title}：${d.assignedList.map(a => a.label).join('、')}\n`;
-    });
-  }
-
   // 大字清晰極簡留白版 Flex Message 卡片
   const flexClassItems = [];
 
@@ -743,50 +735,36 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
               margin: 'md',
               contents: [
                 {
-                  type: 'box',
-                  layout: 'horizontal',
-                  alignItems: 'center',
+                  type: 'text',
+                  size: 'xs',
+                  wrap: true,
                   contents: [
                     {
-                      type: 'text',
+                      type: 'span',
                       text: `${weather.cityName} ${weather.condition}`,
-                      size: 'xs',
                       weight: 'bold',
-                      color: '#0F172A',
-                      flex: 0
+                      color: '#0F172A'
                     },
                     {
-                      type: 'text',
-                      text: '·',
-                      size: 'xs',
-                      color: '#94A3B8',
-                      flex: 0,
-                      margin: 'xs'
+                      type: 'span',
+                      text: ' · ',
+                      color: '#94A3B8'
                     },
                     {
-                      type: 'text',
+                      type: 'span',
                       text: `${weather.tempMin}~${weather.tempMax}°C`,
-                      size: 'xs',
-                      color: '#475569',
-                      flex: 0,
-                      margin: 'xs'
+                      color: '#475569'
                     },
                     {
-                      type: 'text',
-                      text: '·',
-                      size: 'xs',
-                      color: '#94A3B8',
-                      flex: 0,
-                      margin: 'xs'
+                      type: 'span',
+                      text: ' · ',
+                      color: '#94A3B8'
                     },
                     {
-                      type: 'text',
+                      type: 'span',
                       text: `降雨率 ${weather.rainProb}%`,
-                      size: 'xs',
                       color: weather.rainProb >= 40 ? '#0284C7' : '#64748B',
-                      weight: weather.rainProb >= 40 ? 'bold' : 'regular',
-                      flex: 0,
-                      margin: 'xs'
+                      weight: weather.rainProb >= 40 ? 'bold' : 'regular'
                     }
                   ]
                 },
@@ -800,80 +778,6 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
                     wrap: true
                   }
                 ] : [])
-              ]
-            }
-          ] : []),
-          ...(scheduledDuties && scheduledDuties.length > 0 ? [
-            {
-              type: 'box',
-              layout: 'vertical',
-              backgroundColor: '#F8FAFC',
-              borderColor: '#E2E8F0',
-              borderWidth: '1px',
-              cornerRadius: 'md',
-              paddingAll: 'md',
-              margin: 'md',
-              contents: [
-                {
-                  type: 'box',
-                  layout: 'horizontal',
-                  alignItems: 'center',
-                  contents: [
-                    {
-                      type: 'box',
-                      layout: 'vertical',
-                      width: '3px',
-                      height: '11px',
-                      backgroundColor: '#4F46E5',
-                      cornerRadius: 'xs',
-                      flex: 0,
-                      contents: []
-                    },
-                    {
-                      type: 'text',
-                      text: '班級輪值',
-                      size: 'xs',
-                      weight: 'bold',
-                      color: '#4F46E5',
-                      margin: 'sm',
-                      flex: 1
-                    }
-                  ]
-                },
-                ...scheduledDuties.map(d => ({
-                  type: 'box',
-                  layout: 'horizontal',
-                  margin: 'sm',
-                  alignItems: 'center',
-                  contents: [
-                    {
-                      type: 'text',
-                      text: d.title,
-                      size: 'xs',
-                      weight: 'bold',
-                      color: '#0F172A',
-                      flex: 0
-                    },
-                    {
-                      type: 'text',
-                      text: '·',
-                      size: 'xs',
-                      color: '#94A3B8',
-                      margin: 'xs',
-                      flex: 0
-                    },
-                    {
-                      type: 'text',
-                      text: d.assignedList.map(a => a.label).join('、'),
-                      size: 'xs',
-                      weight: 'bold',
-                      color: '#334155',
-                      margin: 'xs',
-                      flex: 1,
-                      wrap: true
-                    }
-                  ]
-                }))
               ]
             }
           ] : []),
