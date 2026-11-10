@@ -1072,6 +1072,18 @@ app.post(
 }));
 
 // 7. 課表待辦事項持久化 (公開讀取，寫入需登入與防刷保護)
+app.get('/api/duties/today', asyncHandler(async (req, res) => {
+  try {
+    const { getScheduledDutiesForDate } = require('./seatReminders');
+    const targetDate = req.query.date ? new Date(req.query.date) : new Date();
+    const duties = await getScheduledDutiesForDate(targetDate);
+    res.json({ success: true, data: duties });
+  } catch (err) {
+    console.error('[Duties API] 取得今日輪值失敗:', err);
+    res.status(500).json({ success: false, error: err.message, data: [] });
+  }
+}));
+
 app.get('/api/todos', asyncHandler(async (req, res) => {
   try {
     const data = await getAllTodos();

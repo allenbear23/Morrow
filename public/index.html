@@ -21,7 +21,7 @@
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#ffffff">
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/style.css?v=20261110_duty_1">
 </head>
 
 <body>
@@ -144,6 +144,19 @@
         <button class="week-btn" id="nextWeekBtn" title="下一週">&gt;</button>
         <button type="button" class="week-today-btn" id="weekTodayBtn" onclick="goToCurrentWeek()" style="display:none;" title="點此直接回到本週課表">回本週</button>
         <span class="week-date-range" id="weekDateRange"></span>
+      </div>
+    </div>
+
+    <!-- 今日輪值指引橫條 -->
+    <div class="duty-guide-bar" id="todayDutyBar" style="display:none;">
+      <div class="duty-guide-badge">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>
+        </svg>
+        <span>今日輪值</span>
+      </div>
+      <div class="duty-guide-items" id="todayDutyItems">
+        <span class="duty-loading">載入中...</span>
       </div>
     </div>
 
@@ -800,7 +813,7 @@
   <!-- anime.js 動畫函式庫 (由伺服器 /vendor/anime.min.js 提供) -->
   <script src="/vendor/anime.min.js"></script>
 
-  <script src="/app.js"></script>
+  <script src="/app.js?v=20261110_duty_1"></script>
 
 </body>
 

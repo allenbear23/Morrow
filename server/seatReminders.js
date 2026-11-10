@@ -332,8 +332,11 @@ async function pickSeatsAndMatchUsers(reminder, options = {}) {
     }
   }
 
+  const now = new Date();
+  const twDateStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(now);
   state.last_assigned = pickedSeats;
-  state.last_assigned_at = new Date().toISOString();
+  state.last_assigned_date = twDateStr;
+  state.last_assigned_at = now.toISOString();
 
   // 比對 users 資料表找出對應座號的同學與 LINE User ID
   const users = await db.all('SELECT user_id, seat_number, display_name FROM users WHERE seat_number IS NOT NULL');
@@ -719,11 +722,13 @@ async function setSeatReminderNextSeat(id, nextSeat) {
  */
 async function getScheduledDutiesForDate(targetDate = new Date()) {
   const d = targetDate instanceof Date ? targetDate : new Date(targetDate);
-  const jsDay = d.getDay(); // 0 is Sun, 1 is Mon...
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  const targetDateKey = `${yyyy}-${mm}-${dd}`;
+  const twFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' });
+  const targetDateKey = twFormatter.format(d);
+
+  // 取得台灣時區對應的星期幾 (0:週日, 1:週一 ... 6:週六)
+  const twWeekday = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Taipei', weekday: 'short' }).format(d);
+  const weekdayMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  const jsDay = weekdayMap[twWeekday] !== undefined ? weekdayMap[twWeekday] : d.getDay();
 
   const allReminders = await getAllSeatReminders();
   const activeReminders = allReminders.filter(r => r.is_active === 1);
@@ -763,8 +768,15 @@ async function getScheduledDutiesForDate(targetDate = new Date()) {
     const state = reminder.current_state || {};
     let pickedSeats = [];
 
-    // 若該提醒當日已執行過，直接沿用當日已排定名單
-    if (state.last_assigned && state.last_assigned_date === targetDateKey) {
+    // 若該提醒當日已執行過，直接沿用當日已排定推播的名單
+    let assignedDate = state.last_assigned_date;
+    if (!assignedDate && state.last_assigned_at) {
+      try {
+        assignedDate = twFormatter.format(new Date(state.last_assigned_at));
+      } catch (e) {}
+    }
+
+    if (Array.isArray(state.last_assigned) && state.last_assigned.length > 0 && assignedDate === targetDateKey) {
       pickedSeats = state.last_assigned;
     } else if (reminder.mode === 'order') {
       // 依序輪替：預測下一次排定的號碼
