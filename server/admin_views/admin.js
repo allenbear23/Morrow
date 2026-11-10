@@ -284,18 +284,45 @@
 
   // 分頁切換 (推播設定 / 座號排程 / 名冊管理)
   window.switchAdminTab = function (tab) {
-    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("is-active"));
-    document.querySelectorAll(".admin-tab-pane").forEach(p => p.classList.remove("is-active"));
+    const tabKey = (tab || 'line').toLowerCase();
+    const map = {
+      line: { btnId: 'tabBtnLine', contentId: 'tabContentLine' },
+      seat: { btnId: 'tabBtnSeat', contentId: 'tabContentSeat' },
+      users: { btnId: 'tabBtnUsers', contentId: 'tabContentUsers' }
+    };
 
-    const btn = document.getElementById(`tabBtn_${tab}`);
-    const pane = document.getElementById(`tabPane_${tab}`);
-    if (btn) btn.classList.add("is-active");
-    if (pane) pane.classList.add("is-active");
+    // 移除所有按鈕 active 樣式
+    document.querySelectorAll('.settings-tab-btn, .tab-btn').forEach(b => {
+      b.classList.remove('active');
+      b.classList.remove('is-active');
+    });
 
-    if (tab === 'seat') {
-      loadSeatRemindersList();
-    } else if (tab === 'users') {
-      loadUserList();
+    // 隱藏所有分頁內容
+    ['tabContentLine', 'tabContentSeat', 'tabContentUsers', 'tabPane_line', 'tabPane_seat', 'tabPane_users'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.style.display = 'none';
+        el.classList.remove('is-active');
+      }
+    });
+
+    const target = map[tabKey] || map.line;
+    const btn = document.getElementById(target.btnId) || document.getElementById(`tabBtn_${tabKey}`);
+    const content = document.getElementById(target.contentId) || document.getElementById(`tabPane_${tabKey}`);
+
+    if (btn) {
+      btn.classList.add('active');
+      btn.classList.add('is-active');
+    }
+    if (content) {
+      content.style.display = 'block';
+      content.classList.add('is-active');
+    }
+
+    if (tabKey === 'seat') {
+      if (typeof loadSeatRemindersList === 'function') loadSeatRemindersList();
+    } else if (tabKey === 'users') {
+      if (typeof loadUserList === 'function') loadUserList();
     }
   };
   window.switchSettingsTab = window.switchAdminTab;
