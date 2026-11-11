@@ -413,10 +413,8 @@
         document.getElementById("inputWeatherLocation").value = d.weather_location || "臺北市";
 
         document.getElementById("inputSecondaryBotEnabled").value = d.secondary_bot_enabled === "1" ? "1" : "0";
-        document.getElementById("inputSecondaryBotTarget").value = d.secondary_bot_target || "";
 
-        loadGroupsList(d.line_group_id || "");
-        loadSecondaryBotGroupsList(d.secondary_bot_target || "");
+        await loadGroupsList(d.line_group_id || "");
         checkSecondaryBotStatusUI();
       }
     } catch (e) {
@@ -436,7 +434,7 @@
       weather_enabled: document.getElementById("inputWeatherEnabled").value,
       weather_location: document.getElementById("inputWeatherLocation").value,
       secondary_bot_enabled: document.getElementById("inputSecondaryBotEnabled").value,
-      secondary_bot_target: document.getElementById("inputSecondaryBotTarget").value.trim(),
+      secondary_bot_target: "",
       line_group_id: document.getElementById("groupSelectDropdown").value.trim()
     };
 
@@ -458,6 +456,31 @@
     }
   };
 
+  let _mainGroupNames = {};
+
+  function getSelectedMainGroupInfo() {
+    const sel = document.getElementById("groupSelectDropdown");
+    const id = sel ? sel.value.trim() : "";
+    const optText = (sel && sel.selectedIndex >= 0 && sel.options[sel.selectedIndex])
+      ? sel.options[sel.selectedIndex].text.trim()
+      : "";
+    const name = (_mainGroupNames[id] || (id ? optText : "")).trim();
+    return { id, name };
+  }
+
+  function syncSecBotFollowDisplay() {
+    const el = document.getElementById("secBotFollowGroupDisplay");
+    if (!el) return;
+    const { id, name } = getSelectedMainGroupInfo();
+    if (!id) {
+      el.innerText = "自動跟隨上方「推播目標群組」（尚未選擇）";
+    } else if (name && name !== id) {
+      el.innerText = `自動跟隨：${name}`;
+    } else {
+      el.innerText = `自動跟隨：${id}`;
+    }
+  }
+
   // 群組下拉選單
   async function loadGroupsList(currentVal = "") {
     const sel = document.getElementById("groupSelectDropdown");
@@ -466,16 +489,21 @@
       const res = await fetch(`/api/groups?_t=${Date.now()}`, { headers: getHeaders() });
       const json = await res.json();
       if (json.success && Array.isArray(json.data)) {
+        _mainGroupNames = {};
         let html = '<option value="">-- 請選擇推播目標群組 --</option>';
         json.data.forEach(g => {
+          _mainGroupNames[g.group_id] = g.group_name || "";
           const isSel = currentVal && (currentVal === g.group_id);
           html += `<option value="${escapeHtml(g.group_id)}" ${isSel ? 'selected' : ''}>${escapeHtml(g.group_name || g.group_id)}</option>`;
         });
         sel.innerHTML = html;
+        syncSecBotFollowDisplay();
       }
     } catch (e) {}
   }
-  window.onGroupSelectChange = function (val) {};
+  window.onGroupSelectChange = function () {
+    syncSecBotFollowDisplay();
+  };
 
   // 使用者清單載入
   async function loadUserList() {
@@ -614,45 +642,15 @@
     }
   };
 
-  async function loadSecondaryBotGroupsList(currentVal = "") {
-    const sel = document.getElementById("selectSecondaryBotTarget");
-    if (!sel) return;
-    try {
-      const res = await fetch(`/api/secondary-bot/groups?_t=${Date.now()}`, { headers: getHeaders() });
-      const json = await res.json();
-      if (json.success && Array.isArray(json.data) && json.data.length > 0) {
-        let html = '<option value="">-- 從副帳號已加入群組選取 --</option>';
-        json.data.forEach(g => {
-          const gName = g.groupName || g.name || g.id || '';
-          const isSel = (currentVal && currentVal === gName);
-          html += `<option value="${escapeHtml(gName)}" ${isSel ? 'selected' : ''}>${escapeHtml(gName)}</option>`;
-        });
-        sel.innerHTML = html;
-        sel.style.display = "block";
-      } else {
-        sel.style.display = "none";
-      }
-    } catch (e) {
-      sel.style.display = "none";
-    }
-  }
-
-  window.onSelectSecondaryBotTarget = function (val) {
-    if (val) {
-      const input = document.getElementById("inputSecondaryBotTarget");
-      if (input) input.value = val;
-    }
-  };
-
   window.handleTestSecondaryBotTrigger = async function () {
-    const targetInput = document.getElementById("inputSecondaryBotTarget");
-    const targetSelect = document.getElementById("selectSecondaryBotTarget");
-    const targetVal = (targetInput && targetInput.value.trim()) || (targetSelect && targetSelect.value.trim()) || "";
+    const { id: targetId, name: targetName } = getSelectedMainGroupInfo();
+    const targetVal = targetId || "";
     if (!targetVal) {
-      await customAlert("請先選擇或填寫目標群組名稱。", "提示");
+      await customAlert("請先於上方「推播目標群組」選擇群組。", "提示");
       return;
     }
-    const ok = await customConfirm(`確認要透過副帳號向「${targetVal}」發送課表觸發指令（2.5秒後自動收回）嗎？`, "發送確認");
+    const displayLabel = targetName || targetVal;
+    const ok = await customConfirm(`確認要透過副帳號向「${displayLabel}」發送課表觸發指令（2.5秒後自動收回）嗎？`, "發送確認");
     if (!ok) return;
 
     try {
@@ -784,8 +782,8 @@
     modal.style.display = "flex";
 
     const targetInput = document.getElementById("secMentionTarget");
-    const curTarget = document.getElementById("inputSecondaryBotTarget").value.trim() ||
-      document.getElementById("selectSecondaryBotTarget").value.trim();
+    const { id: mainGroupId, name: mainGroupName } = getSelectedMainGroupInfo();
+    const curTarget = mainGroupName || mainGroupId || "";
     if (targetInput && curTarget) {
       targetInput.value = curTarget;
     }
@@ -1183,13 +1181,25 @@
         let html = '';
         loadedSeatReminders.forEach(r => {
           const modeLabel = r.mode === 'order' ? '依序輪替' : (r.mode === 'random_cycle' ? '循環抽籤' : '隨機抽籤');
-          const nextSeatText = r.mode === 'order' && r.current_state ? `(下次: ${(typeof r.current_state === 'string' ? JSON.parse(r.current_state || '{}').next_seat : r.current_state.next_seat) || r.seat_min}號)` : '';
+          const resolvedNextSeat = r.next_seat ?? r.seat_min ?? 1;
+          const previewArr = Array.isArray(r.preview_next_seats) && r.preview_next_seats.length > 0
+            ? r.preview_next_seats.map(s => `${s}號`).join('、')
+            : `${resolvedNextSeat}號`;
+          let statusDetail = '';
+          if (Array.isArray(r.today_assigned) && r.today_assigned.length > 0) {
+            const todayText = r.today_assigned.map(s => `${s}號`).join('、');
+            statusDetail = r.mode === 'order'
+              ? `今日已推播：<b>${todayText}</b> ｜ 下次輪替起號：<b>${resolvedNextSeat} 號</b>（預計 ${previewArr}）`
+              : `今日已推播：<b>${todayText}</b>`;
+          } else if (r.mode === 'order') {
+            statusDetail = `待排定／下次將從 <b>${resolvedNextSeat} 號</b> 開始（預計本次：<b>${previewArr}</b>）`;
+          }
           html += `
             <div style="border:1.5px solid #000; padding:12px; margin-bottom:10px; background:#fff;">
               <div style="display:flex; justify-content:space-between; align-items:center;">
                 <div>
                   <b style="font-size:14px;">${escapeHtml(r.title)}</b>
-                  <span style="font-size:11px; margin-left:6px; padding:1px 5px; border:1px solid #000; background:#f8fafc;">${modeLabel} ${nextSeatText}</span>
+                  <span style="font-size:11px; margin-left:6px; padding:1px 5px; border:1px solid #000; background:#f8fafc;">${modeLabel}</span>
                   ${r.is_active ? '<span style="font-size:10px; background:#000; color:#fff; padding:1px 4px; margin-left:4px;">啟用中</span>' : '<span style="font-size:10px; color:#666; margin-left:4px;">已暫停</span>'}
                 </div>
                 <div style="display:flex; gap:4px;">
@@ -1202,8 +1212,9 @@
               <div style="font-size:12px; color:#444; margin-top:6px;">
                 ${escapeHtml(r.content || '無職責說明')}
               </div>
+              ${statusDetail ? `<div style="font-size:12px; color:#0f172a; margin-top:5px; background:#f8fafc; border-left:3px solid #000; padding:4px 8px;">${statusDetail}</div>` : ''}
               <div style="font-size:11px; color:#666; margin-top:4px;">
-                每次人數: ${r.count_per_time} 人 | 時間: ${r.schedule_time} | 星期: ${r.schedule_days} | 排除: ${r.exclude_seats || '無'}
+                座號範圍: ${r.seat_min || 1}~${r.seat_max || 45} 號 | 每次人數: ${r.count_per_time} 人 | 時間: ${r.schedule_time} | 星期: ${r.schedule_days} | 排除: ${r.exclude_seats || '無'}
               </div>
             </div>
           `;
@@ -1290,7 +1301,11 @@
       document.getElementById("srSeatMin").value = item.seat_min || 1;
       document.getElementById("srSeatMax").value = item.seat_max || 45;
       document.getElementById("srExcludeSeats").value = item.exclude_seats || "";
-      document.getElementById("srNextSeat").value = (item.current_state ? (typeof item.current_state === 'string' ? JSON.parse(item.current_state).next_seat : item.current_state.next_seat) : item.seat_min) || 1;
+      let parsedCurState = {};
+      try {
+        parsedCurState = item.current_state ? (typeof item.current_state === 'string' ? JSON.parse(item.current_state) : item.current_state) : {};
+      } catch (e) {}
+      document.getElementById("srNextSeat").value = item.next_seat ?? parsedCurState.next_seat ?? item.seat_min ?? 1;
       loadSrDaysPicker(item.schedule_days || "1,2,3,4,5");
       document.getElementById("srIsActive").value = item.is_active ? "1" : "0";
     } else {
@@ -1340,17 +1355,28 @@
   window.handleSaveSeatReminder = async function (e) {
     e.preventDefault();
     const id = document.getElementById("srFormId").value;
+    const seatMinVal = parseInt(document.getElementById("srSeatMin").value, 10) || 1;
+    const seatMaxVal = Math.max(seatMinVal, parseInt(document.getElementById("srSeatMax").value, 10) || 45);
+    const modeVal = document.getElementById("srMode").value;
+    const rawNextSeat = document.getElementById("srNextSeat").value.trim();
+    const nextSeatVal = rawNextSeat ? parseInt(rawNextSeat, 10) : seatMinVal;
+
+    if (modeVal === 'order' && (isNaN(nextSeatVal) || nextSeatVal < seatMinVal || nextSeatVal > seatMaxVal)) {
+      await customAlert(`「下次起始座號」(${rawNextSeat || nextSeatVal}) 必須介於最小座號 (${seatMinVal}) 與最大座號 (${seatMaxVal}) 之間。`, "座號範圍錯誤");
+      return;
+    }
+
     const payload = {
       title: document.getElementById("srTitle").value.trim(),
       content: document.getElementById("srContent").value.trim(),
-      mode: document.getElementById("srMode").value,
+      mode: modeVal,
       send_format: 'text',
       count_per_time: parseInt(document.getElementById("srCountPerTime").value, 10) || 1,
       schedule_time: document.getElementById("srScheduleTime").value,
-      seat_min: parseInt(document.getElementById("srSeatMin").value, 10) || 1,
-      seat_max: parseInt(document.getElementById("srSeatMax").value, 10) || 45,
+      seat_min: seatMinVal,
+      seat_max: seatMaxVal,
       exclude_seats: document.getElementById("srExcludeSeats").value.trim(),
-      next_seat: parseInt(document.getElementById("srNextSeat").value, 10) || 1,
+      next_seat: nextSeatVal,
       schedule_days: getSelectedSrDays(),
       is_active: parseInt(document.getElementById("srIsActive").value, 10)
     };

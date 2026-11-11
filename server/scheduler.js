@@ -980,8 +980,11 @@ async function initSeatRemindersScheduler() {
         cronExpression,
         async () => {
           const now = new Date();
-          const todayKey = formatDateKey(now);
-          const refDay = now.getDay();
+          const tz = process.env.TZ || 'Asia/Taipei';
+          const todayKey = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(now);
+          const weekdayStr = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short' }).format(now);
+          const weekdayMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+          const refDay = weekdayMap[weekdayStr] ?? now.getDay();
 
           // 檢查今天是否在使用者設定的推播星期中
           if (!days.includes(refDay)) {

@@ -4265,7 +4265,7 @@
       if (!banner || !itemsContainer) return;
 
       try {
-        const res = await fetch('/api/duties/today');
+        const res = await fetch(`/api/duties/today?_t=${Date.now()}`, { cache: 'no-store' });
         const json = await res.json();
         if (!json || !json.success || !Array.isArray(json.data) || json.data.length === 0) {
           const now = new Date();

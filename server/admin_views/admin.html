@@ -192,16 +192,10 @@
               </select>
             </div>
             <div class="form-row">
-              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-                <label class="form-label" style="margin-bottom:0;">目標群組 (選擇已加入群組)</label>
-                <button type="button" onclick="loadSecondaryBotGroupsList()" style="background:none; border:none; color:#000; font-size:11px; cursor:pointer; text-decoration:underline; padding:0;">
-                  重新整理群組
-                </button>
+              <label class="form-label">目標群組</label>
+              <div id="secBotFollowGroupDisplay" class="form-control" style="background:#f8fafc; color:#334155; display:flex; align-items:center; min-height:36px; font-size:12.5px;">
+                自動跟隨上方「推播目標群組」
               </div>
-              <select id="selectSecondaryBotTarget" class="form-control" onchange="onSecondaryBotGroupSelect(this.value)">
-                <option value="">-- 請選擇副帳號所在群組 --</option>
-              </select>
-              <input type="text" id="inputSecondaryBotTarget" class="form-control" placeholder="或直接指定群組名稱" style="margin-top:5px; font-size:12px;" />
             </div>
           </div>
           <div style="display:flex; gap:6px; margin-top:8px; align-items:center; flex-wrap:wrap;">
@@ -453,7 +447,7 @@
         </div>
 
         <div class="form-row" id="srNextSeatGroup">
-          <label class="form-label">下次起始座號 (僅順序輪替模式有效)</label>
+          <label class="form-label">指定下次起始座號（僅依序輪替模式有效；修改後將立即作為下次與今日待排起點）</label>
           <input type="number" id="srNextSeat" class="form-control" min="1" max="99" value="1" />
         </div>
 
@@ -636,6 +630,6 @@
     </div>
   </div>
 
-  <script src="/admin/admin.js?v=20261110_admin_6"></script>
+  <script src="/admin/admin.js?v=20261111_admin_9"></script>
 </body>
 </html>

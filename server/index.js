@@ -1,4 +1,5 @@
 require('dotenv').config();
+if (!process.env.TZ) process.env.TZ = 'Asia/Taipei';
 const express = require('express');
 const compression = require('compression');
 const cors = require('cors');
@@ -1074,6 +1075,7 @@ app.post(
 // 7. 課表待辦事項持久化 (公開讀取，寫入需登入與防刷保護)
 app.get('/api/duties/today', asyncHandler(async (req, res) => {
   try {
+    res.set('Cache-Control', 'no-store');
     const { getScheduledDutiesForDate } = require('./seatReminders');
     const targetDate = req.query.date ? new Date(req.query.date) : new Date();
     const duties = await getScheduledDutiesForDate(targetDate);
@@ -1373,10 +1375,11 @@ app.post('/api/secondary-bot/send', writeMutationLimiter, requireAdmin, asyncHan
     const unsendAfterMs = req.body && req.body.unsendAfterMs ? parseInt(req.body.unsendAfterMs, 10) : 0;
 
     if (!target) {
-      target = (await getSetting('secondary_bot_target')) || (await getSetting('line_group_id'));
+      const { resolveSecondaryBotTarget } = require('./secondaryBot');
+      target = await resolveSecondaryBotTarget();
     }
     if (!target) {
-      return res.status(400).json({ success: false, error: '請提供或選擇目標群組名稱' });
+      return res.status(400).json({ success: false, error: '請先於設定中選擇「推播目標群組」' });
     }
 
     let mentions = [];
