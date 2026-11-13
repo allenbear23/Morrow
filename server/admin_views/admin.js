@@ -1180,7 +1180,7 @@
 
         let html = '';
         loadedSeatReminders.forEach(r => {
-          const modeLabel = r.mode === 'order' ? '依序輪替' : (r.mode === 'random_cycle' ? '循環抽籤' : '隨機抽籤');
+          const modeLabel = r.mode_label || (r.mode === 'order' ? '依序輪替' : (r.mode === 'fixed_groups' ? '固定分組每週輪替' : (r.mode === 'random_cycle' ? '循環抽籤' : '隨機抽籤')));
           const resolvedNextSeat = r.next_seat ?? r.seat_min ?? 1;
           const previewArr = Array.isArray(r.preview_next_seats) && r.preview_next_seats.length > 0
             ? r.preview_next_seats.map(s => `${s}號`).join('、')
@@ -1193,7 +1193,14 @@
               : `今日已推播：<b>${todayText}</b>`;
           } else if (r.mode === 'order') {
             statusDetail = `待排定／下次將從 <b>${resolvedNextSeat} 號</b> 開始（預計本次：<b>${previewArr}</b>）`;
+          } else if (r.mode === 'fixed_groups') {
+            statusDetail = Array.isArray(r.preview_next_seats) && r.preview_next_seats.length > 0
+              ? `今日排定組別：<b>${previewArr}</b>`
+              : `今日非輪值工作日`;
           }
+          const metaLine = r.mode === 'fixed_groups'
+            ? `固定分組: ${(r.current_state && Array.isArray(r.current_state.fixed_groups) ? r.current_state.fixed_groups.length : 0)} 組（每週順延一天） | 時間: ${r.schedule_time} | 星期: ${r.schedule_days}`
+            : `座號範圍: ${r.seat_min || 1}~${r.seat_max || 45} 號 | 每次人數: ${r.count_per_time} 人 | 時間: ${r.schedule_time} | 星期: ${r.schedule_days} | 排除: ${r.exclude_seats || '無'}`;
           html += `
             <div style="border:1.5px solid #000; padding:12px; margin-bottom:10px; background:#fff;">
               <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -1214,7 +1221,7 @@
               </div>
               ${statusDetail ? `<div style="font-size:12px; color:#0f172a; margin-top:5px; background:#f8fafc; border-left:3px solid #000; padding:4px 8px;">${statusDetail}</div>` : ''}
               <div style="font-size:11px; color:#666; margin-top:4px;">
-                座號範圍: ${r.seat_min || 1}~${r.seat_max || 45} 號 | 每次人數: ${r.count_per_time} 人 | 時間: ${r.schedule_time} | 星期: ${r.schedule_days} | 排除: ${r.exclude_seats || '無'}
+                ${metaLine}
               </div>
             </div>
           `;
@@ -1308,6 +1315,15 @@
       document.getElementById("srNextSeat").value = item.next_seat ?? parsedCurState.next_seat ?? item.seat_min ?? 1;
       loadSrDaysPicker(item.schedule_days || "1,2,3,4,5");
       document.getElementById("srIsActive").value = item.is_active ? "1" : "0";
+      const fgEl = document.getElementById("srFixedGroups");
+      const anchorEl = document.getElementById("srAnchorWeekStart");
+      if (fgEl) {
+        const groups = item.current_state && Array.isArray(item.current_state.fixed_groups) ? item.current_state.fixed_groups : [];
+        fgEl.value = groups.map(g => g.join(',')).join('\n');
+      }
+      if (anchorEl) {
+        anchorEl.value = (item.current_state && item.current_state.anchor_week_start) || '2026-11-09';
+      }
     } else {
       titleEl.innerText = "新增客製化座號提醒";
       formIdEl.value = "";
@@ -1323,6 +1339,10 @@
       document.getElementById("srNextSeat").value = 1;
       loadSrDaysPicker("1,2,3,4,5");
       document.getElementById("srIsActive").value = "1";
+      const fgEl = document.getElementById("srFixedGroups");
+      const anchorEl = document.getElementById("srAnchorWeekStart");
+      if (fgEl) fgEl.value = "";
+      if (anchorEl) anchorEl.value = "2026-11-09";
     }
     updateSrNextSeatVisibility();
     modal.style.display = "flex";
@@ -1350,6 +1370,8 @@
     const mode = document.getElementById("srMode").value;
     const grp = document.getElementById("srNextSeatGroup");
     if (grp) grp.style.display = (mode === 'order') ? 'block' : 'none';
+    const fgBox = document.getElementById("srFixedGroupsContainer");
+    if (fgBox) fgBox.style.display = (mode === 'fixed_groups') ? 'block' : 'none';
   };
 
   window.handleSaveSeatReminder = async function (e) {
@@ -1380,6 +1402,12 @@
       schedule_days: getSelectedSrDays(),
       is_active: parseInt(document.getElementById("srIsActive").value, 10)
     };
+    if (modeVal === 'fixed_groups') {
+      const fgEl = document.getElementById("srFixedGroups");
+      const anchorEl = document.getElementById("srAnchorWeekStart");
+      payload.fixed_groups = fgEl ? fgEl.value : '';
+      payload.anchor_week_start = anchorEl ? anchorEl.value : '2026-11-09';
+    }
 
     try {
       const url = id ? `/api/seat-reminders/${id}` : '/api/seat-reminders';

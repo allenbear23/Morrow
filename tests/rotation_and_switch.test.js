@@ -174,3 +174,60 @@ test('首頁今日輪值、設定頁 next_seat 與編輯後行為完全一致', 
   );
 });
 
+test('fixed_groups mode rotates 5 groups by +1 weekday per week (Mon->Tue->Wed->Thu->Fri->Mon)', async () => {
+  const {
+    createSeatReminder,
+    getFixedGroupSeatsForDate,
+    getScheduledDutiesForDate,
+    resetSeatReminderState
+  } = require('../server/seatReminders');
+
+  const r = await createSeatReminder({
+    title: '外掃',
+    content: '請記得進行外掃工作',
+    mode: 'fixed_groups',
+    count_per_time: 2,
+    seat_min: 1,
+    seat_max: 35,
+    schedule_time: '14:45',
+    schedule_days: '1,2,3,4,5',
+    fixed_groups: [[3, 10], [2, 11], [31, 28], [17, 34], [20, 27]],
+    anchor_week_start: '2026-11-09'
+  });
+
+  const state = r.current_state;
+  // 上週 (w10: 2026-11-02 ~ 11-06)
+  assert.deepEqual(getFixedGroupSeatsForDate(state, '2026-11-02'), [2, 11]);
+  assert.deepEqual(getFixedGroupSeatsForDate(state, '2026-11-03'), [31, 28]);
+  assert.deepEqual(getFixedGroupSeatsForDate(state, '2026-11-04'), [17, 34]);
+  assert.deepEqual(getFixedGroupSeatsForDate(state, '2026-11-05'), [20, 27]);
+  assert.deepEqual(getFixedGroupSeatsForDate(state, '2026-11-06'), [3, 10]);
+
+  // 本週 (w11: 2026-11-09 ~ 11-13)
+  assert.deepEqual(getFixedGroupSeatsForDate(state, '2026-11-09'), [3, 10]);
+  assert.deepEqual(getFixedGroupSeatsForDate(state, '2026-11-10'), [2, 11]);
+  assert.deepEqual(getFixedGroupSeatsForDate(state, '2026-11-11'), [31, 28]);
+  assert.deepEqual(getFixedGroupSeatsForDate(state, '2026-11-12'), [17, 34]);
+  assert.deepEqual(getFixedGroupSeatsForDate(state, '2026-11-13'), [20, 27]);
+
+  // 下週 (w12: 2026-11-16 ~ 11-20)：3、10 從週一順延至週二
+  assert.deepEqual(getFixedGroupSeatsForDate(state, '2026-11-16'), [20, 27]);
+  assert.deepEqual(getFixedGroupSeatsForDate(state, '2026-11-17'), [3, 10]);
+  assert.deepEqual(getFixedGroupSeatsForDate(state, '2026-11-18'), [2, 11]);
+  assert.deepEqual(getFixedGroupSeatsForDate(state, '2026-11-19'), [31, 28]);
+  assert.deepEqual(getFixedGroupSeatsForDate(state, '2026-11-20'), [17, 34]);
+
+  // 週末應為空陣列
+  assert.deepEqual(getFixedGroupSeatsForDate(state, '2026-11-14'), []);
+  assert.deepEqual(getFixedGroupSeatsForDate(state, '2026-11-15'), []);
+
+  // getScheduledDutiesForDate 對應任意日期皆應回傳正確組別
+  const dutiesNextTue = await getScheduledDutiesForDate(new Date('2026-11-17T04:00:00Z'));
+  assert.deepEqual(dutiesNextTue.find(d => d.id === r.id).pickedSeats, [3, 10]);
+
+  // resetSeatReminderState 應保留 fixed_groups 與 anchor_week_start
+  const reset = await resetSeatReminderState(r.id);
+  assert.deepEqual(reset.current_state.fixed_groups, [[3, 10], [2, 11], [31, 28], [17, 34], [20, 27]]);
+  assert.equal(reset.current_state.anchor_week_start, '2026-11-09');
+});
+
