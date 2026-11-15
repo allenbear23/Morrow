@@ -836,25 +836,37 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
   };
 }
 
+function getTaipeiDateInfo(date = new Date()) {
+  const d = date instanceof Date ? date : new Date(date);
+  const tz = process.env.TZ || 'Asia/Taipei';
+  const dateKey = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(d);
+  const weekdayStr = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short' }).format(d);
+  const weekdayMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  const day = weekdayMap[weekdayStr] ?? d.getDay();
+  return { dateKey, day };
+}
+
 async function getTomorrowReminderPayload(referenceDate = new Date(), options = {}) {
-  const refDay = referenceDate.getDay(); // 0 is Sun, 6 is Sat
+  const { dateKey: todayKey, day: refDay } = getTaipeiDateInfo(referenceDate);
 
   // 假日不要發送卡片：週五已發送下週一課表，週六與週日為週末放假日，排程不發送卡片打擾群組
   const isWeekendNow = (refDay === 0 || refDay === 6);
   if (isWeekendNow && !options.forceSend) {
-    console.log(`[Scheduler] 今日 (${DAY_NAMES[refDay]}) 為週末假日，跳過發送卡片`);
-    return { skipped: true, reason: 'weekend', refDay, dayName: DAY_NAMES[refDay] };
+    console.log(`[Scheduler] 今日 (${todayKey} ${DAY_NAMES[refDay]}) 為週末假日，跳過發送卡片`);
+    return { skipped: true, reason: 'weekend', refDay, date: todayKey, dayName: DAY_NAMES[refDay] };
   }
 
   // 國定假日：與週末同等處理，今日為國定假日時不發送卡片
-  const todayHoliday = HOLIDAYS[formatDateKey(referenceDate)];
+  const todayHoliday = HOLIDAYS[todayKey];
   if (todayHoliday && !options.forceSend) {
-    console.log(`[Scheduler] 今日 (${formatDateKey(referenceDate)}) 為國定假日「${todayHoliday}」，跳過發送卡片`);
-    return { skipped: true, reason: 'holiday', date: formatDateKey(referenceDate), holidayName: todayHoliday };
+    console.log(`[Scheduler] 今日 (${todayKey}) 為國定假日「${todayHoliday}」，跳過發送卡片`);
+    return { skipped: true, reason: 'holiday', date: todayKey, dayName: DAY_NAMES[refDay], holidayName: todayHoliday };
   }
 
   // 目標日 = 下一個上課日（平常日即明日；週五即下週一；假日前一個平日即「假日後第一個平日」）
-  const targetDate = applyBusinessDay(referenceDate).date;
+  const [ty, tm, td] = todayKey.split('-').map(Number);
+  const localRefDate = new Date(ty, tm - 1, td);
+  const targetDate = applyBusinessDay(localRefDate).date;
 
   // getTomorrowScheduleData(x) 語意為「x 的明日」，因此需以目標日前一天作為參考日
   const refForData = new Date(targetDate);
@@ -886,7 +898,7 @@ async function getTomorrowReminderPayload(referenceDate = new Date(), options = 
 }
 
 async function sendTomorrowReminder(referenceDate = new Date(), options = {}) {
-  const todayKey = formatDateKey(referenceDate);
+  const { dateKey: todayKey } = getTaipeiDateInfo(referenceDate);
 
   // 防重複發送：若今日已透過被動回覆或早前推播發送過課表，略過主動推播以節省 Push 額度
   if (!options.forceSend) {
@@ -895,6 +907,12 @@ async function sendTomorrowReminder(referenceDate = new Date(), options = {}) {
       console.log(`[Scheduler] 今日 (${todayKey}) 課表已發送過，略過本次排程推播以節省額度`);
       return { skipped: true, reason: 'already_sent_today', date: todayKey };
     }
+  }
+
+  // 先檢查今日與目標日是否為週末或國定假日；假日一律略過，不可先觸發副機器人
+  const payload = await getTomorrowReminderPayload(referenceDate, options);
+  if (payload.skipped) {
+    return payload;
   }
 
   // 優先嘗試使用「副機器人發送觸發訊息 -> 主機器人被動回覆課表」零額度機制
@@ -915,11 +933,6 @@ async function sendTomorrowReminder(referenceDate = new Date(), options = {}) {
     } catch (secErr) {
       console.warn('[Scheduler] 副機器人觸發失敗，自動切換回主機器人 Push 發送:', secErr.message);
     }
-  }
-
-  const payload = await getTomorrowReminderPayload(referenceDate, options);
-  if (payload.skipped) {
-    return payload;
   }
 
   const token = await getSetting('line_channel_access_token');
@@ -1044,8 +1057,8 @@ async function initScheduler() {
     return;
   }
 
-  const cronExpression = `${minute} ${hour} * * *`;
-  console.log(`[Scheduler] 已排定每日提醒排程：${remindTime} (${cronExpression})`);
+  const cronExpression = `${minute} ${hour} * * 1-5`;
+  console.log(`[Scheduler] 已排定平日每日提醒排程（週一至週五）：${remindTime} (${cronExpression})`);
 
   activeCronJob = cron.schedule(
     cronExpression,

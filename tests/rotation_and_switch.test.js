@@ -231,3 +231,46 @@ test('fixed_groups mode rotates 5 groups by +1 weekday per week (Mon->Tue->Wed->
   assert.equal(reset.current_state.anchor_week_start, '2026-11-09');
 });
 
+test('sendTomorrowReminder skips weekends and holidays even when secondary_bot_enabled is 1, and Friday targets next Monday', async () => {
+  const { setSetting } = require('../server/config');
+  const secondaryBot = require('../server/secondaryBot');
+  const scheduler = require('../server/scheduler');
+
+  await setSetting('secondary_bot_enabled', '1');
+  let triggerCalled = 0;
+  const origTrigger = secondaryBot.triggerScheduleViaSecondaryBot;
+  secondaryBot.triggerScheduleViaSecondaryBot = async () => {
+    triggerCalled++;
+    return { success: true };
+  };
+
+  try {
+    // 週六 (2026-11-14 15:00 CST = 07:00 UTC) 與週日 (2026-11-15 15:00 CST = 07:00 UTC)
+    const satRes = await scheduler.sendTomorrowReminder(new Date('2026-11-14T07:00:00Z'));
+    assert.equal(satRes.skipped, true);
+    assert.equal(satRes.reason, 'weekend');
+
+    const sunRes = await scheduler.sendTomorrowReminder(new Date('2026-11-15T07:00:00Z'));
+    assert.equal(sunRes.skipped, true);
+    assert.equal(sunRes.reason, 'weekend');
+
+    // 國定假日 (2026-10-09 國慶補假 週五 15:00 CST = 07:00 UTC)
+    const holidayRes = await scheduler.sendTomorrowReminder(new Date('2026-10-09T07:00:00Z'));
+    assert.equal(holidayRes.skipped, true);
+    assert.equal(holidayRes.reason, 'holiday');
+
+    assert.equal(triggerCalled, 0);
+
+    // 週五 (2026-11-13 15:00 CST = 07:00 UTC) 應指向下週一 2026-11-16
+    const friPayload = await scheduler.getTomorrowReminderPayload(new Date('2026-11-13T07:00:00Z'));
+    assert.equal(friPayload.skipped, false);
+    assert.equal(friPayload.targetDateStr, '2026-11-16');
+
+    // cron 表達式應限定 1-5（週一至週五）
+    const src = fs.readFileSync(path.join(__dirname, '../server/scheduler.js'), 'utf8');
+    assert.match(src, /const cronExpression = `\$\{minute\} \$\{hour\} \* \* 1-5`;/);
+  } finally {
+    secondaryBot.triggerScheduleViaSecondaryBot = origTrigger;
+  }
+});
+
