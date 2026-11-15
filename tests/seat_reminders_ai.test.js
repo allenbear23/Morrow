@@ -1,5 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const os = require('node:os');
+const path = require('node:path');
+const fs = require('node:fs');
+
+// 強制隔離測試資料庫：使用暫存 SQLite，嚴禁連線/刪除線上 Supabase 資料
+const tmpDbPath = path.join(os.tmpdir(), `smartreminder_ai_test_${Date.now()}.sqlite`);
+process.env.DATABASE_URL = ' ';
+process.env.DB_PATH = tmpDbPath;
+
 const {
   SEAT_REMINDER_TOOLS,
   ruleBasedFallbackParse,
@@ -11,6 +20,12 @@ const {
   deleteSeatReminder
 } = require('../server/seatReminders');
 const db = require('../server/db');
+
+test.after(() => {
+  for (const suffix of ['', '-wal', '-shm']) {
+    try { fs.unlinkSync(tmpDbPath + suffix); } catch (e) {}
+  }
+});
 
 test('Seat Reminders AI & Tools Comprehensive Test Suite', async (t) => {
   // 清理測試資料

@@ -1156,6 +1156,9 @@
             isServerSynced = true;
             try { localStorage.setItem(STORAGE_KEY, JSON.stringify(todosData)); } catch (e) {}
             updateCellBadges();
+          if (typeof loadTodayDuties === 'function') {
+            loadTodayDuties().catch(() => {});
+          }
             return;
           }
 
@@ -1201,6 +1204,9 @@
           } catch (e) { }
 
           updateCellBadges();
+          if (typeof loadTodayDuties === 'function') {
+            loadTodayDuties().catch(() => {});
+          }
 
           // 若當前正開啟事項彈窗且使用者非正在編輯中，才重繪
           if (currentSlotKey) {
@@ -4252,8 +4258,49 @@
     }
     window.confirmAiTasksAdd = confirmAiTasksAdd;
 
+    // ── 載入並渲染主頁今日輪值 ──
+    async function loadTodayDuties() {
+      const banner = document.getElementById('todayDutyBar');
+      const itemsContainer = document.getElementById('todayDutyItems');
+      if (!banner || !itemsContainer) return;
+
+      try {
+        const res = await fetch(`/api/duties/today?_t=${Date.now()}`, { cache: 'no-store' });
+        const json = await res.json();
+        if (!json || !json.success || !Array.isArray(json.data) || json.data.length === 0) {
+          const now = new Date();
+          const day = now.getDay();
+          const isWeekend = (day === 0 || day === 6);
+          itemsContainer.innerHTML = `<span class="duty-tag-empty">${isWeekend ? '週末無排定輪值' : '本日無排定輪值'}</span>`;
+          banner.style.display = 'flex';
+          return;
+        }
+
+        const duties = json.data;
+        const html = duties.map(d => {
+          const namesStr = (d.assignedList && d.assignedList.length > 0)
+            ? d.assignedList.map(a => a.name ? `${a.seat} 號 ${a.name}` : `${a.seat} 號`).join('、')
+            : (d.pickedSeats && d.pickedSeats.length > 0 ? d.pickedSeats.map(s => `${s} 號`).join('、') : '未排定');
+
+          return `
+            <div class="duty-tag">
+              <span class="duty-tag-title">${escapeHtml(d.title)}:</span>
+              <span class="duty-tag-names">${escapeHtml(namesStr)}</span>
+            </div>
+          `;
+        }).join('');
+
+        itemsContainer.innerHTML = html;
+        banner.style.display = 'flex';
+      } catch (err) {
+        console.warn('載入今日輪值失敗:', err);
+      }
+    }
+    window.loadTodayDuties = loadTodayDuties;
+
     try { updateWeekView(); } catch (e) { console.error(e); }
     try { syncWithServer(); } catch (e) { console.error(e); }
+    try { loadTodayDuties(); } catch (e) { console.error(e); }
 
     // ── 首次進入功能介紹引導 ──
     (function initOnboarding() {

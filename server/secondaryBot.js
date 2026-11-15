@@ -251,10 +251,79 @@ async function unsendSecondaryBotMessage(messageId) {
 }
 
 /**
+ * 正規化成員名稱（去除前後座號/班級數字、空白與「號」字，保留核心姓名以便比對）
+ * 例：「李致霆7」->「李致霆」、「李致霆210 7」->「李致霆」
+ */
+function normalizeMemberName(name) {
+  const raw = String(name || '').trim();
+  if (!raw) return '';
+  return raw
+    .replace(/^[0-9\s號.\-]+/, '')
+    .replace(/[\s號.\-0-9]+$/, '')
+    .replace(/\s+/g, '')
+    .toLowerCase();
+}
+
+/**
+ * 在群組成員聯絡清單中比對目標成員真實 MID
+ */
+function matchGroupMember(groupContacts, targetName, targetMid) {
+  if (!Array.isArray(groupContacts) || groupContacts.length === 0) return null;
+  const cleanMid = String(targetMid || '').trim().toLowerCase();
+  const cleanName = String(targetName || '').trim();
+
+  // 1. 直接 MID 匹配
+  if (cleanMid) {
+    const byMid = groupContacts.find(c => c.mid && c.mid.toLowerCase() === cleanMid);
+    if (byMid) {
+      return { mid: byMid.mid.toLowerCase(), displayName: byMid.displayName, method: 'direct_mid' };
+    }
+  }
+
+  if (!cleanName) return null;
+
+  const prefixStripped = cleanName.replace(/^[0-9\s號]+/, '').trim();
+  // 2. 精確比對 displayName
+  let found = groupContacts.find(c => {
+    const dName = (c.displayName || '').trim();
+    return dName && (dName === cleanName || (prefixStripped && dName === prefixStripped));
+  });
+  if (found) {
+    return { mid: found.mid.toLowerCase(), displayName: found.displayName, method: 'exact_name' };
+  }
+
+  // 3. 正規化（去座號/班級數字與空白）後比對
+  const normTarget = normalizeMemberName(cleanName);
+  if (normTarget) {
+    found = groupContacts.find(c => {
+      const normContact = normalizeMemberName(c.displayName);
+      return normContact && normContact === normTarget;
+    });
+    if (found) {
+      return { mid: found.mid.toLowerCase(), displayName: found.displayName, method: 'normalized_name' };
+    }
+  }
+
+  // 4. 包含關係比對（使用正規化後字串並嚴格防禦空字串與過短字元誤配）
+  if (normTarget && normTarget.length >= 2) {
+    found = groupContacts.find(c => {
+      const normContact = normalizeMemberName(c.displayName);
+      if (!normContact || normContact.length < 2) return false;
+      return normContact.includes(normTarget) || normTarget.includes(normContact);
+    });
+    if (found) {
+      return { mid: found.mid.toLowerCase(), displayName: found.displayName, method: 'partial_name' };
+    }
+  }
+
+  return null;
+}
+
+/**
  * 呼叫副機器人發送一則訊息到指定群組/聯絡人
  * @param {string} target 目標群組名稱或 MID (例如 "高二10班")
  * @param {string} message 要發送的訊息文字
- * @param {Object} options 選項：可帶入 mentions (標記清單), unsendAfterMs (幾毫秒後自動收回)
+ * @param {Object} options 選項：可帶入 mentions (標記清單), unsendAfterMs (幾毫秒後自動收回), dryRun (不實際發送)
  */
 async function sendViaSecondaryBot(target, message, options = {}) {
   const cleanTarget = String(target || '').trim();
@@ -263,10 +332,10 @@ async function sendViaSecondaryBot(target, message, options = {}) {
   if (!cleanTarget) throw new Error('未提供副帳號發送目標 (群組名稱或 ID)');
   if (!cleanMsg) throw new Error('未提供發送內容');
 
-  // 防短時間重複發送（連點或重試）
+  // 防短時間重複發送（dryRun 時略過去重）
   const sendKey = `${cleanTarget}::${cleanMsg}`;
   const now = Date.now();
-  if (now - lastSentSecBotTime < 4000 && lastSentSecBotKey === sendKey) {
+  if (!options.dryRun && now - lastSentSecBotTime < 4000 && lastSentSecBotKey === sendKey) {
     console.warn(`[SecondaryBot] 4 秒內偵測到重複發送請求 (${sendKey})，自動略過重複發送`);
     return {
       success: true,
@@ -297,27 +366,45 @@ async function sendViaSecondaryBot(target, message, options = {}) {
   console.log(`[SecondaryBot] 正在搜尋目標群組: "${cleanTarget}"...`);
   const chats = await client.fetchJoinedChats();
 
-  const targetLower = cleanTarget.toLowerCase();
-  // 1. 完全比對名稱或 MID
-  let targetChat = chats.find(c => {
-    const name = c.name || c.raw?.chatName;
-    return name === cleanTarget || c.mid === cleanTarget;
-  });
-  // 2. 不分大小寫比對
-  if (!targetChat) {
-    targetChat = chats.find(c => {
-      const name = (c.name || c.raw?.chatName || '').toLowerCase();
-      return name === targetLower || (c.mid && c.mid.toLowerCase() === targetLower);
-    });
+  // 構建搜尋候選名單：若 cleanTarget 是官方機器人群組 ID (如 Cb3fb...)，嘗試從 line_groups 查出對應群組名稱
+  const searchTargets = [cleanTarget];
+  if (/^[Cc][0-9a-f]{32}$/.test(cleanTarget)) {
+    try {
+      const mapped = await db.get('SELECT group_name FROM line_groups WHERE LOWER(group_id) = LOWER(?)', [cleanTarget]);
+      if (mapped && mapped.group_name && !searchTargets.includes(mapped.group_name.trim())) {
+        searchTargets.push(mapped.group_name.trim());
+        console.log(`[SecondaryBot] 已自動將官方群組 ID (${cleanTarget}) 對映至群組名稱: "${mapped.group_name.trim()}"`);
+      }
+    } catch (e) { /* ignore */ }
   }
-  // 3. 部分包含比對
-  if (!targetChat) {
+
+  let targetChat = null;
+  for (const cand of searchTargets) {
+    const candLower = cand.toLowerCase();
+    // 1. 完全比對名稱或 MID
     targetChat = chats.find(c => {
-      const name = (c.name || c.raw?.chatName || '').toLowerCase();
-      return name.includes(targetLower) || targetLower.includes(name);
+      const name = (c.name || c.raw?.chatName || '').trim();
+      return (name && name === cand) || c.mid === cand;
     });
+    if (targetChat) break;
+
+    // 2. 不分大小寫比對
+    targetChat = chats.find(c => {
+      const name = (c.name || c.raw?.chatName || '').trim().toLowerCase();
+      return (name && name === candLower) || (c.mid && c.mid.toLowerCase() === candLower);
+    });
+    if (targetChat) break;
+
+    // 3. 部分包含比對 (嚴格要求 name 非空，防止空字串誤配)
+    targetChat = chats.find(c => {
+      const name = (c.name || c.raw?.chatName || '').trim().toLowerCase();
+      if (!name) return false;
+      return name.includes(candLower) || candLower.includes(name);
+    });
+    if (targetChat) break;
   }
-  // 4. 若目標為 MID 且在清單中未找到，嘗試直接 getChat
+
+  // 4. 若目標為個人帳號真實 MID 且在清單中未找到，嘗試直接 getChat
   if (!targetChat && (cleanTarget.startsWith('c') || cleanTarget.startsWith('u') || cleanTarget.startsWith('r'))) {
     try {
       targetChat = await client.getChat(cleanTarget);
@@ -326,11 +413,12 @@ async function sendViaSecondaryBot(target, message, options = {}) {
 
   if (!targetChat) {
     const chatNames = chats.map(c => c.name || c.raw?.chatName).filter(Boolean);
-    throw new Error(`副帳號尚未加入名稱為「${cleanTarget}」的群組。副帳號目前所在群組有: [${chatNames.join('、') || '無'}]`);
+    throw new Error(`副帳號尚未加入名稱為「${searchTargets[searchTargets.length - 1]}」的群組。副帳號目前所在群組有: [${chatNames.join('、') || '無'}]`);
   }
 
   // 構造官方 Mention 標註 metadata
   let contentMetadata = undefined;
+  const mentionees = [];
   if (Array.isArray(options.mentions) && options.mentions.length > 0) {
     let groupContacts = [];
     try {
@@ -346,49 +434,33 @@ async function sendViaSecondaryBot(target, message, options = {}) {
       console.warn('[SecondaryBot] 取得群組成員聯絡資訊略過:', e.message);
     }
 
-    const mentionees = [];
     for (const m of options.mentions) {
       if (m.all) {
         mentionees.push({ S: String(m.start || 0), E: String(m.end || 4), A: "1" });
       } else {
-        let matchedMid = null;
         const targetMid = String(m.mid || '').trim().toLowerCase();
         const targetName = String(m.name || options.mentionName || '').trim();
+        const matchResult = matchGroupMember(groupContacts, targetName, targetMid);
 
-        // 1. 若傳入之 MID 正好在群組成員中
-        if (targetMid && groupContacts.some(c => c.mid?.toLowerCase() === targetMid)) {
-          matchedMid = targetMid;
-        }
-
-        // 2. 若傳入的是 LIFF 虛擬 ID，或未直接比對到 MID，則以名稱智慧比對群組成員真實 MID
-        if (!matchedMid && targetName && groupContacts.length > 0) {
-          const cleanTargetName = targetName.replace(/^[0-9\s號]+/, '').trim();
-          let found = groupContacts.find(c => c.displayName?.trim() === cleanTargetName || c.displayName?.trim() === targetName);
-          if (!found) {
-            found = groupContacts.find(c => c.displayName?.includes(cleanTargetName) || cleanTargetName.includes(c.displayName));
+        if (matchResult) {
+          const matchedMid = matchResult.mid;
+          if (matchResult.method !== 'direct_mid') {
+            console.log(`[SecondaryBot] 成功智慧比對 (${matchResult.method})「${targetName}」-> ${matchedMid} (${matchResult.displayName})`);
           }
-          if (found) {
-            matchedMid = found.mid.toLowerCase();
-            console.log(`[SecondaryBot] 成功智慧比對到成員「${targetName}」之真實群組 MID: ${matchedMid} (${found.displayName})`);
-          }
-        }
 
-        // 若成功找到真實群組 MID，檢查並自動校準 S/E 偏移量（必須以 @ 開頭，防止 LINE Thrift 伺服器拒絕並拋出 invalid mention）
-        if (matchedMid) {
           let s = Number(m.start);
           let e = Number(m.end);
-          if (isNaN(s) || isNaN(e) || s < 0 || e <= s || !message.slice(s, e).startsWith('@')) {
+          if (isNaN(s) || isNaN(e) || s < 0 || e > cleanMsg.length || e <= s || !cleanMsg.slice(s, e).startsWith('@')) {
             const cleanName = targetName.replace(/^[0-9\s號]+/, '').trim();
             const searchCandidates = [
               `@${targetName}`,
-              `@${cleanName}`,
-              '@'
+              `@${cleanName}`
             ];
             let foundIdx = -1;
             let tagLen = 0;
             for (const cand of searchCandidates) {
               if (!cand || cand === '@') continue;
-              const idx = message.indexOf(cand);
+              const idx = cleanMsg.indexOf(cand);
               if (idx !== -1) {
                 foundIdx = idx;
                 tagLen = cand.length;
@@ -401,8 +473,8 @@ async function sendViaSecondaryBot(target, message, options = {}) {
             }
           }
 
-          // 只有當切片確實以 @ 開頭時才構造 metadata
-          if (s >= 0 && e > s && message.slice(s, e).startsWith('@')) {
+          // 只有當切片確實以 @ 開頭且區間合法時才構造 metadata
+          if (s >= 0 && e > s && e <= cleanMsg.length && cleanMsg.slice(s, e).startsWith('@')) {
             mentionees.push({ S: String(s), E: String(e), M: matchedMid });
           } else {
             console.warn(`[SecondaryBot] 標記區間 [${s}, ${e}) 未以 @ 開頭，略過 MENTION metadata 防護崩潰`);
@@ -418,6 +490,18 @@ async function sendViaSecondaryBot(target, message, options = {}) {
         MENTION: JSON.stringify({ MENTIONEES: mentionees })
       };
     }
+  }
+
+  if (options.dryRun) {
+    return {
+      success: true,
+      dryRun: true,
+      chatId: targetChat.mid,
+      chatName: targetChat.name || targetChat.raw?.chatName,
+      message: cleanMsg,
+      mentionees,
+      contentMetadata
+    };
   }
 
   console.log(`[SecondaryBot] 找到群組: "${targetChat.name || targetChat.mid}"，直接發送訊息一次...`);
@@ -457,6 +541,23 @@ async function sendViaSecondaryBot(target, message, options = {}) {
  * 發送後自動收回觸發訊息，保持群組版面乾淨。
  * @param {Object|string} options 可包含 { target, force, unsend, unsendAfterMs } 或直接為 target 字串
  */
+/**
+ * 解析副帳號推播目標群組：一律跟隨系統「推播目標群組」(line_group_id)
+ */
+async function resolveSecondaryBotTarget(explicitTarget = '') {
+  let target = String(explicitTarget || '').trim();
+  if (!target) {
+    target = String((await getSetting('line_group_id')) || '').trim();
+  }
+  if (!target) {
+    const defaultGroup = await db.get('SELECT group_name, group_id FROM line_groups WHERE (group_name IS NOT NULL OR group_id IS NOT NULL) ORDER BY updated_at DESC LIMIT 1');
+    if (defaultGroup) {
+      target = defaultGroup.group_name || defaultGroup.group_id || '';
+    }
+  }
+  return String(target || '').trim();
+}
+
 async function triggerScheduleViaSecondaryBot(options = {}) {
   const force = typeof options === 'boolean' ? options : !!(options && options.force);
   const explicitTarget = typeof options === 'string' ? options : (options && options.target);
@@ -466,22 +567,9 @@ async function triggerScheduleViaSecondaryBot(options = {}) {
     return { skipped: true, reason: 'secondary_bot_disabled' };
   }
 
-  let target = String(explicitTarget || '').trim();
+  const target = await resolveSecondaryBotTarget(explicitTarget);
   if (!target) {
-    target = (await getSetting('secondary_bot_target')) || '';
-  }
-  if (!target) {
-    target = (await getSetting('line_group_id')) || '';
-  }
-  if (!target) {
-    const defaultGroup = await db.get('SELECT group_name, group_id FROM line_groups WHERE (group_name IS NOT NULL OR group_id IS NOT NULL) ORDER BY updated_at DESC LIMIT 1');
-    if (defaultGroup) {
-      target = defaultGroup.group_name || defaultGroup.group_id;
-    }
-  }
-
-  if (!target) {
-    throw new Error('未設定副帳號發送目標群組，請在「副帳號自動推播設定」輸入目標群組名稱或 ID');
+    throw new Error('未設定推播目標群組，請先於管理後台選擇「推播目標群組」');
   }
 
   // 預設發送後 2.5 秒自動收回指令訊息
@@ -535,5 +623,8 @@ module.exports = {
   sendViaSecondaryBot,
   triggerScheduleViaSecondaryBot,
   getSecondaryBotJoinedGroups,
-  unsendSecondaryBotMessage
+  unsendSecondaryBotMessage,
+  normalizeMemberName,
+  matchGroupMember,
+  resolveSecondaryBotTarget
 };
