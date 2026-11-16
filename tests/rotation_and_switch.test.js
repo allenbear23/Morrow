@@ -274,3 +274,50 @@ test('sendTomorrowReminder skips weekends and holidays even when secondary_bot_e
   }
 });
 
+test('DbSettingsStorage and persistSecondaryBotCredentials persist refreshToken and expire', async () => {
+  const { getSetting } = require('../server/config');
+  const {
+    DbSettingsStorage,
+    persistSecondaryBotCredentials,
+    refreshSecondaryBotTokenIfNeeded
+  } = require('../server/secondaryBot');
+
+  const storage = new DbSettingsStorage('secondary_bot_storage');
+  await storage.clear();
+  await storage.set('refreshToken', 'rt-initial-123');
+  await storage.set('expire', Math.floor(Date.now() / 1000) + 60); // 1 分鐘內到期，應觸發續期
+  await storage.set('qrCert', 'cert-abc');
+
+  assert.equal(await storage.get('refreshToken'), 'rt-initial-123');
+  assert.equal(await storage.get('qrCert'), 'cert-abc');
+
+  let refreshCalled = 0;
+  const fakeClient = {
+    base: {
+      authToken: 'at-initial-123',
+      storage,
+      auth: {
+        async tryRefreshToken() {
+          refreshCalled++;
+          fakeClient.base.authToken = 'at-refreshed-456';
+          await storage.set('refreshToken', 'rt-refreshed-456');
+          await storage.set('expire', Math.floor(Date.now() / 1000) + 86400);
+        }
+      }
+    }
+  };
+
+  await persistSecondaryBotCredentials(fakeClient);
+  const savedBefore = JSON.parse(await getSetting('secondary_bot_token'));
+  assert.equal(savedBefore.accessToken, 'at-initial-123');
+  assert.equal(savedBefore.refreshToken, 'rt-initial-123');
+
+  const didRefresh = await refreshSecondaryBotTokenIfNeeded(fakeClient);
+  assert.equal(didRefresh, true);
+  assert.equal(refreshCalled, 1);
+
+  const savedAfter = JSON.parse(await getSetting('secondary_bot_token'));
+  assert.equal(savedAfter.accessToken, 'at-refreshed-456');
+  assert.equal(savedAfter.refreshToken, 'rt-refreshed-456');
+});
+
