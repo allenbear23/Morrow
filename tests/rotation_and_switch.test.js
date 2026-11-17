@@ -321,3 +321,21 @@ test('DbSettingsStorage and persistSecondaryBotCredentials persist refreshToken 
   assert.equal(savedAfter.refreshToken, 'rt-refreshed-456');
 });
 
+test('admin.js QR login uses GET /api/secondary-bot/login-qr and matches admin.html element IDs & waiting_scan status', () => {
+  const adminHtml = fs.readFileSync(path.join(__dirname, '../server/admin_views/admin.html'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(__dirname, '../server/admin_views/admin.js'), 'utf8');
+
+  assert.match(adminHtml, /id="secBotQrImg"/);
+  assert.match(adminHtml, /id="secBotDirectLink"/);
+  assert.match(adminHtml, /id="secBotLoggedInUser"/);
+  assert.match(adminHtml, /id="secBotQrError"/);
+
+  assert.match(adminJs, /fetch\(`\/api\/secondary-bot\/login-qr\$\{qs\}`[\s\S]*method:\s*'GET'/);
+  assert.match(adminJs, /getElementById\("secBotQrImg"\)/);
+  assert.match(adminJs, /getElementById\("secBotDirectLink"\)/);
+  assert.match(adminJs, /getElementById\("secBotLoggedInUser"\)/);
+  assert.match(adminJs, /data\.status === 'waiting_scan'/);
+  assert.doesNotMatch(adminJs, /getElementById\("secBotQrImage"\)/);
+  assert.doesNotMatch(adminJs, /getElementById\("secBotSuccessUser"\)/);
+});
+
