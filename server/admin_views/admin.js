@@ -713,12 +713,15 @@
 
   async function requestSecondaryBotQr(force = false) {
     try {
-      const res = await fetch('/api/secondary-bot/login-qr', {
-        method: 'POST',
-        headers: getHeaders(),
-        body: JSON.stringify({ force })
+      const qs = force ? '?force=1&_t=' + Date.now() : '?_t=' + Date.now();
+      const res = await fetch(`/api/secondary-bot/login-qr${qs}`, {
+        method: 'GET',
+        headers: getHeaders()
       });
       const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || `HTTP ${res.status}`);
+      }
       renderSecondaryBotQrState(json.data || json);
     } catch (e) {
       renderSecondaryBotQrState({ status: 'error', error: e.message });
@@ -728,50 +731,72 @@
   function renderSecondaryBotQrState(data) {
     const loading = document.getElementById("secBotQrLoading");
     const box = document.getElementById("secBotQrBox");
-    const img = document.getElementById("secBotQrImage");
-    const urlText = document.getElementById("secBotQrUrlText");
+    const img = document.getElementById("secBotQrImg");
+    const directLink = document.getElementById("secBotDirectLink");
     const pinBox = document.getElementById("secBotPinBox");
     const pinCode = document.getElementById("secBotPinCode");
     const success = document.getElementById("secBotQrSuccess");
+    const loggedInUser = document.getElementById("secBotLoggedInUser");
     const err = document.getElementById("secBotQrError");
-    const errMsg = document.getElementById("secBotQrErrorMsg");
-
-    loading.style.display = "none";
 
     if (!data) return;
 
-    if (data.status === 'logged_in') {
-      box.style.display = "none";
-      err.style.display = "none";
-      success.style.display = "block";
-      document.getElementById("secBotSuccessUser").innerText = data.profile ? `已登入: ${data.profile.displayName}` : '登入完成！';
+    if (data.status === 'initializing' || data.status === 'idle') {
+      if (loading) loading.style.display = "block";
+      if (box) box.style.display = "none";
+      if (success) success.style.display = "none";
+      if (err) err.style.display = "none";
       return;
     }
 
-    if (data.status === 'qr_ready') {
-      success.style.display = "none";
-      err.style.display = "none";
-      box.style.display = "block";
+    if (loading) loading.style.display = "none";
+
+    if (data.status === 'logged_in') {
+      if (box) box.style.display = "none";
+      if (err) err.style.display = "none";
+      if (success) success.style.display = "block";
+      const userObj = data.user || data.profile;
+      if (loggedInUser) {
+        loggedInUser.innerText = userObj && userObj.displayName ? `已登入: ${userObj.displayName}` : '登入完成！';
+      }
+      return;
+    }
+
+    if (data.status === 'waiting_scan' || data.status === 'waiting_pin' || data.status === 'qr_ready') {
+      if (success) success.style.display = "none";
+      if (err) err.style.display = "none";
+      if (box) box.style.display = "block";
       if (img && data.qrDataUrl) {
         img.src = data.qrDataUrl;
       }
-      if (urlText && data.loginUrl) {
-        urlText.value = data.loginUrl;
+      const qrUrl = data.url || data.loginUrl;
+      if (directLink) {
+        if (qrUrl) {
+          directLink.href = qrUrl;
+          directLink.style.display = "inline-block";
+        } else {
+          directLink.style.display = "none";
+        }
       }
-      if (data.pinCode) {
-        pinBox.style.display = "block";
-        pinCode.innerText = data.pinCode;
-      } else {
-        pinBox.style.display = "none";
+      const pinVal = data.pin || data.pinCode;
+      if (pinBox && pinCode) {
+        if (pinVal) {
+          pinBox.style.display = "block";
+          pinCode.innerText = pinVal;
+        } else {
+          pinBox.style.display = "none";
+        }
       }
       return;
     }
 
     if (data.status === 'error' || data.error) {
-      box.style.display = "none";
-      success.style.display = "none";
-      err.style.display = "block";
-      errMsg.innerText = data.error || 'QR Code 產生失敗，請確認 secondary-bot 是否在背景運行。';
+      if (box) box.style.display = "none";
+      if (success) success.style.display = "none";
+      if (err) {
+        err.style.display = "block";
+        err.innerText = data.error || 'QR Code 產生失敗，請稍後重試。';
+      }
     }
   }
 

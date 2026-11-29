@@ -274,3 +274,95 @@ test('sendTomorrowReminder skips weekends and holidays even when secondary_bot_e
   }
 });
 
+test('DbSettingsStorage and persistSecondaryBotCredentials persist refreshToken and expire', async () => {
+  const { getSetting } = require('../server/config');
+  const {
+    DbSettingsStorage,
+    persistSecondaryBotCredentials,
+    refreshSecondaryBotTokenIfNeeded
+  } = require('../server/secondaryBot');
+
+  const storage = new DbSettingsStorage('secondary_bot_storage');
+  await storage.clear();
+  await storage.set('refreshToken', 'rt-initial-123');
+  await storage.set('expire', Math.floor(Date.now() / 1000) + 60); // 1 分鐘內到期，應觸發續期
+  await storage.set('qrCert', 'cert-abc');
+
+  assert.equal(await storage.get('refreshToken'), 'rt-initial-123');
+  assert.equal(await storage.get('qrCert'), 'cert-abc');
+
+  let refreshCalled = 0;
+  const fakeClient = {
+    base: {
+      authToken: 'at-initial-123',
+      storage,
+      auth: {
+        async tryRefreshToken() {
+          refreshCalled++;
+          fakeClient.base.authToken = 'at-refreshed-456';
+          await storage.set('refreshToken', 'rt-refreshed-456');
+          await storage.set('expire', Math.floor(Date.now() / 1000) + 86400);
+        }
+      }
+    }
+  };
+
+  await persistSecondaryBotCredentials(fakeClient);
+  const savedBefore = JSON.parse(await getSetting('secondary_bot_token'));
+  assert.equal(savedBefore.accessToken, 'at-initial-123');
+  assert.equal(savedBefore.refreshToken, 'rt-initial-123');
+
+  const didRefresh = await refreshSecondaryBotTokenIfNeeded(fakeClient);
+  assert.equal(didRefresh, true);
+  assert.equal(refreshCalled, 1);
+
+  const savedAfter = JSON.parse(await getSetting('secondary_bot_token'));
+  assert.equal(savedAfter.accessToken, 'at-refreshed-456');
+  assert.equal(savedAfter.refreshToken, 'rt-refreshed-456');
+});
+
+test('admin.js QR login uses GET /api/secondary-bot/login-qr and matches admin.html element IDs & waiting_scan status', () => {
+  const adminHtml = fs.readFileSync(path.join(__dirname, '../server/admin_views/admin.html'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(__dirname, '../server/admin_views/admin.js'), 'utf8');
+
+  assert.match(adminHtml, /id="secBotQrImg"/);
+  assert.match(adminHtml, /id="secBotDirectLink"/);
+  assert.match(adminHtml, /id="secBotLoggedInUser"/);
+  assert.match(adminHtml, /id="secBotQrError"/);
+
+  assert.match(adminJs, /fetch\(`\/api\/secondary-bot\/login-qr\$\{qs\}`[\s\S]*method:\s*'GET'/);
+  assert.match(adminJs, /getElementById\("secBotQrImg"\)/);
+  assert.match(adminJs, /getElementById\("secBotDirectLink"\)/);
+  assert.match(adminJs, /getElementById\("secBotLoggedInUser"\)/);
+  assert.match(adminJs, /data\.status === 'waiting_scan'/);
+  assert.doesNotMatch(adminJs, /getElementById\("secBotQrImage"\)/);
+  assert.doesNotMatch(adminJs, /getElementById\("secBotSuccessUser"\)/);
+});
+
+test('mightBeScheduleRelated matches duties/next-period/subject keywords and index.js passes dutiesContext', () => {
+  const { mightBeScheduleRelated } = require('../server/aiParser');
+
+  const shouldMatch = [
+    '今天誰值日生？',
+    '明天外掃是誰',
+    '下禮拜輪值幾號',
+    '下一節是什麼課',
+    '下節要上什麼',
+    '今天有基本設計嗎',
+    '綜合活動要帶什麼',
+    '資料科學有作業嗎',
+    '值日生',
+    '外掃'
+  ];
+  for (const q of shouldMatch) {
+    assert.equal(mightBeScheduleRelated(q), true, `Expected mightBeScheduleRelated(${JSON.stringify(q)}) to be true`);
+  }
+
+  assert.equal(mightBeScheduleRelated('哈哈笑死'), false);
+  assert.equal(mightBeScheduleRelated('今天中午吃什麼'), false);
+
+  const indexSrc = fs.readFileSync(path.join(__dirname, '../server/index.js'), 'utf8');
+  assert.match(indexSrc, /buildDutiesContextForAi/);
+  assert.match(indexSrc, /parseTasksWithGemini\(cleanText,\s*null,\s*\[\],\s*\{\s*allTodos,\s*dutiesContext\s*\}\)/);
+});
+
