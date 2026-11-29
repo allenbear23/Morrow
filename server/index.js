@@ -1896,6 +1896,30 @@ app.get('/confirm-task', (req, res) => {
 
 const processedWebhookTokens = new Set();
 
+async function buildDutiesContextForAi(daysAhead = 7) {
+  try {
+    const { getScheduledDutiesForDate } = require('./seatReminders');
+    const dayNames = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+    const lines = [];
+    const now = new Date();
+    for (let i = 0; i <= daysAhead; i++) {
+      const d = new Date(now.getTime() + i * 86400000);
+      const dateKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(d);
+      const weekdayStr = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Taipei', weekday: 'short' }).format(d);
+      const weekdayMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+      const dayName = dayNames[weekdayMap[weekdayStr] ?? d.getDay()];
+      const duties = await getScheduledDutiesForDate(d);
+      if (Array.isArray(duties) && duties.length > 0) {
+        lines.push(`- ${dateKey} (${dayName}): ${duties.map(x => x.summaryText).join(' ｜ ')}`);
+      }
+    }
+    return lines.join('\n');
+  } catch (e) {
+    console.warn('[AI DutiesContext] 讀取輪值排程失敗:', e.message);
+    return '';
+  }
+}
+
 // 10. LINE Webhook (防惡意洪水攻擊限流，支援群組查詢指令與 AI 偵測)
 app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
   const settings = await getSettings();
@@ -2094,7 +2118,8 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
 
             try {
               const allTodos = (await getAllTodos()) || {};
-              const parsedResult = await parseTasksWithGemini(cleanText, null, [], { allTodos });
+              const dutiesContext = await buildDutiesContextForAi();
+              const parsedResult = await parseTasksWithGemini(cleanText, null, [], { allTodos, dutiesContext });
 
               if (parsedResult && parsedResult.action === 'answer' && parsedResult.answer) {
                 // 威寶直接回覆問題答案（長度已在解析層嚴格受限）
@@ -2155,7 +2180,8 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
             groupAiCooldowns.set(cooldownKey, now);
             try {
               const allTodos = (await getAllTodos()) || {};
-              const parsedResult = await parseTasksWithGemini(cleanText, null, [], { allTodos });
+              const dutiesContext = await buildDutiesContextForAi();
+              const parsedResult = await parseTasksWithGemini(cleanText, null, [], { allTodos, dutiesContext });
 
               if (parsedResult && parsedResult.action === 'injection_blocked') {
                 // 模型層級安全攔截：發送安全警告卡片

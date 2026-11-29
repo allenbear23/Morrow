@@ -339,3 +339,30 @@ test('admin.js QR login uses GET /api/secondary-bot/login-qr and matches admin.h
   assert.doesNotMatch(adminJs, /getElementById\("secBotSuccessUser"\)/);
 });
 
+test('mightBeScheduleRelated matches duties/next-period/subject keywords and index.js passes dutiesContext', () => {
+  const { mightBeScheduleRelated } = require('../server/aiParser');
+
+  const shouldMatch = [
+    '今天誰值日生？',
+    '明天外掃是誰',
+    '下禮拜輪值幾號',
+    '下一節是什麼課',
+    '下節要上什麼',
+    '今天有基本設計嗎',
+    '綜合活動要帶什麼',
+    '資料科學有作業嗎',
+    '值日生',
+    '外掃'
+  ];
+  for (const q of shouldMatch) {
+    assert.equal(mightBeScheduleRelated(q), true, `Expected mightBeScheduleRelated(${JSON.stringify(q)}) to be true`);
+  }
+
+  assert.equal(mightBeScheduleRelated('哈哈笑死'), false);
+  assert.equal(mightBeScheduleRelated('今天中午吃什麼'), false);
+
+  const indexSrc = fs.readFileSync(path.join(__dirname, '../server/index.js'), 'utf8');
+  assert.match(indexSrc, /buildDutiesContextForAi/);
+  assert.match(indexSrc, /parseTasksWithGemini\(cleanText,\s*null,\s*\[\],\s*\{\s*allTodos,\s*dutiesContext\s*\}\)/);
+});
+

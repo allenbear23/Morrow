@@ -468,21 +468,21 @@ function mightBeScheduleRelated(text) {
   if (t.length < 2 || t.length > 500) return false;
 
   // 1. 常見疑問詞/疑問句型
-  const questionPattern = /(嗎|嘛|？|\?|有沒有|要考|要交|要帶|第幾節|什麼課|何時|幾點|什麼時候|誰知道|請問|有作業|有考試|課表|行程|行程表|行事曆|要上什麼|考什麼|交什麼|帶什麼)/i;
+  const questionPattern = /(嗎|嘛|？|\?|有沒有|要考|要交|要帶|第幾節|什麼課|何時|幾點|什麼時候|誰知道|請問|有作業|有考試|課表|行程|行程表|行事曆|要上什麼|考什麼|交什麼|帶什麼|誰|幾號|哪天|哪一天|輪到|誰當)/i;
 
   // 2. 日期時間詞
-  const timePattern = /(今天|明天|後天|大後天|昨天|下週|下禮拜|這週|這禮拜|本週|上週|週[一二三四五六日天1-7]|禮拜[一二三四五六日天1-7]|星期[一二三四五六日天1-7]|第[一二三四五六七1-7]節|其他事項|放學)/i;
+  const timePattern = /(今天|明天|後天|大後天|昨天|下週|下禮拜|這週|這禮拜|本週|上週|週[一二三四五六日天1-7]|禮拜[一二三四五六日天1-7]|星期[一二三四五六日天1-7]|第[一二三四五六七1-7]節|其他事項|放學|下節|下一節|這節|上一節|早上|上午|下午|中午)/i;
 
-  // 3. 課業/科目詞
-  const subjectOrTaskPattern = /(國文|國語|英文|英語|數學|物理|化學|生物|地科|歷史|地理|公民|體育|音樂|美術|資訊|生科|新媒體|彈性|班會|選修|力學|物質|課本|講義|學資|習作|作業|小考|考試|測驗|段考|模考|攜帶|要帶|補考)/i;
+  // 3. 課業/科目/輪值詞
+  const subjectOrTaskPattern = /(國文|國語|英文|英語|數學|物理|化學|生物|地科|歷史|地理|公民|體育|音樂|美術|資訊|生科|新媒體|彈性|班會|選修|力學|物質|基本設計|綜合活動|資料科學|課本|講義|學資|習作|作業|小考|考試|測驗|段考|模考|攜帶|要帶|補考|值日生|外掃|輪值|打掃|掃地|替補)/i;
 
   // 如果包含疑問特徵且包含時間或科目詞，或是問句且包含課業詞
   if (questionPattern.test(t) && (timePattern.test(t) || subjectOrTaskPattern.test(t))) {
     return true;
   }
 
-  // 或者是直接詢問課表/考試/作業
-  if (/^(課表|今日課表|明天課表|今日作業|明天作業|今日考試|明天考試|本週課表|這週課表)$/i.test(t)) {
+  // 或者是直接詢問課表/考試/作業/輪值
+  if (/^(課表|今日課表|明天課表|今日作業|明天作業|今日考試|明天考試|本週課表|這週課表|值日生|外掃|輪值|今日值日生|明天值日生|明日值日生|今日外掃|明天外掃|明日外掃)$/i.test(t)) {
     return true;
   }
 
@@ -537,6 +537,7 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null, attachments
   const todayDowName = DAY_NAMES[todayDow] || '星期六';
 
   const existingTodosPrompt = options && options.allTodos ? formatExistingTodosForPrompt(options.allTodos) : '';
+  const dutiesContextPrompt = options && typeof options.dutiesContext === 'string' ? options.dutiesContext.trim() : '';
 
 
   const systemPrompt = `
@@ -584,8 +585,8 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null, attachments
 
 1. 意圖判定規範：
 - 【課表與考試問答】(action: "answer")：
-  * 若訊息本質是在詢問、查詢課堂、課表、小考、作業、攜帶物品或日程安排（例如：「明天要考數學嗎」、「今天有什麼作業」、「星期三第三節是什麼」、「今天放學要幹嘛」、「明天第一節上什麼」等問句，常含問號、嗎、有沒有、要考...嗎、第幾節、什麼課等）。
-  * 請對照上方「課表架構」以及下方「現有已登記事項清單」，提供客觀、精準、好讀的中文解答。
+  * 若訊息本質是在詢問、查詢課堂、課表、小考、作業、攜帶物品、值日生／外掃輪值或日程安排（例如：「明天要考數學嗎」、「今天有什麼作業」、「星期三第三節是什麼」、「今天放學要幹嘛」、「明天第一節上什麼」、「今天誰值日生」、「明天外掃是誰」等問句，常含問號、嗎、有沒有、要考...嗎、第幾節、什麼課、誰等）。
+  * 請對照上方「課表架構」、下方「現有已登記事項清單」以及「近期輪值排程（值日生／外掃）」，提供客觀、精準、好讀的中文解答。
   * 規範：
     1) 版面好讀易讀（極重要）：禁止把所有資訊擠成一大坨文字！請善用「換行」與「•」清單條列呈現，方便在手機快速閱讀。
     2) 洗鍊精簡、去除死板贅詞：避免使用「目前課表中登記有考試：」、「目前課表中無登記考試。。」等生硬機械化句型。改用「• 第1節 物理：考第三單元」或「• 第2節 物理（雙週）：無考試」等簡潔條列。
@@ -721,7 +722,10 @@ async function parseTasksWithGemini(rawMessage, customApiKey = null, attachments
       lines.push('（本次未提供文字，請直接解析後方的附件影像／文件）');
     }
     if (existingTodosPrompt) {
-      lines.push(`目前課表中已登記事項清單（供刪除比對使用）：\n${existingTodosPrompt}`);
+      lines.push(`目前課表中已登記事項清單（供查詢與刪除比對使用）：\n${existingTodosPrompt}`);
+    }
+    if (dutiesContextPrompt) {
+      lines.push(`近期輪值排程（值日生／外掃，供輪值問答使用）：\n${dutiesContextPrompt}`);
     }
     if (files.length > 0) {
       lines.push(
