@@ -524,6 +524,69 @@
       border-radius: 0;
     }
 
+    /* 今日輪值指引橫條 */
+    .duty-guide-bar {
+      display: flex;
+      align-items: center;
+      background: #f8fafc;
+      border: 1px solid #000;
+      padding: 4px 8px;
+      margin-bottom: 7px;
+      font-size: 12px;
+      font-family: inherit;
+      border-radius: 0;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .duty-guide-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: #000;
+      color: #fff;
+      font-weight: 700;
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 2px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .duty-guide-items {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      color: #0f172a;
+      font-size: 12px;
+    }
+
+    .duty-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .duty-tag-title {
+      color: #475569;
+      font-weight: 600;
+    }
+
+    .duty-tag-names {
+      color: #000;
+      font-weight: 700;
+      background: #fff;
+      border: 1px solid #cbd5e1;
+      padding: 1px 5px;
+      border-radius: 3px;
+    }
+
+    .duty-tag-empty {
+      color: #64748b;
+      font-size: 11.5px;
+    }
+
     .tag-is-current-week,
     .tag-is-next-week,
     .tag-is-other-week {
@@ -3253,6 +3316,7 @@
       .user-auth-bar,
       .meta-header,
       .date-guide-bar,
+      .duty-guide-bar,
       .week-switcher,
       .badge-container,
       .legend-bar {

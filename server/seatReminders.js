@@ -12,7 +12,8 @@ const DAY_NAMES = ['星期日', '星期一', '星期二', '星期三', '星期�
 const MODE_LABELS = {
   order: '依序輪替',
   random: '隨機抽籤',
-  random_cycle: '循環抽籤 (不重複)'
+  random_cycle: '循環抽籤 (不重複)',
+  fixed_groups: '固定分組每週輪替'
 };
 
 const FORMAT_LABELS = {
@@ -32,6 +33,75 @@ function parseExcludedSeats(str) {
     .filter(n => !isNaN(n) && n > 0);
 }
 
+function normalizeDateKey(val) {
+  if (!val) return null;
+  const s = String(val).trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+}
+
+/**
+ * 解析固定分組設定（支援陣列、JSON 字串或多行文字如 "3,10\n2,11"）
+ */
+function parseFixedGroupsInput(input) {
+  if (!input) return [];
+  let raw = input;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('[')) {
+      try {
+        raw = JSON.parse(trimmed);
+      } catch {
+        raw = trimmed.split(/\r?\n/);
+      }
+    } else {
+      raw = trimmed.split(/\r?\n/);
+    }
+  }
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map(group => {
+      if (Array.isArray(group)) {
+        return group.map(n => parseInt(n, 10)).filter(n => !isNaN(n) && n > 0);
+      }
+      return String(group || '')
+        .split(/[,，、\s]+/)
+        .map(s => parseInt(s.trim(), 10))
+        .filter(n => !isNaN(n) && n > 0);
+    })
+    .filter(g => g.length > 0);
+}
+
+/**
+ * 依固定分組每週順延一天規則計算指定日期的座號組別
+ * 例：若第 0 週週一為 group[0]，則第 1 週 group[0] 移至週二（dayIdx 1）
+ */
+function getFixedGroupSeatsForDate(state, targetDateOrKey) {
+  const groups = parseFixedGroupsInput(state && state.fixed_groups);
+  if (groups.length === 0) return [];
+
+  const dateKey = typeof targetDateOrKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(targetDateOrKey.trim())
+    ? targetDateOrKey.trim()
+    : getTaipeiDateKey(targetDateOrKey instanceof Date ? targetDateOrKey : new Date());
+
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const targetUtc = Date.UTC(y, m - 1, d);
+  const jsDay = new Date(targetUtc).getUTCDay();
+  if (jsDay < 1 || jsDay > 5) return [];
+
+  const anchorKey = normalizeDateKey(state && state.anchor_week_start) || '2026-11-09';
+  const [ay, am, ad] = anchorKey.split('-').map(Number);
+  const anchorUtc = Date.UTC(ay, am - 1, ad);
+
+  const targetMondayUtc = targetUtc - (jsDay - 1) * 86400000;
+  const weekDiff = Math.round((targetMondayUtc - anchorUtc) / (7 * 86400000));
+  const dayIdx = jsDay - 1;
+  const n = groups.length;
+  const groupIdx = ((dayIdx - weekDiff) % n + n) % n;
+
+  return [...groups[groupIdx]];
+}
+
 /**
  * 取得有效座號池
  */
@@ -49,6 +119,54 @@ function getSeatPool(seatMin = 1, seatMax = 45, excludeSeats = '') {
 }
 
 /**
+ * 在已排序的座號池中，尋找 >= seat 的索引（若無則回繞至 0）
+ */
+function findSeatIndexAtOrAfter(pool, seat) {
+  if (!Array.isArray(pool) || pool.length === 0) return 0;
+  const num = parseInt(seat, 10);
+  if (isNaN(num)) return 0;
+  const exactIdx = pool.indexOf(num);
+  if (exactIdx !== -1) return exactIdx;
+  const nextIdx = pool.findIndex(s => s > num);
+  return nextIdx !== -1 ? nextIdx : 0;
+}
+
+/**
+ * 在已排序的座號池中，尋找嚴格 > lastSeat 的下一個索引（若 lastSeat 被排除或已達尾端則順延或回繞）
+ */
+function findNextSeatIndexAfter(pool, lastSeat) {
+  if (!Array.isArray(pool) || pool.length === 0) return 0;
+  const num = parseInt(lastSeat, 10);
+  if (isNaN(num)) return 0;
+  const exactIdx = pool.indexOf(num);
+  if (exactIdx !== -1) return (exactIdx + 1) % pool.length;
+  const nextIdx = pool.findIndex(s => s > num);
+  return nextIdx !== -1 ? nextIdx : 0;
+}
+
+/**
+ * 從 users 資料表建立座號 -> 使用者對映表（過濾測試帳號，同座號以最近活躍者為準）
+ */
+async function buildSeatUserMap() {
+  const users = await db.all(
+    "SELECT user_id, seat_number, display_name FROM users WHERE seat_number IS NOT NULL AND user_id NOT LIKE 'U_TEST_%' ORDER BY last_seen ASC, created_at ASC"
+  );
+  const userMap = new Map();
+  users.forEach(u => {
+    if (u.seat_number != null) {
+      const seatKey = parseInt(u.seat_number, 10);
+      if (!isNaN(seatKey)) {
+        userMap.set(seatKey, {
+          userId: u.user_id || null,
+          displayName: u.display_name || ''
+        });
+      }
+    }
+  });
+  return userMap;
+}
+
+/**
  * 計算依序輪替項目的下一次起始座號
  */
 function computeNextOrderSeat(r, state) {
@@ -59,51 +177,38 @@ function computeNextOrderSeat(r, state) {
   if (curState.next_seat !== undefined && curState.next_seat !== null && curState.next_seat !== '') {
     const targetSeat = parseInt(curState.next_seat, 10);
     if (!isNaN(targetSeat)) {
-      if (pool.includes(targetSeat)) return targetSeat;
-      const findNext = pool.find(s => s >= targetSeat);
-      return findNext !== undefined ? findNext : pool[0];
+      return pool[findSeatIndexAtOrAfter(pool, targetSeat)];
     }
   }
   const lastSeat = curState.last_seat;
   if (lastSeat !== undefined && lastSeat !== null) {
-    const idx = pool.indexOf(lastSeat);
-    if (idx !== -1) {
-      return pool[(idx + 1) % pool.length];
-    }
+    return pool[findNextSeatIndexAfter(pool, lastSeat)];
   }
   return pool[0];
 }
 
-/**
- * 取得所有座號提醒項目
- */
-async function getAllSeatReminders() {
-  const rows = await db.all('SELECT * FROM seat_reminders ORDER BY id ASC');
-  return rows.map(r => {
-    let state = {};
-    try {
-      state = typeof r.current_state === 'string' ? JSON.parse(r.current_state || '{}') : (r.current_state || {});
-    } catch {
-      state = {};
-    }
-    const sendFormat = ['text', 'both', 'card'].includes(r.send_format) ? r.send_format : 'text';
-    return {
-      ...r,
-      send_format: sendFormat,
-      send_format_label: FORMAT_LABELS[sendFormat] || sendFormat,
-      current_state: state,
-      next_seat: computeNextOrderSeat(r, state),
-      mode_label: MODE_LABELS[r.mode] || r.mode
-    };
-  });
+function getTaipeiDateKey(date = new Date()) {
+  const d = date instanceof Date ? date : new Date(date);
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(d);
 }
 
-/**
- * 依 ID 取得單一提醒
- */
-async function getSeatReminderById(id) {
-  const row = await db.get('SELECT * FROM seat_reminders WHERE id = ?', [id]);
-  if (!row) return null;
+function getOrderBatchSeats(r, state, pool) {
+  if (!Array.isArray(pool) || pool.length === 0) return [];
+  const count = Math.min(r.count_per_time || 1, pool.length);
+  let startIndex = 0;
+  if (state.next_seat !== undefined && state.next_seat !== null && String(state.next_seat).trim() !== '') {
+    startIndex = findSeatIndexAtOrAfter(pool, state.next_seat);
+  } else if (state.last_seat !== undefined && state.last_seat !== null) {
+    startIndex = findNextSeatIndexAfter(pool, state.last_seat);
+  }
+  const seats = [];
+  for (let i = 0; i < count; i++) {
+    seats.push(pool[(startIndex + i) % pool.length]);
+  }
+  return seats;
+}
+
+function formatSeatReminderRow(row, todayDateKey = getTaipeiDateKey()) {
   let state = {};
   try {
     state = typeof row.current_state === 'string' ? JSON.parse(row.current_state || '{}') : (row.current_state || {});
@@ -111,14 +216,59 @@ async function getSeatReminderById(id) {
     state = {};
   }
   const sendFormat = ['text', 'both', 'card'].includes(row.send_format) ? row.send_format : 'text';
+  const pool = getSeatPool(row.seat_min, row.seat_max, row.exclude_seats);
+  const count = pool.length > 0 ? Math.min(row.count_per_time || 1, pool.length) : 0;
+  const hasExplicitNextSeat = state.next_seat !== undefined && state.next_seat !== null && String(state.next_seat).trim() !== '';
+
+  let assignedDate = state.last_assigned_date || null;
+  if (!assignedDate && state.last_assigned_at) {
+    try {
+      assignedDate = getTaipeiDateKey(new Date(state.last_assigned_at));
+    } catch (e) {}
+  }
+
+  const validLastAssigned = count > 0
+    && Array.isArray(state.last_assigned)
+    && state.last_assigned.length === count
+    && state.last_assigned.every(s => pool.includes(s));
+
+  const todayAssigned = (!(row.mode === 'order' && hasExplicitNextSeat) && validLastAssigned && assignedDate === todayDateKey)
+    ? state.last_assigned
+    : null;
+
+  const previewNextSeats = row.mode === 'order'
+    ? getOrderBatchSeats(row, state, pool)
+    : (row.mode === 'fixed_groups' ? getFixedGroupSeatsForDate(state, todayDateKey) : []);
+
   return {
     ...row,
     send_format: sendFormat,
     send_format_label: FORMAT_LABELS[sendFormat] || sendFormat,
     current_state: state,
     next_seat: computeNextOrderSeat(row, state),
+    preview_next_seats: previewNextSeats,
+    today_assigned: todayAssigned,
+    has_explicit_next_seat: hasExplicitNextSeat,
     mode_label: MODE_LABELS[row.mode] || row.mode
   };
+}
+
+/**
+ * 取得所有座號提醒項目
+ */
+async function getAllSeatReminders(targetDateKey) {
+  const rows = await db.all('SELECT * FROM seat_reminders ORDER BY id ASC');
+  const dateKey = targetDateKey || getTaipeiDateKey();
+  return rows.map(r => formatSeatReminderRow(r, dateKey));
+}
+
+/**
+ * 依 ID 取得單一提醒
+ */
+async function getSeatReminderById(id, targetDateKey) {
+  const row = await db.get('SELECT * FROM seat_reminders WHERE id = ?', [id]);
+  if (!row) return null;
+  return formatSeatReminderRow(row, targetDateKey || getTaipeiDateKey());
 }
 
 /**
@@ -129,7 +279,7 @@ async function createSeatReminder(data) {
   if (!title) throw new Error('請輸入提醒名稱');
 
   const content = String(data.content || '').trim();
-  const mode = ['order', 'random', 'random_cycle'].includes(data.mode) ? data.mode : 'order';
+  const mode = ['order', 'random', 'random_cycle', 'fixed_groups'].includes(data.mode) ? data.mode : 'order';
   const countPerTime = Math.max(1, Math.min(20, parseInt(data.count_per_time, 10) || 1));
   const seatMin = Math.max(1, parseInt(data.seat_min, 10) || 1);
   const seatMax = Math.max(seatMin, parseInt(data.seat_max, 10) || 45);
@@ -140,6 +290,13 @@ async function createSeatReminder(data) {
   const isActive = data.is_active === 0 || data.is_active === false ? 0 : 1;
 
   let stateObj = {};
+  if (mode === 'fixed_groups') {
+    const groups = parseFixedGroupsInput(data.fixed_groups);
+    if (groups.length > 0) {
+      stateObj.fixed_groups = groups;
+    }
+    stateObj.anchor_week_start = normalizeDateKey(data.anchor_week_start) || '2026-11-09';
+  }
   if (data.next_seat !== undefined && data.next_seat !== null && String(data.next_seat).trim() !== '') {
     const nextSeatNum = parseInt(data.next_seat, 10);
     const pool = getSeatPool(seatMin, seatMax, excludeSeats);
@@ -173,7 +330,7 @@ async function updateSeatReminder(id, data) {
   if (!title) throw new Error('提醒名稱不可為空');
 
   const content = data.content !== undefined ? String(data.content || '').trim() : existing.content;
-  const mode = data.mode !== undefined ? (['order', 'random', 'random_cycle'].includes(data.mode) ? data.mode : existing.mode) : existing.mode;
+  const mode = data.mode !== undefined ? (['order', 'random', 'random_cycle', 'fixed_groups'].includes(data.mode) ? data.mode : existing.mode) : existing.mode;
   const countPerTime = data.count_per_time !== undefined ? Math.max(1, Math.min(20, parseInt(data.count_per_time, 10) || 1)) : existing.count_per_time;
   const seatMin = data.seat_min !== undefined ? Math.max(1, parseInt(data.seat_min, 10) || 1) : existing.seat_min;
   const seatMax = data.seat_max !== undefined ? Math.max(seatMin, parseInt(data.seat_max, 10) || 45) : existing.seat_max;
@@ -194,12 +351,30 @@ async function updateSeatReminder(id, data) {
     excludeSeats, scheduleTime, scheduleDays, sendFormat, isActive, id
   ]);
 
-  if (data.next_seat !== undefined && data.next_seat !== null && String(data.next_seat).trim() !== '') {
+  if (mode === 'fixed_groups' && (data.fixed_groups !== undefined || data.anchor_week_start !== undefined)) {
+    const state = typeof existing.current_state === 'string' ? JSON.parse(existing.current_state || '{}') : { ...(existing.current_state || {}) };
+    if (data.fixed_groups !== undefined) {
+      state.fixed_groups = parseFixedGroupsInput(data.fixed_groups);
+    }
+    if (data.anchor_week_start !== undefined) {
+      state.anchor_week_start = normalizeDateKey(data.anchor_week_start) || state.anchor_week_start || '2026-11-09';
+    }
+    await db.run('UPDATE seat_reminders SET current_state = ? WHERE id = ?', [JSON.stringify(state), id]);
+  }
+
+  if (mode === 'order' && data.next_seat !== undefined && data.next_seat !== null && String(data.next_seat).trim() !== '') {
     const nextSeatNum = parseInt(data.next_seat, 10);
     const pool = getSeatPool(seatMin, seatMax, excludeSeats);
-    if (!isNaN(nextSeatNum) && pool.includes(nextSeatNum)) {
+    if (isNaN(nextSeatNum) || !pool.includes(nextSeatNum)) {
+      throw new Error(`指定的下次起始座號 (${data.next_seat}) 不在有效範圍 (${seatMin} ~ ${seatMax}) 或已被排除`);
+    }
+    if (nextSeatNum !== existing.next_seat) {
       const state = typeof existing.current_state === 'string' ? JSON.parse(existing.current_state || '{}') : { ...(existing.current_state || {}) };
       state.next_seat = nextSeatNum;
+      // 明確更改起始座號時，清除先前的當日執行紀錄，讓首頁今日輪值與設定頁同步切換至新起點
+      delete state.last_assigned;
+      delete state.last_assigned_date;
+      delete state.last_assigned_at;
       await db.run('UPDATE seat_reminders SET current_state = ? WHERE id = ?', [JSON.stringify(state), id]);
     }
   }
@@ -219,7 +394,18 @@ async function deleteSeatReminder(id) {
  * 重設輪替/抽籤進度狀態
  */
 async function resetSeatReminderState(id) {
-  await db.run('UPDATE seat_reminders SET current_state = ? WHERE id = ?', ['{}', id]);
+  const existing = await getSeatReminderById(id);
+  let nextState = {};
+  if (existing && existing.mode === 'fixed_groups') {
+    const oldState = existing.current_state || {};
+    if (Array.isArray(oldState.fixed_groups)) {
+      nextState.fixed_groups = oldState.fixed_groups;
+    }
+    if (oldState.anchor_week_start) {
+      nextState.anchor_week_start = oldState.anchor_week_start;
+    }
+  }
+  await db.run('UPDATE seat_reminders SET current_state = ? WHERE id = ?', [JSON.stringify(nextState), id]);
   return await getSeatReminderById(id);
 }
 
@@ -262,22 +448,12 @@ async function pickSeatsAndMatchUsers(reminder, options = {}) {
       // 依序輪替
       let startIndex = 0;
       if (state.next_seat !== undefined && state.next_seat !== null && String(state.next_seat).trim() !== '') {
-        const targetSeat = parseInt(state.next_seat, 10);
-        const idx = pool.indexOf(targetSeat);
-        if (idx !== -1) {
-          startIndex = idx;
-        } else {
-          const findNext = pool.findIndex(s => s >= targetSeat);
-          startIndex = findNext !== -1 ? findNext : 0;
-        }
+        startIndex = findSeatIndexAtOrAfter(pool, state.next_seat);
         delete state.next_seat;
       } else {
         const lastSeat = state.last_seat;
         if (lastSeat !== undefined && lastSeat !== null) {
-          const idx = pool.indexOf(lastSeat);
-          if (idx !== -1) {
-            startIndex = (idx + 1) % pool.length;
-          }
+          startIndex = findNextSeatIndexAfter(pool, lastSeat);
         }
       }
 
@@ -329,26 +505,26 @@ async function pickSeatsAndMatchUsers(reminder, options = {}) {
       pickedSeats.sort((a, b) => a - b);
       state.drawn_seats = drawn;
       state.remaining_count = Math.max(0, pool.length - drawn.length);
+    } else if (reminder.mode === 'fixed_groups') {
+      const targetDate = options && options.targetDate ? new Date(options.targetDate) : new Date();
+      const targetDateKey = (options && options.targetDateKey) || getTaipeiDateKey(targetDate);
+      const groupSeats = getFixedGroupSeatsForDate(state, targetDateKey);
+      if (groupSeats.length === 0) {
+        throw new Error('固定分組未設定或非平日輪值日（僅週一至週五輪替）');
+      }
+      pickedSeats = groupSeats;
+      state.last_seat = pickedSeats[pickedSeats.length - 1];
     }
   }
 
+  const now = options && options.targetDate ? new Date(options.targetDate) : new Date();
+  const twDateStr = (options && options.targetDateKey) || getTaipeiDateKey(now);
   state.last_assigned = pickedSeats;
-  state.last_assigned_at = new Date().toISOString();
+  state.last_assigned_date = twDateStr;
+  state.last_assigned_at = now.toISOString();
 
   // 比對 users 資料表找出對應座號的同學與 LINE User ID
-  const users = await db.all('SELECT user_id, seat_number, display_name FROM users WHERE seat_number IS NOT NULL');
-  const userMap = new Map();
-  users.forEach(u => {
-    if (u.seat_number != null) {
-      const seatKey = parseInt(u.seat_number, 10);
-      if (!isNaN(seatKey)) {
-        userMap.set(seatKey, {
-          userId: u.user_id || null,
-          displayName: u.display_name || ''
-        });
-      }
-    }
-  });
+  const userMap = await buildSeatUserMap();
 
   const assignedList = pickedSeats.map(seat => {
     const matched = userMap.get(seat);
@@ -612,13 +788,6 @@ async function executeSeatReminder(id, options = { sendLine: true, dryRun: false
 
   const { pickedSeats, assignedList, nextState } = await pickSeatsAndMatchUsers(reminder, options);
 
-  if (!options.dryRun) {
-    await db.run(
-      'UPDATE seat_reminders SET current_state = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-      [JSON.stringify(nextState), id]
-    );
-  }
-
   const siteUrl = await getSetting('site_url') || 'https://smartreminder-cwaw.onrender.com';
   const textMessage = buildSeatReminderTextMessage(reminder, assignedList);
   const flexMessage = buildSeatReminderFlexMessage(reminder, assignedList, siteUrl);
@@ -636,19 +805,10 @@ async function executeSeatReminder(id, options = { sendLine: true, dryRun: false
   }
 
   if (options.sendLine) {
-    const { sendViaSecondaryBot } = require('./secondaryBot');
-    let target = (await getSetting('secondary_bot_target')) || '';
+    const { sendViaSecondaryBot, resolveSecondaryBotTarget } = require('./secondaryBot');
+    const target = await resolveSecondaryBotTarget(options.target);
     if (!target) {
-      target = (await getSetting('line_group_id')) || '';
-    }
-    if (!target) {
-      const defaultGroup = await db.get('SELECT group_name, group_id FROM line_groups WHERE (group_name IS NOT NULL OR group_id IS NOT NULL) ORDER BY updated_at DESC LIMIT 1');
-      if (defaultGroup) {
-        target = defaultGroup.group_name || defaultGroup.group_id;
-      }
-    }
-    if (!target) {
-      throw new Error('未設定副帳號發送目標群組，請先於管理後台「副帳號自動推播設定」指定目標群組名稱或 ID');
+      throw new Error('未設定推播目標群組，請先於管理後台選擇「推播目標群組」');
     }
 
     let mentionMsg = `【${reminder.title}】\n今日排定人員：\n`;
@@ -671,8 +831,22 @@ async function executeSeatReminder(id, options = { sendLine: true, dryRun: false
       mentionMsg += `\n\n任務說明：\n${reminder.content.trim()}`;
     }
 
-    linePushResult = await sendViaSecondaryBot(target, mentionMsg, { mentions });
-    console.log(`[SeatReminder] 已由副帳號成功發送藍字標註提醒:`, linePushResult);
+    linePushResult = await sendViaSecondaryBot(target, mentionMsg, {
+      mentions,
+      dryRun: !!options.dryRun
+    });
+    if (options.dryRun) {
+      console.log(`[SeatReminder] [DryRun] 已完成藍字標註模擬 (${linePushResult?.chatName || target}):`, linePushResult?.mentionees);
+    } else {
+      console.log(`[SeatReminder] 已由副帳號成功發送藍字標註提醒:`, linePushResult);
+    }
+  }
+
+  if (!options.dryRun) {
+    await db.run(
+      'UPDATE seat_reminders SET current_state = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+      [JSON.stringify(nextState), id]
+    );
   }
 
   return {
@@ -704,6 +878,9 @@ async function setSeatReminderNextSeat(id, nextSeat) {
 
   const state = typeof reminder.current_state === 'string' ? JSON.parse(reminder.current_state || '{}') : { ...(reminder.current_state || {}) };
   state.next_seat = seatNum;
+  delete state.last_assigned;
+  delete state.last_assigned_date;
+  delete state.last_assigned_at;
 
   await db.run(
     'UPDATE seat_reminders SET current_state = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
@@ -719,31 +896,20 @@ async function setSeatReminderNextSeat(id, nextSeat) {
  */
 async function getScheduledDutiesForDate(targetDate = new Date()) {
   const d = targetDate instanceof Date ? targetDate : new Date(targetDate);
-  const jsDay = d.getDay(); // 0 is Sun, 1 is Mon...
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  const targetDateKey = `${yyyy}-${mm}-${dd}`;
+  const targetDateKey = getTaipeiDateKey(d);
 
-  const allReminders = await getAllSeatReminders();
+  // 取得台灣時區對應的星期幾 (0:週日, 1:週一 ... 6:週六)
+  const twWeekday = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Taipei', weekday: 'short' }).format(d);
+  const weekdayMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  const jsDay = weekdayMap[twWeekday] !== undefined ? weekdayMap[twWeekday] : d.getDay();
+
+  const allReminders = await getAllSeatReminders(targetDateKey);
   const activeReminders = allReminders.filter(r => r.is_active === 1);
 
   if (activeReminders.length === 0) return [];
 
   // 比對 users 資料表取得座號對應之學生姓名
-  const users = await db.all('SELECT user_id, seat_number, display_name FROM users WHERE seat_number IS NOT NULL');
-  const userMap = new Map();
-  users.forEach(u => {
-    if (u.seat_number != null) {
-      const seatKey = parseInt(u.seat_number, 10);
-      if (!isNaN(seatKey)) {
-        userMap.set(seatKey, {
-          userId: u.user_id || null,
-          displayName: u.display_name || ''
-        });
-      }
-    }
-  });
+  const userMap = await buildSeatUserMap();
 
   const duties = [];
 
@@ -763,30 +929,21 @@ async function getScheduledDutiesForDate(targetDate = new Date()) {
     const state = reminder.current_state || {};
     let pickedSeats = [];
 
-    // 若該提醒當日已執行過，直接沿用當日已排定名單
-    if (state.last_assigned && state.last_assigned_date === targetDateKey) {
-      pickedSeats = state.last_assigned;
+    if (reminder.mode === 'fixed_groups') {
+      pickedSeats = getFixedGroupSeatsForDate(state, targetDateKey);
+      if (pickedSeats.length === 0) continue;
+    } else if (Array.isArray(reminder.today_assigned) && reminder.today_assigned.length > 0) {
+      pickedSeats = reminder.today_assigned;
     } else if (reminder.mode === 'order') {
-      // 依序輪替：預測下一次排定的號碼
-      let startIndex = 0;
-      if (state.next_seat !== undefined && state.next_seat !== null && String(state.next_seat).trim() !== '') {
-        const targetSeat = parseInt(state.next_seat, 10);
-        const idx = pool.indexOf(targetSeat);
-        startIndex = idx !== -1 ? idx : (pool.findIndex(s => s >= targetSeat) !== -1 ? pool.findIndex(s => s >= targetSeat) : 0);
-      } else if (state.last_seat !== undefined && state.last_seat !== null) {
-        const idx = pool.indexOf(state.last_seat);
-        if (idx !== -1) {
-          startIndex = (idx + 1) % pool.length;
-        }
-      }
-      for (let i = 0; i < count; i++) {
-        pickedSeats.push(pool[(startIndex + i) % pool.length]);
-      }
+      pickedSeats = Array.isArray(reminder.preview_next_seats) && reminder.preview_next_seats.length > 0
+        ? reminder.preview_next_seats
+        : getOrderBatchSeats(reminder, state, pool);
     } else {
       // 隨機或循環抽籤
       if (Array.isArray(state.last_assigned) && state.last_assigned.length > 0) {
-        pickedSeats = state.last_assigned;
-      } else {
+        pickedSeats = state.last_assigned.filter(s => pool.includes(s)).slice(0, count);
+      }
+      if (pickedSeats.length === 0) {
         pickedSeats = pool.slice(0, count);
       }
     }
@@ -829,6 +986,8 @@ module.exports = {
   buildSeatReminderFlexMessage,
   executeSeatReminder,
   getScheduledDutiesForDate,
+  getFixedGroupSeatsForDate,
+  parseFixedGroupsInput,
   MODE_LABELS,
   FORMAT_LABELS
 };
