@@ -225,26 +225,37 @@ async function getAllTodos() {
 /**
  * 辨識事項分類與代表色 (不使用任何表情符號)
  */
+// LINE 課表卡片的顏色，取自 Vega 設計規範的淺色配色 (LINE 卡片不跟著深色模式切換)
+const CARD = {
+  ink: '#141413', inkSoft: '#3d3d3a', muted: '#52514e', faint: '#898781',
+  line: '#e8e2d8', panel: '#f5f1ea', background: '#faf9f5',
+  clay: '#c6613f', clayBg: '#f6e7df', clayLine: '#ecc9b8',
+  exam: '#b53333', examBg: '#f7e4e1', examLine: '#ebc4bf',
+  homework: '#875a08', homeworkBg: '#f5ecd9',
+  bring: '#2f7613', bringBg: '#e4efdc',
+  rain: '#2c6fb0',
+};
+
 function categorizeTodoItem(target) {
-  if (!target) return { type: 'other', label: '事項', color: '#475569', tagBg: '#F1F5F9', textColor: '#334155' };
+  if (!target) return { type: 'other', label: '事項', color: CARD.inkSoft, tagBg: CARD.line, textColor: CARD.inkSoft };
   let text = typeof target === 'string' ? target : (target.text || '');
   const explicitCat = typeof target === 'object' ? target.category : null;
-  if (explicitCat === 'exam') return { type: 'exam', label: '考試', color: '#EF4444', tagBg: '#FEE2E2', textColor: '#DC2626' };
-  if (explicitCat === 'homework') return { type: 'homework', label: '作業', color: '#F59E0B', tagBg: '#FEF3C7', textColor: '#D97706' };
-  if (explicitCat === 'bring') return { type: 'bring', label: '帶東西', color: '#10B981', tagBg: '#D1FAE5', textColor: '#059669' };
-  if (explicitCat === 'other') return { type: 'other', label: '事項', color: '#475569', tagBg: '#F1F5F9', textColor: '#334155' };
+  if (explicitCat === 'exam') return { type: 'exam', label: '考試', color: CARD.exam, tagBg: CARD.examBg, textColor: CARD.exam };
+  if (explicitCat === 'homework') return { type: 'homework', label: '作業', color: CARD.homework, tagBg: CARD.homeworkBg, textColor: CARD.homework };
+  if (explicitCat === 'bring') return { type: 'bring', label: '帶東西', color: CARD.bring, tagBg: CARD.bringBg, textColor: CARD.bring };
+  if (explicitCat === 'other') return { type: 'other', label: '事項', color: CARD.inkSoft, tagBg: CARD.line, textColor: CARD.inkSoft };
 
   if (/^(\[考試\]|【考試】|\[考\]|【考】)/i.test(text)) {
-    return { type: 'exam', label: '考試', color: '#EF4444', tagBg: '#FEE2E2', textColor: '#DC2626' };
+    return { type: 'exam', label: '考試', color: CARD.exam, tagBg: CARD.examBg, textColor: CARD.exam };
   }
   if (/^(\[作業\]|【作業】|\[作\]|【作】)/i.test(text)) {
-    return { type: 'homework', label: '作業', color: '#F59E0B', tagBg: '#FEF3C7', textColor: '#D97706' };
+    return { type: 'homework', label: '作業', color: CARD.homework, tagBg: CARD.homeworkBg, textColor: CARD.homework };
   }
   if (/^(\[帶東西\]|【帶東西】|\[帶\]|【帶】)/i.test(text)) {
-    return { type: 'bring', label: '帶東西', color: '#10B981', tagBg: '#D1FAE5', textColor: '#059669' };
+    return { type: 'bring', label: '帶東西', color: CARD.bring, tagBg: CARD.bringBg, textColor: CARD.bring };
   }
   if (/^(\[事項\]|【事項】|\[待辦\]|【待辦】|\[事\]|【事】)/i.test(text)) {
-    return { type: 'other', label: '事項', color: '#475569', tagBg: '#F1F5F9', textColor: '#334155' };
+    return { type: 'other', label: '事項', color: CARD.inkSoft, tagBg: CARD.line, textColor: CARD.inkSoft };
   }
 
   const lower = text.toLowerCase();
@@ -252,21 +263,21 @@ function categorizeTodoItem(target) {
     text.includes('考') || text.includes('測驗') || text.includes('小考') || text.includes('段考') || text.includes('模考') || text.includes('聽寫') || text.includes('默寫') ||
     lower.includes('test') || lower.includes('exam') || lower.includes('quiz')
   ) {
-    return { type: 'exam', label: '考試', color: '#EF4444', tagBg: '#FEE2E2', textColor: '#DC2626' };
+    return { type: 'exam', label: '考試', color: CARD.exam, tagBg: CARD.examBg, textColor: CARD.exam };
   }
   if (
     text.includes('作業') || text.includes('報告') || text.includes('功課') || text.includes('習作') || text.includes('學習單') || text.includes('練習') || text.includes('卷') || text.includes('講義') ||
     lower.includes('hw') || lower.includes('homework') || lower.includes('report') || lower.includes('assignment')
   ) {
-    return { type: 'homework', label: '作業', color: '#F59E0B', tagBg: '#FEF3C7', textColor: '#D97706' };
+    return { type: 'homework', label: '作業', color: CARD.homework, tagBg: CARD.homeworkBg, textColor: CARD.homework };
   }
   if (
     text.includes('帶') || text.includes('準備') || text.includes('器材') || text.includes('用具') || text.includes('課本') || text.includes('球拍') || text.includes('泳衣') ||
     lower.includes('bring') || lower.includes('prepare') || lower.includes('take')
   ) {
-    return { type: 'bring', label: '帶東西', color: '#10B981', tagBg: '#D1FAE5', textColor: '#059669' };
+    return { type: 'bring', label: '帶東西', color: CARD.bring, tagBg: CARD.bringBg, textColor: CARD.bring };
   }
-  return { type: 'other', label: '事項', color: '#475569', tagBg: '#F1F5F9', textColor: '#334155' };
+  return { type: 'other', label: '事項', color: CARD.inkSoft, tagBg: CARD.line, textColor: CARD.inkSoft };
 }
 
 function cleanTaskText(text, cat) {
@@ -386,6 +397,10 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
   if (weather) {
     text += `天氣預報：${weather.singleLineText}\n`;
   }
+  const dutyLines = (scheduledDuties || []).filter(d => d.assignedList && d.assignedList.length > 0);
+  if (dutyLines.length > 0) {
+    text += `明天輪值：${dutyLines.map(d => d.summaryText).join('；')}\n`;
+  }
   text += `━━━━━━━━━━━━━━━\n`;
 
   if (isHoliday) {
@@ -464,7 +479,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
         type: 'text',
         text: cleanContent,
         size: 'sm',
-        color: '#1E293B',
+        color: CARD.ink,
         weight: 'bold',
         margin: 'md',
         flex: 1,
@@ -475,7 +490,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
           type: 'text',
           text: authorName,
           size: 'xxs',
-          color: '#94A3B8',
+          color: CARD.faint,
           flex: 0,
           align: 'end',
           margin: 'sm'
@@ -496,8 +511,8 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
     flexClassItems.push({
       type: 'box',
       layout: 'vertical',
-      backgroundColor: '#FEF2F2',
-      borderColor: '#FECACA',
+      backgroundColor: CARD.examBg,
+      borderColor: CARD.examLine,
       borderWidth: '1px',
       cornerRadius: 'md',
       paddingAll: 'lg',
@@ -507,7 +522,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
         {
           type: 'text',
           text: `明日為 ${HOLIDAYS[targetDateStr]}，國定假日放假`,
-          color: '#DC2626',
+          color: CARD.exam,
           size: 'sm',
           weight: 'bold',
           align: 'center'
@@ -518,8 +533,8 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
     flexClassItems.push({
       type: 'box',
       layout: 'vertical',
-      backgroundColor: '#FEF2F2',
-      borderColor: '#FECACA',
+      backgroundColor: CARD.examBg,
+      borderColor: CARD.examLine,
       borderWidth: '1px',
       cornerRadius: 'md',
       paddingAll: 'md',
@@ -529,7 +544,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
         {
           type: 'text',
           text: `明日為 ${exam.name}`,
-          color: '#DC2626',
+          color: CARD.exam,
           size: 'sm',
           weight: 'bold',
           align: 'center'
@@ -553,7 +568,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
                 layout: 'vertical',
                 width: '3px',
                 height: '13px',
-                backgroundColor: '#0F172A',
+                backgroundColor: CARD.ink,
                 cornerRadius: 'xs',
                 flex: 0,
                 contents: []
@@ -563,7 +578,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
                 text: c.period === 9 ? '其他事項' : `${c.periodName} ${c.subject}`,
                 size: 'md',
                 weight: 'bold',
-                color: '#0F172A',
+                color: CARD.ink,
                 margin: 'sm',
                 flex: 1
               }
@@ -577,7 +592,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
     flexClassItems.push({
       type: 'box',
       layout: 'vertical',
-      backgroundColor: '#F8FAFC',
+      backgroundColor: CARD.panel,
       cornerRadius: 'md',
       paddingAll: 'lg',
       margin: 'lg',
@@ -586,7 +601,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
         {
           type: 'text',
           text: '明日為週末無排定課程',
-          color: '#64748B',
+          color: CARD.muted,
           size: 'sm',
           align: 'center'
         }
@@ -596,7 +611,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
     flexClassItems.push({
       type: 'box',
       layout: 'vertical',
-      backgroundColor: '#F8FAFC',
+      backgroundColor: CARD.panel,
       cornerRadius: 'md',
       paddingAll: 'lg',
       margin: 'lg',
@@ -605,7 +620,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
         {
           type: 'text',
           text: '明日無排定待辦事項',
-          color: '#64748B',
+          color: CARD.muted,
           size: 'sm',
           align: 'center'
         }
@@ -630,7 +645,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
                 layout: 'vertical',
                 width: '3px',
                 height: '13px',
-                backgroundColor: '#0F172A',
+                backgroundColor: CARD.ink,
                 cornerRadius: 'xs',
                 flex: 0,
                 contents: []
@@ -640,7 +655,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
                 text: c.period === 9 ? '其他事項' : `${c.periodName} ${c.subject}`,
                 size: 'md',
                 weight: 'bold',
-                color: '#0F172A',
+                color: CARD.ink,
                 margin: 'sm',
                 flex: 1
               }
@@ -654,7 +669,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
         flexClassItems.push({
           type: 'separator',
           margin: 'xl',
-          color: '#F1F5F9'
+          color: CARD.line
         });
       }
     });
@@ -667,8 +682,8 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
       {
         type: 'box',
         layout: 'vertical',
-        backgroundColor: '#F5F3FF',
-        borderColor: '#DDD6FE',
+        backgroundColor: CARD.clayBg,
+        borderColor: CARD.clayLine,
         borderWidth: '1px',
         cornerRadius: 'md',
         paddingAll: 'md',
@@ -680,7 +695,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
             text: `距 ${nextExam.name} 還有 ${days} 天`,
             size: 'sm',
             weight: 'bold',
-            color: '#6D28D9',
+            color: CARD.clay,
             align: 'center'
           }
         ]
@@ -689,6 +704,30 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
   }
 
   const siteUrl = await getSetting('site_url') || 'https://smartreminder-cwaw.onrender.com';
+
+  // 明天的輪值 (值日生等)：每項一行，標題在左、座號在右
+  const dutyRows = (scheduledDuties || []).filter(d => d.assignedList && d.assignedList.length > 0);
+  const dutyBoxes = dutyRows.length === 0 ? [] : [{
+    type: 'box',
+    layout: 'vertical',
+    margin: 'lg',
+    paddingAll: 'md',
+    cornerRadius: 'md',
+    backgroundColor: CARD.clayBg,
+    spacing: 'xs',
+    contents: [
+      { type: 'text', text: '明天輪值', size: 'xs', weight: 'bold', color: CARD.clay },
+      ...dutyRows.map(d => ({
+        type: 'box',
+        layout: 'horizontal',
+        spacing: 'md',
+        contents: [
+          { type: 'text', text: d.title, size: 'sm', color: CARD.inkSoft, flex: 2, wrap: true },
+          { type: 'text', text: d.assignedList.map(a => a.label).join('、'), size: 'sm', weight: 'bold', color: CARD.ink, flex: 3, wrap: true, align: 'end' }
+        ]
+      }))
+    ]
+  }];
 
   const flexMessage = {
     type: 'flex',
@@ -699,6 +738,10 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
       action: {
         type: 'uri',
         uri: siteUrl
+      },
+      styles: {
+        body: { backgroundColor: CARD.background },
+        footer: { backgroundColor: CARD.background }
       },
       body: {
         type: 'box',
@@ -711,17 +754,17 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
         contents: [
           {
             type: 'text',
-            text: '班級行程提醒',
+            text: 'Morrow・Mo 的明日提醒',
             size: 'xxs',
             weight: 'bold',
-            color: '#94A3B8'
+            color: CARD.faint
           },
           {
             type: 'text',
             text: displayDateTitle,
             size: 'xxl',
             weight: 'bold',
-            color: '#0F172A',
+            color: CARD.ink,
             margin: 'xs',
             wrap: true
           },
@@ -729,7 +772,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
             {
               type: 'box',
               layout: 'vertical',
-              backgroundColor: '#F8FAFC',
+              backgroundColor: CARD.panel,
               cornerRadius: 'md',
               paddingAll: 'md',
               margin: 'md',
@@ -743,27 +786,27 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
                       type: 'span',
                       text: `${weather.cityName} ${weather.condition}`,
                       weight: 'bold',
-                      color: '#0F172A'
+                      color: CARD.ink
                     },
                     {
                       type: 'span',
                       text: ' · ',
-                      color: '#94A3B8'
+                      color: CARD.faint
                     },
                     {
                       type: 'span',
                       text: `${weather.tempMin}~${weather.tempMax}°C`,
-                      color: '#475569'
+                      color: CARD.inkSoft
                     },
                     {
                       type: 'span',
                       text: ' · ',
-                      color: '#94A3B8'
+                      color: CARD.faint
                     },
                     {
                       type: 'span',
                       text: `降雨率 ${weather.rainProb}%`,
-                      color: weather.rainProb >= 40 ? '#0284C7' : '#64748B',
+                      color: weather.rainProb >= 40 ? CARD.rain : CARD.muted,
                       weight: weather.rainProb >= 40 ? 'bold' : 'regular'
                     }
                   ]
@@ -773,7 +816,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
                     type: 'text',
                     text: weather.tip,
                     size: 'xxs',
-                    color: weather.rainProb >= 50 ? '#0284C7' : '#64748B',
+                    color: weather.rainProb >= 50 ? CARD.rain : CARD.muted,
                     margin: 'xs',
                     wrap: true
                   }
@@ -781,10 +824,11 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
               ]
             }
           ] : []),
+          ...dutyBoxes,
           {
             type: 'separator',
             margin: 'lg',
-            color: '#E2E8F0'
+            color: CARD.line
           },
           {
             type: 'box',
@@ -808,7 +852,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
               uri: siteUrl
             },
             style: 'primary',
-            color: '#0F172A',
+            color: CARD.clay,
             height: 'sm'
           }
         ]

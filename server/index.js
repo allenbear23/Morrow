@@ -1888,6 +1888,8 @@ app.post('/api/cancel-pending-task', pendingTaskLimiter, asyncHandler(async (req
 // 群組裡標註機器人：@Mo，舊名 @威寶 也接受 (Mo 後面接英文字母時不算，例如 @Monday)
 const BOT_MENTION = /[@＠](?:Mo(?![A-Za-z])|威寶)/i;
 const BOT_MENTION_ALL = new RegExp(BOT_MENTION.source, 'gi');
+// 回覆明天課表卡片的指令文字
+const SCHEDULE_COMMANDS = ['課表', '明日課表', '明天課表'];
 
 const processedWebhookTokens = new Set();
 
@@ -1986,13 +1988,16 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
         const text = evt.message.text.trim();
 
         // 嚴格規範：所有查詢指令必須以 / 或 ／ 開頭，避免群組日常對話誤觸
-        const isSlashCmd = text.startsWith('/') || text.startsWith('／');
+        // 「@Mo 課表」與「/課表」相同，直接回覆課表卡片，不經過 Gemini
+        const mentionCmd = BOT_MENTION.test(text) ? text.replace(BOT_MENTION_ALL, '').trim() : '';
+        const isScheduleMention = SCHEDULE_COMMANDS.includes(mentionCmd);
+        const isSlashCmd = text.startsWith('/') || text.startsWith('／') || isScheduleMention;
 
         if (isSlashCmd) {
-          const cleanCmd = text.replace(/^[/／]/, '').trim();
+          const cleanCmd = isScheduleMention ? mentionCmd : text.replace(/^[/／]/, '').trim();
           const cleanCmdLower = cleanCmd.toLowerCase();
 
-          if (cleanCmd === '課表' || cleanCmd === '明日課表' || cleanCmd === '明天課表') {
+          if (SCHEDULE_COMMANDS.includes(cleanCmd)) {
             try {
               const data = await getTomorrowScheduleData();
               await sendLineReplyMessage(token, evt.replyToken, data.flexMessage);
