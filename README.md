@@ -1,13 +1,13 @@
 # Morrow（智慧課表提醒）
 
-給一個班級使用的課表與課堂事項系統：網頁上管理週課表與待辦，LINE 機器人「威寶」在班級群組裡回答課表問題、登記課堂事項，並在平日定時推播「明日課表」。
+給一個班級使用的課表與課堂事項系統：網頁上管理週課表與待辦，LINE 機器人「Mo」在班級群組裡回答課表問題、登記課堂事項，並在平日定時推播「明日課表」。
 
 ---
 
 ## 功能
 
 - **週課表與課堂事項**：週課表格與清單兩種檢視，課堂事項（考試、作業、帶東西等）可在網頁新增與確認。
-- **LINE 機器人（威寶）**：在班級官方群組中，以 `/課表` 查詢明日課表；`@威寶` 加上自然語言可詢問課表、新增或刪除課堂事項（由 Gemini 解析，新增前會先出確認卡片）。只有系統管理員能更改推播目標群組。
+- **LINE 機器人（Mo）**：在班級官方群組中，以 `@Mo 課表` 或 `/課表` 查詢明日課表；`@Mo` 加上自然語言可詢問課表、新增或刪除課堂事項（由 Gemini 解析，新增前會先出確認卡片）。只有系統管理員能更改推播目標群組。
 - **每日推播**：週一至週五在設定的時間（預設 18:00，時區 Asia/Taipei）把明日課表以卡片推播到指定群組，可附上明日天氣；週末與國定假日不推播。
 - **座號提醒**：依座號做值日輪替，支援依序、隨機、循環抽籤、固定分組每週輪替，可用 AI 以自然語言建立規則，並在 LINE 中 @ 該座號的使用者。
 - **貢獻分數與排行榜**：班級成員透過 AI 登記事項會累積分數（考試 +3、作業或帶東西 +2、其他 +1）。
@@ -20,8 +20,7 @@
 | 路徑 | 內容 |
 |---|---|
 | `server/` | Express 後端：API、LINE Webhook、排程、AI 解析、資料庫（`db.js`） |
-| `public/` | 前端頁面（優先由伺服器直接託管） |
-| `client/` | 另一套 React + Vite 前端，建置結果在 `client/dist`，只在 `public/` 找不到檔案時託管 |
+| `web/` | 前端（Next.js 靜態匯出，只做手機版）；`npm run build` 產生 `web/out`，由伺服器託管 |
 | `tests/` | 測試（Node 內建 `node:test`） |
 | `supabase.sql` | Supabase 資料表結構（伺服器啟動時也會自動建立缺少的資料表） |
 | `video/` | 宣傳影片（Remotion），與伺服器無關 |
@@ -37,6 +36,7 @@
 
 ```bash
 npm install
+npm run build            # 建置前端到 web/out
 cp .env.example .env     # 然後依 .env 內的說明填入需要的值
 npm start                # 伺服器在 http://localhost:3001
 ```
@@ -45,11 +45,12 @@ npm start                # 伺服器在 http://localhost:3001
 - 要登入管理後台，需在 `.env` 設定 `ADMIN_KEY`，再用它登入。
 - LINE 與 AI 相關功能需要對應的環境變數（見下表）；沒設定的功能會停用或回報未設定。
 - 執行測試：`node --test "tests/*.test.js"`。
-- 若要開發 `client/` 的 React 前端：`npm run client`（Vite 開發伺服器，網址 `http://localhost:5173`）。
+- 改了前端後執行 `npm run build`，再用 `npm start` 在 `http://localhost:3001` 看整個網站；`npm run web` 只開前端（網址 `http://localhost:3000`，沒有 API）。
+- 前端照 Vega 設計規範；`/admin` 只有管理員打得開。
 
 ## 部署到 Render
 
-1. 在 Render 以這個 repository 建立 Web Service（可直接使用 `render.yaml` 的 Blueprint）；建置指令 `npm ci`，啟動指令 `npm start`，健康檢查路徑 `/`。
+1. 在 Render 以這個 repository 建立 Web Service（可直接使用 `render.yaml` 的 Blueprint）；建置指令 `npm ci && npm run build`，啟動指令 `npm start`，健康檢查路徑 `/`。
 2. 在服務的 **Environment** 填入下方表格中標示「機敏」與必要的環境變數。`render.yaml` 內 `sync: false` 的項目不會從檔案帶值，必須在 Render 後台自行填寫。
 3. 到 LINE Developers Console，把 Messaging API 的 Webhook URL 設為 `https://<你的網址>/api/webhook` 並啟用。
 4. 把機器人加入班級群組，在管理後台選擇推播目標群組。

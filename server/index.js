@@ -245,17 +245,17 @@ const webhookLimiter = createRateLimiter({
 // 5. 全域認證中間件 (自動解析 Bearer Token 並掛載 req.user)
 app.use(authenticate);
 
-// 6. 靜態檔案託管 (優先託管 public 目錄)
-const publicDir = path.resolve(__dirname, '../public');
-const clientDist = path.resolve(__dirname, '../client/dist');
+// 6. 靜態檔案託管：web/out 是 Next.js 靜態匯出的前端 (npm run build 產生)
+const webOut = path.resolve(__dirname, '../web/out');
+const webBuildAssets = `${path.sep}_next${path.sep}static${path.sep}`;
 
 // 快取策略：
-// - public/ 的主 HTML 頁面 → no-cache (每次需向源站驗證)，確保改版立即生效、版本號即時更新
-// - client/dist 編譯產物 (檔名含內容 hash) → 長期快取 immutable
+// - HTML 頁面 → no-cache (每次需向源站驗證)，確保改版立即生效
+// - web/out/_next/static 編譯產物 (檔名含內容 hash) → 長期快取 immutable
 // - 圖片類 → 1 天快取
 // - /api/ 動態資料另行由路由控制，不含於此
 function staticCacheHeaders(res, filePath) {
-  if (filePath && filePath.includes(`${path.sep}client${path.sep}dist${path.sep}`)) {
+  if (filePath && filePath.includes(webBuildAssets)) {
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
   } else if (filePath && /\.(png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot)(\?.*)?$/i.test(filePath)) {
     res.setHeader('Cache-Control', 'public, max-age=86400');
@@ -271,30 +271,33 @@ function staticCacheHeaders(res, filePath) {
     res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
   }
 }
-// 管理員專屬獨立後台路由 (非管理員一律阻擋，無法存取或下載前端程式碼)
-app.get('/admin', requireAdmin, (req, res) => {
+// 管理頁 /admin 與其下所有檔案：非管理員一律阻擋 (資料 API 另有各自的權限檢查)
+const adminPageDir = path.join(webOut, 'admin');
+function adminNoStore(req, res, next) {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  next();
+}
+app.get(['/admin', '/admin/'], requireAdmin, adminNoStore, (req, res) => {
   if (req.query && req.query.admin_token && req.user && req.user.isAdmin) {
     res.setHeader('Set-Cookie', `ckhs_admin_session=${encodeURIComponent(req.query.admin_token)}; Path=/; SameSite=Lax; HttpOnly; Max-Age=2592000`);
   }
-  res.sendFile(path.join(__dirname, 'admin_views/admin.html'));
+  res.sendFile(path.join(adminPageDir, 'index.html'));
+});
+app.use('/admin', requireAdmin, adminNoStore, express.static(adminPageDir, { index: false, redirect: false }));
+
+// 舊網址轉到新頁面 (LINE 舊訊息與書籤仍會連到這些位址)
+const MOVED_PAGES = {
+  '/tutorial': '/guide/',
+  '/guide.html': '/guide/',
+  '/privacy.html': '/privacy/',
+  '/terms.html': '/terms/',
+  '/confirm-task.html': '/',
+};
+app.get(Object.keys(MOVED_PAGES), (req, res) => {
+  res.redirect(301, MOVED_PAGES[req.path]);
 });
 
-app.get('/admin/admin.js', requireAdmin, (req, res) => {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
-  res.sendFile(path.join(__dirname, 'admin_views/admin.js'));
-});
-
-app.use(express.static(publicDir, { setHeaders: staticCacheHeaders }));
-app.use(express.static(clientDist, { setHeaders: staticCacheHeaders }));
-
-// anime.js 動畫函式庫 (npm 安裝版 UMD bundle，供前台排行榜等動畫使用)
-app.get('/vendor/anime.min.js', (req, res) => {
-  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
-  res.sendFile(path.join(__dirname, '../node_modules/animejs/dist/bundles/anime.umd.min.js'));
-});
+app.use(express.static(webOut, { setHeaders: staticCacheHeaders }));
 
 // 6.1 貢獻分數排行榜 API (公開讀取，與 /api/todos 屬性一致)
 app.get('/api/leaderboard', asyncHandler(async (req, res) => {
@@ -1589,16 +1592,9 @@ async function appendTasksToTodos(tasks, authorInfo) {
     };
     currentTodos[standardKey].push(taskItem);
     committedTaskItems.push(taskItem);
-
-    // 同步相容舊格式 key (防止不同版本讀取時漏失)
-    const legacyKey = `w${weekNum}_${dayOfWeek}-${periodNum}`;
-    if (legacyKey !== standardKey) {
-      if (!currentTodos[legacyKey]) currentTodos[legacyKey] = [];
-      currentTodos[legacyKey].push(taskItem);
-    }
   }
 
-  // 登錄貢獻分數 (同一批會依 task_key 去重，legacy 關鍵字副本不會重複計分)
+  // 登錄貢獻分數 (同一批會依 task_key 去重)
   if (committedTaskItems.length > 0) {
     recordContributions(committedTaskItems).catch(err => {
       console.warn('[Contributions] 登錄分數失敗:', err.message);
@@ -1889,10 +1885,11 @@ app.post('/api/cancel-pending-task', pendingTaskLimiter, asyncHandler(async (req
   res.json({ success: true, message: '已取消' });
 }));
 
-// 網頁路由支援 /confirm-task 與 /confirm-task.html
-app.get('/confirm-task', (req, res) => {
-  res.sendFile(path.join(__dirname, '../public/confirm-task.html'));
-});
+// 群組裡標註機器人：@Mo (Mo 後面接英文字母時不算，例如 @Monday)
+const BOT_MENTION = /[@＠]Mo(?![A-Za-z])/i;
+const BOT_MENTION_ALL = new RegExp(BOT_MENTION.source, 'gi');
+// 回覆明天課表卡片的指令文字
+const SCHEDULE_COMMANDS = ['課表', '明日課表', '明天課表'];
 
 const processedWebhookTokens = new Set();
 
@@ -1991,13 +1988,16 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
         const text = evt.message.text.trim();
 
         // 嚴格規範：所有查詢指令必須以 / 或 ／ 開頭，避免群組日常對話誤觸
-        const isSlashCmd = text.startsWith('/') || text.startsWith('／');
+        // 「@Mo 課表」與「/課表」相同，直接回覆課表卡片，不經過 Gemini
+        const mentionCmd = BOT_MENTION.test(text) ? text.replace(BOT_MENTION_ALL, '').trim() : '';
+        const isScheduleMention = SCHEDULE_COMMANDS.includes(mentionCmd);
+        const isSlashCmd = text.startsWith('/') || text.startsWith('／') || isScheduleMention;
 
         if (isSlashCmd) {
-          const cleanCmd = text.replace(/^[/／]/, '').trim();
+          const cleanCmd = isScheduleMention ? mentionCmd : text.replace(/^[/／]/, '').trim();
           const cleanCmdLower = cleanCmd.toLowerCase();
 
-          if (cleanCmd === '課表' || cleanCmd === '明日課表' || cleanCmd === '明天課表') {
+          if (SCHEDULE_COMMANDS.includes(cleanCmd)) {
             try {
               const data = await getTomorrowScheduleData();
               await sendLineReplyMessage(token, evt.replyToken, data.flexMessage);
@@ -2062,28 +2062,28 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
             }
           }
         } else {
-          // 班級官方推播群組所有訊息與 @威寶 處理管線
+          // 班級官方推播群組所有訊息與 @Mo 處理管線
           const pushGroupId = (settings.line_group_id || '').trim();
           const isFromPushGroup = !!(pushGroupId && groupId && groupId === pushGroupId);
-          const hasMention = /[@＠]威寶/i.test(text);
+          const hasMention = BOT_MENTION.test(text);
 
-          // 非官方推播群組：私聊標註 @威寶 給予提示；其餘訊息直接略過
+          // 非官方推播群組：私聊標註 @Mo 給予提示；其餘訊息直接略過
           if (!isFromPushGroup) {
             if (hasMention && !groupId && evt.replyToken) {
               await sendLineReplyMessage(token, evt.replyToken, {
                 type: 'text',
-                text: '@威寶 AI 課表功能僅限於「班級官方推播群組」內使用，請至班級群組中使用。'
+                text: '@Mo AI 課表功能僅限於「班級官方推播群組」內使用，請至班級群組中使用。'
               }).catch(() => {});
             }
             continue;
           }
 
           // 以下皆為「官方推播群組」訊息處理
-          const cleanText = text.replace(/[@＠]威寶/gi, '').trim();
+          const cleanText = text.replace(BOT_MENTION_ALL, '').trim();
 
-          // 分支 A：訊息「未標註 @威寶」
-          // 需求：接收群組所有訊息；若有人問問題（如「明天要考數學嗎」）威寶直接回覆；
-          // 但若要更改事項（新增/刪除），必須標註 @威寶，因此未標註時絕對不更動課表！
+          // 分支 A：訊息「未標註 @Mo」
+          // 需求：接收群組所有訊息；若有人問問題（如「明天要考數學嗎」）Mo直接回覆；
+          // 但若要更改事項（新增/刪除），必須標註 @Mo，因此未標註時絕對不更動課表！
           if (!hasMention) {
             // 快速前置篩選：非課堂/課表/日程疑問或查詢，直接安靜略過
             if (!mightBeScheduleRelated(cleanText)) {
@@ -2122,26 +2122,26 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
               const parsedResult = await parseTasksWithGemini(cleanText, null, [], { allTodos, dutiesContext });
 
               if (parsedResult && parsedResult.action === 'answer' && parsedResult.answer) {
-                // 威寶直接回覆問題答案（長度已在解析層嚴格受限）
+                // Mo直接回覆問題答案（長度已在解析層嚴格受限）
                 await sendLineReplyMessage(token, evt.replyToken, {
                   type: 'text',
                   text: parsedResult.answer
                 });
               }
-              // 若 parsedResult 為 add、delete 或 ignore，因使用者未標註 @威寶，嚴格禁止更改任何事項，安靜略過。
+              // 若 parsedResult 為 add、delete 或 ignore，因使用者未標註 @Mo，嚴格禁止更改任何事項，安靜略過。
             } catch (err) {
               console.warn('[LINE Webhook] 群組問題自動回答略過或失敗:', err.message);
             }
             continue;
           }
 
-          // 分支 B：訊息「有標註 @威寶」
+          // 分支 B：訊息「有標註 @Mo」
           // 允許：解答問題、新增課堂事項、刪除課堂事項
           if (!cleanText || cleanText.length < 2) {
             try {
               await sendLineReplyMessage(token, evt.replyToken, {
                 type: 'text',
-                text: '您好！請在 @威寶 後面附上課表問題或欲登記/刪除的課堂事項。\n例如：「@威寶 明天要考數學嗎」或「@威寶 明天第三節數學小考」或「@威寶 刪除明天第三節數學考試」。'
+                text: '您好！請在 @Mo 後面附上課表問題或欲登記/刪除的課堂事項。\n例如：「@Mo 明天要考數學嗎」或「@Mo 明天第三節數學小考」或「@Mo 刪除明天第三節數學考試」。'
               });
             } catch (replyErr) {
               console.error('[LINE Webhook] 提示回覆失敗:', replyErr.message);
@@ -2153,7 +2153,7 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
             try {
               await sendLineReplyMessage(token, evt.replyToken, {
                 type: 'text',
-                text: `訊息內容過長（目前 ${cleanText.length} 字，限制 ${MAX_AI_INPUT_CHARS} 字以內）。\n請精簡通知內容後再標註 @威寶。`
+                text: `訊息內容過長（目前 ${cleanText.length} 字，限制 ${MAX_AI_INPUT_CHARS} 字以內）。\n請精簡通知內容後再標註 @Mo。`
               });
             } catch (replyErr) {
               console.error('[LINE Webhook] 字數超限回覆失敗:', replyErr.message);
@@ -2195,7 +2195,7 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
                   text: parsedResult.answer
                 });
               } else if (parsedResult && parsedResult.action === 'delete') {
-                // 有 @威寶：允許執行刪除
+                // 有 @Mo：允許執行刪除
                 const { deletedCount, deletedItems, error: delError } = await deleteTasksFromTodos(parsedResult, allTodos);
                 if (delError) {
                   await sendLineReplyMessage(token, evt.replyToken, {
@@ -2211,11 +2211,11 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
                 } else {
                   await sendLineReplyMessage(token, evt.replyToken, {
                     type: 'text',
-                    text: '未在課表中找到符合條件的事項可刪除。請確認事項的星期、節次、科目或內容關鍵字（例如：「@威寶 刪除明天第三節數學」）。'
+                    text: '未在課表中找到符合條件的事項可刪除。請確認事項的星期、節次、科目或內容關鍵字（例如：「@Mo 刪除明天第三節數學」）。'
                   });
                 }
               } else if (parsedResult && parsedResult.tasks && parsedResult.tasks.length > 0) {
-                // 有 @威寶：允許直接加入課表
+                // 有 @Mo：允許直接加入課表
                 const userProfile = await getLineUserProfile(token, source.userId, groupId).catch(() => null);
                 const existingUser = source.userId ? await getUser(source.userId).catch(() => null) : null;
                 const authorName = (existingUser && existingUser.displayName) || (userProfile && userProfile.displayName) || '同學';
@@ -2314,28 +2314,11 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
   }
 }));
 
-// 法律條款路由 (符合 LINE Developers 審核規範與個資法告知要求)
-app.get('/privacy', (req, res) => {
-  res.sendFile(path.join(publicDir, 'privacy.html'));
-});
-
-app.get('/terms', (req, res) => {
-  res.sendFile(path.join(publicDir, 'terms.html'));
-});
-
-app.get(['/guide', '/tutorial'], (req, res) => {
-  res.sendFile(path.join(publicDir, 'guide.html'));
-});
-
-// SPA fallback 路由
+// 其他非 API 網址一律回首頁 (LIFF 與 LINE 卡片的連結都從首頁進入)
 app.get(/^(?!\/api).*/, (req, res) => {
-  const publicIndex = path.join(publicDir, 'index.html');
-  res.sendFile(publicIndex, (err) => {
-    if (err) {
-      res.sendFile(path.join(clientDist, 'index.html'), (err2) => {
-        if (err2) res.status(404).send('Not Found');
-      });
-    }
+  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  res.sendFile(path.join(webOut, 'index.html'), (err) => {
+    if (err) res.status(404).send('Not Found');
   });
 });
 
