@@ -18,12 +18,10 @@ const db = require('./db');
  * 取得 Gemini API Key
  */
 async function getGeminiApiKey() {
-  if (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim()) {
-    return process.env.GEMINI_API_KEY.trim();
-  }
-  const dbKey = await getSetting('gemini_api_key');
-  if (dbKey && dbKey.trim()) {
-    return dbKey.trim();
+  // Environment variable only: getSetting never falls back to the database for this key
+  const key = await getSetting('gemini_api_key');
+  if (key && key.trim()) {
+    return key.trim();
   }
   return null;
 }
