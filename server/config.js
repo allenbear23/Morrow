@@ -1,11 +1,20 @@
 require('dotenv').config();
 const db = require('./db');
 
+// Credentials are read only from environment variables: any value stored in the
+// settings table for these keys is ignored, so rotating a key in the environment
+// can never leave a stale copy that quietly takes over.
+const ENV_ONLY_ENTRIES = [
+  ['line_channel_access_token', 'LINE_CHANNEL_ACCESS_TOKEN'],
+  ['line_channel_secret', 'LINE_CHANNEL_SECRET'],
+  ['line_liff_id', 'LINE_LIFF_ID'],
+  ['gemini_api_key', 'GEMINI_API_KEY']
+];
+const ENV_ONLY_KEYS = new Set(ENV_ONLY_ENTRIES.map(([key]) => key));
+
 const ENV_MAP = {
-  line_channel_access_token: 'LINE_CHANNEL_ACCESS_TOKEN',
-  line_channel_secret: 'LINE_CHANNEL_SECRET',
+  ...Object.fromEntries(ENV_ONLY_ENTRIES),
   line_group_id: 'LINE_GROUP_ID',
-  line_liff_id: 'LINE_LIFF_ID',
   remind_time: 'LINE_REMIND_TIME',
   is_active: 'LINE_IS_ACTIVE',
   site_url: 'SITE_URL',
@@ -30,6 +39,7 @@ async function getSetting(key) {
   if (envKey && process.env[envKey] !== undefined && process.env[envKey] !== '') {
     return process.env[envKey];
   }
+  if (ENV_ONLY_KEYS.has(key)) return null;
   const all = await getSettings();
   if (all && all[key] !== undefined && all[key] !== null && all[key] !== '') {
     return all[key];
@@ -48,7 +58,9 @@ async function getSettings() {
 
   const rows = await db.all('SELECT key, value FROM settings');
   const settings = {};
-  rows.forEach(r => { settings[r.key] = r.value; });
+  rows.forEach(r => {
+    if (!ENV_ONLY_KEYS.has(r.key)) settings[r.key] = r.value;
+  });
   for (const [key, envKey] of Object.entries(ENV_MAP)) {
     if (process.env[envKey] !== undefined && process.env[envKey] !== '') {
       settings[key] = process.env[envKey];
@@ -71,4 +83,4 @@ async function setSetting(key, value) {
   return strVal;
 }
 
-module.exports = { getSetting, getSettings, setSetting, invalidateSettingsCache, ENV_MAP };
+module.exports = { getSetting, getSettings, setSetting, invalidateSettingsCache, ENV_MAP, ENV_ONLY_KEYS };

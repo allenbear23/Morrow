@@ -7,7 +7,7 @@ const path = require('path');
 const crypto = require('crypto');
 const fs = require('fs');
 const db = require('./db');
-const { getSettings, getSetting, setSetting } = require('./config');
+const { getSettings, getSetting, setSetting, ENV_ONLY_KEYS } = require('./config');
 
 // 網站版本號：取自 package.json version，用於前端頁尾顯示與除錯確認更新
 const APP_VERSION = (() => {
@@ -751,7 +751,7 @@ app.get('/api/public-config', asyncHandler(async (req, res) => {
 // 4.65 LINE 推播額度與歷史使用紀錄查詢 (需管理員權限)
 app.get(['/api/line-quota', '/api/line/quota'], requireAdmin, asyncHandler(async (req, res) => {
   const settings = await getSettings();
-  const token = (process.env.LINE_CHANNEL_ACCESS_TOKEN || settings.line_channel_access_token || '').trim();
+  const token = (settings.line_channel_access_token || '').trim();
   const officialQuota = await getLineQuotaInfo(token);
 
   // 統計本地 line_push_logs（當月份）
@@ -985,8 +985,8 @@ app.get('/api/settings', requireAdmin, asyncHandler(async (req, res) => {
   try {
     const raw = await getSettings();
     const safeData = { ...raw };
-    const hasEnvToken = !!(process.env.LINE_CHANNEL_ACCESS_TOKEN || raw.line_channel_access_token);
-    const hasGeminiKey = !!(process.env.GEMINI_API_KEY || raw.gemini_api_key);
+    const hasEnvToken = !!raw.line_channel_access_token;
+    const hasGeminiKey = !!raw.gemini_api_key;
     safeData.credentials_env_managed = true;
     delete safeData.line_channel_access_token;
     delete safeData.line_channel_secret;
@@ -1009,7 +1009,7 @@ app.post('/api/settings', writeMutationLimiter, requireAdmin, asyncHandler(async
       for (const [key, value] of Object.entries(updates)) {
         if (value === undefined || value === null) continue;
         // 機敏憑證一律由環境變數管理，網頁不得寫入
-        if (key === 'line_channel_access_token' || key === 'line_channel_secret' || key === 'line_liff_id' || key === 'gemini_api_key') continue;
+        if (ENV_ONLY_KEYS.has(key)) continue;
         const strVal = String(value).trim();
         await tx.run(`
           INSERT INTO settings (key, value) VALUES (?, ?)
@@ -1923,7 +1923,7 @@ async function buildDutiesContextForAi(daysAhead = 7) {
 // 10. LINE Webhook (防惡意洪水攻擊限流，支援群組查詢指令與 AI 偵測)
 app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
   const settings = await getSettings();
-  const channelSecret = (settings.line_channel_secret || process.env.LINE_CHANNEL_SECRET || '').trim();
+  const channelSecret = (settings.line_channel_secret || '').trim();
   const signature = req.headers['x-line-signature'];
 
   // 強制驗證 Webhook 簽章防偽造：未設定 Channel Secret 或簽章不符一律拒絕

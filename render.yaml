@@ -30,6 +30,16 @@ services:
         sync: false
       - key: LINE_GROUP_ID
         sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: SECONDARY_BOT_TOKEN
+        sync: false
+      - key: CLOUDFLARE_TURNSTILE_SITE_KEY
+        sync: false
+      - key: CLOUDFLARE_TURNSTILE_SECRET_KEY
+        sync: false
       - key: SUPABASE_URL
         value: https://ejakzjzvrfvmvdwqylyw.supabase.co
       - key: SUPABASE_SERVICE_ROLE_KEY
