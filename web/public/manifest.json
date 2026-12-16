@@ -1,0 +1,14 @@
+{
+  "name": "Morrow",
+  "short_name": "Morrow",
+  "description": "班級的課表、作業和考試，一眼看完。",
+  "lang": "zh-Hant-TW",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f1ea",
+  "theme_color": "#f6f1ea",
+  "icons": [
+    { "src": "/mo/Mo-App.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
