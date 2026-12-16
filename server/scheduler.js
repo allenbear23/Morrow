@@ -568,7 +568,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
                 layout: 'vertical',
                 width: '3px',
                 height: '13px',
-                backgroundColor: CARD.ink,
+                backgroundColor: CARD.clay,
                 cornerRadius: 'xs',
                 flex: 0,
                 contents: []
@@ -645,7 +645,7 @@ async function getTomorrowScheduleData(referenceDate = new Date()) {
                 layout: 'vertical',
                 width: '3px',
                 height: '13px',
-                backgroundColor: CARD.ink,
+                backgroundColor: CARD.clay,
                 cornerRadius: 'xs',
                 flex: 0,
                 contents: []
