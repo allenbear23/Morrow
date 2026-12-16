@@ -11,7 +11,13 @@ export const metadata: Metadata = {
   title: 'Morrow',
   description: '班級的課表、作業和考試，一眼看完。',
   manifest: '/manifest.json',
-  icons: { icon: { url: '/mo/Mo-Tab.svg', type: 'image/svg+xml' }, apple: '/mo/Mo-App.svg' },
+  icons: {
+    icon: [
+      { url: '/mo/Mo-Tab.svg', type: 'image/svg+xml' },
+      { url: '/mo/tab-32.png', type: 'image/png', sizes: '32x32' },
+    ],
+    apple: { url: '/mo/app-180.png', sizes: '180x180' },
+  },
 };
 
 export const viewport: Viewport = {
