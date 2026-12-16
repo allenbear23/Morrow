@@ -1885,8 +1885,8 @@ app.post('/api/cancel-pending-task', pendingTaskLimiter, asyncHandler(async (req
   res.json({ success: true, message: '已取消' });
 }));
 
-// 群組裡標註機器人：@Mo，舊名 @威寶 也接受 (Mo 後面接英文字母時不算，例如 @Monday)
-const BOT_MENTION = /[@＠](?:Mo(?![A-Za-z])|威寶)/i;
+// 群組裡標註機器人：@Mo (Mo 後面接英文字母時不算，例如 @Monday)
+const BOT_MENTION = /[@＠]Mo(?![A-Za-z])/i;
 const BOT_MENTION_ALL = new RegExp(BOT_MENTION.source, 'gi');
 // 回覆明天課表卡片的指令文字
 const SCHEDULE_COMMANDS = ['課表', '明日課表', '明天課表'];
