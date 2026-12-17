@@ -8,9 +8,8 @@ import {
   categorizeTaskText,
   cleanTaskText,
   type Period,
-  type TodoItem,
 } from '../../../shared/school.ts';
-import type { AiParsedTask, DutyEntry } from '../../../shared/contracts.ts';
+import type { AiParsedTask, DutyEntry, TodoItem } from '../../../shared/contracts.ts';
 import type { DetailedWeatherForecast } from './weather.ts';
 
 // Vega Design System light palette for LINE Flex cards

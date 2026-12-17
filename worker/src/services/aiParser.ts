@@ -25,7 +25,6 @@ import {
 } from '../../../shared/school.ts';
 import {
   dayOfWeekOfKey,
-  formatDateKey,
   getTaipeiNowParts,
   weekOf,
   clampWeek,
