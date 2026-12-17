@@ -245,17 +245,17 @@ const webhookLimiter = createRateLimiter({
 // 5. 全域認證中間件 (自動解析 Bearer Token 並掛載 req.user)
 app.use(authenticate);
 
-// 6. 靜態檔案託管：web/out 是 Next.js 靜態匯出的前端 (npm run build 產生)
-const webOut = path.resolve(__dirname, '../web/out');
-const webBuildAssets = `${path.sep}_next${path.sep}static${path.sep}`;
+// 6. 靜態檔案託管 (優先託管 public 目錄)
+const publicDir = path.resolve(__dirname, '../public');
+const clientDist = path.resolve(__dirname, '../client/dist');
 
 // 快取策略：
-// - HTML 頁面 → no-cache (每次需向源站驗證)，確保改版立即生效
-// - web/out/_next/static 編譯產物 (檔名含內容 hash) → 長期快取 immutable
+// - public/ 的主 HTML 頁面 → no-cache (每次需向源站驗證)，確保改版立即生效、版本號即時更新
+// - client/dist 編譯產物 (檔名含內容 hash) → 長期快取 immutable
 // - 圖片類 → 1 天快取
 // - /api/ 動態資料另行由路由控制，不含於此
 function staticCacheHeaders(res, filePath) {
-  if (filePath && filePath.includes(webBuildAssets)) {
+  if (filePath && filePath.includes(`${path.sep}client${path.sep}dist${path.sep}`)) {
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
   } else if (filePath && /\.(png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot)(\?.*)?$/i.test(filePath)) {
     res.setHeader('Cache-Control', 'public, max-age=86400');
@@ -271,19 +271,20 @@ function staticCacheHeaders(res, filePath) {
     res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
   }
 }
-// 管理頁 /admin 與其下所有檔案：非管理員一律阻擋 (資料 API 另有各自的權限檢查)
-const adminPageDir = path.join(webOut, 'admin');
-function adminNoStore(req, res, next) {
+// 管理員專屬獨立後台路由 (非管理員一律阻擋，無法存取或下載前端程式碼)
+app.get('/admin', requireAdmin, (req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-  next();
-}
-app.get(['/admin', '/admin/'], requireAdmin, adminNoStore, (req, res) => {
   if (req.query && req.query.admin_token && req.user && req.user.isAdmin) {
     res.setHeader('Set-Cookie', `ckhs_admin_session=${encodeURIComponent(req.query.admin_token)}; Path=/; SameSite=Lax; HttpOnly; Max-Age=2592000`);
   }
-  res.sendFile(path.join(adminPageDir, 'index.html'));
+  res.sendFile(path.join(__dirname, 'admin_views/admin.html'));
 });
-app.use('/admin', requireAdmin, adminNoStore, express.static(adminPageDir, { index: false, redirect: false }));
+
+app.get('/admin/admin.js', requireAdmin, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.sendFile(path.join(__dirname, 'admin_views/admin.js'));
+});
 
 // 健康檢查端點 (給 Render health check 用，不經認證、不快取)
 app.get('/health', (req, res) => {
@@ -291,19 +292,15 @@ app.get('/health', (req, res) => {
   res.json({ status: 'ok', version: APP_VERSION, timestamp: new Date().toISOString() });
 });
 
-// 舊網址轉到新頁面 (LINE 舊訊息與書籤仍會連到這些位址)
-const MOVED_PAGES = {
-  '/tutorial': '/guide/',
-  '/guide.html': '/guide/',
-  '/privacy.html': '/privacy/',
-  '/terms.html': '/terms/',
-  '/confirm-task.html': '/',
-};
-app.get(Object.keys(MOVED_PAGES), (req, res) => {
-  res.redirect(301, MOVED_PAGES[req.path]);
-});
+app.use(express.static(publicDir, { setHeaders: staticCacheHeaders }));
+app.use(express.static(clientDist, { setHeaders: staticCacheHeaders }));
 
-app.use(express.static(webOut, { setHeaders: staticCacheHeaders }));
+// anime.js 動畫函式庫 (npm 安裝版 UMD bundle，供前台排行榜等動畫使用)
+app.get('/vendor/anime.min.js', (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.sendFile(path.join(__dirname, '../node_modules/animejs/dist/bundles/anime.umd.min.js'));
+});
 
 // 6.1 貢獻分數排行榜 API (公開讀取，與 /api/todos 屬性一致)
 app.get('/api/leaderboard', asyncHandler(async (req, res) => {
@@ -1891,6 +1888,11 @@ app.post('/api/cancel-pending-task', pendingTaskLimiter, asyncHandler(async (req
   res.json({ success: true, message: '已取消' });
 }));
 
+// 網頁路由支援 /confirm-task 與 /confirm-task.html
+app.get('/confirm-task', (req, res) => {
+  res.sendFile(path.join(__dirname, '../public/confirm-task.html'));
+});
+
 // 群組裡標註機器人：@Mo (Mo 後面接英文字母時不算，例如 @Monday)
 const BOT_MENTION = /[@＠]Mo(?![A-Za-z])/i;
 const BOT_MENTION_ALL = new RegExp(BOT_MENTION.source, 'gi');
@@ -2320,11 +2322,28 @@ app.post('/api/webhook', webhookLimiter, asyncHandler(async (req, res) => {
   }
 }));
 
-// 其他非 API 網址一律回首頁 (LIFF 與 LINE 卡片的連結都從首頁進入)
+// 法律條款路由 (符合 LINE Developers 審核規範與個資法告知要求)
+app.get('/privacy', (req, res) => {
+  res.sendFile(path.join(publicDir, 'privacy.html'));
+});
+
+app.get('/terms', (req, res) => {
+  res.sendFile(path.join(publicDir, 'terms.html'));
+});
+
+app.get(['/guide', '/tutorial'], (req, res) => {
+  res.sendFile(path.join(publicDir, 'guide.html'));
+});
+
+// SPA fallback 路由
 app.get(/^(?!\/api).*/, (req, res) => {
-  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-  res.sendFile(path.join(webOut, 'index.html'), (err) => {
-    if (err) res.status(404).send('Not Found');
+  const publicIndex = path.join(publicDir, 'index.html');
+  res.sendFile(publicIndex, (err) => {
+    if (err) {
+      res.sendFile(path.join(clientDist, 'index.html'), (err2) => {
+        if (err2) res.status(404).send('Not Found');
+      });
+    }
   });
 });
 
