@@ -1,0 +1,23 @@
+# Wrangler 本機開發環境變數範本
+# 複製為 `.dev.vars` 後即可執行 `npm run dev`（`.dev.vars` 已加入 .gitignore，不會被提交）
+# 正式部署時，機敏金鑰請改用 `npx wrangler secret put <KEY>` 上傳至 Cloudflare。
+
+LINE_CHANNEL_ACCESS_TOKEN=
+LINE_CHANNEL_SECRET=
+GEMINI_API_KEY=
+ADMIN_KEY=
+SESSION_SECRET=
+CLOUDFLARE_TURNSTILE_SECRET_KEY=
+
+LINE_CHANNEL_ID=
+LINE_LIFF_ID=
+LINE_GROUP_ID=
+ADMIN_USER_IDS=
+CLOUDFLARE_TURNSTILE_SITE_KEY=
+SITE_URL=http://localhost:8787
+WEATHER_ENABLED=1
+WEATHER_LOCATION=臺北市
+SECONDARY_BOT_ENABLED=0
+SECONDARY_BOT_URL=
+TRUST_CLOUDFLARE=1
+ENVIRONMENT=development
