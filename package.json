@@ -1,35 +1,29 @@
 {
-  "name": "smartreminder",
-  "version": "1.5.1",
-  "description": "",
-  "main": "index.js",
+  "name": "morrow",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Morrow class timetable, AI assistant, and LINE reminder platform on Cloudflare Workers + D1",
   "scripts": {
-    "dev": "node server/index.js",
-    "web": "npm --prefix web run dev",
-    "build:web": "npm ci --prefix web --include=dev && npm --prefix web run build",
-    "build:render": "npm ci && npm run build:web",
-    "video:dev": "npm --prefix video run dev",
-    "video:render": "npx --prefix video remotion render SmartReminderPromo out/smartreminder_intro.mp4",
-    "start": "node server/index.js",
-    "ui": "tsx ui/index.ts",
-    "post": "tsx src/flight-article-threads.ts --post"
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "typecheck:web": "npm --prefix web run typecheck",
+    "test": "node --test tests/shared_school.test.mjs tests/shared_dates.test.mjs tests/shared_contracts.test.mjs tests/migrate_supabase.test.mjs",
+    "check:deps": "node scripts/check-deps.mjs",
+    "check:bundle": "node scripts/check-bundle.mjs",
+    "build:web": "npm --prefix web run build",
+    "db:migrate:local": "wrangler d1 migrations apply morrow-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply morrow-db --remote"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "type": "commonjs",
   "dependencies": {
-    "@evex-dev/linejs": "^3.6.4",
-    "@line/bot-sdk": "^11.2.0",
-    "@supabase/supabase-js": "^2.117.1",
-    "animejs": "^4.5.0",
-    "better-sqlite3": "^13.0.3",
-    "compression": "^1.8.2",
-    "cors": "^2.8.6",
-    "dotenv": "^18.0.3",
-    "express": "^5.2.1",
-    "node-cron": "^4.6.0",
-    "pg": "^8.23.0",
-    "qrcode": "^1.5.4"
+    "hono": "5.0.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261207.1",
+    "@types/node": "22.20.7",
+    "typescript": "7.0.2",
+    "wrangler": "4.171.1"
   }
 }

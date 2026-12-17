@@ -7,3 +7,7 @@ server/*.sqlite-wal
 !.env.example
 .DS_Store
 npm-debug.log*
+.wrangler/
+web/out/
+web/.next/
+dist/
