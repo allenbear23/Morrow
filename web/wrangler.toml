@@ -1,0 +1,18 @@
+# Cloudflare Pages 配置 (僅前端部署用)
+# 部署指令: npx wrangler pages deploy out --project-name=smartreminder-web
+# 或在 CF Dashboard 連接 GitHub repo，設定:
+#   Build command: npm run build:pages
+#   Build output directory: out
+#   Root directory: web
+
+name = "smartreminder-web"
+compatibility_date = "2024-12-01"
+pages_build_output_dir = "out"
+
+[env.production]
+# 生產環境變數 (在 CF Dashboard 設定)
+# NEXT_PUBLIC_API_BASE = "https://smartreminder-cwaw.onrender.com"
+
+[env.preview]
+# Preview 環境變數
+# NEXT_PUBLIC_API_BASE = "https://smartreminder-cwaw.onrender.com"
