@@ -3,6 +3,7 @@
   "version": "1.5.1",
   "description": "",
   "main": "index.js",
+  "workspaces": ["web", "video"],
   "scripts": {
     "dev": "node server/index.js",
     "web": "npm --prefix web run dev",
