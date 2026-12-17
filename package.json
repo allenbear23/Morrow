@@ -7,7 +7,7 @@
     "dev": "node server/index.js",
     "web": "npm --prefix web run dev",
     "build:web": "npm ci --prefix web --include=dev && npm --prefix web run build",
-    "build:render": "npm ci && npm run build:web",
+    "postinstall": "npm run build:web",
     "video:dev": "npm --prefix video run dev",
     "video:render": "npx --prefix video remotion render SmartReminderPromo out/smartreminder_intro.mp4",
     "start": "node server/index.js",
