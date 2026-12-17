@@ -2,7 +2,9 @@
 // shared between Cloudflare Workers (runtime validation) and Next.js Web (static types).
 
 import { z } from 'zod';
-import { TODO_CATEGORIES } from './school.ts';
+import { ALLOWED_ATTACHMENT_MIMES, TODO_CATEGORIES } from './school.ts';
+
+export { ALLOWED_ATTACHMENT_MIMES };
 
 // ---------------------------------------------------------------------------
 // Primitives & Envelopes
@@ -298,16 +300,6 @@ export type RevokeContributionResponse = z.infer<typeof RevokeContributionRespon
 // ---------------------------------------------------------------------------
 // AI Parse (Text / Image / PDF -> Tasks or Answer)
 // ---------------------------------------------------------------------------
-
-export const ALLOWED_ATTACHMENT_MIMES = [
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/heic',
-  'image/heif',
-  'image/gif',
-  'application/pdf',
-] as const;
 
 export const AiAttachmentSchema = z.object({
   mimeType: z.enum(ALLOWED_ATTACHMENT_MIMES),

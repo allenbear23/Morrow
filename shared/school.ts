@@ -334,3 +334,13 @@ export function cleanTaskText(text: string): string {
 export function formatStoredTaskText(text: string, category: TodoCategory): string {
   return `${STORED_PREFIX[category]}${cleanTaskText(text)}`;
 }
+
+export const ALLOWED_ATTACHMENT_MIMES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/heic',
+  'image/heif',
+  'image/gif',
+  'application/pdf',
+] as const;

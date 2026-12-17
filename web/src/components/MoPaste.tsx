@@ -1,6 +1,7 @@
 'use client';
 
-import { ALLOWED_ATTACHMENT_MIMES, type AiAttachment, type AiParseResponse } from '@shared/contracts';
+import type { AiAttachment, AiParseResponse } from '@shared/contracts';
+import { ALLOWED_ATTACHMENT_MIMES } from '@shared/school';
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from '../lib/api';
