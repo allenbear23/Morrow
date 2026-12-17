@@ -245,17 +245,16 @@ const webhookLimiter = createRateLimiter({
 // 5. 全域認證中間件 (自動解析 Bearer Token 並掛載 req.user)
 app.use(authenticate);
 
-// 6. 靜態檔案託管 (優先託管 public 目錄)
-const publicDir = path.resolve(__dirname, '../public');
-const clientDist = path.resolve(__dirname, '../client/dist');
+// 6. 靜態檔案託管 (Next.js 靜態出口 web/out)
+const webOut = path.resolve(__dirname, '../web/out');
+const adminPageDir = path.join(webOut, 'admin');
 
 // 快取策略：
-// - public/ 的主 HTML 頁面 → no-cache (每次需向源站驗證)，確保改版立即生效、版本號即時更新
-// - client/dist 編譯產物 (檔名含內容 hash) → 長期快取 immutable
-// - 圖片類 → 1 天快取
-// - /api/ 動態資料另行由路由控制，不含於此
+// - _next/static/* (檔名含 hash) → 長期快取 immutable
+// - 圖片/字體 → 1 天快取
+// - HTML → no-cache (SPA fallback 會送 index.html)
 function staticCacheHeaders(res, filePath) {
-  if (filePath && filePath.includes(`${path.sep}client${path.sep}dist${path.sep}`)) {
+  if (filePath && filePath.includes(`${path.sep}_next${path.sep}static${path.sep}`)) {
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
   } else if (filePath && /\.(png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot)(\?.*)?$/i.test(filePath)) {
     res.setHeader('Cache-Control', 'public, max-age=86400');
@@ -271,20 +270,15 @@ function staticCacheHeaders(res, filePath) {
     res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
   }
 }
-// 管理員專屬獨立後台路由 (非管理員一律阻擋，無法存取或下載前端程式碼)
+// 管理員專屬獨立後台路由 (Next.js 預渲染頁面，需管理員權限)
 app.get('/admin', requireAdmin, (req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   if (req.query && req.query.admin_token && req.user && req.user.isAdmin) {
     res.setHeader('Set-Cookie', `ckhs_admin_session=${encodeURIComponent(req.query.admin_token)}; Path=/; SameSite=Lax; HttpOnly; Max-Age=2592000`);
   }
-  res.sendFile(path.join(__dirname, 'admin_views/admin.html'));
+  res.sendFile(path.join(adminPageDir, 'index.html'));
 });
-
-app.get('/admin/admin.js', requireAdmin, (req, res) => {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
-  res.sendFile(path.join(__dirname, 'admin_views/admin.js'));
-});
+app.use('/admin', requireAdmin, express.static(adminPageDir, { index: false, redirect: false }));
 
 // 健康檢查端點 (給 Render health check 用，不經認證、不快取)
 app.get('/health', (req, res) => {
@@ -292,8 +286,15 @@ app.get('/health', (req, res) => {
   res.json({ status: 'ok', version: APP_VERSION, timestamp: new Date().toISOString() });
 });
 
-app.use(express.static(publicDir, { setHeaders: staticCacheHeaders }));
-app.use(express.static(clientDist, { setHeaders: staticCacheHeaders }));
+// 靜態檔案 (優先)
+app.use(express.static(webOut, { setHeaders: staticCacheHeaders }));
+
+// anime.js 動畫函式庫 (npm 安裝版 UMD bundle，供前台排行榜等動畫使用)
+app.get('/vendor/anime.min.js', (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.sendFile(path.join(__dirname, '../node_modules/animejs/dist/bundles/anime.umd.min.js'));
+});
 
 // anime.js 動畫函式庫 (npm 安裝版 UMD bundle，供前台排行榜等動畫使用)
 app.get('/vendor/anime.min.js', (req, res) => {
@@ -2328,22 +2329,18 @@ app.get('/privacy', (req, res) => {
 });
 
 app.get('/terms', (req, res) => {
-  res.sendFile(path.join(publicDir, 'terms.html'));
+  res.sendFile(path.join(webOut, 'terms', 'index.html'));
 });
 
 app.get(['/guide', '/tutorial'], (req, res) => {
-  res.sendFile(path.join(publicDir, 'guide.html'));
+  res.sendFile(path.join(webOut, 'guide', 'index.html'));
 });
 
-// SPA fallback 路由
+// SPA fallback 路由 (非 /api 開頭的路徑一律回首頁，支援 Next.js client-side routing)
 app.get(/^(?!\/api).*/, (req, res) => {
-  const publicIndex = path.join(publicDir, 'index.html');
-  res.sendFile(publicIndex, (err) => {
-    if (err) {
-      res.sendFile(path.join(clientDist, 'index.html'), (err2) => {
-        if (err2) res.status(404).send('Not Found');
-      });
-    }
+  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  res.sendFile(path.join(webOut, 'index.html'), (err) => {
+    if (err) res.status(404).send('Not Found');
   });
 });
 
