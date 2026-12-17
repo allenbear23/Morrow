@@ -3,7 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
-  <title>隱私權政策與個人資料保護聲明 - 班級智慧提醒系統</title>
+  <title>隱私權政策與個人資料保護聲明 - Morrow</title>
+  <link rel="icon" href="/mo/Mo-Tab.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/foundation.css?v=20261217_vega_1">
+  <link rel="stylesheet" href="/css/fonts.css?v=20261217_vega_1">
   <style>
     :root {
       --primary: #0284c7;
@@ -20,7 +23,7 @@
       padding: 0;
     }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-family: var(--font-sans);
       background-color: var(--bg);
       color: var(--text);
       line-height: 1.75;
@@ -31,7 +34,7 @@
       margin: 0 auto;
       background: var(--card-bg);
       border: 1px solid var(--border);
-      border-radius: 12px;
+      border-radius: var(--radius-md);
       padding: 40px 32px;
       box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
     }
@@ -42,8 +45,8 @@
     }
     .badge {
       display: inline-block;
-      background: #e0f2fe;
-      color: #0369a1;
+      background: color-mix(in srgb, var(--clay) 14%, transparent);
+      color: var(--info);
       font-size: 12px;
       font-weight: 700;
       padding: 4px 10px;
@@ -54,7 +57,7 @@
     h1 {
       font-size: 26px;
       font-weight: 800;
-      color: #0f172a;
+      color: var(--text-primary);
       line-height: 1.35;
       margin-bottom: 8px;
     }
@@ -65,7 +68,7 @@
     h2 {
       font-size: 18px;
       font-weight: 700;
-      color: #0f172a;
+      color: var(--text-primary);
       margin-top: 32px;
       margin-bottom: 12px;
       padding-left: 10px;
@@ -73,26 +76,26 @@
     }
     p {
       font-size: 14.5px;
-      color: #334155;
+      color: var(--text-secondary);
       margin-bottom: 14px;
     }
     ul, ol {
       margin-left: 24px;
       margin-bottom: 16px;
-      color: #334155;
+      color: var(--text-secondary);
       font-size: 14.5px;
     }
     li {
       margin-bottom: 8px;
     }
     .highlight-box {
-      background: #f0f9ff;
-      border: 1px solid #bae6fd;
-      border-radius: 8px;
+      background: color-mix(in srgb, var(--clay) 14%, transparent);
+      border: 1px solid color-mix(in srgb, var(--clay) 14%, transparent);
+      border-radius: var(--radius-sm);
       padding: 16px 20px;
       margin: 18px 0;
       font-size: 14px;
-      color: #0369a1;
+      color: var(--info);
     }
     .table-responsive {
       overflow-x: auto;
@@ -109,9 +112,9 @@
       text-align: left;
     }
     th {
-      background: #f1f5f9;
+      background: var(--bg-secondary);
       font-weight: 700;
-      color: #1e293b;
+      color: var(--text-primary);
     }
     .footer-nav {
       margin-top: 40px;
@@ -127,35 +130,36 @@
       display: inline-flex;
       align-items: center;
       padding: 8px 16px;
-      background: #0f172a;
-      color: #ffffff;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
       text-decoration: none;
       font-size: 13.5px;
       font-weight: 600;
-      border-radius: 6px;
+      border-radius: var(--radius-sm);
       transition: background 0.15s ease;
     }
     .btn:hover {
-      background: #334155;
+      background: var(--text-tertiary);
     }
     .btn-secondary {
-      background: #e2e8f0;
-      color: #1e293b;
+      background: var(--bg-tertiary);
+      color: var(--text-primary);
     }
     .btn-secondary:hover {
-      background: #cbd5e1;
+      background: var(--bg-tertiary);
     }
   </style>
+  <link rel="stylesheet" href="/css/morrow.css?v=20261217_vega_1">
 </head>
 <body>
   <div class="container">
     <div class="header">
       <span class="badge">個資保護合規聲明</span>
       <h1>隱私權政策與個人資料保護聲明</h1>
-      <div class="date-info">版本生效日期：2026 年 9 月 1 日 ｜ 最近更新：2026 年 9 月 25 日</div>
+      <div class="date-info">版本生效日期：2026 年 9 月 1 日 ｜ 最近更新：2026 年 12 月 16 日</div>
     </div>
 
-    <p>歡迎使用「班級智慧提醒系統」（以下簡稱「本系統」或「我們」）。本系統專為校園班級教學日常之課表查詢、考試、作業、攜帶物品提醒與推播通知提供服務。我們重視每一位學生與使用者的個人隱私權，並恪遵中華民國《個人資料保護法》（以下簡稱「個資法」）及相關主管機關法規要求。請您詳細閱讀本政策，以了解我們如何蒐集、處理、利用與保護您的個人資料。</p>
+    <p>歡迎使用「Morrow」（以下簡稱「本系統」或「我們」）。本系統專為校園班級教學日常之課表查詢、考試、作業、攜帶物品提醒與推播通知提供服務。我們重視每一位學生與使用者的個人隱私權，並恪遵中華民國《個人資料保護法》（以下簡稱「個資法」）及相關主管機關法規要求。請您詳細閱讀本政策，以了解我們如何蒐集、處理、利用與保護您的個人資料。</p>
 
     <div class="highlight-box">
       <strong>重點摘要：</strong>本系統為非營利之校園教學輔助工具，僅透過 LINE 官方登入（LIFF）取得必要的帳號基本識別資訊（LINE User ID、顯示暱稱與頭像），<strong>絕不蒐集您的 LINE 密碼、好友名單、私訊聊天內容或信用卡財務資訊</strong>，亦絕不會將您的資料轉售或移轉供第三方商業行銷使用。

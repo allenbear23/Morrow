@@ -21,9 +21,9 @@
       titleEl.innerText = title;
       bodyEl.innerText = message;
       badgeEl.innerText = "確認";
-      badgeEl.style.background = "#f1f5f9";
-      badgeEl.style.color = "#0f172a";
-      badgeEl.style.borderColor = "#0f172a";
+      badgeEl.style.background = "var(--bg-secondary)";
+      badgeEl.style.color = "var(--text-primary)";
+      badgeEl.style.borderColor = "var(--border-primary)";
       cancelBtn.style.display = "inline-block";
       cancelBtn.innerText = "取消";
       okBtn.innerText = "確認";
@@ -79,9 +79,9 @@
       titleEl.innerText = title;
       bodyEl.innerText = message;
       badgeEl.innerText = "通知";
-      badgeEl.style.background = "#0f172a";
-      badgeEl.style.color = "#ffffff";
-      badgeEl.style.borderColor = "#0f172a";
+      badgeEl.style.background = "var(--button-primary-bg)";
+      badgeEl.style.color = "var(--button-primary-fg)";
+      badgeEl.style.borderColor = "var(--border-primary)";
       cancelBtn.style.display = "none";
       okBtn.innerText = "確定";
 
@@ -516,7 +516,7 @@
       if (json.success && Array.isArray(json.data)) {
         if (countEl) countEl.innerText = `(共 ${json.data.length} 位)`;
         if (json.data.length === 0) {
-          box.innerHTML = '<div style="font-size:12px; color:#666; text-align:center; padding:10px;">尚未有已註冊使用者</div>';
+          box.innerHTML = '<div style="font-size:12px; color:var(--text-tertiary); text-align:center; padding:10px;">尚未有已註冊使用者</div>';
           return;
         }
         let html = '';
@@ -524,15 +524,15 @@
           const isAdm = !!u.is_admin;
           const isEnv = !!u.is_env_admin;
           html += `
-            <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid #e2e8f0; font-size:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid var(--border-secondary); font-size:12px;">
               <div>
                 <b>${escapeHtml(u.display_name || '未命名')}</b>
-                <span style="color:#555; margin-left:4px;">(座號: ${u.seat_number != null ? u.seat_number + '號' : '未設'})</span>
-                ${isAdm ? '<span style="background:#000; color:#fff; font-size:10px; padding:1px 4px; margin-left:4px; font-weight:bold;">管理員</span>' : ''}
+                <span style="color:var(--text-tertiary); margin-left:4px;">(座號: ${u.seat_number != null ? u.seat_number + '號' : '未設'})</span>
+                ${isAdm ? '<span style="background:var(--button-primary-bg); color:var(--button-primary-fg); font-size:10px; padding:1px 4px; margin-left:4px; font-weight:bold;">管理員</span>' : ''}
               </div>
               <div style="display:flex; gap:6px;">
-                ${!isEnv ? `<button type="button" class="sec-btn" onclick="toggleAdmin('${escapeHtml(u.user_id)}', ${!isAdm})" style="font-size:11px; padding:2px 8px;">${isAdm ? '取消管理員' : '設為管理員'}</button>` : '<span style="font-size:11px; color:#888;">環境變數</span>'}
-                <button type="button" class="sec-btn" onclick="deleteUser('${escapeHtml(u.user_id)}', '${escapeHtml(u.display_name || '此使用者')}')" style="font-size:11px; padding:2px 8px; color:#dc2626; border-color:#dc2626;">刪除</button>
+                ${!isEnv ? `<button type="button" class="sec-btn" onclick="toggleAdmin('${escapeHtml(u.user_id)}', ${!isAdm})" style="font-size:11px; padding:2px 8px;">${isAdm ? '取消管理員' : '設為管理員'}</button>` : '<span style="font-size:11px; color:var(--text-tertiary);">環境變數</span>'}
+                <button type="button" class="sec-btn" onclick="deleteUser('${escapeHtml(u.user_id)}', '${escapeHtml(u.display_name || '此使用者')}')" style="font-size:11px; padding:2px 8px; color:var(--danger); border-color:var(--danger);">刪除</button>
               </div>
             </div>
           `;
@@ -540,7 +540,7 @@
         box.innerHTML = html;
       }
     } catch (e) {
-      box.innerHTML = '<div style="font-size:12px; color:#dc2626; text-align:center; padding:10px;">載入使用者失敗</div>';
+      box.innerHTML = '<div style="font-size:12px; color:var(--danger); text-align:center; padding:10px;">載入使用者失敗</div>';
     }
   }
 
@@ -624,21 +624,21 @@
         if (st.online || loginStatus === 'logged_in') {
           const uName = st.user?.displayName || st.profile?.displayName || '副帳號';
           badge.innerText = `已登入 (${uName})`;
-          badge.style.background = "#16a34a";
+          badge.style.background = "var(--success)";
         } else if (loginStatus === 'qr_ready') {
           badge.innerText = "等待掃碼登入";
-          badge.style.background = "#d97706";
+          badge.style.background = "var(--warning)";
         } else if (loginStatus === 'logging_in') {
           badge.innerText = "登入中...";
-          badge.style.background = "#2563eb";
+          badge.style.background = "var(--info)";
         } else {
           badge.innerText = "未登入";
-          badge.style.background = "#dc2626";
+          badge.style.background = "var(--danger)";
         }
       }
     } catch (e) {
       badge.innerText = "離線";
-      badge.style.background = "#94a3b8";
+      badge.style.background = "var(--text-tertiary)";
     }
   };
 
@@ -876,10 +876,10 @@
     }
     const hasMid = opt.getAttribute("data-has-mid") === '1';
     if (hasMid) {
-      hint.style.color = "#16a34a";
+      hint.style.color = "var(--success)";
       hint.innerText = `LINE User ID: ${uid} (支援藍字官方 @標註)`;
     } else {
-      hint.style.color = "#dc2626";
+      hint.style.color = "var(--danger)";
       hint.innerText = `此帳號非 LINE U 開頭識別碼，將以純文字標註。`;
     }
   };
@@ -933,7 +933,7 @@
     if (btn) { btn.disabled = true; btn.innerText = "正在由副帳號發送..."; }
     if (feedback) {
       feedback.style.display = "block";
-      feedback.style.color = "#000";
+      feedback.style.color = "var(--text-primary)";
       feedback.innerText = "發送中，請稍候...";
     }
 
@@ -954,18 +954,18 @@
       }
       if (json.success) {
         if (feedback) {
-          feedback.style.color = "#16a34a";
+          feedback.style.color = "var(--success)";
           feedback.innerText = `發送成功！\n目標: ${target}\n訊息 ID: ${json.data?.messageId || '已發送'}${unsendMs > 0 ? ` (${unsendMs/1000} 秒後將自動收回)` : ''}`;
         }
       } else {
         if (feedback) {
-          feedback.style.color = "#dc2626";
+          feedback.style.color = "var(--danger)";
           feedback.innerText = `發送失敗：${json.error || '未知錯誤'}`;
         }
       }
     } catch (err) {
       if (feedback) {
-        feedback.style.color = "#dc2626";
+        feedback.style.color = "var(--danger)";
         feedback.innerText = `連線失敗：${err.message}`;
       }
     } finally {
@@ -1007,7 +1007,7 @@
 
     if (largeDate) largeDate.innerText = "載入中...";
     if (weatherBar) weatherBar.style.display = "none";
-    if (cardBody) cardBody.innerHTML = '<div style="color:#64748b; font-size:12px; text-align:center; padding:16px 0;">載入明日資料中...</div>';
+    if (cardBody) cardBody.innerHTML = '<div style="color:var(--text-tertiary); font-size:12px; text-align:center; padding:16px 0;">載入明日資料中...</div>';
     if (txtContent) txtContent.innerText = "載入明日預覽中...";
 
     try {
@@ -1035,8 +1035,8 @@
         if (data.weather && weatherBar) {
           weatherBar.style.display = "block";
           weatherBar.innerHTML = `
-            <div style="background:#f8fafc; border-radius:8px; padding:8px 10px; border:1px solid #f1f5f9;">
-              <div style="font-size:11.5px; font-weight:700; color:#0f172a; line-height:1.4;">
+            <div style="background:var(--bg-secondary); border-radius:8px; padding:8px 10px; border:1px solid var(--border-tertiary);">
+              <div style="font-size:11.5px; font-weight:700; color:var(--text-primary); line-height:1.4;">
                 ${escapeHtml(data.weather.cityName)} ${escapeHtml(data.weather.condition)} · ${data.weather.tempMin}~${data.weather.tempMax}°C · <span style="color:${data.weather.rainProb >= 40 ? '#0284c7' : '#64748b'};">降雨率 ${data.weather.rainProb}%</span>
               </div>
               ${data.weather.tip ? `<div style="font-size:10.5px; color:${data.weather.rainProb >= 50 ? '#0284c7' : '#64748b'}; margin-top:3px;">${escapeHtml(data.weather.tip)}</div>` : ''}
@@ -1050,13 +1050,13 @@
         let bodyHtml = "";
         if (data.isHoliday) {
           bodyHtml += `
-            <div class="line-flex-exam-banner" style="background:#f1f5f9; padding:8px; font-weight:bold; font-size:12px; margin-bottom:8px; border-radius:4px;">
+            <div class="line-flex-exam-banner" style="background:var(--bg-secondary); padding:8px; font-weight:bold; font-size:12px; margin-bottom:8px; border-radius:4px;">
               明日為 ${escapeHtml(data.holidayName || '國定假日')}，國定假日放假
             </div>
           `;
         } else if (data.exam) {
           bodyHtml += `
-            <div class="line-flex-exam-banner" style="background:#fee2e2; color:#dc2626; padding:8px; font-weight:bold; font-size:12px; margin-bottom:8px; border-radius:4px;">
+            <div class="line-flex-exam-banner" style="background:color-mix(in srgb, var(--danger) 14%, transparent); color:var(--danger); padding:8px; font-weight:bold; font-size:12px; margin-bottom:8px; border-radius:4px;">
               明日為 ${escapeHtml(data.exam.name)}
             </div>
           `;
@@ -1067,7 +1067,7 @@
           classList.forEach((c, idx) => {
             // 第 9 節只顯示「其他事項」，不重複科目名稱
             const classTitle = c.period === 9 ? '其他事項' : `${c.periodName || `第${c.period}節`} ${c.subject || ''}`.trim();
-            const timeStr = c.time ? `<span class="line-flex-class-time" style="font-size:11px; color:#64748b; margin-left:6px; font-weight:normal;">${escapeHtml(c.time)}</span>` : '';
+            const timeStr = c.time ? `<span class="line-flex-class-time" style="font-size:11px; color:var(--text-tertiary); margin-left:6px; font-weight:normal;">${escapeHtml(c.time)}</span>` : '';
 
             let todosHtml = "";
             (c.todos || []).forEach(t => {
@@ -1119,7 +1119,7 @@
             bodyHtml += `
               <div class="line-flex-period-block">
                 <div class="line-flex-period-title" style="display:flex; align-items:center; gap:6px;">
-                  <span style="display:inline-block; width:3px; height:13px; background:#0f172a; border-radius:2px; flex-shrink:0;"></span>
+                  <span style="display:inline-block; width:3px; height:13px; background:var(--button-primary-bg); border-radius:2px; flex-shrink:0;"></span>
                   <span>${escapeHtml(classTitle)}</span>
                   ${timeStr}
                 </div>
@@ -1130,7 +1130,7 @@
           });
         } else if (!data.isHoliday) {
           bodyHtml = `
-            <div class="line-flex-empty-notice" style="background:#f8fafc; border-radius:8px; padding:16px; text-align:center; color:#64748b; font-size:13px;">
+            <div class="line-flex-empty-notice" style="background:var(--bg-secondary); border-radius:8px; padding:16px; text-align:center; color:var(--text-tertiary); font-size:13px;">
               明日無排定待辦事項
             </div>
           `;
@@ -1139,7 +1139,7 @@
         if (cardBody) cardBody.innerHTML = bodyHtml;
       }
     } catch (e) {
-      if (cardBody) cardBody.innerHTML = '<div style="color:#dc2626; font-size:12px; text-align:center; padding:16px 0;">預覽載入失敗</div>';
+      if (cardBody) cardBody.innerHTML = '<div style="color:var(--danger); font-size:12px; text-align:center; padding:16px 0;">預覽載入失敗</div>';
     }
   };
 
@@ -1152,17 +1152,17 @@
     if (mode === 'text') {
       cardCont.style.display = "none";
       txtCont.style.display = "block";
-      cardBtn.style.background = "#fff";
-      cardBtn.style.color = "#000";
-      txtBtn.style.background = "#000";
-      txtBtn.style.color = "#fff";
+      cardBtn.style.background = "var(--bg-raised)";
+      cardBtn.style.color = "var(--text-primary)";
+      txtBtn.style.background = "var(--button-primary-bg)";
+      txtBtn.style.color = "var(--button-primary-fg)";
     } else {
       cardCont.style.display = "block";
       txtCont.style.display = "none";
-      cardBtn.style.background = "#000";
-      cardBtn.style.color = "#fff";
-      txtBtn.style.background = "#fff";
-      txtBtn.style.color = "#000";
+      cardBtn.style.background = "var(--button-primary-bg)";
+      cardBtn.style.color = "var(--button-primary-fg)";
+      txtBtn.style.background = "var(--bg-raised)";
+      txtBtn.style.color = "var(--text-primary)";
     }
   };
 
@@ -1199,7 +1199,7 @@
       if (json.success && Array.isArray(json.data)) {
         loadedSeatReminders = json.data;
         if (loadedSeatReminders.length === 0) {
-          box.innerHTML = '<div style="text-align:center; padding:18px; font-size:12px; color:#666;">尚未設定任何座號提醒項目。點選上方按鈕新增或由 AI 助理直接建立。</div>';
+          box.innerHTML = '<div style="text-align:center; padding:18px; font-size:12px; color:var(--text-tertiary);">尚未設定任何座號提醒項目。點選上方按鈕新增或由 AI 助理直接建立。</div>';
           return;
         }
 
@@ -1227,25 +1227,25 @@
             ? `固定分組: ${(r.current_state && Array.isArray(r.current_state.fixed_groups) ? r.current_state.fixed_groups.length : 0)} 組（每週順延一天） | 時間: ${r.schedule_time} | 星期: ${r.schedule_days}`
             : `座號範圍: ${r.seat_min || 1}~${r.seat_max || 45} 號 | 每次人數: ${r.count_per_time} 人 | 時間: ${r.schedule_time} | 星期: ${r.schedule_days} | 排除: ${r.exclude_seats || '無'}`;
           html += `
-            <div style="border:1.5px solid #000; padding:12px; margin-bottom:10px; background:#fff;">
+            <div style="border:1.5px solid var(--border-primary); padding:12px; margin-bottom:10px; background:var(--bg-raised);">
               <div style="display:flex; justify-content:space-between; align-items:center;">
                 <div>
                   <b style="font-size:14px;">${escapeHtml(r.title)}</b>
-                  <span style="font-size:11px; margin-left:6px; padding:1px 5px; border:1px solid #000; background:#f8fafc;">${modeLabel}</span>
-                  ${r.is_active ? '<span style="font-size:10px; background:#000; color:#fff; padding:1px 4px; margin-left:4px;">啟用中</span>' : '<span style="font-size:10px; color:#666; margin-left:4px;">已暫停</span>'}
+                  <span style="font-size:11px; margin-left:6px; padding:1px 5px; border:1px solid var(--border-primary); background:var(--bg-secondary);">${modeLabel}</span>
+                  ${r.is_active ? '<span style="font-size:10px; background:var(--button-primary-bg); color:var(--button-primary-fg); padding:1px 4px; margin-left:4px;">啟用中</span>' : '<span style="font-size:10px; color:var(--text-tertiary); margin-left:4px;">已暫停</span>'}
                 </div>
                 <div style="display:flex; gap:4px;">
                   <button type="button" class="sec-btn" onclick="openSeatReminderFormModal(${r.id})" style="font-size:11px; padding:2px 8px;">編輯</button>
                   <button type="button" class="sec-btn" onclick="handleTriggerSeatReminder(${r.id})" style="font-size:11px; padding:2px 8px;">立即推播</button>
                   <button type="button" class="sec-btn" onclick="handleResetSeatReminder(${r.id})" style="font-size:11px; padding:2px 8px;">重設進度</button>
-                  <button type="button" class="sec-btn" onclick="handleDeleteSeatReminder(${r.id})" style="font-size:11px; padding:2px 8px; color:#dc2626; border-color:#dc2626;">刪除</button>
+                  <button type="button" class="sec-btn" onclick="handleDeleteSeatReminder(${r.id})" style="font-size:11px; padding:2px 8px; color:var(--danger); border-color:var(--danger);">刪除</button>
                 </div>
               </div>
-              <div style="font-size:12px; color:#444; margin-top:6px;">
+              <div style="font-size:12px; color:var(--text-secondary); margin-top:6px;">
                 ${escapeHtml(r.content || '無職責說明')}
               </div>
-              ${statusDetail ? `<div style="font-size:12px; color:#0f172a; margin-top:5px; background:#f8fafc; border-left:3px solid #000; padding:4px 8px;">${statusDetail}</div>` : ''}
-              <div style="font-size:11px; color:#666; margin-top:4px;">
+              ${statusDetail ? `<div style="font-size:12px; color:var(--text-primary); margin-top:5px; background:var(--bg-secondary); border-left:3px solid var(--border-primary); padding:4px 8px;">${statusDetail}</div>` : ''}
+              <div style="font-size:11px; color:var(--text-tertiary); margin-top:4px;">
                 ${metaLine}
               </div>
             </div>
@@ -1254,7 +1254,7 @@
         box.innerHTML = html;
       }
     } catch (e) {
-      box.innerHTML = '<div style="text-align:center; padding:18px; font-size:12px; color:#dc2626;">載入排程失敗</div>';
+      box.innerHTML = '<div style="text-align:center; padding:18px; font-size:12px; color:var(--danger);">載入排程失敗</div>';
     }
   };
 

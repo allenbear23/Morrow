@@ -3,7 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
-  <title>服務條款與使用者協議 - 班級智慧提醒系統</title>
+  <title>服務條款與使用者協議 - Morrow</title>
+  <link rel="icon" href="/mo/Mo-Tab.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/foundation.css?v=20261217_vega_1">
+  <link rel="stylesheet" href="/css/fonts.css?v=20261217_vega_1">
   <style>
     :root {
       --primary: #0284c7;
@@ -20,7 +23,7 @@
       padding: 0;
     }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-family: var(--font-sans);
       background-color: var(--bg);
       color: var(--text);
       line-height: 1.75;
@@ -31,7 +34,7 @@
       margin: 0 auto;
       background: var(--card-bg);
       border: 1px solid var(--border);
-      border-radius: 12px;
+      border-radius: var(--radius-md);
       padding: 40px 32px;
       box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
     }
@@ -42,8 +45,8 @@
     }
     .badge {
       display: inline-block;
-      background: #f1f5f9;
-      color: #334155;
+      background: var(--bg-secondary);
+      color: var(--text-secondary);
       font-size: 12px;
       font-weight: 700;
       padding: 4px 10px;
@@ -54,7 +57,7 @@
     h1 {
       font-size: 26px;
       font-weight: 800;
-      color: #0f172a;
+      color: var(--text-primary);
       line-height: 1.35;
       margin-bottom: 8px;
     }
@@ -65,7 +68,7 @@
     h2 {
       font-size: 18px;
       font-weight: 700;
-      color: #0f172a;
+      color: var(--text-primary);
       margin-top: 32px;
       margin-bottom: 12px;
       padding-left: 10px;
@@ -73,26 +76,26 @@
     }
     p {
       font-size: 14.5px;
-      color: #334155;
+      color: var(--text-secondary);
       margin-bottom: 14px;
     }
     ul, ol {
       margin-left: 24px;
       margin-bottom: 16px;
-      color: #334155;
+      color: var(--text-secondary);
       font-size: 14.5px;
     }
     li {
       margin-bottom: 8px;
     }
     .warning-box {
-      background: #fffbeb;
-      border: 1px solid #fde68a;
-      border-radius: 8px;
+      background: var(--tomorrow-tint);
+      border: 1px solid color-mix(in srgb, var(--warning) 14%, transparent);
+      border-radius: var(--radius-sm);
       padding: 16px 20px;
       margin: 18px 0;
       font-size: 14px;
-      color: #92400e;
+      color: var(--warning);
     }
     .footer-nav {
       margin-top: 40px;
@@ -108,35 +111,36 @@
       display: inline-flex;
       align-items: center;
       padding: 8px 16px;
-      background: #0f172a;
-      color: #ffffff;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
       text-decoration: none;
       font-size: 13.5px;
       font-weight: 600;
-      border-radius: 6px;
+      border-radius: var(--radius-sm);
       transition: background 0.15s ease;
     }
     .btn:hover {
-      background: #334155;
+      background: var(--text-tertiary);
     }
     .btn-secondary {
-      background: #e2e8f0;
-      color: #1e293b;
+      background: var(--bg-tertiary);
+      color: var(--text-primary);
     }
     .btn-secondary:hover {
-      background: #cbd5e1;
+      background: var(--bg-tertiary);
     }
   </style>
+  <link rel="stylesheet" href="/css/morrow.css?v=20261217_vega_1">
 </head>
 <body>
   <div class="container">
     <div class="header">
       <span class="badge">法律條款與協議</span>
       <h1>服務條款與使用者協議</h1>
-      <div class="date-info">版本生效日期：2026 年 9 月 1 日 ｜ 最近更新：2026 年 9 月 25 日</div>
+      <div class="date-info">版本生效日期：2026 年 9 月 1 日 ｜ 最近更新：2026 年 12 月 16 日</div>
     </div>
 
-    <p>歡迎使用「班級智慧提醒系統」（以下簡稱「本系統」或「本服務」）。本協議係規範您使用本系統課表查詢、課堂待辦管理、AI 事項辨識及 LINE 定時推播提醒等各項功能時之權利與義務。當您存取、瀏覽或透過 LINE 帳號授權登入本系統時，即代表您已完整閱讀、理解並同意受本服務條款所有內容之約束。</p>
+    <p>歡迎使用「Morrow」（以下簡稱「本系統」或「本服務」）。本協議係規範您使用本系統課表查詢、課堂待辦管理、AI 事項辨識及 LINE 定時推播提醒等各項功能時之權利與義務。當您存取、瀏覽或透過 LINE 帳號授權登入本系統時，即代表您已完整閱讀、理解並同意受本服務條款所有內容之約束。</p>
 
     <h2>一、服務性質與定位</h2>
     <p>本系統為專供特定校園班級之非營利性質日常教學輔助工具。主要功能包括：班級專屬課表查詢、跨週次事項排程、個人作業與考試完成狀態標記，以及每日傍晚由 LINE 官方推播機器人發送之隔日事項通知。</p>

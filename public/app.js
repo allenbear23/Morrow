@@ -12,9 +12,9 @@
         titleEl.innerText = title;
         bodyEl.innerText = message;
         badgeEl.innerText = "確認";
-        badgeEl.style.background = "#f1f5f9";
-        badgeEl.style.color = "#0f172a";
-        badgeEl.style.borderColor = "#0f172a";
+        badgeEl.style.background = "var(--bg-secondary)";
+        badgeEl.style.color = "var(--text-primary)";
+        badgeEl.style.borderColor = "var(--border-primary)";
         cancelBtn.style.display = "inline-block";
         cancelBtn.innerText = "取消";
         okBtn.innerText = "確認";
@@ -64,9 +64,9 @@
         titleEl.innerText = title;
         bodyEl.innerText = message;
         badgeEl.innerText = "通知";
-        badgeEl.style.background = "#0f172a";
-        badgeEl.style.color = "#ffffff";
-        badgeEl.style.borderColor = "#0f172a";
+        badgeEl.style.background = "var(--button-primary-bg)";
+        badgeEl.style.color = "var(--button-primary-fg)";
+        badgeEl.style.borderColor = "var(--border-primary)";
         cancelBtn.style.display = "none";
         okBtn.innerText = "確定";
 
@@ -1791,7 +1791,7 @@
             }
           });
 
-          // 若威寶聊天室開啟中且鍵盤彈出，自動滾動對話歷史到底部
+          // 若Mo聊天室開啟中且鍵盤彈出，自動滾動對話歷史到底部
           if (isKeyboardOpen) {
             const chatMessages = document.getElementById("weibaoChatMessages");
             if (chatMessages) {
@@ -2686,16 +2686,16 @@
       if (roleBadge) {
         if (!isUserLoggedIn()) {
           roleBadge.innerText = "未登入";
-          roleBadge.style.background = "#f1f5f9";
-          roleBadge.style.color = "#475569";
+          roleBadge.style.background = "var(--bg-secondary)";
+          roleBadge.style.color = "var(--text-secondary)";
         } else if (isCurrentUserAdmin()) {
           roleBadge.innerText = "管理員";
-          roleBadge.style.background = "#000";
-          roleBadge.style.color = "#fff";
+          roleBadge.style.background = "var(--button-primary-bg)";
+          roleBadge.style.color = "var(--button-primary-fg)";
         } else {
           roleBadge.innerText = "已登入";
-          roleBadge.style.background = "#000";
-          roleBadge.style.color = "#fff";
+          roleBadge.style.background = "var(--button-primary-bg)";
+          roleBadge.style.color = "var(--button-primary-fg)";
         }
       }
       if (seatDisplay) {
@@ -2724,28 +2724,28 @@
         if (isAdmin) {
           if (adminStatusBadge) {
             adminStatusBadge.innerText = "已授權管理員";
-            adminStatusBadge.style.background = "#000";
-            adminStatusBadge.style.color = "#fff";
+            adminStatusBadge.style.background = "var(--button-primary-bg)";
+            adminStatusBadge.style.color = "var(--button-primary-fg)";
           }
           if (adminPortalBtn) {
             const token = getSessionToken();
             adminPortalBtn.innerText = "開啟系統與推播管理後台";
             adminPortalBtn.className = "add-btn";
-            adminPortalBtn.style.background = "#000";
-            adminPortalBtn.style.color = "#fff";
+            adminPortalBtn.style.background = "var(--button-primary-bg)";
+            adminPortalBtn.style.color = "var(--button-primary-fg)";
             adminPortalBtn.href = token ? ("/admin?admin_token=" + encodeURIComponent(token)) : "/admin";
           }
         } else {
           if (adminStatusBadge) {
             adminStatusBadge.innerText = "需管理員權限";
-            adminStatusBadge.style.background = "#f1f5f9";
-            adminStatusBadge.style.color = "#475569";
+            adminStatusBadge.style.background = "var(--bg-secondary)";
+            adminStatusBadge.style.color = "var(--text-secondary)";
           }
           if (adminPortalBtn) {
             adminPortalBtn.innerText = "管理員登入 / 進入管理後台";
             adminPortalBtn.className = "sec-btn";
-            adminPortalBtn.style.background = "#f8fafc";
-            adminPortalBtn.style.color = "#000";
+            adminPortalBtn.style.background = "var(--button-secondary-bg)";
+            adminPortalBtn.style.color = "var(--button-secondary-fg)";
             adminPortalBtn.href = "#";
           }
         }
@@ -3432,7 +3432,7 @@
       if (!listEl) return;
       // 清單顯示全部名次（前 3 名也一併列出，方便一覽）
       if (!fullList || fullList.length === 0) {
-        listEl.innerHTML = `<div class="lb-empty">本週尚無登記事項，快在群組 @威寶 貼訊息登記吧！</div>`;
+        listEl.innerHTML = `<div class="lb-empty">本週尚無登記事項，快在群組 @Mo 貼訊息登記吧！</div>`;
         return;
       }
       const maxPoints = Math.max.apply(null, fullList.map(r => Number(r.points) || 0)) || 1;
@@ -3518,7 +3518,7 @@
       if (!myRow) {
         el.style.display = '';
         el.innerHTML = `<div style="display:flex; justify-content:space-between; width:100%;">
-          <span>你還沒有貢獻紀錄</span><span>在群組 @威寶 登記事項即可獲得分數</span></div>`;
+          <span>你還沒有貢獻紀錄</span><span>在群組 @Mo 登記事項即可獲得分數</span></div>`;
         return;
       }
       el.innerHTML = `<div style="display:flex; justify-content:space-between; width:100%;">
@@ -3568,11 +3568,11 @@
       const len = el.value.length;
       counter.innerText = `${len} / 500 字`;
       if (len >= 500) {
-        counter.style.color = '#ef4444';
+        counter.style.color = 'var(--danger)';
       } else if (len >= 450) {
-        counter.style.color = '#f59e0b';
+        counter.style.color = 'var(--warning)';
       } else {
-        counter.style.color = '#64748b';
+        counter.style.color = 'var(--text-tertiary)';
       }
     }
     window.updateAiCharCounter = updateAiCharCounter;
@@ -3603,7 +3603,7 @@
       const counter = document.getElementById("aiAttachCounter");
       if (!counter) return;
       counter.innerText = `${aiAttachments.length} / ${AI_ATTACH_MAX_COUNT} 個`;
-      counter.style.color = aiAttachments.length >= AI_ATTACH_MAX_COUNT ? '#ef4444' : '#64748b';
+      counter.style.color = aiAttachments.length >= AI_ATTACH_MAX_COUNT ? 'var(--danger)' : 'var(--text-tertiary)';
     }
 
     function renderAiAttachList() {
@@ -3833,7 +3833,7 @@
         if (currentAttachments.length > 0) {
           userHtml += `<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:${text ? '6px' : '0'};">`;
           currentAttachments.forEach(att => {
-            userHtml += `<span style="font-size:11px; padding:2px 6px; background:#fff; border:1px solid #000; color:#000; font-family:inherit;">[附件] ${escapeHtml(att.name)}</span>`;
+            userHtml += `<span style="font-size:11px; padding:2px 6px; background:var(--bg-raised); border:1px solid var(--border-primary); color:var(--text-primary); font-family:inherit;">[附件] ${escapeHtml(att.name)}</span>`;
           });
           userHtml += `</div>`;
         }
@@ -3841,7 +3841,7 @@
         userRow.style.display = "flex";
       }
 
-      // 顯示威寶思考中動畫，並隱藏舊的確認卡片
+      // 顯示Mo思考中動畫，並隱藏舊的確認卡片
       if (typingRow) typingRow.style.display = "flex";
       if (stepConfirm) stepConfirm.style.display = "none";
 
@@ -4002,10 +4002,10 @@
       const allSlots = getAllScheduleSlots();
 
       const catConfig = {
-        exam: { name: '考試', color: '#DC2626', bg: '#FEE2E2' },
-        homework: { name: '作業', color: '#D97706', bg: '#FEF3C7' },
-        bring: { name: '帶東西', color: '#059669', bg: '#D1FAE5' },
-        other: { name: '事項', color: '#475569', bg: '#F1F5F9' }
+        exam: { name: '考試', color: 'var(--danger)', bg: 'color-mix(in srgb, var(--danger) 14%, transparent)' },
+        homework: { name: '作業', color: 'var(--warning)', bg: 'color-mix(in srgb, var(--warning) 14%, transparent)' },
+        bring: { name: '帶東西', color: 'var(--success)', bg: 'color-mix(in srgb, var(--success) 14%, transparent)' },
+        other: { name: '事項', color: 'var(--text-secondary)', bg: 'var(--bg-secondary)' }
       };
 
       aiParsedTasks.forEach((item) => {
@@ -4032,7 +4032,7 @@
         });
 
         const dupWarningHtml = isDup ? `
-        <div style="background:#fffbeb; color:#b45309; border:1px solid #fde68a; padding:5px 9px; border-radius:4px; font-size:12px; font-weight:700; margin-bottom:8px; display:flex; align-items:center; gap:5px;">
+        <div style="background:var(--tomorrow-tint); color:var(--warning); border:1px solid color-mix(in srgb, var(--warning) 14%, transparent); padding:5px 9px; border-radius:4px; font-size:12px; font-weight:700; margin-bottom:8px; display:flex; align-items:center; gap:5px;">
           <span>該項目/時段已存在類似事項：「${escapeHtml(dupCheck.matchedItem.text)}」(已自動取消勾選)</span>
         </div>
       ` : '';
@@ -4047,7 +4047,7 @@
             ${dupWarningHtml}
             <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; margin-bottom:8px;">
               <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                <span class="ai-date-badge" style="background:#e0e7ff; color:#3730a3;">${escapeHtml(item.date || '')} (${escapeHtml(item.day_name || '')}) 第${item.week_num || item.week}週</span>
+                <span class="ai-date-badge" style="background:color-mix(in srgb, var(--clay) 14%, transparent); color:var(--clay-interactive);">${escapeHtml(item.date || '')} (${escapeHtml(item.day_name || '')}) 第${item.week_num || item.week}週</span>
                 <span class="ai-date-badge" style="background:${curCat.bg}; color:${curCat.color}; font-weight:700;">${curCat.name}</span>
               </div>
               <div style="display:flex; align-items:center; gap:4px;">
@@ -4056,18 +4056,18 @@
             </div>
 
             <div style="margin-bottom:8px;">
-              <label style="font-size:12px; font-weight:600; color:#334155; display:block; margin-bottom:3px;">安排至課程或項目：</label>
+              <label style="font-size:12px; font-weight:600; color:var(--text-secondary); display:block; margin-bottom:3px;">安排至課程或項目：</label>
               <select class="ai-slot-selector" id="slot_${item._id}" onchange="updateAiTaskSlot('${item._id}', this)">
                 ${slotOptionsHtml}
               </select>
             </div>
 
             <div>
-              <label style="font-size:12px; font-weight:600; color:#334155; display:block; margin-bottom:3px;">事項內容 (確認或編輯修正)：</label>
+              <label style="font-size:12px; font-weight:600; color:var(--text-secondary); display:block; margin-bottom:3px;">事項內容 (確認或編輯修正)：</label>
               <input type="text" class="input-text" id="text_${item._id}" value="${escapeHtml(cleanContent)}" style="width:100%; box-sizing:border-box; padding:6px 10px; font-size:13px; font-weight:500;" oninput="updateAiTaskText('${item._id}', this.value)" />
             </div>
 
-            ${item.original_text ? `<div style="font-size:11px; color:#64748b; margin-top:4px; font-style:italic;">原文擷取: "${escapeHtml(item.original_text)}"</div>` : ''}
+            ${item.original_text ? `<div style="font-size:11px; color:var(--text-tertiary); margin-top:4px; font-style:italic;">原文擷取: "${escapeHtml(item.original_text)}"</div>` : ''}
           </div>
         </div>
       `;
@@ -4309,22 +4309,22 @@
 
       const steps = [
         {
-          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>',
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>',
           title: '查看全班課表',
           desc: '左右滑動或點選上方「<  >」切換週次，點擊課表格子即可查看該節課的待辦事項與考試提醒。'
         },
         {
-          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
           title: '新增待辦事項',
           desc: '點擊任意課表格子，在彈出視窗中輸入事項內容（考試、作業、帶東西等），全班同學皆可即時看到。需先登入 LINE 帳號。'
         },
         {
-          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
           title: 'LINE 自動提醒',
           desc: '系統每天下午自動將明日課表與事項推播至 LINE 群組，以 Flex Message 卡片呈現，考試、作業、帶東西分色標示。'
         },
         {
-          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
           title: 'AI 貼上快速匯入',
           desc: '點下方工具列「AI 貼上」按鈕，直接貼上班級群組訊息，AI 自動解析考試、作業、帶東西等事項並批次加入課表。'
         }

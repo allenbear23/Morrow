@@ -1,10 +1,13 @@
-const CACHE_NAME = 'smartreminder-cache-v1';
+const CACHE_NAME = 'morrow-cache-v2';
 const STATIC_ASSETS = [
   '/',
   '/style.css',
   '/app.js',
   '/vendor/anime.min.js',
-  '/weibao.jpg',
+  '/css/foundation.css',
+  '/css/fonts.css',
+  '/css/morrow.css',
+  '/mo/Mo-Avatar.svg',
   '/manifest.json'
 ];
 

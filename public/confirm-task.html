@@ -3,13 +3,16 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>核對課堂事項 - 班級課表提醒系統</title>
+  <title>核對課堂事項 - Morrow</title>
   <link rel="preconnect" href="https://static.line-scdn.net">
   <link rel="preconnect" href="https://api.line.me">
   <link rel="dns-prefetch" href="https://static.line-scdn.net">
   <link rel="dns-prefetch" href="https://api.line.me">
   <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js" async defer></script>
   <script src="/vendor/anime.min.js"></script>
+  <link rel="icon" href="/mo/Mo-Tab.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/foundation.css?v=20261217_vega_1">
+  <link rel="stylesheet" href="/css/fonts.css?v=20261217_vega_1">
   <style>
     :root {
       --vvh: 100dvh;
@@ -32,9 +35,9 @@
     }
 
     body {
-      background-color: #f6f6f6;
-      font-family: "DFKai-SB", "BiauKai", "標楷體", "Kaiti TC", "Songti TC", "Noto Serif TC", serif;
-      color: #000;
+      background-color: var(--bg-primary);
+      font-family: var(--font-sans);
+      color: var(--text-primary);
       display: flex;
       justify-content: center;
       align-items: flex-start;
@@ -44,7 +47,7 @@
 
     /* 與首頁一致的外層包裝容器 */
     .schedule-wrapper {
-      background: #fff;
+      background: var(--bg-raised);
       width: 100%;
       max-width: 820px;
       padding: 10px 10px 14px;
@@ -82,14 +85,14 @@
     .seat-badge {
       display: inline-flex;
       align-items: center;
-      background: #ffffff;
-      border: 1px solid #000;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
       padding: 1px 6px;
-      border-radius: 0;
+      border-radius: var(--radius-sm);
       font-size: 12px;
       font-weight: 700;
-      color: #000;
-      font-family: inherit;
+      color: var(--text-primary);
+      font-family: var(--font-sans);
       user-select: none;
     }
 
@@ -97,23 +100,23 @@
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      background: #ffffff;
-      border: 1px solid #000;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
       padding: 1px 6px;
-      border-radius: 0;
+      border-radius: var(--radius-sm);
       font-size: 12px;
-      color: #000;
-      font-family: inherit;
+      color: var(--text-primary);
+      font-family: var(--font-sans);
       user-select: none;
     }
 
     .user-chip-avatar {
       width: 18px;
       height: 18px;
-      border-radius: 0;
+      border-radius: var(--radius-sm);
       object-fit: cover;
       display: block;
-      border: 1px solid #000;
+      border: 1px solid var(--border-primary);
     }
 
     .user-chip-name {
@@ -151,7 +154,7 @@
       font-size: clamp(14px, 3.8vw, 19px);
       letter-spacing: 2px;
       margin-right: 2px;
-      font-family: "Times New Roman", Times, serif;
+      font-family: var(--font-sans);
       font-weight: normal;
     }
 
@@ -160,8 +163,8 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      background: #fff;
-      border: 1px solid #000;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
       padding: 6px 10px;
       font-size: 12.5px;
       flex-wrap: wrap;
@@ -173,22 +176,22 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      background: #fff;
-      border: 1px solid #000;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
       padding: 6px 8px;
       font-size: 12px;
-      font-family: inherit;
-      border-radius: 0;
+      font-family: var(--font-sans);
+      border-radius: var(--radius-sm);
       flex-wrap: wrap;
       gap: 6px;
     }
 
     /* 首頁按鈕體系 */
     .btn-main-black {
-      background: #000;
-      color: #fff;
-      border: 1px solid #000;
-      font-family: inherit;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
+      border: 1px solid var(--border-primary);
+      font-family: var(--font-sans);
       font-size: 13px;
       font-weight: bold;
       padding: 6px 12px;
@@ -198,21 +201,21 @@
     }
 
     .btn-main-black:hover:not(:disabled) {
-      background: #333;
+      background: var(--text-tertiary);
     }
 
     .btn-main-black:disabled {
-      background: #ccc;
-      border-color: #ccc;
-      color: #666;
+      background: var(--bg-tertiary);
+      border-color: var(--border-secondary);
+      color: var(--text-tertiary);
       cursor: not-allowed;
     }
 
     .btn-main-white {
-      background: #fff;
-      color: #000;
-      border: 1px solid #000;
-      font-family: inherit;
+      background: var(--bg-raised);
+      color: var(--text-primary);
+      border: 1px solid var(--border-primary);
+      font-family: var(--font-sans);
       font-size: 13px;
       font-weight: bold;
       padding: 6px 12px;
@@ -226,22 +229,22 @@
     }
 
     .btn-main-white:hover {
-      background: #000;
-      color: #fff;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
     }
 
     .btn-main-danger {
-      background: #fff;
-      color: #b91c1c;
-      border: 1px solid #ef4444;
-      font-family: inherit;
+      background: var(--bg-raised);
+      color: var(--danger);
+      border: 1px solid var(--danger);
+      font-family: var(--font-sans);
       font-size: 12px;
       padding: 2px 6px;
       cursor: pointer;
     }
 
     .btn-main-danger:hover {
-      background: #fee2e2;
+      background: color-mix(in srgb, var(--danger) 14%, transparent);
     }
 
     /* 事項卡片容器 (首頁 ai-task-card 風格) */
@@ -252,8 +255,8 @@
     }
 
     .ai-task-card {
-      background: #fff;
-      border: 1px solid #000;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
       padding: 10px 12px;
       display: flex;
       flex-direction: column;
@@ -263,7 +266,7 @@
 
     .ai-task-card.is-unchecked {
       opacity: 0.45;
-      background: #f8fafc;
+      background: var(--bg-secondary);
     }
 
     .ai-task-top-bar {
@@ -282,7 +285,7 @@
     .task-check-input {
       width: 17px;
       height: 17px;
-      accent-color: #000;
+      accent-color: var(--text-primary);
       cursor: pointer;
     }
 
@@ -293,8 +296,8 @@
 
     /* 課堂選擇槽位 (純課表點選，無任何下拉選單) */
     .slot-display-box {
-      border: 1px solid #000;
-      background: #fafafa;
+      border: 1px solid var(--border-primary);
+      background: var(--bg-secondary);
       padding: 8px 10px;
       display: flex;
       align-items: center;
@@ -307,7 +310,7 @@
     }
 
     .slot-display-box:hover {
-      background: #f1f5f9;
+      background: var(--bg-secondary);
     }
 
     .slot-info-group {
@@ -319,8 +322,8 @@
     }
 
     .slot-pill-week {
-      background: #000;
-      color: #fff;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
       font-size: 11px;
       padding: 1px 6px;
       font-weight: bold;
@@ -328,22 +331,22 @@
 
     .slot-pill-time {
       font-weight: bold;
-      color: #000;
+      color: var(--text-primary);
     }
 
     .slot-pill-subject {
-      background: #fff;
-      border: 1px solid #000;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
       padding: 1px 6px;
       font-size: 12px;
       font-weight: bold;
     }
 
     .btn-pick-schedule {
-      background: #000;
-      color: #fff;
-      border: 1px solid #000;
-      font-family: inherit;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
+      border: 1px solid var(--border-primary);
+      font-family: var(--font-sans);
       font-size: 12px;
       padding: 3px 8px;
       cursor: pointer;
@@ -352,7 +355,7 @@
     }
 
     .btn-pick-schedule:hover {
-      background: #333;
+      background: var(--text-tertiary);
     }
 
     /* ===== 事項閱讀列 (首頁待辦列同款：類別徽章 + 文字) ===== */
@@ -362,20 +365,20 @@
       gap: 6px;
       width: 100%;
       padding: 7px 9px;
-      background: #fff;
-      border: 1.5px solid #cbd5e1;
+      background: var(--bg-raised);
+      border: 1.5px solid var(--border-secondary);
       border-radius: 2px;
       cursor: pointer;
       text-align: left;
-      font-family: inherit;
+      font-family: var(--font-sans);
       font-size: 13.5px;
-      color: #0f172a;
+      color: var(--text-primary);
       box-sizing: border-box;
       transition: border-color 0.1s ease, box-shadow 0.1s ease, transform 0.1s ease;
     }
 
     .task-read-row:hover {
-      border-color: #000;
+      border-color: var(--border-primary);
       box-shadow: 2px 2px 0 #000;
     }
 
@@ -393,7 +396,7 @@
     }
 
     .task-read-empty {
-      color: #94a3b8;
+      color: var(--text-tertiary);
       font-style: italic;
     }
 
@@ -401,10 +404,10 @@
       flex: none;
       font-size: 11px;
       font-weight: 700;
-      color: #64748b;
-      border: 1px solid #e2e8f0;
+      color: var(--text-tertiary);
+      border: 1px solid var(--border-secondary);
       padding: 1px 5px;
-      background: #f8fafc;
+      background: var(--bg-secondary);
       user-select: none;
     }
 
@@ -415,10 +418,10 @@
       gap: 8px;
       width: 100%;
       padding: 8px 10px;
-      background: #f8fafc;
-      border: 2px solid #000;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-primary);
       box-shadow: 2px 2px 0 #000;
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       box-sizing: border-box;
     }
 
@@ -432,7 +435,7 @@
     .todo-edit-cat-label {
       font-size: 12px;
       font-weight: 800;
-      color: #0f172a;
+      color: var(--text-primary);
       margin-right: 2px;
     }
 
@@ -443,44 +446,44 @@
       padding: 3px 8px;
       font-size: 12px;
       font-weight: 700;
-      border: 1.5px solid #cbd5e1;
-      background: #fff;
+      border: 1.5px solid var(--border-secondary);
+      background: var(--bg-raised);
       cursor: pointer;
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       transition: all 0.1s ease;
       user-select: none;
-      color: #475569;
+      color: var(--text-secondary);
     }
 
     .todo-cat-chip:hover {
-      border-color: #000;
-      color: #000;
+      border-color: var(--border-primary);
+      color: var(--text-primary);
     }
 
     .todo-cat-chip.active {
-      border: 2px solid #000 !important;
+      border: 1px solid var(--border-primary) !important;
       box-shadow: 2px 2px 0 #000;
       font-weight: 800;
     }
 
     .todo-cat-chip.active.cat-exam {
-      background: #fee2e2;
-      color: #b91c1c;
+      background: color-mix(in srgb, var(--danger) 14%, transparent);
+      color: var(--danger);
     }
 
     .todo-cat-chip.active.cat-homework {
-      background: #fef3c7;
-      color: #b45309;
+      background: var(--tomorrow-tint);
+      color: var(--warning);
     }
 
     .todo-cat-chip.active.cat-bring {
-      background: #d1fae5;
-      color: #047857;
+      background: color-mix(in srgb, var(--success) 14%, transparent);
+      color: var(--success);
     }
 
     .todo-cat-chip.active.cat-other {
-      background: #f1f5f9;
-      color: #1e293b;
+      background: var(--bg-secondary);
+      color: var(--text-primary);
     }
 
     .todo-edit-input-row {
@@ -495,17 +498,17 @@
       min-width: 0;
       padding: 6px 10px;
       font-size: 13.5px;
-      border: 1.5px solid #000;
-      border-radius: 2px;
+      border: 1px solid var(--border-primary);
+      border-radius: var(--radius-sm);
       box-sizing: border-box;
-      font-family: inherit;
+      font-family: var(--font-sans);
       outline: none;
-      background: #fff;
-      color: #000;
+      background: var(--bg-raised);
+      color: var(--text-primary);
     }
 
     .todo-edit-input:focus {
-      border-color: #000;
+      border-color: var(--border-primary);
       box-shadow: 2px 2px 0 #000;
     }
 
@@ -548,11 +551,11 @@
       display: flex;
       align-items: center;
       gap: 12px;
-      background: #000;
-      color: #fff;
-      border: 3px solid #000;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
+      border: 1px solid var(--border-primary);
       box-shadow: 5px 5px 0 rgba(0, 0, 0, 0.35);
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       padding: 12px 20px 12px 16px;
       opacity: 0;
       max-width: 88vw;
@@ -563,7 +566,7 @@
       width: 30px;
       height: 30px;
       display: block;
-      color: #fff;
+      color: var(--button-primary-fg);
     }
 
     .contrib-burst-text {
@@ -594,8 +597,8 @@
       width: 8px;
       height: 8px;
       margin: -4px 0 0 -4px;
-      background: #fff;
-      border: 1px solid #000;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
       pointer-events: none;
       opacity: 0;
     }
@@ -616,16 +619,16 @@
       display: flex;
       align-items: center;
       gap: 14px;
-      background: #000;
-      color: #fff;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
       padding: 8px 14px;
-      border: 2px solid #000;
+      border: 1px solid var(--border-primary);
       box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.35);
       font-size: 13px;
       font-weight: 600;
       pointer-events: auto;
       animation: toastPopIn 0.15s cubic-bezier(0.16, 1, 0.3, 1);
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       max-width: 90vw;
     }
 
@@ -642,14 +645,14 @@
     }
 
     .undo-toast-btn {
-      background: #fff;
-      color: #000;
-      border: 1.5px solid #000;
+      background: var(--bg-raised);
+      color: var(--text-primary);
+      border: 1px solid var(--border-primary);
       padding: 3px 8px;
       font-size: 12px;
       font-weight: 800;
       cursor: pointer;
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       box-shadow: 1.5px 1.5px 0 #000;
       transition: transform 0.1s ease;
       white-space: nowrap;
@@ -668,7 +671,7 @@
       gap: 10px;
       margin-top: 6px;
       padding-top: 10px;
-      border-top: 1px solid #000;
+      border-top: 1px solid var(--border-primary);
       flex-wrap: wrap;
     }
 
@@ -697,8 +700,8 @@
     }
 
     .modal-content {
-      background: #fff;
-      border: 2px solid #000;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
       width: 100%;
       max-width: 580px;
       padding: 10px 8px;
@@ -715,7 +718,7 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      border-bottom: 2px solid #000;
+      border-bottom: 1px solid var(--border-primary);
       padding-bottom: 6px;
       flex-shrink: 0;
     }
@@ -734,8 +737,8 @@
       overflow-y: auto;
       -webkit-overflow-scrolling: touch;
       touch-action: pan-y;
-      border: 2px solid #000;
-      background: #fff;
+      border: 1px solid var(--border-primary);
+      background: var(--bg-raised);
       position: relative;
     }
 
@@ -743,14 +746,14 @@
       width: 100%;
       border-collapse: collapse;
       table-layout: fixed;
-      background-color: #fff;
+      background-color: var(--bg-raised);
       user-select: none;
       -webkit-user-select: none;
     }
 
     table.schedule-table th,
     table.schedule-table td {
-      border: 1px solid #000;
+      border: 1px solid var(--border-primary);
       text-align: center;
       vertical-align: middle;
       padding: 2px 1px;
@@ -764,21 +767,21 @@
       font-size: clamp(12px, 3.2vw, 15px);
       font-weight: bold;
       height: 38px;
-      background: #fff;
+      background: var(--bg-raised);
     }
 
     .day-header {
       font-size: clamp(13px, 3.4vw, 16px);
       font-weight: bold;
       height: 38px;
-      background: #fff;
+      background: var(--bg-raised);
       padding: 2px 1px !important;
       transition: background 0.15s, color 0.15s;
     }
 
     .day-header.col-selected-day {
-      background: #000 !important;
-      color: #fff !important;
+      background: var(--button-primary-bg) !important;
+      color: var(--button-primary-fg) !important;
     }
 
     .day-header-date {
@@ -786,45 +789,45 @@
       font-weight: normal;
       line-height: 1;
       margin-top: 1px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: var(--font-sans);
     }
 
     .day-header.is-holiday {
-      background: #f3f4f6 !important;
-      color: #dc2626 !important;
+      background: var(--bg-secondary) !important;
+      color: var(--danger) !important;
     }
 
     .day-header.is-holiday .day-header-date {
-      color: #dc2626;
+      color: var(--danger);
     }
 
     .slot-cell.is-holiday {
-      background-color: #f9fafb;
-      color: #9ca3af;
+      background-color: var(--bg-secondary);
+      color: var(--text-tertiary);
       cursor: not-allowed;
     }
 
     .slot-cell.is-holiday .slot-content {
-      color: #9ca3af;
+      color: var(--text-tertiary);
       font-weight: normal;
     }
 
     /* 定期考：表頭與格子標示段考 (課程照常可選) */
     .day-header.is-exam-day {
-      background: #ede9fe !important;
-      color: #6d28d9 !important;
+      background: color-mix(in srgb, var(--clay) 14%, transparent) !important;
+      color: var(--clay-interactive) !important;
     }
 
     .day-header.is-exam-day .day-header-date {
-      color: #6d28d9;
+      color: var(--clay-interactive);
     }
 
     .slot-cell.is-exam-cell {
-      background-color: #f5f3ff;
+      background-color: color-mix(in srgb, var(--clay) 14%, transparent);
     }
 
     .slot-cell.is-exam-cell .slot-content {
-      color: #6d28d9;
+      color: var(--clay-interactive);
       font-weight: normal;
     }
 
@@ -836,9 +839,9 @@
     }
 
     .week-btn {
-      background: #fff;
-      border: 1px solid #000;
-      color: #000;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
+      color: var(--text-primary);
       width: 22px;
       height: 22px;
       display: inline-flex;
@@ -853,23 +856,23 @@
     }
 
     .week-btn:hover:not(:disabled) {
-      background: #000;
-      color: #fff;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
     }
 
     .week-btn:disabled {
-      border-color: #ccc;
-      color: #ccc;
+      border-color: var(--border-secondary);
+      color: var(--text-quaternary);
       cursor: not-allowed;
     }
 
     .week-select {
       font-size: 12.5px;
       font-weight: bold;
-      border: 1px solid #000;
+      border: 1px solid var(--border-primary);
       padding: 1px 4px;
-      background: #fff;
-      color: #000;
+      background: var(--bg-raised);
+      color: var(--text-primary);
       cursor: pointer;
       outline: none;
       height: 22px;
@@ -877,7 +880,7 @@
 
     .week-date-range {
       font-size: 12px;
-      color: #000;
+      color: var(--text-primary);
       font-weight: normal;
       white-space: nowrap;
     }
@@ -885,7 +888,7 @@
     .cell-period {
       font-size: clamp(10px, 2.6vw, 12px);
       font-weight: bold;
-      background: #fafafa;
+      background: var(--bg-secondary);
       padding: 3px 1px !important;
       line-height: 1.15;
     }
@@ -895,22 +898,22 @@
       cursor: pointer;
       font-size: 12px;
       transition: background 0.12s, color 0.12s;
-      background: #fff;
+      background: var(--bg-raised);
     }
 
     .slot-cell:hover,
     .slot-cell:active {
-      background: #f1f5f9;
+      background: var(--bg-secondary);
     }
 
     .slot-cell.is-current-selected {
-      background: #000 !important;
-      color: #fff !important;
+      background: var(--button-primary-bg) !important;
+      color: var(--button-primary-fg) !important;
       font-weight: bold;
     }
 
     .slot-cell.is-current-selected .slot-content {
-      color: #fff !important;
+      color: var(--button-primary-fg) !important;
     }
 
     .slot-content {
@@ -946,7 +949,7 @@
 
     .state-desc {
       font-size: 13px;
-      color: #444;
+      color: var(--text-secondary);
       line-height: 1.6;
     }
 
@@ -984,18 +987,18 @@
       align-items: center;
       gap: 14px;
       padding: 24px 32px;
-      background: #ffffff;
-      border: 2px solid #000;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
       box-shadow: 4px 4px 0 #000;
     }
 
     .auth-spinner-ring {
       width: 40px;
       height: 40px;
-      border: 3.5px solid #e2e8f0;
+      border: 3.5px solid var(--border-secondary);
       border-top-color: #06c755;
       /* LINE 標誌綠 */
-      border-right-color: #000000;
+      border-right-color: var(--border-primary);
       border-radius: 50%;
       animation: authSpin 0.75s linear infinite;
     }
@@ -1013,18 +1016,19 @@
     .auth-loading-text {
       font-size: 14.5px;
       font-weight: 700;
-      color: #000;
+      color: var(--text-primary);
       letter-spacing: 0.5px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: var(--font-sans);
     }
 
     .auth-loading-subtext {
       font-size: 11.5px;
-      color: #64748b;
+      color: var(--text-tertiary);
       margin-top: -4px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: var(--font-sans);
     }
   </style>
+  <link rel="stylesheet" href="/css/morrow.css?v=20261217_vega_1">
 </head>
 <body>
 
@@ -1089,9 +1093,9 @@
       <div class="task-list-section" id="taskListContainer"></div>
 
       <!-- 登記人身分確認條 (純展示不可修改) -->
-      <div class="date-guide-bar" style="background: #fafafa; border: 1px dashed #000; display: flex; justify-content: space-between; align-items: center;">
+      <div class="date-guide-bar" style="background: var(--bg-secondary); border: 1px dashed var(--border-primary); display: flex; justify-content: space-between; align-items: center;">
         <div><strong>登記發布人：</strong><span id="authorPreviewText" style="font-weight: bold;">載入中...</span></div>
-        <div style="font-size: 11.5px; color: #555;">(依登入帳號自動登記)</div>
+        <div style="font-size: 11.5px; color: var(--text-tertiary);">(依登入帳號自動登記)</div>
       </div>
 
       <!-- 底部送出欄 -->
@@ -1099,7 +1103,7 @@
         <button type="button" class="btn-main-danger" id="cancelConfirmBtn" onclick="cancelConfirm()">取消登記</button>
         <a href="/" class="btn-main-white">返回課表首頁</a>
         <button type="button" class="btn-main-black" id="submitConfirmBtn" onclick="submitTasks()">確認將選取項目寫入課表</button>
-        <span id="appVersion" class="footer-version" style="margin:0 10px; font-size:11px; color:#cbd5e1; white-space:nowrap;"></span>
+        <span id="appVersion" class="footer-version" style="margin:0 10px; font-size:11px; color:var(--text-quaternary); white-space:nowrap;"></span>
       </div>
     </div>
   </main>
@@ -1152,8 +1156,8 @@
         </table>
       </div>
 
-      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 4px; padding-top: 6px; border-top: 1px solid #eee;">
-        <div id="pickerSelectionPreview" style="font-size: 12px; font-weight: bold; color: #111;">
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--border-secondary);">
+        <div id="pickerSelectionPreview" style="font-size: 12px; font-weight: bold; color: var(--text-primary);">
           已選擇：載入中...
         </div>
         <div style="display: flex; gap: 6px;">
@@ -1665,7 +1669,7 @@
       container.innerHTML = '';
 
       if (items.length === 0) {
-        container.innerHTML = '<div style="padding: 24px; text-align: center; border: 1px dashed #000; font-size: 13px;">清單中無任何事項，可點擊上方「+ 新增一筆事項」。</div>';
+        container.innerHTML = '<div style="padding: 24px; text-align: center; border: 1px dashed var(--border-primary); font-size: 13px;">清單中無任何事項，可點擊上方「+ 新增一筆事項」。</div>';
         updateSummary();
         return;
       }

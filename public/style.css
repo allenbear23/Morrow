@@ -51,9 +51,9 @@
       overflow-y: auto;
       -webkit-overflow-scrolling: touch;
       touch-action: pan-y pinch-zoom;
-      background-color: #f6f6f6;
-      font-family: "DFKai-SB", "BiauKai", "標楷體", "Kaiti TC", "Songti TC", "Noto Serif TC", serif;
-      color: #000;
+      background-color: var(--bg-primary);
+      font-family: var(--font-sans);
+      color: var(--text-primary);
       display: flex;
       justify-content: center;
       align-items: flex-start;
@@ -64,7 +64,7 @@
     }
 
     .schedule-wrapper {
-      background: #fff;
+      background: var(--bg-raised);
       width: 100%;
       max-width: 820px;
       padding: 10px 10px 10px;
@@ -94,23 +94,23 @@
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      background: #ffffff;
-      border: 1px solid #000;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
       padding: 1px 6px;
-      border-radius: 0;
+      border-radius: var(--radius-sm);
       font-size: 12px;
-      color: #000;
+      color: var(--text-primary);
       cursor: pointer;
-      font-family: inherit;
+      font-family: var(--font-sans);
       user-select: none;
     }
 
     .user-profile-chip:hover {
-      background: #f1f5f9;
+      background: var(--bg-secondary);
     }
 
     .user-profile-chip:active {
-      background: #e2e8f0;
+      background: var(--bg-tertiary);
     }
 
     /* 頭像內的座號區塊：點擊修改座號 (不觸發切換帳號) */
@@ -118,9 +118,9 @@
       display: inline-flex;
       align-items: center;
       padding: 0 4px;
-      border: 1px solid #000;
-      background: #000;
-      color: #fff;
+      border: 1px solid var(--border-primary);
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
       font-size: 11px;
       font-weight: bold;
       line-height: 1.5;
@@ -129,13 +129,13 @@
     }
 
     .user-chip-seat.is-unset {
-      background: #fff;
-      color: #000;
+      background: var(--bg-raised);
+      color: var(--text-primary);
     }
 
     .user-chip-seat:hover {
-      background: #fff;
-      color: #000;
+      background: var(--bg-raised);
+      color: var(--text-primary);
     }
 
     .user-chip-seat:active {
@@ -146,21 +146,21 @@
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      background: #ffffff;
-      border: 1px solid #000;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
       padding: 1px 6px;
-      border-radius: 0;
+      border-radius: var(--radius-sm);
       font-size: 12px;
       font-weight: 700;
-      color: #000;
+      color: var(--text-primary);
       cursor: pointer;
-      font-family: inherit;
+      font-family: var(--font-sans);
       user-select: none;
       transition: background 0.15s ease, transform 0.12s var(--ease-spring);
     }
 
     .seat-badge:hover {
-      background: #f1f5f9;
+      background: var(--bg-secondary);
     }
 
     .seat-badge:active {
@@ -170,20 +170,20 @@
     .user-chip-avatar {
       width: 18px;
       height: 18px;
-      border-radius: 0;
+      border-radius: var(--radius-sm);
       object-fit: cover;
       display: block;
-      border: 1px solid #000;
+      border: 1px solid var(--border-primary);
     }
 
     .user-chip-fallback {
       width: 18px;
       height: 18px;
-      border-radius: 0;
+      border-radius: var(--radius-sm);
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      color: #000;
+      color: var(--text-primary);
     }
 
     .user-chip-name {
@@ -197,36 +197,36 @@
 
     .user-chip-tag {
       font-size: 10px;
-      background: #000;
-      color: #fff;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
       padding: 0 4px;
-      border-radius: 0;
+      border-radius: var(--radius-sm);
       font-weight: normal;
     }
 
     /* 設定按鈕 */
     .small-settings-btn {
-      background: #fff;
-      border: 1px solid #000;
-      color: #000;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
+      color: var(--text-primary);
       font-size: 12px;
       padding: 1px 6px;
       cursor: pointer;
-      border-radius: 0;
-      font-family: inherit;
+      border-radius: var(--radius-sm);
+      font-family: var(--font-sans);
       line-height: 1.2;
       user-select: none;
       transition: all 0.14s var(--ease-spring);
     }
 
     .small-settings-btn:hover {
-      border-color: #000;
-      color: #fff;
-      background: #000;
+      border-color: var(--border-primary);
+      color: var(--button-primary-fg);
+      background: var(--button-primary-bg);
     }
 
     .small-settings-btn:active {
-      background: #333;
+      background: var(--text-tertiary);
       transform: scale(0.94);
     }
 
@@ -265,21 +265,21 @@
       border: none;
       outline: none;
       padding: 4px 8px;
-      border-radius: 10px;
-      color: #334155;
+      border-radius: var(--radius-md);
+      color: var(--text-secondary);
       text-decoration: none;
       cursor: pointer;
       min-width: 48px;
       min-height: 44px;
       transition: background-color 0.15s ease, transform 0.12s var(--ease-spring), color 0.15s ease;
       -webkit-tap-highlight-color: transparent;
-      font-family: inherit;
+      font-family: var(--font-sans);
     }
 
     .bottom-toolbar-item:hover {
       background: rgba(255, 255, 255, 0.5);
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04), inset 0 1px 1px rgba(255, 255, 255, 0.8);
-      color: #000000;
+      color: var(--text-primary);
     }
 
     .bottom-toolbar-item:active {
@@ -309,7 +309,7 @@
       letter-spacing: 0.2px;
     }
 
-    /* 核心亮點按鈕：威寶 (放大圖示置於正中央) */
+    /* 核心亮點按鈕：Mo (放大圖示置於正中央) */
     .bottom-toolbar-hero {
       padding: 0 4px;
       margin-top: -10px;
@@ -327,7 +327,7 @@
       cursor: pointer;
       padding: 0;
       -webkit-tap-highlight-color: transparent;
-      font-family: inherit;
+      font-family: var(--font-sans);
       transition: transform 0.12s var(--ease-spring);
     }
 
@@ -350,8 +350,8 @@
       border-radius: 50%;
       object-fit: cover;
       display: block;
-      border: 2px solid #000000;
-      background: #ffffff;
+      border: 1px solid var(--border-primary);
+      background: var(--bg-raised);
       box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
       transform: translateZ(0);
       will-change: transform;
@@ -369,7 +369,7 @@
     .bottom-toolbar-hero-text {
       font-size: 11px;
       font-weight: 800;
-      color: #000000;
+      color: var(--text-primary);
       margin-top: 2px;
       line-height: 1.1;
       letter-spacing: 0.2px;
@@ -401,7 +401,7 @@
       border: none;
       background: transparent;
       padding: 4px 6px;
-      border-radius: 10px;
+      border-radius: var(--radius-md);
     }
 
     .user-toolbar-avatar-wrap {
@@ -419,7 +419,7 @@
       border-radius: 50%;
       object-fit: cover;
       display: block;
-      border: 1.5px solid #000;
+      border: 1px solid var(--border-primary);
     }
 
     .user-toolbar-avatar-wrap .user-chip-fallback {
@@ -440,13 +440,13 @@
       position: absolute;
       bottom: -3px;
       right: -6px;
-      background: #000;
-      color: #fff;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
       font-size: 8.5px;
       font-weight: 700;
       line-height: 1;
       padding: 1px 3px;
-      border-radius: 4px;
+      border-radius: var(--radius-sm);
       letter-spacing: -0.3px;
       box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
     }
@@ -486,7 +486,7 @@
       font-size: clamp(14px, 3.8vw, 21px);
       letter-spacing: 3px;
       margin-right: 3px;
-      font-family: "Times New Roman", Times, serif;
+      font-family: var(--font-sans);
       font-weight: normal;
     }
 
@@ -495,13 +495,13 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      background: #fff;
-      border: 1px solid #000;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
       padding: 4px 6px;
       margin-bottom: 7px;
       font-size: 12px;
-      font-family: inherit;
-      border-radius: 0;
+      font-family: var(--font-sans);
+      border-radius: var(--radius-sm);
       flex-wrap: wrap;
       gap: 6px;
     }
@@ -510,7 +510,7 @@
       display: flex;
       align-items: center;
       gap: 6px;
-      color: #000;
+      color: var(--text-primary);
       font-size: 12px;
     }
 
@@ -518,23 +518,23 @@
       font-size: 12px;
       font-weight: bold;
       padding: 1px 5px;
-      border: 1px solid #000;
-      background: #fff;
-      color: #000;
-      border-radius: 0;
+      border: 1px solid var(--border-primary);
+      background: var(--bg-raised);
+      color: var(--text-primary);
+      border-radius: var(--radius-sm);
     }
 
     /* 今日輪值指引橫條 */
     .duty-guide-bar {
       display: flex;
       align-items: center;
-      background: #f8fafc;
-      border: 1px solid #000;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-primary);
       padding: 4px 8px;
       margin-bottom: 7px;
       font-size: 12px;
-      font-family: inherit;
-      border-radius: 0;
+      font-family: var(--font-sans);
+      border-radius: var(--radius-sm);
       flex-wrap: wrap;
       gap: 8px;
     }
@@ -543,12 +543,12 @@
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      background: #000;
-      color: #fff;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
       font-weight: 700;
       font-size: 11px;
       padding: 1px 6px;
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       white-space: nowrap;
       flex-shrink: 0;
     }
@@ -558,7 +558,7 @@
       align-items: center;
       gap: 10px;
       flex-wrap: wrap;
-      color: #0f172a;
+      color: var(--text-primary);
       font-size: 12px;
     }
 
@@ -569,30 +569,30 @@
     }
 
     .duty-tag-title {
-      color: #475569;
+      color: var(--text-secondary);
       font-weight: 600;
     }
 
     .duty-tag-names {
-      color: #000;
+      color: var(--text-primary);
       font-weight: 700;
-      background: #fff;
-      border: 1px solid #cbd5e1;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-secondary);
       padding: 1px 5px;
-      border-radius: 3px;
+      border-radius: var(--radius-sm);
     }
 
     .duty-tag-empty {
-      color: #64748b;
+      color: var(--text-tertiary);
       font-size: 11.5px;
     }
 
     .tag-is-current-week,
     .tag-is-next-week,
     .tag-is-other-week {
-      background: #fff;
-      color: #000;
-      border: 1px solid #000;
+      background: var(--bg-raised);
+      color: var(--text-primary);
+      border: 1px solid var(--border-primary);
     }
 
     /* 週次切換器 */
@@ -603,67 +603,67 @@
     }
 
     .week-btn {
-      background: #fff;
-      border: 1px solid #000;
-      color: #000;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
+      color: var(--text-primary);
       width: 22px;
       height: 22px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       cursor: pointer;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: var(--font-sans);
       font-size: 12px;
       font-weight: bold;
       user-select: none;
-      border-radius: 0;
+      border-radius: var(--radius-sm);
       padding: 0;
       transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease;
     }
 
     .week-btn:hover:not(:disabled) {
-      background: #000;
-      color: #fff;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
     }
 
     .week-btn:active:not(:disabled) {
-      background: #333;
-      color: #fff;
+      background: var(--text-tertiary);
+      color: var(--button-primary-fg);
     }
 
     .week-btn:disabled {
-      border-color: #ccc;
-      color: #ccc;
+      border-color: var(--border-secondary);
+      color: var(--text-quaternary);
       cursor: not-allowed;
     }
 
     .week-select {
-      font-family: "DFKai-SB", "BiauKai", "標楷體", serif;
+      font-family: var(--font-sans);
       font-size: clamp(12px, 3.2vw, 14px);
       font-weight: bold;
-      border: 1px solid #000;
+      border: 1px solid var(--border-primary);
       padding: 1px 3px;
-      background: #fff;
-      color: #000;
+      background: var(--bg-raised);
+      color: var(--text-primary);
       cursor: pointer;
       outline: none;
-      border-radius: 0;
+      border-radius: var(--radius-sm);
       height: 22px;
     }
 
     .week-date-range {
       font-size: clamp(11px, 2.8vw, 13px);
-      color: #000;
-      font-family: "Times New Roman", serif;
+      color: var(--text-primary);
+      font-family: var(--font-sans);
       font-weight: normal;
       white-space: nowrap;
       margin-left: 2px;
     }
 
     .week-today-btn {
-      background: #000;
-      color: #fff;
-      border: 1px solid #000;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
+      border: 1px solid var(--border-primary);
       font-size: 11px;
       font-weight: bold;
       padding: 1px 6px;
@@ -672,15 +672,15 @@
       align-items: center;
       justify-content: center;
       cursor: pointer;
-      font-family: inherit;
-      border-radius: 0;
+      font-family: var(--font-sans);
+      border-radius: var(--radius-sm);
       margin-left: 2px;
       user-select: none;
       transition: background-color 0.12s ease;
     }
 
     .week-today-btn:hover {
-      background: #333;
+      background: var(--text-tertiary);
     }
 
     .week-today-btn:active {
@@ -691,14 +691,14 @@
     table.schedule-table {
       width: 100%;
       border-collapse: collapse;
-      border: 2.5px solid #000;
+      border: 2.5px solid var(--border-primary);
       table-layout: fixed;
-      background-color: #fff;
+      background-color: var(--bg-raised);
     }
 
     table.schedule-table th,
     table.schedule-table td {
-      border: 1px solid #000;
+      border: 1px solid var(--border-primary);
       text-align: center;
       vertical-align: middle;
       padding: 2px 1px;
@@ -712,7 +712,7 @@
       font-size: clamp(13px, 3.2vw, 16px);
       font-weight: bold;
       height: clamp(30px, 7vw, 38px);
-      background: #fff;
+      background: var(--bg-raised);
       letter-spacing: 1px;
     }
 
@@ -721,7 +721,7 @@
       position: relative;
       padding: 0 !important;
       height: clamp(40px, 9vw, 54px);
-      background: #fff;
+      background: var(--bg-raised);
     }
 
     .diagonal-header svg {
@@ -764,136 +764,136 @@
       font-size: clamp(14px, 3.8vw, 19px);
       font-weight: bold;
       height: clamp(30px, 7vw, 38px);
-      background: #fff;
+      background: var(--bg-raised);
       position: relative;
     }
 
     /* 今天與明日表頭醒目標示 */
     .day-header.col-today {
-      background-color: #e0e7ff;
-      color: #1e1b4b;
+      background-color: color-mix(in srgb, var(--clay) 14%, transparent);
+      color: var(--clay-interactive);
     }
 
     .day-badge-today {
       display: block;
       font-size: 10px;
-      background: #4338ca;
-      color: #fff;
-      border-radius: 2px;
+      background: var(--button-clay-bg);
+      color: var(--button-primary-fg);
+      border-radius: var(--radius-sm);
       padding: 0 2px;
       margin-top: 1px;
       font-weight: normal;
       line-height: 1.2;
-      font-family: -apple-system, sans-serif;
+      font-family: var(--font-sans);
     }
 
     .day-header.col-tomorrow {
-      background-color: #ecfeff;
+      background-color: color-mix(in srgb, var(--clay) 14%, transparent);
     }
 
     .day-badge-tomorrow {
       display: block;
       font-size: 9.5px;
-      background: #0891b2;
-      color: #fff;
-      border-radius: 2px;
+      background: var(--info);
+      color: var(--button-primary-fg);
+      border-radius: var(--radius-sm);
       padding: 0 2px;
       margin-top: 1px;
       font-weight: normal;
       line-height: 1.2;
-      font-family: -apple-system, sans-serif;
+      font-family: var(--font-sans);
     }
 
     /* 國定假日：表頭整欄灰底並標示放假 */
     .day-header.is-holiday {
-      background-color: #f3f4f6;
-      color: #dc2626;
+      background-color: var(--bg-secondary);
+      color: var(--danger);
     }
 
     .day-badge-holiday {
       display: block;
       font-size: 9.5px;
-      background: #dc2626;
-      color: #fff;
-      border-radius: 2px;
+      background: var(--danger);
+      color: var(--button-primary-fg);
+      border-radius: var(--radius-sm);
       padding: 0 2px;
       margin-top: 1px;
       font-weight: normal;
       line-height: 1.2;
-      font-family: -apple-system, sans-serif;
+      font-family: var(--font-sans);
     }
 
     .day-date {
       font-size: clamp(9px, 2.4vw, 12px);
       font-weight: normal;
-      color: #64748b;
+      color: var(--text-tertiary);
     }
 
     .slot-holiday-label {
       font-size: clamp(9px, 2.2vw, 11px);
       font-weight: bold;
-      color: #dc2626;
+      color: var(--danger);
       line-height: 1.1;
       margin-bottom: 2px;
     }
 
     /* 定期考：表頭整欄標示段考 (課程照常可點擊) */
     .day-header.is-exam-day {
-      background-color: #ede9fe;
-      color: #6d28d9;
+      background-color: color-mix(in srgb, var(--clay) 14%, transparent);
+      color: var(--clay-interactive);
     }
 
     .day-badge-exam {
       display: block;
       font-size: 9.5px;
-      background: #7c3aed;
-      color: #fff;
-      border-radius: 2px;
+      background: var(--button-clay-bg);
+      color: var(--button-primary-fg);
+      border-radius: var(--radius-sm);
       padding: 0 2px;
       margin-top: 1px;
       font-weight: normal;
       line-height: 1.2;
-      font-family: -apple-system, sans-serif;
+      font-family: var(--font-sans);
     }
 
     .slot-exam-label {
       font-size: clamp(9px, 2.2vw, 11px);
       font-weight: bold;
-      color: #7c3aed;
+      color: var(--clay-interactive);
       line-height: 1.1;
       margin-bottom: 2px;
     }
 
     .slot-cell.is-exam-cell {
-      background-color: #f5f3ff;
+      background-color: color-mix(in srgb, var(--clay) 14%, transparent);
     }
 
     .slot-cell.is-exam-cell .slot-content {
       font-weight: normal;
-      color: #6d28d9;
+      color: var(--clay-interactive);
     }
 
     /* 國定假日格子：套用週末邏輯，視為無排定課程 */
     .slot-cell.is-holiday {
-      background-color: #f9fafb;
-      color: #9ca3af;
+      background-color: var(--bg-secondary);
+      color: var(--text-tertiary);
       cursor: not-allowed;
       pointer-events: auto;
     }
 
     .slot-cell.is-holiday:hover {
-      background-color: #f9fafb;
+      background-color: var(--bg-secondary);
     }
 
     .slot-cell.is-holiday:active {
-      background-color: #f9fafb;
+      background-color: var(--bg-secondary);
       transform: none;
     }
 
     .slot-cell.is-holiday .slot-content {
       font-size: clamp(11px, 2.8vw, 15px);
       font-weight: normal;
-      color: #9ca3af;
+      color: var(--text-tertiary);
     }
 
     /* 左側時段與節次 */
@@ -901,7 +901,7 @@
       font-size: clamp(11px, 2.8vw, 15px);
       font-weight: bold;
       line-height: 1.8;
-      background: #fff;
+      background: var(--bg-raised);
       padding: 2px 0 !important;
     }
 
@@ -909,16 +909,16 @@
       font-size: clamp(10.5px, 2.7vw, 14px);
       font-weight: bold;
       line-height: 1.25;
-      background: #fff;
+      background: var(--bg-raised);
       padding: 2px 0 !important;
     }
 
     .cell-time {
-      font-family: "Times New Roman", Times, serif;
+      font-family: var(--font-sans);
       font-size: clamp(9px, 2.3vw, 12.5px);
       font-style: italic;
       line-height: 1.05;
-      background: #fff;
+      background: var(--bg-raised);
       padding: 2px 0 !important;
       white-space: nowrap;
     }
@@ -940,25 +940,25 @@
     }
 
     .slot-cell:hover {
-      background-color: #f1f5f9;
+      background-color: var(--bg-secondary);
     }
 
     .slot-cell:active {
-      background-color: #e2e8f0;
+      background-color: var(--bg-tertiary);
       transform: scale(0.975);
     }
 
     /* 今天的當日格子標示 */
     .slot-cell.col-today-cell {
-      background-color: #f8fafc;
+      background-color: var(--bg-secondary);
     }
 
     .slot-cell.col-today-cell:hover {
-      background-color: #e2e8f0;
+      background-color: var(--bg-tertiary);
     }
 
     .slot-cell.col-today-cell:active {
-      background-color: #cbd5e1;
+      background-color: var(--bg-tertiary);
       transform: scale(0.975);
     }
 
@@ -1001,8 +1001,8 @@
     }
 
     .item-badge {
-      background: #000;
-      color: #fff;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
       font-size: 9.5px;
       min-width: 14px;
       height: 14px;
@@ -1011,7 +1011,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: var(--font-sans);
       font-weight: bold;
       line-height: 1;
       animation: badgeScalePop 0.22s var(--ease-spring-bounce) forwards;
@@ -1019,28 +1019,28 @@
     }
 
     .badge-exam {
-      background-color: #ef4444;
+      background-color: var(--danger);
     }
 
     /* 考試: 紅色 */
     .badge-homework {
-      background-color: #f59e0b;
+      background-color: var(--warning);
     }
 
     /* 作業: 琥珀橘 */
     .badge-bring {
-      background-color: #10b981;
+      background-color: var(--success);
     }
 
     /* 帶東西: 綠色 */
 
     .has-items {
-      background-color: #fdfbe8 !important;
+      background-color: var(--tomorrow-tint) !important;
     }
 
     .has-items:active,
     .has-items:hover {
-      background-color: #f7f0d0 !important;
+      background-color: var(--tomorrow-tint) !important;
     }
 
     /* 底部標示 */
@@ -1053,7 +1053,7 @@
       padding: 0 2px;
     }
 
-    /* 代表色圖例 (黑框實線風格) */
+    /* 代表色圖例 */
     .legend-bar {
       display: flex;
       align-items: center;
@@ -1061,11 +1061,11 @@
       gap: 16px;
       margin-top: 8px;
       padding: 5px 8px;
-      background: #fff;
-      border: 1px solid #000;
-      border-radius: 0;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
+      border-radius: var(--radius-sm);
       font-size: 12px;
-      font-family: inherit;
+      font-family: var(--font-sans);
       user-select: none;
     }
 
@@ -1161,11 +1161,11 @@
 
     @keyframes dateBarFlash {
       0% {
-        background-color: #fef08a;
+        background-color: var(--tomorrow-tint);
       }
 
       100% {
-        background-color: #fff;
+        background-color: var(--bg-raised);
       }
     }
 
@@ -1214,7 +1214,7 @@
       padding: 20px 0;
       overflow-y: auto;
       box-sizing: border-box;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: var(--font-sans);
       animation: overlayFadeIn 0.2s var(--ease-out) forwards;
       touch-action: pan-y;
       overscroll-behavior: contain;
@@ -1225,8 +1225,8 @@
     }
 
     .modal-content {
-      background: #fff;
-      border: 1px solid #000;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
       width: 92%;
       max-width: 480px;
       padding: 16px 14px;
@@ -1234,7 +1234,7 @@
       max-height: calc(var(--vvh, 100dvh) - 30px);
       display: flex;
       flex-direction: column;
-      border-radius: 0;
+      border-radius: var(--radius-sm);
       overflow-y: auto;
       -webkit-overflow-scrolling: touch;
       box-sizing: border-box;
@@ -1253,13 +1253,13 @@
 
     /* ===== 貢獻分數排行榜 ===== */
     .lb-header-badge {
-      background: #000;
-      color: #fff;
-      border-color: #000;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
+      border-color: var(--border-primary);
     }
 
     .lb-subtitle {
-      color: #555;
+      color: var(--text-tertiary);
     }
 
     .lb-body {
@@ -1272,11 +1272,11 @@
       padding: 26px 8px;
       text-align: center;
       font-size: 13px;
-      color: #000;
+      color: var(--text-primary);
     }
 
     .lb-error {
-      color: #dc2626;
+      color: var(--danger);
     }
 
     .lb-tabs {
@@ -1287,34 +1287,34 @@
     }
 
     .lb-tab {
-      border: 1px solid #000;
-      background: #fff;
-      color: #000;
+      border: 1px solid var(--border-primary);
+      background: var(--bg-raised);
+      color: var(--text-primary);
       font-size: 13px;
       font-weight: bold;
       padding: 4px 16px;
       cursor: pointer;
       transition: all 0.15s ease;
-      border-radius: 0;
-      font-family: inherit;
+      border-radius: var(--radius-sm);
+      font-family: var(--font-sans);
       line-height: 1.2;
     }
 
     .lb-tab:hover {
-      background: #000;
-      color: #fff;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
     }
 
     .lb-tab.is-active {
-      background: #000;
-      color: #fff;
-      border-color: #000;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
+      border-color: var(--border-primary);
     }
 
     .lb-meta {
       margin-left: auto;
       font-size: 12px;
-      color: #555;
+      color: var(--text-tertiary);
       white-space: nowrap;
     }
 
@@ -1325,7 +1325,7 @@
       justify-content: center;
       gap: 6px;
       padding: 6px 2px 12px;
-      border-bottom: 1px solid #000;
+      border-bottom: 1px solid var(--border-primary);
       margin-bottom: 10px;
     }
 
@@ -1336,10 +1336,10 @@
     }
 
     .lb-podium-card {
-      border: 1px solid #000;
-      background: #fff;
+      border: 1px solid var(--border-primary);
+      background: var(--bg-raised);
       padding: 8px 6px 6px;
-      border-radius: 0;
+      border-radius: var(--radius-sm);
       position: relative;
     }
 
@@ -1348,21 +1348,21 @@
       font-size: 10px;
       font-weight: bold;
       letter-spacing: 0.5px;
-      color: #fff;
+      color: var(--button-primary-fg);
       padding: 1px 6px;
-      border-radius: 0;
+      border-radius: var(--radius-sm);
       margin-bottom: 5px;
-      border: 1px solid #000;
+      border: 1px solid var(--border-primary);
     }
 
-    .lb-podium-card.r1 .lb-podium-rank { background: #000; }
-    .lb-podium-card.r2 .lb-podium-rank { background: #000; }
-    .lb-podium-card.r3 .lb-podium-rank { background: #000; }
+    .lb-podium-card.r1 .lb-podium-rank { background: var(--button-primary-bg); }
+    .lb-podium-card.r2 .lb-podium-rank { background: var(--button-primary-bg); }
+    .lb-podium-card.r3 .lb-podium-rank { background: var(--button-primary-bg); }
 
     .lb-podium-name {
       font-size: 12.5px;
       font-weight: bold;
-      color: #000;
+      color: var(--text-primary);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -1370,25 +1370,25 @@
 
     .lb-podium-seat {
       font-size: 10.5px;
-      color: #000;
+      color: var(--text-primary);
       margin-top: 1px;
     }
 
     .lb-podium-pts {
       font-size: 18px;
       font-weight: bold;
-      color: #000;
+      color: var(--text-primary);
       margin-top: 4px;
-      font-family: "Times New Roman", Times, serif;
+      font-family: var(--font-sans);
     }
 
     .lb-podium-pts-label {
       font-size: 10px;
-      color: #000;
+      color: var(--text-primary);
     }
 
     .lb-first {
-      background: #fff;
+      background: var(--bg-raised);
       border-width: 2px;
       padding-top: 12px;
     }
@@ -1398,14 +1398,14 @@
     .lb-podium-col.order-3 { order: 3; }
     .lb-podium-col.is-me .lb-podium-name::after {
       content: "（我）";
-      color: #000;
+      color: var(--text-primary);
       font-weight: bold;
     }
 
     /* 排名清單 */
     .lb-list-wrap {
-      border: 1px solid #000;
-      border-radius: 0;
+      border: 1px solid var(--border-primary);
+      border-radius: var(--radius-sm);
       overflow: hidden;
     }
 
@@ -1417,21 +1417,21 @@
       gap: 8px;
       padding: 6px 10px;
       font-size: 13px;
-      font-family: inherit;
+      font-family: var(--font-sans);
     }
 
     .lb-list-header {
-      background: #fff;
-      color: #000;
+      background: var(--bg-raised);
+      color: var(--text-primary);
       font-size: 11px;
       font-weight: bold;
       letter-spacing: 0.5px;
-      border-bottom: 1px solid #000;
+      border-bottom: 1px solid var(--border-primary);
     }
 
     .lb-row {
-      border-top: 1px solid #000;
-      background: #fff;
+      border-top: 1px solid var(--border-primary);
+      background: var(--bg-raised);
     }
 
     .lb-row:first-child {
@@ -1439,7 +1439,7 @@
     }
 
     .lb-row.is-me {
-      background: #f6f6f6;
+      background: var(--bg-primary);
     }
 
     .lb-rank-badge {
@@ -1448,7 +1448,7 @@
       text-align: center;
       font-weight: bold;
       font-size: 12px;
-      color: #000;
+      color: var(--text-primary);
     }
 
     .lb-row.is-top {
@@ -1462,15 +1462,15 @@
     .lb-pts {
       text-align: right;
       font-weight: bold;
-      color: #000;
-      font-family: "Times New Roman", Times, serif;
+      color: var(--text-primary);
+      font-family: var(--font-sans);
     }
 
     .lb-pts-unit {
       font-size: 10px;
-      color: #000;
+      color: var(--text-primary);
       font-weight: bold;
-      font-family: inherit;
+      font-family: var(--font-sans);
     }
 
     .lb-user {
@@ -1484,11 +1484,11 @@
       flex: none;
       font-size: 10.5px;
       font-weight: bold;
-      color: #fff;
-      background: #000;
-      border-radius: 0;
+      color: var(--button-primary-fg);
+      background: var(--button-primary-bg);
+      border-radius: var(--radius-sm);
       padding: 0 5px;
-      border: 1px solid #000;
+      border: 1px solid var(--border-primary);
       line-height: 1.2;
     }
 
@@ -1496,7 +1496,7 @@
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      color: #000;
+      color: var(--text-primary);
     }
 
     .lb-bar-wrap {
@@ -1506,23 +1506,23 @@
 
     .lb-bar {
       height: 4px;
-      background: #f6f6f6;
-      border: 1px solid #000;
-      border-radius: 0;
+      background: var(--bg-primary);
+      border: 1px solid var(--border-primary);
+      border-radius: var(--radius-sm);
       overflow: hidden;
     }
 
     .lb-bar-fill {
       height: 100%;
       width: 0;
-      background: #000;
+      background: var(--button-primary-bg);
       border-radius: 0;
     }
 
     .lb-empty {
       padding: 24px 0;
       text-align: center;
-      color: #000;
+      color: var(--text-primary);
       font-size: 13px;
     }
 
@@ -1533,20 +1533,20 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      background: #fff;
-      border: 1px solid #000;
-      border-radius: 0;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
+      border-radius: var(--radius-sm);
       padding: 8px 10px;
       font-size: 13px;
       font-weight: bold;
-      color: #000;
+      color: var(--text-primary);
     }
 
     /* AI 智慧匯入相關樣式 */
     .ai-magic-btn {
-      background: #000;
-      color: #fff !important;
-      border: 1px solid #000;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg) !important;
+      border: 1px solid var(--border-primary);
       display: inline-flex;
       align-items: center;
       gap: 3px;
@@ -1554,13 +1554,13 @@
     }
 
     .ai-magic-btn:hover {
-      background: #222;
-      color: #fff !important;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg) !important;
     }
 
     .ai-task-card {
-      background: #fff;
-      border: 1px solid #000;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
       margin-bottom: 8px;
       padding: 10px;
       transition: all 0.15s ease;
@@ -1572,7 +1572,7 @@
 
     .ai-task-card.is-unchecked {
       opacity: 0.45;
-      background: #f8fafc;
+      background: var(--bg-secondary);
     }
 
     .ai-task-top-bar {
@@ -1587,18 +1587,18 @@
     .ai-date-badge {
       font-size: 11.5px;
       font-weight: 700;
-      background: #000;
-      color: #fff;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
       padding: 2px 7px;
     }
 
     .ai-slot-selector {
       font-size: 12px;
       padding: 3px 6px;
-      border: 1px solid #000;
-      font-family: inherit;
+      border: 1px solid var(--border-primary);
+      font-family: var(--font-sans);
       font-weight: 600;
-      background: #fff;
+      background: var(--bg-raised);
     }
 
     /* 自訂確認與通知卡片 (取代系統原生彈窗) */
@@ -1613,7 +1613,7 @@
       align-items: center;
       justify-content: center;
       z-index: 2000;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: var(--font-sans);
       animation: overlayFadeIn 0.18s ease forwards;
     }
 
@@ -1659,18 +1659,18 @@
       align-items: center;
       gap: 14px;
       padding: 24px 32px;
-      background: #ffffff;
-      border: 2px solid #000;
-      box-shadow: 4px 4px 0 #000;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
+      box-shadow: var(--shadow-float);
     }
 
     .auth-spinner-ring {
       width: 40px;
       height: 40px;
-      border: 3.5px solid #e2e8f0;
+      border: 3.5px solid var(--border-secondary);
       border-top-color: #06c755;
       /* LINE 標誌綠 */
-      border-right-color: #000000;
+      border-right-color: var(--border-primary);
       border-radius: 50%;
       animation: authSpin 0.75s linear infinite;
     }
@@ -1688,41 +1688,41 @@
     .auth-loading-text {
       font-size: 14.5px;
       font-weight: 700;
-      color: #000;
+      color: var(--text-primary);
       letter-spacing: 0.5px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: var(--font-sans);
     }
 
     .auth-loading-subtext {
       font-size: 11.5px;
-      color: #64748b;
+      color: var(--text-tertiary);
       margin-top: -4px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: var(--font-sans);
     }
 
-    /* 登入卡片遮罩 (黑白直角線框風格，層級最高) */
+    /* 登入卡片遮罩 (層級最高) */
     #loginGateOverlay {
       display: flex;
       z-index: 10001;
     }
 
     #loginGateOverlay .confirm-card {
-      border: 2px solid #000;
-      box-shadow: 4px 4px 0 #000;
-      border-radius: 0;
+      border: 1px solid var(--border-primary);
+      box-shadow: var(--shadow-float);
+      border-radius: var(--radius-sm);
       max-width: 400px;
       width: 90%;
       padding: 24px 20px 20px;
     }
 
     .confirm-card {
-      background: #ffffff;
-      border: 2px solid #0f172a;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
       width: 90%;
       max-width: 420px;
       padding: 18px 20px 16px;
       box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
-      border-radius: 6px;
+      border-radius: var(--radius-sm);
       animation: modalSlideUp 0.22s var(--ease-spring) forwards;
       will-change: transform, opacity;
       transform: translateZ(0);
@@ -1748,7 +1748,7 @@
       display: flex;
       align-items: center;
       gap: 8px;
-      border-bottom: 2px solid #0f172a;
+      border-bottom: 1px solid var(--border-primary);
       padding-bottom: 8px;
       margin-bottom: 12px;
     }
@@ -1756,24 +1756,24 @@
     .confirm-card-badge {
       font-size: 12px;
       padding: 2px 7px;
-      border: 1px solid #0f172a;
+      border: 1px solid var(--border-primary);
       font-weight: bold;
-      background: #f1f5f9;
-      color: #0f172a;
+      background: var(--bg-secondary);
+      color: var(--text-primary);
       letter-spacing: 0.5px;
     }
 
     .confirm-card-title {
       font-size: 15px;
       font-weight: bold;
-      color: #0f172a;
+      color: var(--text-primary);
       flex: 1;
     }
 
     .confirm-card-body {
       font-size: 13.5px;
       line-height: 1.6;
-      color: #1e293b;
+      color: var(--text-primary);
       margin-bottom: 16px;
       white-space: pre-wrap;
       word-break: break-all;
@@ -1786,7 +1786,7 @@
     }
 
     .modal-header {
-      border-bottom: 2px solid #000;
+      border-bottom: 1px solid var(--border-primary);
       padding-bottom: 8px;
       margin-bottom: 10px;
       display: flex;
@@ -1806,20 +1806,20 @@
     .modal-date-tag {
       font-size: 12px;
       padding: 1px 6px;
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       font-weight: bold;
     }
 
     .modal-subtitle {
       font-size: 13.5px;
-      color: #111;
+      color: var(--text-primary);
       margin-top: 3px;
       font-weight: bold;
     }
 
     .modal-week-indicator {
       font-size: 12px;
-      color: #555;
+      color: var(--text-tertiary);
       margin-top: 2px;
     }
 
@@ -1828,17 +1828,17 @@
       border: none;
       font-size: 22px;
       cursor: pointer;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: var(--font-sans);
       padding: 2px 6px;
       line-height: 1;
-      color: #64748b;
-      border-radius: 4px;
+      color: var(--text-tertiary);
+      border-radius: var(--radius-sm);
       transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), color 140ms ease, background-color 140ms ease;
     }
 
     .close-btn:hover {
-      color: #0f172a;
-      background: #f1f5f9;
+      color: var(--text-primary);
+      background: var(--bg-secondary);
     }
 
     .close-btn:active {
@@ -1847,12 +1847,12 @@
 
     /* 防呆提示橫條 (非本週時顯著提示) */
     .modal-warning-bar {
-      background: #fef2f2;
-      border: 1px solid #f87171;
-      color: #991b1b;
+      background: color-mix(in srgb, var(--danger) 14%, transparent);
+      border: 1px solid var(--danger);
+      color: var(--danger);
       padding: 5px 8px;
       font-size: 12px;
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       margin-bottom: 8px;
       font-weight: bold;
       display: none;
@@ -1867,11 +1867,11 @@
     }
 
     .quick-tag-btn {
-      border: 1px solid #000;
+      border: 1px solid var(--border-primary);
       padding: 3px 8px;
       font-size: 12px;
       cursor: pointer;
-      border-radius: 3px;
+      border-radius: var(--radius-sm);
       font-weight: bold;
       transform: translateZ(0);
       will-change: transform;
@@ -1887,27 +1887,27 @@
     }
 
     .tag-exam {
-      background: #fee2e2;
-      color: #b91c1c;
-      border-color: #ef4444;
+      background: color-mix(in srgb, var(--danger) 14%, transparent);
+      color: var(--danger);
+      border-color: var(--danger);
     }
 
     .tag-homework {
-      background: #fef3c7;
-      color: #b45309;
-      border-color: #f59e0b;
+      background: var(--tomorrow-tint);
+      color: var(--warning);
+      border-color: var(--warning);
     }
 
     .tag-bring {
-      background: #d1fae5;
-      color: #047857;
-      border-color: #10b981;
+      background: color-mix(in srgb, var(--success) 14%, transparent);
+      color: var(--success);
+      border-color: var(--success);
     }
 
     .tag-report {
-      background: #f1f5f9;
-      color: #334155;
-      border-color: #94a3b8;
+      background: var(--bg-secondary);
+      color: var(--text-secondary);
+      border-color: var(--border-primary);
     }
 
     .todo-list {
@@ -1923,7 +1923,7 @@
       align-items: center;
       justify-content: space-between;
       padding: 6px 4px;
-      border-bottom: 1px dashed #cbd5e1;
+      border-bottom: 1px dashed var(--border-secondary);
       font-size: 13.5px;
       transition: background 0.15s ease, opacity 0.18s ease;
       gap: 8px;
@@ -1937,7 +1937,7 @@
 
     .todo-item.done span {
       text-decoration: line-through;
-      color: #888;
+      color: var(--text-tertiary);
       transition: color 0.18s ease, text-decoration 0.18s ease;
     }
 
@@ -1967,9 +1967,9 @@
       align-items: center;
       gap: 4px;
       padding: 2px 6px 2px 3px;
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
-      border-radius: 12px;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-secondary);
+      border-radius: var(--radius-md);
       user-select: none;
     }
 
@@ -1979,7 +1979,7 @@
       border-radius: 50%;
       object-fit: cover;
       display: block;
-      background: #e2e8f0;
+      background: var(--bg-tertiary);
     }
 
     .todo-author-avatar-fallback {
@@ -1989,13 +1989,13 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      background: #e2e8f0;
-      color: #475569;
+      background: var(--bg-tertiary);
+      color: var(--text-secondary);
     }
 
     .todo-author-name {
       font-size: 12px;
-      color: #475569;
+      color: var(--text-secondary);
       font-weight: 600;
       max-width: 75px;
       overflow: hidden;
@@ -2019,7 +2019,7 @@
       width: 17px;
       height: 17px;
       cursor: pointer;
-      accent-color: #0f172a;
+      accent-color: var(--text-primary);
       transition: transform 120ms var(--ease-spring);
     }
 
@@ -2034,7 +2034,7 @@
     .type-badge {
       font-size: 12px;
       padding: 2px 6px;
-      border-radius: 3px;
+      border-radius: var(--radius-sm);
       font-weight: bold;
       white-space: nowrap;
       user-select: none;
@@ -2051,19 +2051,19 @@
 
     .delete-btn {
       background: none;
-      border: 1.5px solid #cbd5e1;
-      color: #64748b;
+      border: 1.5px solid var(--border-secondary);
+      color: var(--text-tertiary);
       font-size: 12px;
       padding: 2px 6px;
       cursor: pointer;
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       transition: transform 120ms ease, background-color 120ms ease, border-color 120ms ease, color 120ms ease;
     }
 
     .delete-btn:hover {
-      border-color: #ef4444;
-      color: #ef4444;
-      background-color: #fee2e2;
+      border-color: var(--danger);
+      color: var(--danger);
+      background-color: color-mix(in srgb, var(--danger) 14%, transparent);
     }
 
     .delete-btn:active {
@@ -2072,19 +2072,19 @@
 
     .edit-btn {
       background: none;
-      border: 1.5px solid #cbd5e1;
-      color: #64748b;
+      border: 1.5px solid var(--border-secondary);
+      color: var(--text-tertiary);
       font-size: 12px;
       padding: 2px 6px;
       cursor: pointer;
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       transition: transform 120ms ease, background-color 120ms ease, border-color 120ms ease, color 120ms ease;
     }
 
     .edit-btn:hover {
-      border-color: #3b82f6;
-      color: #3b82f6;
-      background-color: #eff6ff;
+      border-color: var(--info);
+      color: var(--info);
+      background-color: color-mix(in srgb, var(--clay) 14%, transparent);
     }
 
     .edit-btn:active {
@@ -2097,10 +2097,10 @@
       gap: 8px;
       width: 100%;
       padding: 8px 10px;
-      background: #f8fafc;
-      border: 2px solid #000;
-      box-shadow: 2px 2px 0 #000;
-      border-radius: 2px;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-primary);
+      box-shadow: none;
+      border-radius: var(--radius-sm);
       box-sizing: border-box;
     }
 
@@ -2114,7 +2114,7 @@
     .todo-edit-cat-label {
       font-size: 12px;
       font-weight: 800;
-      color: #0f172a;
+      color: var(--text-primary);
       margin-right: 2px;
     }
 
@@ -2125,44 +2125,44 @@
       padding: 3px 8px;
       font-size: 12px;
       font-weight: 700;
-      border: 1.5px solid #cbd5e1;
-      background: #fff;
+      border: 1.5px solid var(--border-secondary);
+      background: var(--bg-raised);
       cursor: pointer;
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       transition: all 0.1s ease;
       user-select: none;
-      color: #475569;
+      color: var(--text-secondary);
     }
 
     .todo-cat-chip:hover {
-      border-color: #000;
-      color: #000;
+      border-color: var(--border-primary);
+      color: var(--text-primary);
     }
 
     .todo-cat-chip.active {
-      border: 2px solid #000 !important;
-      box-shadow: 2px 2px 0 #000;
+      border: 1px solid var(--border-primary) !important;
+      box-shadow: none;
       font-weight: 800;
     }
 
     .todo-cat-chip.active.cat-exam {
-      background: #fee2e2;
-      color: #b91c1c;
+      background: color-mix(in srgb, var(--danger) 14%, transparent);
+      color: var(--danger);
     }
 
     .todo-cat-chip.active.cat-homework {
-      background: #fef3c7;
-      color: #b45309;
+      background: var(--tomorrow-tint);
+      color: var(--warning);
     }
 
     .todo-cat-chip.active.cat-bring {
-      background: #d1fae5;
-      color: #047857;
+      background: color-mix(in srgb, var(--success) 14%, transparent);
+      color: var(--success);
     }
 
     .todo-cat-chip.active.cat-other {
-      background: #f1f5f9;
-      color: #1e293b;
+      background: var(--bg-secondary);
+      color: var(--text-primary);
     }
 
     .todo-edit-input-row {
@@ -2177,18 +2177,18 @@
       min-width: 0;
       padding: 6px 10px;
       font-size: 13.5px;
-      border: 1.5px solid #000;
-      border-radius: 2px;
+      border: 1px solid var(--border-primary);
+      border-radius: var(--radius-sm);
       box-sizing: border-box;
-      font-family: inherit;
+      font-family: var(--font-sans);
       outline: none;
-      background: #fff;
-      color: #000;
+      background: var(--bg-raised);
+      color: var(--text-primary);
     }
 
     .todo-edit-input:focus {
-      border-color: #000;
-      box-shadow: 2px 2px 0 #000;
+      border-color: var(--border-primary);
+      box-shadow: none;
     }
 
     .todo-edit-btns {
@@ -2225,16 +2225,16 @@
       display: flex;
       align-items: center;
       gap: 14px;
-      background: #000;
-      color: #fff;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
       padding: 8px 14px;
-      border: 2px solid #000;
+      border: 1px solid var(--border-primary);
       box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.35);
       font-size: 13px;
       font-weight: 600;
       pointer-events: auto;
       animation: toastPopIn 0.15s cubic-bezier(0.16, 1, 0.3, 1);
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       max-width: 90vw;
     }
 
@@ -2251,19 +2251,19 @@
     }
 
     .undo-toast-btn {
-      background: #fff;
-      color: #000;
-      border: 1.5px solid #000;
+      background: var(--bg-raised);
+      color: var(--text-primary);
+      border: 1px solid var(--border-primary);
       padding: 3px 8px;
       font-size: 12px;
       font-weight: 800;
       cursor: pointer;
-      border-radius: 2px;
-      box-shadow: 1.5px 1.5px 0 #000;
+      border-radius: var(--radius-sm);
+      box-shadow: none;
       transition: transform 0.1s ease;
     }
 
-    /* ===== 威寶 AI 聊天機器人介面 (主流對話框 + 課表黑白學術風格) ===== */
+    /* ===== Mo AI 聊天機器人介面 ===== */
     .weibao-chat-modal {
       width: 95% !important;
       max-width: 620px !important;
@@ -2272,17 +2272,17 @@
       padding: 0 !important;
       display: flex !important;
       flex-direction: column !important;
-      border: 2px solid #000 !important;
-      border-radius: 0 !important;
-      box-shadow: 4px 4px 0 #000 !important;
-      background: #fff !important;
+      border: 1px solid var(--border-primary) !important;
+      border-radius: var(--radius-sm) !important;
+      box-shadow: var(--shadow-float) !important;
+      background: var(--bg-raised) !important;
       overflow: hidden !important;
     }
 
     .weibao-chat-header {
       padding: 10px 14px;
-      border-bottom: 2px solid #000;
-      background: #fff;
+      border-bottom: 1px solid var(--border-primary);
+      background: var(--bg-raised);
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -2309,8 +2309,8 @@
       border-radius: 50%;
       object-fit: cover;
       display: block;
-      border: 1.5px solid #000;
-      background: #fff;
+      border: 1px solid var(--border-primary);
+      background: var(--bg-raised);
     }
 
     .weibao-online-dot {
@@ -2319,8 +2319,8 @@
       right: 0;
       width: 10px;
       height: 10px;
-      background: #10b981;
-      border: 1.5px solid #fff;
+      background: var(--success);
+      border: 1.5px solid var(--bg-raised);
       border-radius: 50%;
     }
 
@@ -2328,12 +2328,12 @@
       font-size: 15px;
       font-weight: 800;
       line-height: 1.2;
-      color: #000;
+      color: var(--text-primary);
     }
 
     .weibao-header-status {
       font-size: 11px;
-      color: #64748b;
+      color: var(--text-tertiary);
       margin-top: 1px;
     }
 
@@ -2344,7 +2344,7 @@
       display: flex;
       flex-direction: column;
       gap: 14px;
-      background: #fafafa;
+      background: var(--bg-secondary);
       -webkit-overflow-scrolling: touch;
     }
 
@@ -2368,26 +2368,26 @@
       border-radius: 50%;
       object-fit: cover;
       display: block;
-      border: 1px solid #000;
+      border: 1px solid var(--border-primary);
       flex-shrink: 0;
-      background: #fff;
+      background: var(--bg-raised);
     }
 
     .weibao-msg-bubble {
-      border: 1.5px solid #000;
-      background: #fff;
-      box-shadow: 2px 2px 0 #000;
+      border: 1px solid var(--border-primary);
+      background: var(--bg-raised);
+      box-shadow: none;
       padding: 10px 12px;
       font-size: 13.5px;
       line-height: 1.6;
-      border-radius: 0;
-      color: #000;
+      border-radius: var(--radius-sm);
+      color: var(--text-primary);
       word-break: break-word;
     }
 
     .weibao-msg-row.msg-user .weibao-msg-bubble {
-      background: #000;
-      color: #fff;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
       box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.25);
     }
 
@@ -2395,7 +2395,7 @@
       font-size: 11px;
       font-weight: 800;
       margin-bottom: 3px;
-      color: #000;
+      color: var(--text-primary);
       letter-spacing: 0.2px;
     }
 
@@ -2405,32 +2405,32 @@
       gap: 6px;
       margin-top: 10px;
       padding-top: 8px;
-      border-top: 1px dashed #cbd5e1;
+      border-top: 1px dashed var(--border-secondary);
     }
 
     .weibao-prompt-chip {
-      background: #f1f5f9;
-      border: 1px solid #000;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-primary);
       padding: 3px 8px;
       font-size: 11.5px;
       font-weight: 700;
-      color: #000;
+      color: var(--text-primary);
       cursor: pointer;
-      font-family: inherit;
-      border-radius: 0;
+      font-family: var(--font-sans);
+      border-radius: var(--radius-sm);
       transition: all 0.12s var(--ease-spring);
     }
 
     .weibao-prompt-chip:hover {
-      background: #000;
-      color: #fff;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
     }
 
     .weibao-prompt-chip:active {
       transform: scale(0.94);
     }
 
-    /* 威寶打字中動畫 */
+    /* Mo打字中動畫 */
     .weibao-typing-indicator {
       display: inline-flex;
       align-items: center;
@@ -2441,7 +2441,7 @@
     .weibao-typing-dot {
       width: 6px;
       height: 6px;
-      background: #000;
+      background: var(--button-primary-bg);
       border-radius: 50%;
       animation: weibaoTypingBounce 1.2s infinite ease-in-out;
     }
@@ -2456,8 +2456,8 @@
 
     /* 底部輸入區域 */
     .weibao-chat-input-area {
-      border-top: 2px solid #000;
-      background: #fff;
+      border-top: 1px solid var(--border-primary);
+      background: var(--bg-raised);
       padding: 8px 12px 10px;
       flex-shrink: 0;
     }
@@ -2474,8 +2474,8 @@
       display: flex;
       align-items: flex-end;
       gap: 6px;
-      border: 1.5px solid #000;
-      background: #fff;
+      border: 1px solid var(--border-primary);
+      background: var(--bg-raised);
       padding: 4px 6px;
     }
 
@@ -2488,15 +2488,15 @@
       background: transparent;
       border: none;
       cursor: pointer;
-      color: #334155;
+      color: var(--text-secondary);
       padding: 0;
-      border-radius: 0;
+      border-radius: var(--radius-sm);
       flex-shrink: 0;
       transition: color 0.12s, transform 0.12s var(--ease-spring);
     }
 
     .weibao-attach-btn:hover {
-      color: #000;
+      color: var(--text-primary);
     }
 
     .weibao-attach-btn:active {
@@ -2508,14 +2508,14 @@
       border: none;
       outline: none;
       resize: none;
-      font-family: inherit;
+      font-family: var(--font-sans);
       font-size: 16px !important; /* 確保 iOS Safari 聚焦時絕不強制全螢幕放大走位 */
       line-height: 1.45;
       max-height: 90px;
       min-height: 24px;
       padding: 4px 4px;
       background: transparent;
-      color: #000;
+      color: var(--text-primary);
     }
 
     .weibao-send-btn {
@@ -2524,18 +2524,18 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      background: #000;
-      color: #fff;
-      border: 1px solid #000;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
+      border: 1px solid var(--border-primary);
       cursor: pointer;
       padding: 0;
-      border-radius: 0;
+      border-radius: var(--radius-sm);
       flex-shrink: 0;
       transition: background-color 0.12s, transform 0.12s var(--ease-spring);
     }
 
     .weibao-send-btn:hover {
-      background: #262626;
+      background: var(--button-primary-bg);
     }
 
     .weibao-send-btn:active {
@@ -2543,8 +2543,8 @@
     }
 
     .weibao-send-btn:disabled {
-      background: #cbd5e1;
-      border-color: #cbd5e1;
+      background: var(--bg-tertiary);
+      border-color: var(--border-secondary);
       cursor: not-allowed;
     }
 
@@ -2554,7 +2554,7 @@
       align-items: center;
       margin-top: 4px;
       font-size: 11px;
-      color: #64748b;
+      color: var(--text-tertiary);
       min-height: 22px;
       transition: all 0.18s ease;
     }
@@ -2567,9 +2567,9 @@
       display: none !important;
     }
 
-    /* ===== AI 附件上傳 (首頁黑白直角風格) ===== */
+    /* ===== AI 附件上傳 ===== */
     #aiAttachDropzone.is-dragover {
-      background: #f1f5f9;
+      background: var(--bg-secondary);
       border-style: solid;
     }
 
@@ -2578,8 +2578,8 @@
       align-items: center;
       gap: 8px;
       padding: 5px 6px;
-      border: 1px solid #000;
-      background: #fff;
+      border: 1px solid var(--border-primary);
+      background: var(--bg-raised);
       font-size: 12px;
     }
 
@@ -2588,14 +2588,14 @@
       width: 34px;
       height: 34px;
       object-fit: cover;
-      border: 1px solid #000;
-      background: #f6f6f6;
+      border: 1px solid var(--border-primary);
+      background: var(--bg-primary);
       display: flex;
       align-items: center;
       justify-content: center;
       font-size: 9px;
       font-weight: bold;
-      color: #000;
+      color: var(--text-primary);
     }
 
     .ai-attach-info {
@@ -2611,12 +2611,12 @@
       text-overflow: ellipsis;
       white-space: nowrap;
       font-weight: bold;
-      color: #000;
+      color: var(--text-primary);
     }
 
     .ai-attach-meta {
       font-size: 10.5px;
-      color: #64748b;
+      color: var(--text-tertiary);
     }
 
     .ai-attach-remove {
@@ -2626,9 +2626,9 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      background: #fff;
-      border: 1px solid #000;
-      color: #000;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
+      color: var(--text-primary);
       font-size: 15px;
       line-height: 1;
       cursor: pointer;
@@ -2636,15 +2636,15 @@
     }
 
     .ai-attach-remove:hover {
-      background: #000;
-      color: #fff;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
     }
 
     .ai-attach-remove:active {
       transform: scale(0.92);
     }
 
-    /* ===== 貢獻分數增加動畫 (首頁黑白直角風格) ===== */
+    /* ===== 貢獻分數增加動畫 ===== */
     #contribBurstLayer {
       position: fixed;
       top: 0;
@@ -2660,7 +2660,7 @@
       justify-content: center;
       gap: 10px;
       pointer-events: none;
-      font-family: inherit;
+      font-family: var(--font-sans);
     }
 
     .contrib-burst {
@@ -2668,11 +2668,11 @@
       display: flex;
       align-items: center;
       gap: 12px;
-      background: #000;
-      color: #fff;
-      border: 3px solid #000;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
+      border: 1px solid var(--border-primary);
       box-shadow: 5px 5px 0 rgba(0, 0, 0, 0.35);
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       padding: 12px 20px 12px 16px;
       opacity: 0;
       max-width: 88vw;
@@ -2683,7 +2683,7 @@
       width: 30px;
       height: 30px;
       display: block;
-      color: #fff;
+      color: var(--button-primary-fg);
     }
 
     .contrib-burst-icon path,
@@ -2710,7 +2710,7 @@
       font-size: 26px;
       font-weight: 800;
       line-height: 1.1;
-      font-family: "Times New Roman", Times, serif;
+      font-family: var(--font-sans);
       letter-spacing: 0.5px;
     }
 
@@ -2731,8 +2731,8 @@
       width: 8px;
       height: 8px;
       margin: -4px 0 0 -4px;
-      background: #fff;
-      border: 1px solid #000;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
       pointer-events: none;
       opacity: 0;
     }
@@ -2752,7 +2752,7 @@
     }
 
     .empty-msg {
-      color: #888;
+      color: var(--text-tertiary);
       text-align: center;
       padding: 16px 0;
       font-size: 13px;
@@ -2767,43 +2767,43 @@
       flex: 1;
       padding: 7px 9px;
       font-size: 13.5px;
-      border: 1.5px solid #000;
+      border: 1px solid var(--border-primary);
       outline: none;
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
     }
 
     .add-btn {
       padding: 7px 14px;
-      background: #000;
-      color: #fff;
-      border: 1.5px solid #000;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
+      border: 1px solid var(--border-primary);
       font-size: 13.5px;
       cursor: pointer;
       font-weight: bold;
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       white-space: nowrap;
       transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease;
     }
 
     .add-btn:active {
-      background: #222;
+      background: var(--button-primary-bg);
       transform: scale(0.97);
     }
 
     .sec-btn {
       padding: 7px 12px;
-      background: #fff;
-      color: #000;
-      border: 1px solid #000;
+      background: var(--bg-raised);
+      color: var(--text-primary);
+      border: 1px solid var(--border-primary);
       font-size: 13px;
       cursor: pointer;
       font-weight: bold;
-      border-radius: 2px;
+      border-radius: var(--radius-sm);
       transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease;
     }
 
     .sec-btn:hover {
-      background: #f0f0f0;
+      background: var(--bg-secondary);
     }
 
     .sec-btn:active {
@@ -2812,25 +2812,25 @@
 
     /* LINE 訊息預覽框與卡片視覺 */
     .line-preview-box {
-      background-color: #f1f5f9;
-      border: 1px solid #cbd5e1;
+      background-color: var(--bg-secondary);
+      border: 1px solid var(--border-secondary);
       border-radius: 4px;
       padding: 10px;
       margin: 8px 0;
     }
 
     .line-msg-bubble {
-      background: #fff;
-      border: 1px solid #e2e8f0;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-secondary);
       border-radius: 4px;
       padding: 10px;
       font-size: 12.5px;
       white-space: pre-wrap;
       line-height: 1.45;
-      color: #1e293b;
+      color: var(--text-primary);
       max-height: 240px;
       overflow-y: auto;
-      font-family: monospace;
+      font-family: var(--font-mono);
     }
 
     .line-chat-bg {
@@ -2843,18 +2843,18 @@
     }
 
     .line-flex-card {
-      background: #ffffff;
+      background: var(--bg-raised);
       border-radius: 12px;
       overflow: hidden;
       width: 100%;
       max-width: 360px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Microsoft JhengHei", sans-serif;
+      font-family: var(--font-sans);
       padding: 18px 16px;
       border: 1px solid rgba(0, 0, 0, 0.06);
     }
 
     .line-flex-header-clean {
-      border-bottom: 2px solid #0f172a;
+      border-bottom: 1px solid var(--border-primary);
       padding-bottom: 12px;
       margin-bottom: 16px;
     }
@@ -2862,7 +2862,7 @@
     .line-flex-large-date {
       font-size: 24px;
       font-weight: 800;
-      color: #0f172a;
+      color: var(--text-primary);
       letter-spacing: -0.5px;
       line-height: 1.25;
     }
@@ -2879,14 +2879,14 @@
     .line-flex-period-title {
       font-size: 17px;
       font-weight: 800;
-      color: #0f172a;
+      color: var(--text-primary);
       margin-bottom: 8px;
       display: block;
     }
 
     .line-flex-separator {
       height: 1px;
-      background: #e2e8f0;
+      background: var(--bg-tertiary);
       margin: 16px 0;
     }
 
@@ -2914,7 +2914,7 @@
     .line-flex-todo-text {
       font-size: 14px;
       font-weight: bold;
-      color: #1e293b;
+      color: var(--text-primary);
       word-break: break-all;
       line-height: 1.4;
     }
@@ -2923,12 +2923,12 @@
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      background: #f1f5f9;
-      border: 1px solid #e2e8f0;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-secondary);
       border-radius: 10px;
       padding: 1px 6px 1px 3px;
       font-size: 12px;
-      color: #475569;
+      color: var(--text-secondary);
       margin-left: auto;
       flex-shrink: 0;
     }
@@ -2946,7 +2946,7 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      color: #64748b;
+      color: var(--text-tertiary);
     }
 
     /* LINE 登入按鈕 */
@@ -2954,8 +2954,8 @@
       width: 100%;
       padding: 11px 16px;
       background: #06C755;
-      color: #ffffff;
-      border: 2px solid #000;
+      color: var(--button-primary-fg);
+      border: 1px solid var(--border-primary);
       border-radius: 0;
       font-size: 14.5px;
       font-weight: 700;
@@ -2964,8 +2964,8 @@
       align-items: center;
       justify-content: center;
       gap: 8px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", sans-serif;
-      box-shadow: 2px 2px 0 #000;
+      font-family: var(--font-sans);
+      box-shadow: none;
       transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease;
       user-select: none;
     }
@@ -2982,30 +2982,30 @@
 
     .line-flex-empty-notice {
       text-align: center;
-      color: #94a3b8;
+      color: var(--text-tertiary);
       font-size: 14px;
       padding: 24px 0;
     }
 
     .line-flex-exam-banner {
-      background: #fef2f2;
-      border: 1px solid #fecaca;
+      background: color-mix(in srgb, var(--danger) 14%, transparent);
+      border: 1px solid color-mix(in srgb, var(--danger) 14%, transparent);
       border-radius: 8px;
       padding: 10px 12px;
       text-align: center;
-      color: #dc2626;
+      color: var(--danger);
       font-size: 14px;
       font-weight: 700;
       margin-bottom: 12px;
     }
 
     .line-flex-countdown {
-      background: #f5f3ff;
-      border: 1px solid #ddd6fe;
+      background: color-mix(in srgb, var(--clay) 14%, transparent);
+      border: 1px solid color-mix(in srgb, var(--clay) 14%, transparent);
       border-radius: 8px;
       padding: 10px 12px;
       text-align: center;
-      color: #6d28d9;
+      color: var(--clay-interactive);
       font-size: 13.5px;
       font-weight: 700;
       margin-top: 16px;
@@ -3021,7 +3021,7 @@
       font-size: 12px;
       font-weight: 700;
       margin-bottom: 4px;
-      color: #334155;
+      color: var(--text-secondary);
       letter-spacing: 0.2px;
     }
 
@@ -3029,12 +3029,12 @@
       width: 100%;
       height: 32px;
       padding: 4px 6px;
-      border: 1px solid #000;
-      background: #ffffff;
+      border: 1px solid var(--border-primary);
+      background: var(--bg-raised);
       font-size: 13px;
-      border-radius: 0;
-      color: #000;
-      font-family: inherit;
+      border-radius: var(--radius-sm);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
       box-sizing: border-box;
       outline: none;
     }
@@ -3048,7 +3048,7 @@
     }
 
     .form-control:focus {
-      border-color: #000;
+      border-color: var(--border-primary);
     }
 
     .settings-grid-row {
@@ -3092,7 +3092,7 @@
         padding-top: 6px !important;
       }
 
-      /* 手機端威寶 AI 聊天室原生滿版與鍵盤自適應 */
+      /* 手機端Mo AI 聊天室原生滿版與鍵盤自適應 */
       #aiImportModal {
         padding: 0 !important;
         align-items: stretch !important;
@@ -3105,7 +3105,7 @@
         height: 100% !important;
         max-height: 100% !important;
         border: none !important;
-        border-radius: 0 !important;
+        border-radius: var(--radius-sm) !important;
         box-shadow: none !important;
       }
 
@@ -3125,7 +3125,7 @@
         width: 100% !important;
         max-width: 100% !important;
         border-radius: 14px 14px 0 0 !important;
-        border: 2px solid #000 !important;
+        border: 1px solid var(--border-primary) !important;
         border-bottom: none !important;
         box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.35) !important;
         position: relative !important;
@@ -3136,7 +3136,7 @@
         overscroll-behavior: contain !important;
         -webkit-overflow-scrolling: touch !important;
         padding: 14px 14px calc(14px + env(safe-area-inset-bottom, 8px)) !important;
-        background: #fff !important;
+        background: var(--bg-raised) !important;
         display: flex !important;
         flex-direction: column !important;
       }
@@ -3161,8 +3161,8 @@
         flex-shrink: 0 !important;
         margin-top: auto;
         padding-top: 8px;
-        border-top: 1px dashed #cbd5e1;
-        background: #fff;
+        border-top: 1px dashed var(--border-secondary);
+        background: var(--bg-raised);
         position: sticky;
         bottom: 0;
         z-index: 5;
@@ -3207,7 +3207,7 @@
       .todo-author-name {
         display: inline-block;
         font-size: 11px;
-        color: #475569;
+        color: var(--text-secondary);
         font-weight: 600;
         max-width: 65px;
         overflow: hidden;
@@ -3347,15 +3347,15 @@
       align-items: center;
       justify-content: center;
       z-index: 20000;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: var(--font-sans);
       animation: overlayFadeIn 0.18s ease forwards;
       touch-action: none;
     }
 
     .onboarding-card {
-      background: #fff;
-      border: 2px solid #000;
-      box-shadow: 4px 4px 0 #000;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
+      box-shadow: var(--shadow-float);
       width: 92%;
       max-width: 380px;
       padding: 0;
@@ -3364,8 +3364,8 @@
     }
 
     .onboarding-header {
-      background: #000;
-      color: #fff;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
       padding: 14px 18px;
       display: flex;
       justify-content: space-between;
@@ -3380,7 +3380,7 @@
 
     .onboarding-step-indicator {
       font-size: 12px;
-      color: #aaa;
+      color: var(--text-tertiary);
       font-weight: 500;
     }
 
@@ -3391,12 +3391,12 @@
     .onboarding-icon {
       width: 48px;
       height: 48px;
-      border: 2px solid #000;
+      border: 1px solid var(--border-primary);
       display: flex;
       align-items: center;
       justify-content: center;
       margin-bottom: 14px;
-      background: #f8fafc;
+      background: var(--bg-secondary);
     }
 
     .onboarding-icon svg {
@@ -3407,7 +3407,7 @@
     .onboarding-title {
       font-size: 17px;
       font-weight: 700;
-      color: #000;
+      color: var(--text-primary);
       margin-bottom: 8px;
       letter-spacing: 0.3px;
     }
@@ -3415,7 +3415,7 @@
     .onboarding-desc {
       font-size: 13.5px;
       line-height: 1.65;
-      color: #334155;
+      color: var(--text-secondary);
       margin-bottom: 0;
     }
 
@@ -3435,13 +3435,13 @@
     .onboarding-dot {
       width: 8px;
       height: 8px;
-      border: 1.5px solid #000;
-      background: #fff;
+      border: 1px solid var(--border-primary);
+      background: var(--bg-raised);
       transition: background 0.2s;
     }
 
     .onboarding-dot.active {
-      background: #000;
+      background: var(--button-primary-bg);
     }
 
     .onboarding-actions {
@@ -3453,28 +3453,28 @@
       font-size: 13px;
       font-weight: 600;
       padding: 7px 16px;
-      border: 2px solid #000;
+      border: 1px solid var(--border-primary);
       cursor: pointer;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: var(--font-sans);
       transition: background 0.15s, color 0.15s;
     }
 
     .onboarding-btn-skip {
-      background: #fff;
-      color: #000;
+      background: var(--bg-raised);
+      color: var(--text-primary);
     }
 
     .onboarding-btn-skip:hover {
-      background: #f1f5f9;
+      background: var(--bg-secondary);
     }
 
     .onboarding-btn-next {
-      background: #000;
-      color: #fff;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
     }
 
     .onboarding-btn-next:hover {
-      background: #1e293b;
+      background: var(--button-primary-bg);
     }
 
     /* 法律聲明與頁尾樣式 */
@@ -3482,9 +3482,9 @@
       margin-top: 28px;
       padding-top: 20px;
       padding-bottom: 24px;
-      border-top: 1px solid #e2e8f0;
+      border-top: 1px solid var(--border-secondary);
       text-align: center;
-      color: #64748b;
+      color: var(--text-tertiary);
       font-size: 12.5px;
       line-height: 1.6;
     }
@@ -3493,9 +3493,9 @@
       margin-top: 24px;
       padding-top: 14px;
       padding-bottom: 4px;
-      border-top: 1px solid #e2e8f0;
+      border-top: 1px solid var(--border-secondary);
       text-align: center;
-      color: #64748b;
+      color: var(--text-tertiary);
       font-size: 11.5px;
       line-height: 1.6;
     }
@@ -3511,11 +3511,11 @@
 
     .settings-modal-footer .footer-copy {
       font-size: 11px;
-      color: #94a3b8;
+      color: var(--text-tertiary);
     }
 
     .settings-modal-footer a {
-      color: #64748b;
+      color: var(--text-tertiary);
       text-decoration: none;
       font-weight: 500;
       font-size: 11.5px;
@@ -3523,19 +3523,19 @@
     }
 
     .settings-modal-footer a:hover {
-      color: #0f172a;
+      color: var(--text-primary);
       text-decoration: underline;
     }
 
     .app-footer a {
-      color: #475569;
+      color: var(--text-secondary);
       text-decoration: none;
       font-weight: 600;
       transition: color 0.15s;
     }
 
     .app-footer a:hover {
-      color: #0284c7;
+      color: var(--info);
       text-decoration: underline;
     }
 
@@ -3549,31 +3549,31 @@
     }
 
     .footer-sep {
-      color: #cbd5e1;
+      color: var(--text-quaternary);
     }
 
     .footer-copy {
       font-size: 11.5px;
-      color: #94a3b8;
+      color: var(--text-tertiary);
     }
 
     .footer-version {
       margin-left: 8px;
       font-size: 10.5px;
-      color: #cbd5e1;
+      color: var(--text-quaternary);
       font-variant-numeric: tabular-nums;
     }
 
     .login-gate-legal {
       font-size: 11.5px;
-      color: #64748b;
+      color: var(--text-tertiary);
       line-height: 1.5;
       margin-top: 10px;
       text-align: center;
     }
 
     .login-gate-legal a {
-      color: #0284c7;
+      color: var(--info);
       text-decoration: underline;
     }
 
@@ -3581,7 +3581,7 @@
     .settings-tabs {
       display: flex;
       gap: 6px;
-      border-bottom: 2px solid #000;
+      border-bottom: 1px solid var(--border-primary);
       margin-bottom: 16px;
       padding-bottom: 2px;
     }
@@ -3592,7 +3592,7 @@
       padding: 7px 14px;
       font-size: 13px;
       font-weight: 700;
-      color: #64748b;
+      color: var(--text-tertiary);
       cursor: pointer;
       border-radius: 4px 4px 0 0;
       display: inline-flex;
@@ -3602,29 +3602,29 @@
     }
 
     .settings-tab-btn:hover {
-      color: #0f172a;
-      background: #f1f5f9;
+      color: var(--text-primary);
+      background: var(--bg-secondary);
     }
 
     .settings-tab-btn.active {
-      color: #fff;
-      background: #000;
-      border: 1px solid #000;
+      color: var(--button-primary-fg);
+      background: var(--button-primary-bg);
+      border: 1px solid var(--border-primary);
     }
 
     /* 客製化座號提醒系統樣式 */
     .seat-reminder-card {
-      border: 1.5px solid #000;
-      border-radius: 6px;
+      border: 1px solid var(--border-primary);
+      border-radius: var(--radius-sm);
       padding: 12px;
       margin-bottom: 12px;
-      background: #fff;
-      box-shadow: 2px 2px 0 #000;
+      background: var(--bg-raised);
+      box-shadow: none;
       transition: all 0.15s ease;
     }
 
     .seat-reminder-card:hover {
-      box-shadow: 3px 3px 0 #000;
+      box-shadow: none;
     }
 
     .seat-reminder-card-header {
@@ -3637,7 +3637,7 @@
     .seat-reminder-title {
       font-size: 14.5px;
       font-weight: 800;
-      color: #0f172a;
+      color: var(--text-primary);
       display: flex;
       align-items: center;
       gap: 6px;
@@ -3648,56 +3648,56 @@
       font-size: 11px;
       font-weight: 700;
       padding: 2px 6px;
-      border-radius: 3px;
+      border-radius: var(--radius-sm);
     }
 
     .seat-badge-order {
-      background: #e0e7ff;
-      color: #3730a3;
+      background: color-mix(in srgb, var(--clay) 14%, transparent);
+      color: var(--clay-interactive);
     }
 
     .seat-badge-random {
-      background: #f3e8ff;
-      color: #6b21a8;
+      background: color-mix(in srgb, var(--clay) 14%, transparent);
+      color: var(--clay-interactive);
     }
 
     .seat-badge-cycle {
-      background: #dcfce7;
-      color: #166534;
+      background: color-mix(in srgb, var(--success) 14%, transparent);
+      color: var(--success);
     }
 
     .seat-status-active {
       font-size: 11px;
       font-weight: 700;
-      color: #15803d;
-      background: #dcfce7;
+      color: var(--success);
+      background: color-mix(in srgb, var(--success) 14%, transparent);
       padding: 2px 6px;
-      border-radius: 3px;
+      border-radius: var(--radius-sm);
     }
 
     .seat-status-paused {
       font-size: 11px;
       font-weight: 700;
-      color: #64748b;
-      background: #f1f5f9;
+      color: var(--text-tertiary);
+      background: var(--bg-secondary);
       padding: 2px 6px;
-      border-radius: 3px;
+      border-radius: var(--radius-sm);
     }
 
     .seat-reminder-meta {
       font-size: 12px;
-      color: #475569;
+      color: var(--text-secondary);
       line-height: 1.5;
       margin-bottom: 8px;
     }
 
     .seat-current-assigned {
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
-      border-radius: 4px;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-secondary);
+      border-radius: var(--radius-sm);
       padding: 8px 10px;
       font-size: 12.5px;
-      color: #0f172a;
+      color: var(--text-primary);
       margin-bottom: 8px;
     }
 
@@ -3706,7 +3706,7 @@
       justify-content: space-between;
       align-items: center;
       gap: 6px;
-      border-top: 1px solid #f1f5f9;
+      border-top: 1px solid var(--border-tertiary);
       padding-top: 8px;
       flex-wrap: wrap;
     }
@@ -3722,10 +3722,10 @@
       padding: 7px 0;
       font-size: 13px;
       font-weight: 800;
-      border: 1.5px solid #cbd5e1;
-      background: #f8fafc;
-      color: #64748b;
-      border-radius: 6px;
+      border: 1.5px solid var(--border-secondary);
+      background: var(--bg-secondary);
+      color: var(--text-tertiary);
+      border-radius: var(--radius-sm);
       cursor: pointer;
       transition: all 0.15s ease;
       text-align: center;
@@ -3733,14 +3733,14 @@
     }
 
     .sr-day-chip:hover {
-      border-color: #94a3b8;
-      background: #f1f5f9;
+      border-color: var(--border-primary);
+      background: var(--bg-secondary);
     }
 
     .sr-day-chip.active {
-      background: #0f172a;
-      color: #ffffff;
-      border-color: #0f172a;
+      background: var(--button-primary-bg);
+      color: var(--button-primary-fg);
+      border-color: var(--border-primary);
       box-shadow: 0 1px 2px rgba(0,0,0,0.1);
     }
 
