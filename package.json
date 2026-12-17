@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "node server/index.js",
     "web": "npm --prefix web run dev",
-    "build": "npm ci --prefix web --include=dev && npm --prefix web run build",
+    "build:web": "npm ci --prefix web --include=dev && npm --prefix web run build",
     "video:dev": "npm --prefix video run dev",
     "video:render": "npx --prefix video remotion render SmartReminderPromo out/smartreminder_intro.mp4",
     "start": "node server/index.js",
