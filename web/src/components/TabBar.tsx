@@ -2,16 +2,16 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Icon } from './Icon';
-import type { IconName } from './iconPaths';
+import { Icon, type AnyIconName } from './Icon';
 
-const TABS: { href: string; label: string; icon: IconName }[] = [
+const TABS: { href: string; label: string; icon: AnyIconName }[] = [
   { href: '/', label: '今天', icon: 'home' },
   { href: '/timetable/', label: '課表', icon: 'calendar' },
+  { href: '/mo/', label: 'Mo 助理', icon: 'chat' },
   { href: '/me/', label: '我的', icon: 'user' },
 ];
 
-function isCurrent(pathname: string, href: string) {
+export function isTabCurrent(pathname: string, href: string): boolean {
   if (href === '/') return pathname === '/';
   return pathname === href || pathname === href.slice(0, -1);
 }
@@ -21,11 +21,11 @@ export function TabBar() {
   return (
     <nav className="tabbar glass" aria-label="主要分頁">
       {TABS.map((tab) => {
-        const current = isCurrent(pathname, tab.href);
+        const current = isTabCurrent(pathname, tab.href);
         return (
           <Link key={tab.href} href={tab.href} className="tab" aria-current={current ? 'page' : undefined}>
             <Icon name={tab.icon} filled={current} />
-            {tab.label}
+            <span>{tab.label}</span>
           </Link>
         );
       })}

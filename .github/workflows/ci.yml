@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      - name: Enforce dependency allowlist and .npmrc supply-chain policy
+        run: node scripts/check-deps.mjs
+
+      - name: Install root dependencies (scripts disabled)
+        run: npm ci --ignore-scripts
+
+      - name: Install web dependencies (scripts disabled)
+        run: npm --prefix web ci --ignore-scripts
+
+      - name: Audit root dependencies
+        run: npm audit --audit-level=high
+
+      - name: Audit web dependencies
+        run: npm --prefix web audit --audit-level=high
+
+      - name: Typecheck shared and worker
+        run: npm run typecheck
+
+      - name: Typecheck web
+        run: npm run typecheck:web
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build web static export
+        run: npm run build:web
+
+      - name: Verify Cloudflare Worker bundle and 50% size ceiling
+        run: npm run check:bundle

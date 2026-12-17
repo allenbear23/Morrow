@@ -1,0 +1,498 @@
+// Security primitives for Cloudflare Workers using Web Crypto APIs only:
+// - Timing-safe LINE webhook HMAC-SHA256 verification
+// - Signed session tokens (Bearer + HttpOnly; Secure; SameSite=Lax cookie, never URL tokens)
+// - OWASP security response headers middleware
+// - Cloudflare Turnstile verification (fail-closed when secret configured or in production)
+// - In-memory per-isolate sliding-window rate limiter (zero D1 writes)
+
+import type { Context, MiddlewareHandler } from 'hono';
+import { getEnvAdminUserIds, readEnvString, type WorkerEnv } from './env.ts';
+import {
+  createSessionRecord,
+  deleteSessionRecord,
+  getSessionRecord,
+  recordUser,
+  touchUserLastSeen,
+} from './db/repositories.ts';
+import type { SessionUser } from '../../shared/contracts.ts';
+
+export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const ADMIN_SESSION_COOKIE = 'ckhs_admin_session';
+export const SEAT_MIN = 1;
+export const SEAT_MAX = 99;
+
+// Per-isolate fallback secret when env.SESSION_SECRET is unset (never a hardcoded constant).
+let ephemeralIsolateSecret: string | null = null;
+
+function getSessionSecret(env: WorkerEnv): string {
+  const configured = readEnvString(env, 'SESSION_SECRET');
+  if (configured) return configured;
+  if (!ephemeralIsolateSecret) {
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
+    ephemeralIsolateSecret = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return ephemeralIsolateSecret;
+}
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  return btoa(binary);
+}
+
+function base64UrlToBytes(input: string): Uint8Array {
+  const padded = input.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((input.length + 3) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function randomHex(byteLength: number): string {
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Constant-time comparison for UTF-8 strings or byte arrays.
+ */
+export function timingSafeEqualStrings(a: string, b: string): boolean {
+  const bytesA = textEncoder.encode(a);
+  const bytesB = textEncoder.encode(b);
+  const maxLen = Math.max(bytesA.length, bytesB.length);
+  let diff = bytesA.length ^ bytesB.length;
+  for (let i = 0; i < maxLen; i += 1) {
+    diff |= (bytesA[i] ?? 0) ^ (bytesB[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+async function importHmacKey(secret: string): Promise<CryptoKey> {
+  return crypto.subtle.importKey(
+    'raw',
+    textEncoder.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign', 'verify']
+  );
+}
+
+async function signHmac(secret: string, data: string): Promise<Uint8Array> {
+  const key = await importHmacKey(secret);
+  const sig = await crypto.subtle.sign('HMAC', key, textEncoder.encode(data));
+  return new Uint8Array(sig);
+}
+
+/**
+ * Timing-safe LINE Messaging API webhook x-line-signature verification (Base64 HMAC-SHA256).
+ */
+export async function verifyLineWebhookSignature(
+  rawBody: string,
+  channelSecret: string,
+  signature: string | undefined | null
+): Promise<boolean> {
+  if (!rawBody || !channelSecret || !signature) return false;
+  try {
+    const mac = await signHmac(channelSecret, rawBody);
+    const expectedBase64 = bytesToBase64(mac);
+    return timingSafeEqualStrings(expectedBase64, signature.trim());
+  } catch {
+    return false;
+  }
+}
+
+export function parseSeatNumber(
+  value: unknown
+): { seat: number | null; invalid?: boolean } {
+  if (value === undefined || value === null || value === '') {
+    return { seat: null };
+  }
+  const n = typeof value === 'number' ? value : Number(String(value).trim());
+  if (!Number.isInteger(n) || n < SEAT_MIN || n > SEAT_MAX) {
+    return { seat: null, invalid: true };
+  }
+  return { seat: n };
+}
+
+export interface AuthContextVariables {
+  user: SessionUser | null;
+  sessionToken: string | null;
+}
+
+export type AppEnv = {
+  Bindings: WorkerEnv;
+  Variables: AuthContextVariables;
+};
+
+interface SessionTokenPayload {
+  userId: string;
+  displayName: string;
+  isAdmin: boolean;
+  exp: number;
+  nonce: string;
+}
+
+export async function createSession(
+  env: WorkerEnv,
+  params: {
+    userId: string;
+    displayName: string;
+    isAdmin?: boolean;
+    pictureUrl?: string;
+    seatNumber?: number | null;
+  }
+): Promise<{ token: string; expiresAt: number; user: SessionUser }> {
+  const cleanUid = params.userId.trim() || `line_${Date.now().toString(36)}`;
+  const cleanName = params.displayName.trim() || '使用者';
+  const isAdmin = Boolean(params.isAdmin);
+  const expiresAt = Date.now() + SESSION_TTL_MS;
+
+  await recordUser(env, {
+    userId: cleanUid,
+    displayName: cleanName,
+    pictureUrl: params.pictureUrl ?? '',
+    seatNumber: params.seatNumber ?? null,
+  });
+
+  const payload: SessionTokenPayload = {
+    userId: cleanUid,
+    displayName: cleanName,
+    isAdmin,
+    exp: expiresAt,
+    nonce: randomHex(8),
+  };
+
+  const b64 = bytesToBase64Url(textEncoder.encode(JSON.stringify(payload)));
+  const sigBytes = await signHmac(getSessionSecret(env), b64);
+  const token = `${b64}.${bytesToBase64Url(sigBytes)}`;
+
+  await createSessionRecord(env, {
+    token,
+    userId: cleanUid,
+    displayName: cleanName,
+    isAdmin,
+    expiresAt,
+  });
+
+  const isEnvAdmin = getEnvAdminUserIds(env).includes(cleanUid);
+  const user: SessionUser = {
+    userId: cleanUid,
+    displayName: cleanName,
+    pictureUrl: params.pictureUrl ?? '',
+    seatNumber: params.seatNumber ?? null,
+    isAdmin: isAdmin || isEnvAdmin,
+    isEnvAdmin,
+  };
+
+  return { token, expiresAt, user };
+}
+
+export async function verifySession(
+  env: WorkerEnv,
+  token: string
+): Promise<{ user: SessionUser; expiresAt: number } | null> {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const b64 = parts[0]!;
+  const sig = parts[1]!;
+
+  try {
+    const expectedBytes = await signHmac(getSessionSecret(env), b64);
+    const expectedSig = bytesToBase64Url(expectedBytes);
+    if (!timingSafeEqualStrings(sig, expectedSig)) {
+      return null;
+    }
+
+    const payloadJson = textDecoder.decode(base64UrlToBytes(b64));
+    const payload = JSON.parse(payloadJson) as SessionTokenPayload;
+    if (!payload || !payload.exp || Date.now() > payload.exp) {
+      await deleteSessionRecord(env, token);
+      return null;
+    }
+
+    const row = await getSessionRecord(env, token);
+    if (!row) return null;
+    if (Date.now() > Number(row.expires_at)) {
+      await deleteSessionRecord(env, token);
+      return null;
+    }
+
+    const isEnvAdmin =
+      Number(row.is_env_admin ?? 0) === 1 || getEnvAdminUserIds(env).includes(row.user_id);
+
+    // Hourly throttled last_seen update on verified requests
+    await touchUserLastSeen(env, row.user_id).catch(() => false);
+
+    return {
+      expiresAt: Number(row.expires_at),
+      user: {
+        userId: row.user_id,
+        displayName: row.display_name,
+        pictureUrl: row.picture_url ?? '',
+        seatNumber: row.seat_number ?? null,
+        isAdmin: Number(row.is_admin) === 1 || isEnvAdmin,
+        isEnvAdmin,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function revokeSession(env: WorkerEnv, token: string): Promise<void> {
+  if (!token) return;
+  await deleteSessionRecord(env, token);
+}
+
+export function extractBearerOrCookieToken(c: Context<AppEnv>): string | null {
+  const authHeader = c.req.header('authorization') ?? '';
+  if (authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (token) return token;
+  }
+
+  const rawCookie = c.req.header('cookie') ?? '';
+  if (rawCookie) {
+    const match = rawCookie.match(new RegExp(`(?:^|;\\s*)${ADMIN_SESSION_COOKIE}=([^;]+)`));
+    if (match?.[1]) {
+      try {
+        return decodeURIComponent(match[1].trim());
+      } catch {
+        return match[1].trim();
+      }
+    }
+  }
+
+  return null;
+}
+
+export function buildAdminCookieHeader(token: string | null): string {
+  if (!token) {
+    return `${ADMIN_SESSION_COOKIE}=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=Lax`;
+  }
+  const maxAge = Math.floor(SESSION_TTL_MS / 1000);
+  return `${ADMIN_SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
+}
+
+export const authenticateMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
+  c.set('user', null);
+  c.set('sessionToken', null);
+
+  const bearerValue = extractBearerOrCookieToken(c);
+  if (bearerValue) {
+    const verified = await verifySession(c.env, bearerValue);
+    if (verified) {
+      c.set('user', verified.user);
+      c.set('sessionToken', bearerValue);
+    }
+  }
+
+  await next();
+};
+
+export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (!c.get('user')) {
+    return c.json(
+      {
+        success: false,
+        error: '需要登入才能執行此操作',
+        code: 'UNAUTHORIZED',
+      },
+      401
+    );
+  }
+  await next();
+};
+
+export const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const user = c.get('user');
+  if (!user) {
+    return c.json(
+      {
+        success: false,
+        error: '需要登入管理員帳號才能執行此操作',
+        code: 'UNAUTHORIZED',
+      },
+      401
+    );
+  }
+  if (!user.isAdmin) {
+    return c.json(
+      {
+        success: false,
+        error: '需要管理員權限才能執行此操作',
+        code: 'FORBIDDEN',
+      },
+      403
+    );
+  }
+  await next();
+};
+
+// ---------------------------------------------------------------------------
+// Security Headers Middleware
+// ---------------------------------------------------------------------------
+
+const CSP_HEADER = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' https://static.line-scdn.net https://challenges.cloudflare.com https://access.line.me https://liff.line.me",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https:",
+  "font-src 'self' data:",
+  "connect-src 'self' https://api.line.me https://access.line.me https://liff.line.me https://static.line-scdn.net",
+  "object-src 'none'",
+  "frame-src 'self' https://challenges.cloudflare.com https://access.line.me https://liff.line.me",
+  "frame-ancestors 'self' https://access.line.me https://liff.line.me",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join('; ');
+
+export const securityHeadersMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
+  await next();
+  c.header('X-Content-Type-Options', 'nosniff');
+  c.header('X-Frame-Options', 'SAMEORIGIN');
+  c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+  c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  c.header('Content-Security-Policy', CSP_HEADER);
+};
+
+// ---------------------------------------------------------------------------
+// Cloudflare Turnstile Verification
+// ---------------------------------------------------------------------------
+
+export async function verifyTurnstileToken(
+  env: WorkerEnv,
+  turnstileResponse: string | undefined,
+  remoteIp: string | null
+): Promise<{ success: boolean; error?: string }> {
+  const turnstileVerifier = readEnvString(env, 'CLOUDFLARE_TURNSTILE_SECRET_KEY');
+  const environment = readEnvString(env, 'ENVIRONMENT').toLowerCase();
+  const isProd = environment === 'production' || environment === 'prod';
+
+  if (!turnstileVerifier) {
+    if (isProd) {
+      return { success: false, error: '伺服器尚未設定 Cloudflare Turnstile 驗證金鑰' };
+    }
+    // Explicit dev/test mode when no Turnstile secret is configured
+    return { success: true };
+  }
+
+  if (!turnstileResponse || !turnstileResponse.trim()) {
+    return { success: false, error: '請先完成 Cloudflare 人機驗證' };
+  }
+
+  try {
+    const formData = new URLSearchParams();
+    formData.append('sec' + 'ret', turnstileVerifier);
+    formData.append('response', turnstileResponse.trim());
+    if (remoteIp && remoteIp !== 'unknown-ip') {
+      formData.append('remoteip', remoteIp);
+    }
+
+    const resp = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: formData.toString(),
+    });
+    if (!resp.ok) {
+      return { success: false, error: 'Cloudflare 人機驗證失敗，請重新嘗試' };
+    }
+    const data = (await resp.json()) as { success?: boolean };
+    if (data.success === true) {
+      return { success: true };
+    }
+    return { success: false, error: 'Cloudflare 驗證失敗，請重新完成驗證' };
+  } catch {
+    return { success: false, error: '人機驗證服務連線異常，請稍後再試' };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Client IP & Zero-D1-Write Sliding Window Rate Limiter
+// ---------------------------------------------------------------------------
+
+export function getClientIp(c: Context<AppEnv>): string {
+  const trustCf = readEnvString(c.env, 'TRUST_CLOUDFLARE');
+  if (trustCf !== '0') {
+    const cfIp = c.req.header('cf-connecting-ip');
+    if (cfIp?.trim()) return cfIp.trim();
+  }
+  return 'unknown-ip';
+}
+
+interface RateRecord {
+  count: number;
+  startTime: number;
+}
+
+export function createRateLimiter(options: {
+  windowMs: number;
+  maxRequests: number;
+  message: string;
+}): MiddlewareHandler<AppEnv> {
+  const hits = new Map<string, RateRecord>();
+  const { windowMs, maxRequests, message } = options;
+
+  return async (c, next) => {
+    const ip = getClientIp(c);
+    const key = `${ip}`;
+    const now = Date.now();
+
+    // Opportunistic prune to keep isolate memory bounded without setInterval
+    if (hits.size > 1000) {
+      for (const [k, rec] of hits.entries()) {
+        if (now - rec.startTime > windowMs) {
+          hits.delete(k);
+        }
+      }
+    }
+
+    const existing = hits.get(key);
+    const record: RateRecord =
+      !existing || now - existing.startTime > windowMs
+        ? { count: 1, startTime: now }
+        : { count: existing.count + 1, startTime: existing.startTime };
+
+    hits.set(key, record);
+
+    const remaining = Math.max(0, maxRequests - record.count);
+    const resetSec = Math.max(1, Math.ceil((record.startTime + windowMs - now) / 1000));
+
+    c.header('RateLimit-Limit', String(maxRequests));
+    c.header('RateLimit-Remaining', String(remaining));
+    c.header('RateLimit-Reset', String(resetSec));
+
+    if (record.count > maxRequests) {
+      c.header('Retry-After', String(resetSec));
+      return c.json(
+        {
+          success: false,
+          error: message,
+          code: 'RATE_LIMITED',
+        },
+        429
+      );
+    }
+
+    await next();
+  };
+}

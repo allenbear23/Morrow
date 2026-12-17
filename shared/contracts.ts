@@ -1,0 +1,661 @@
+// Canonical API contracts (Zod schemas + inferred TypeScript types)
+// shared between Cloudflare Workers (runtime validation) and Next.js Web (static types).
+
+import { z } from 'zod';
+import { ALLOWED_ATTACHMENT_MIMES, TODO_CATEGORIES } from './school.ts';
+
+export { ALLOWED_ATTACHMENT_MIMES };
+
+// ---------------------------------------------------------------------------
+// Primitives & Envelopes
+// ---------------------------------------------------------------------------
+
+export const DateKeySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD');
+export const TimeHHMMSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Expected HH:MM');
+export const SchoolDaySchema = z.union([
+  z.literal(1),
+  z.literal(2),
+  z.literal(3),
+  z.literal(4),
+  z.literal(5),
+]);
+export const PeriodSchema = z.union([
+  z.literal(1),
+  z.literal(2),
+  z.literal(3),
+  z.literal(4),
+  z.literal(5),
+  z.literal(6),
+  z.literal(7),
+  z.literal(9),
+]);
+export const TodoCategorySchema = z.enum(TODO_CATEGORIES);
+
+export const ApiErrorSchema = z.object({
+  success: z.literal(false),
+  error: z.string(),
+  code: z.string().optional(),
+});
+export type ApiErrorResponse = z.infer<typeof ApiErrorSchema>;
+
+// ---------------------------------------------------------------------------
+// Health
+// ---------------------------------------------------------------------------
+
+export const HealthResponseSchema = z.object({
+  success: z.literal(true),
+  status: z.enum(['ok', 'degraded']),
+  service: z.literal('morrow-worker'),
+  timestamp: z.string(),
+  dbOk: z.boolean(),
+});
+export type HealthResponse = z.infer<typeof HealthResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// Public Config
+// ---------------------------------------------------------------------------
+
+export const PublicConfigResponseSchema = z.object({
+  success: z.literal(true),
+  data: z.object({
+    liffId: z.string(),
+    turnstileSiteKey: z.string(),
+    weatherEnabled: z.boolean(),
+    weatherLocation: z.string(),
+    semesterStart: DateKeySchema,
+    totalWeeks: z.number().int().positive(),
+    secondaryBotReserved: z.literal(true),
+  }),
+});
+export type PublicConfigResponse = z.infer<typeof PublicConfigResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// Auth & User Profile
+// ---------------------------------------------------------------------------
+
+export const SessionUserSchema = z.object({
+  userId: z.string().min(1),
+  displayName: z.string(),
+  pictureUrl: z.string().default(''),
+  seatNumber: z.number().int().min(1).max(99).nullable(),
+  isAdmin: z.boolean(),
+  isEnvAdmin: z.boolean().optional(),
+});
+export type SessionUser = z.infer<typeof SessionUserSchema>;
+
+export const AuthSessionRequestSchema = z
+  .object({
+    idToken: z.string().min(1).optional(),
+    accessToken: z.string().min(1).optional(),
+    code: z.string().min(1).optional(),
+    redirectUri: z.string().url().optional(),
+  })
+  .refine(
+    (v) => Boolean(v.idToken || v.accessToken || v.code),
+    'One of idToken, accessToken, or code is required'
+  );
+export type AuthSessionRequest = z.infer<typeof AuthSessionRequestSchema>;
+
+export const AuthSessionResponseSchema = z.object({
+  success: z.literal(true),
+  token: z.string().min(1),
+  expiresAt: z.number().int().positive(),
+  user: SessionUserSchema,
+});
+export type AuthSessionResponse = z.infer<typeof AuthSessionResponseSchema>;
+
+export const AdminLoginRequestSchema = z.object({
+  adminKey: z.string().min(1).max(256),
+});
+export type AdminLoginRequest = z.infer<typeof AdminLoginRequestSchema>;
+
+export const AdminLoginResponseSchema = z.object({
+  success: z.literal(true),
+  token: z.string().min(1),
+  expiresAt: z.number().int().positive(),
+  isAdmin: z.literal(true),
+});
+export type AdminLoginResponse = z.infer<typeof AdminLoginResponseSchema>;
+
+export const ClaimAdminRequestSchema = z.object({
+  userId: z.string().regex(/^U[0-9a-fA-F-]{4,}$/).optional(),
+});
+export type ClaimAdminRequest = z.infer<typeof ClaimAdminRequestSchema>;
+
+export const UserProfileUpdateRequestSchema = z.object({
+  seatNumber: z.number().int().min(1).max(99).nullable(),
+  displayName: z.string().trim().min(1).max(30).optional(),
+});
+export type UserProfileUpdateRequest = z.infer<typeof UserProfileUpdateRequestSchema>;
+
+export const UserProfileUpdateResponseSchema = z.object({
+  success: z.literal(true),
+  user: SessionUserSchema,
+});
+export type UserProfileUpdateResponse = z.infer<typeof UserProfileUpdateResponseSchema>;
+
+export const LogoutResponseSchema = z.object({
+  success: z.literal(true),
+});
+export type LogoutResponse = z.infer<typeof LogoutResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// Schedules (Custom events / schedule entries table)
+// ---------------------------------------------------------------------------
+
+export const ScheduleItemSchema = z.object({
+  id: z.number().int().positive(),
+  title: z.string().min(1).max(120),
+  category: z.string().default('course'),
+  day_of_week: z.number().int().min(0).max(7).nullable(),
+  start_time: z.string().min(1).max(20),
+  end_time: z.string().min(1).max(20),
+  location: z.string().max(120).nullable().optional(),
+  instructor: z.string().max(80).nullable().optional(),
+  color: z.string().max(20).default('#4F46E5'),
+  note: z.string().max(500).nullable().optional(),
+  is_recurring: z.union([z.literal(0), z.literal(1)]).default(1),
+  specific_date: DateKeySchema.nullable().optional(),
+  created_at: z.string().optional(),
+});
+export type ScheduleItem = z.infer<typeof ScheduleItemSchema>;
+
+export const CreateScheduleRequestSchema = z.object({
+  title: z.string().trim().min(1).max(120),
+  category: z.string().trim().min(1).max(40).default('course'),
+  day_of_week: z.number().int().min(0).max(7).nullable().optional(),
+  start_time: z.string().trim().min(1).max(20),
+  end_time: z.string().trim().min(1).max(20),
+  location: z.string().trim().max(120).nullable().optional(),
+  instructor: z.string().trim().max(80).nullable().optional(),
+  color: z.string().trim().max(20).optional(),
+  note: z.string().trim().max(500).nullable().optional(),
+  is_recurring: z.union([z.literal(0), z.literal(1), z.boolean()]).optional(),
+  specific_date: DateKeySchema.nullable().optional(),
+});
+export type CreateScheduleRequest = z.infer<typeof CreateScheduleRequestSchema>;
+
+export const UpdateScheduleRequestSchema = CreateScheduleRequestSchema.partial();
+export type UpdateScheduleRequest = z.infer<typeof UpdateScheduleRequestSchema>;
+
+export const ScheduleListResponseSchema = z.object({
+  success: z.literal(true),
+  data: z.array(ScheduleItemSchema),
+});
+export type ScheduleListResponse = z.infer<typeof ScheduleListResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// Todos (Timetable slot items)
+// ---------------------------------------------------------------------------
+
+export const TodoAuthorSchema = z.object({
+  userId: z.string().max(128).optional(),
+  name: z.string().max(60).optional(),
+  displayName: z.string().max(60).optional(),
+  pictureUrl: z.string().max(512).optional(),
+  seatNumber: z.number().int().min(1).max(99).nullable().optional(),
+});
+export type TodoAuthor = z.infer<typeof TodoAuthorSchema>;
+
+export const TodoItemSchema = z.object({
+  text: z.string().trim().min(1).max(300),
+  category: z.string().max(24).optional(),
+  done: z.boolean().optional(),
+  author: TodoAuthorSchema.nullable().optional(),
+  createdAt: z.string().optional(),
+});
+export type TodoItem = z.infer<typeof TodoItemSchema>;
+
+export const TodoStoreSchema = z.record(z.string(), z.array(TodoItemSchema));
+export type TodoStore = z.infer<typeof TodoStoreSchema>;
+
+export const GetTodosResponseSchema = z.object({
+  success: z.literal(true),
+  data: TodoStoreSchema,
+});
+export type GetTodosResponse = z.infer<typeof GetTodosResponseSchema>;
+
+export const SaveTodosRequestSchema = z.object({
+  todos: TodoStoreSchema,
+});
+export type SaveTodosRequest = z.infer<typeof SaveTodosRequestSchema>;
+
+export const SaveTodosResponseSchema = z.object({
+  success: z.literal(true),
+  updatedAt: z.string(),
+});
+export type SaveTodosResponse = z.infer<typeof SaveTodosResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// Duties (Today / scheduled seat duties)
+// ---------------------------------------------------------------------------
+
+export const DutyAssignedPersonSchema = z.object({
+  seatNumber: z.number().int().min(1).max(99),
+  displayName: z.string().nullable(),
+  userId: z.string().nullable(),
+  label: z.string(),
+});
+export type DutyAssignedPerson = z.infer<typeof DutyAssignedPersonSchema>;
+
+export const DutyEntrySchema = z.object({
+  reminderId: z.number().int().positive(),
+  title: z.string(),
+  scheduleTime: TimeHHMMSchema,
+  mode: z.enum(['order', 'random', 'random_cycle', 'fixed_groups']),
+  assignedList: z.array(DutyAssignedPersonSchema),
+  summaryText: z.string(),
+});
+export type DutyEntry = z.infer<typeof DutyEntrySchema>;
+
+export const TodayDutiesResponseSchema = z.object({
+  success: z.literal(true),
+  dateKey: DateKeySchema,
+  data: z.array(DutyEntrySchema),
+});
+export type TodayDutiesResponse = z.infer<typeof TodayDutiesResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// Leaderboard & Contributions
+// ---------------------------------------------------------------------------
+
+export const LeaderboardEntrySchema = z.object({
+  rank: z.number().int().positive(),
+  userId: z.string(),
+  displayName: z.string(),
+  seatNumber: z.number().int().min(1).max(99).nullable(),
+  points: z.number().int().nonnegative(),
+  count: z.number().int().nonnegative(),
+  examCount: z.number().int().nonnegative().optional(),
+  homeworkCount: z.number().int().nonnegative().optional(),
+  bringCount: z.number().int().nonnegative().optional(),
+  otherCount: z.number().int().nonnegative().optional(),
+});
+export type LeaderboardEntry = z.infer<typeof LeaderboardEntrySchema>;
+
+export const LeaderboardResponseSchema = z.object({
+  success: z.literal(true),
+  period: z.enum(['week', 'all']).default('all'),
+  rules: z.object({
+    exam: z.literal(3),
+    homework: z.literal(2),
+    bring: z.literal(2),
+    other: z.literal(1),
+  }),
+  data: z.array(LeaderboardEntrySchema),
+});
+export type LeaderboardResponse = z.infer<typeof LeaderboardResponseSchema>;
+
+export const RevokeContributionRequestSchema = z.object({
+  items: z.array(TodoItemSchema).min(1).max(50),
+});
+export type RevokeContributionRequest = z.infer<typeof RevokeContributionRequestSchema>;
+
+export const RevokeContributionResponseSchema = z.object({
+  success: z.literal(true),
+  removed: z.number().int().nonnegative(),
+});
+export type RevokeContributionResponse = z.infer<typeof RevokeContributionResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// AI Parse (Text / Image / PDF -> Tasks or Answer)
+// ---------------------------------------------------------------------------
+
+export const AiAttachmentSchema = z.object({
+  mimeType: z.enum(ALLOWED_ATTACHMENT_MIMES),
+  data: z.string().min(1),
+});
+export type AiAttachment = z.infer<typeof AiAttachmentSchema>;
+
+export const AiParseRequestSchema = z
+  .object({
+    text: z.string().max(500).default(''),
+    attachments: z.array(AiAttachmentSchema).max(3).default([]),
+    turnstileToken: z.string().optional(),
+  })
+  .refine(
+    (v) => v.text.trim().length > 0 || v.attachments.length > 0,
+    'Either text or at least one attachment is required'
+  );
+export type AiParseRequest = z.infer<typeof AiParseRequestSchema>;
+
+export const AiParsedTaskSchema = z.object({
+  date: DateKeySchema,
+  week: z.number().int().min(1).max(21).optional(),
+  day_of_week: SchoolDaySchema,
+  day_name: z.string(),
+  period: PeriodSchema,
+  period_name: z.string(),
+  subject: z.string(),
+  slot_key: z.string().regex(/^(?:[1-7]|9)-[1-5]$/),
+  category: z.enum(['exam', 'homework', 'bring', 'other', 'course']),
+  category_tag: z.string(),
+  content: z.string().min(1).max(200),
+  text: z.string().min(1).max(200),
+});
+export type AiParsedTask = z.infer<typeof AiParsedTaskSchema>;
+
+export const AiDeleteCriteriaSchema = z.object({
+  week_num: z.number().int().min(1).max(21).nullable(),
+  day_of_week: SchoolDaySchema.nullable(),
+  period: PeriodSchema.nullable(),
+  subject: z.string().nullable(),
+  category: z.enum(['exam', 'homework', 'bring', 'other', 'all']).nullable(),
+  keywords: z.array(z.string()).default([]),
+});
+export type AiDeleteCriteria = z.infer<typeof AiDeleteCriteriaSchema>;
+
+export const AiParseResponseSchema = z.object({
+  success: z.literal(true),
+  action: z.enum(['add', 'delete', 'answer', 'ignore', 'injection_blocked']),
+  summary: z.string(),
+  answer: z.string().optional(),
+  detected_subject: z.string().optional(),
+  tasks: z.array(AiParsedTaskSchema).default([]),
+  matched_ids: z.array(z.string()).optional(),
+  delete_criteria: AiDeleteCriteriaSchema.optional(),
+});
+export type AiParseResponse = z.infer<typeof AiParseResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// Pending Tasks (LINE Flex card -> /confirm-task)
+// ---------------------------------------------------------------------------
+
+export const PendingTaskRecordSchema = z.object({
+  id: z.string().min(1),
+  tasks: z.array(AiParsedTaskSchema),
+  rawText: z.string(),
+  createdAt: z.string(),
+  expiresAt: z.number().int().positive(),
+});
+export type PendingTaskRecord = z.infer<typeof PendingTaskRecordSchema>;
+
+export const GetPendingTaskResponseSchema = z.object({
+  success: z.literal(true),
+  data: PendingTaskRecordSchema,
+});
+export type GetPendingTaskResponse = z.infer<typeof GetPendingTaskResponseSchema>;
+
+export const ConfirmPendingTaskRequestSchema = z.object({
+  taskId: z.string().min(1).max(128),
+  selectedTasks: z.array(AiParsedTaskSchema).min(1).max(50).optional(),
+  author: TodoAuthorSchema.optional(),
+});
+export type ConfirmPendingTaskRequest = z.infer<typeof ConfirmPendingTaskRequestSchema>;
+
+export const ConfirmPendingTaskResponseSchema = z.object({
+  success: z.literal(true),
+  message: z.string(),
+  count: z.number().int().nonnegative(),
+  author: z.string(),
+  seatNumber: z.number().int().min(1).max(99).nullable(),
+});
+export type ConfirmPendingTaskResponse = z.infer<typeof ConfirmPendingTaskResponseSchema>;
+
+export const CancelPendingTaskRequestSchema = z.object({
+  taskId: z.string().min(1).max(128),
+});
+export type CancelPendingTaskRequest = z.infer<typeof CancelPendingTaskRequestSchema>;
+
+// ---------------------------------------------------------------------------
+// Seat Reminders (4 rotation modes)
+// ---------------------------------------------------------------------------
+
+export const SeatReminderModeSchema = z.enum([
+  'order',
+  'random',
+  'random_cycle',
+  'fixed_groups',
+]);
+export type SeatReminderMode = z.infer<typeof SeatReminderModeSchema>;
+
+export const SeatReminderFormatSchema = z.enum(['text', 'both', 'card']);
+export type SeatReminderFormat = z.infer<typeof SeatReminderFormatSchema>;
+
+export const SeatReminderSchema = z.object({
+  id: z.number().int().positive(),
+  title: z.string().min(1).max(80),
+  content: z.string().max(500).default(''),
+  mode: SeatReminderModeSchema,
+  count_per_time: z.number().int().min(1).max(45),
+  seat_min: z.number().int().min(1).max(99),
+  seat_max: z.number().int().min(1).max(99),
+  exclude_seats: z.string().default(''),
+  schedule_time: TimeHHMMSchema,
+  schedule_days: z.string().regex(/^[0-7](?:,[0-7])*$/),
+  send_format: SeatReminderFormatSchema,
+  current_state: z.record(z.string(), z.unknown()).default({}),
+  is_active: z.boolean(),
+  created_at: z.string().optional(),
+  updated_at: z.string().optional(),
+});
+export type SeatReminder = z.infer<typeof SeatReminderSchema>;
+
+const SeatReminderInputObjectSchema = z.object({
+  title: z.string().trim().min(1).max(80),
+  content: z.string().trim().max(500).default(''),
+  mode: SeatReminderModeSchema.default('order'),
+  count_per_time: z.number().int().min(1).max(45).default(1),
+  seat_min: z.number().int().min(1).max(99).default(1),
+  seat_max: z.number().int().min(1).max(99).default(45),
+  exclude_seats: z.string().max(200).default(''),
+  schedule_time: TimeHHMMSchema.default('07:30'),
+  schedule_days: z.string().regex(/^[0-7](?:,[0-7])*$/).default('1,2,3,4,5'),
+  send_format: SeatReminderFormatSchema.default('text'),
+  current_state: z.record(z.string(), z.unknown()).optional(),
+  is_active: z.boolean().default(true),
+});
+
+export const CreateSeatReminderRequestSchema = SeatReminderInputObjectSchema.refine(
+  (v) => v.seat_min <= v.seat_max,
+  'seat_min must be <= seat_max'
+);
+export type CreateSeatReminderRequest = z.infer<typeof CreateSeatReminderRequestSchema>;
+
+export const UpdateSeatReminderRequestSchema = SeatReminderInputObjectSchema.partial().refine(
+  (v) => v.seat_min === undefined || v.seat_max === undefined || v.seat_min <= v.seat_max,
+  'seat_min must be <= seat_max'
+);
+export type UpdateSeatReminderRequest = z.infer<typeof UpdateSeatReminderRequestSchema>;
+
+export const SeatReminderAiPlanRequestSchema = z.object({
+  instruction: z.string().trim().min(1).max(500),
+});
+export type SeatReminderAiPlanRequest = z.infer<typeof SeatReminderAiPlanRequestSchema>;
+
+export const SeatReminderAiApplyRequestSchema = z.object({
+  reminders: z.array(CreateSeatReminderRequestSchema).min(1).max(20),
+});
+export type SeatReminderAiApplyRequest = z.infer<typeof SeatReminderAiApplyRequestSchema>;
+
+// ---------------------------------------------------------------------------
+// Admin Settings (non-secret runtime configuration + reserved secondary bot keys)
+// ---------------------------------------------------------------------------
+
+export const SettingsPayloadSchema = z.object({
+  remind_time: TimeHHMMSchema,
+  is_active: z.boolean(),
+  line_group_id: z.string().max(128),
+  weather_enabled: z.boolean(),
+  weather_location: z.string().min(1).max(40),
+  site_url: z.string().max(256),
+  secondary_bot_enabled: z.boolean(),
+  secondary_bot_target: z.string().max(128),
+  secondary_bot_url: z.string().max(256),
+  has_line_token: z.boolean(),
+  has_gemini_key: z.boolean(),
+  has_secondary_bot_token: z.boolean(),
+});
+export type SettingsPayload = z.infer<typeof SettingsPayloadSchema>;
+
+export const UpdateSettingsRequestSchema = z.object({
+  remind_time: TimeHHMMSchema.optional(),
+  is_active: z.union([z.boolean(), z.literal('0'), z.literal('1')]).optional(),
+  line_group_id: z.string().trim().max(128).optional(),
+  weather_enabled: z.union([z.boolean(), z.literal('0'), z.literal('1')]).optional(),
+  weather_location: z.string().trim().min(1).max(40).optional(),
+  site_url: z.string().trim().max(256).optional(),
+  secondary_bot_enabled: z.union([z.boolean(), z.literal('0'), z.literal('1')]).optional(),
+  secondary_bot_target: z.string().trim().max(128).optional(),
+  secondary_bot_url: z.string().trim().max(256).optional(),
+});
+export type UpdateSettingsRequest = z.infer<typeof UpdateSettingsRequestSchema>;
+
+// ---------------------------------------------------------------------------
+// Admin Users & LINE Groups
+// ---------------------------------------------------------------------------
+
+export const UserRecordSchema = z.object({
+  user_id: z.string(),
+  display_name: z.string().nullable(),
+  seat_number: z.number().int().min(1).max(99).nullable(),
+  picture_url: z.string().nullable(),
+  is_admin: z.boolean(),
+  is_env_admin: z.boolean(),
+  last_seen: z.string().nullable(),
+  created_at: z.string().nullable(),
+});
+export type UserRecord = z.infer<typeof UserRecordSchema>;
+
+export const ListUsersResponseSchema = z.object({
+  success: z.literal(true),
+  data: z.array(UserRecordSchema),
+});
+export type ListUsersResponse = z.infer<typeof ListUsersResponseSchema>;
+
+export const UpdateUserRequestSchema = z.object({
+  displayName: z.string().trim().min(1).max(30).optional(),
+  seatNumber: z.number().int().min(1).max(99).nullable().optional(),
+});
+export type UpdateUserRequest = z.infer<typeof UpdateUserRequestSchema>;
+
+export const ToggleUserAdminRequestSchema = z.object({
+  isAdmin: z.boolean(),
+});
+export type ToggleUserAdminRequest = z.infer<typeof ToggleUserAdminRequestSchema>;
+
+export const LineGroupSchema = z.object({
+  group_id: z.string().min(1),
+  group_name: z.string().nullable(),
+  picture_url: z.string().nullable(),
+  created_at: z.string().optional(),
+  updated_at: z.string().optional(),
+});
+export type LineGroup = z.infer<typeof LineGroupSchema>;
+
+export const ListGroupsResponseSchema = z.object({
+  success: z.literal(true),
+  selectedGroupId: z.string(),
+  data: z.array(LineGroupSchema),
+});
+export type ListGroupsResponse = z.infer<typeof ListGroupsResponseSchema>;
+
+export const SelectGroupRequestSchema = z.object({
+  groupId: z.string().trim().min(1).max(128),
+});
+export type SelectGroupRequest = z.infer<typeof SelectGroupRequestSchema>;
+
+// ---------------------------------------------------------------------------
+// LINE Quota & Reminder Preview / Send
+// ---------------------------------------------------------------------------
+
+export const LineQuotaResponseSchema = z.object({
+  success: z.literal(true),
+  data: z.object({
+    type: z.enum(['limited', 'none', 'unknown']),
+    value: z.number().int().nonnegative().nullable(),
+    totalUsage: z.number().int().nonnegative(),
+    remaining: z.number().int().nonnegative().nullable(),
+    localMonthlyPushes: z.number().int().nonnegative(),
+  }),
+});
+export type LineQuotaResponse = z.infer<typeof LineQuotaResponseSchema>;
+
+export const WeatherForecastSchema = z.object({
+  cityName: z.string(),
+  condition: z.string(),
+  tempMin: z.number(),
+  tempMax: z.number(),
+  pop: z.number().nullable(),
+  singleLineText: z.string(),
+});
+export type WeatherForecast = z.infer<typeof WeatherForecastSchema>;
+
+export const ReminderPreviewClassSchema = z.object({
+  period: PeriodSchema,
+  periodName: z.string(),
+  time: z.string(),
+  subject: z.string(),
+  todos: z.array(TodoItemSchema),
+});
+export type ReminderPreviewClass = z.infer<typeof ReminderPreviewClassSchema>;
+
+export const ReminderPreviewResponseSchema = z.object({
+  success: z.literal(true),
+  data: z.object({
+    targetDate: DateKeySchema,
+    displayDateTitle: z.string(),
+    weekNum: z.number().int().min(1).max(21),
+    isHoliday: z.boolean(),
+    holidayName: z.string().nullable(),
+    exam: z
+      .object({
+        start: DateKeySchema,
+        end: DateKeySchema,
+        name: z.string(),
+      })
+      .nullable(),
+    examCountdown: z
+      .object({
+        examName: z.string(),
+        days: z.number().int().nonnegative(),
+      })
+      .nullable(),
+    weather: WeatherForecastSchema.nullable(),
+    duties: z.array(DutyEntrySchema),
+    classes: z.array(ReminderPreviewClassSchema),
+    text: z.string(),
+    flexMessage: z.record(z.string(), z.unknown()),
+  }),
+});
+export type ReminderPreviewResponse = z.infer<typeof ReminderPreviewResponseSchema>;
+
+export const SendReminderRequestSchema = z.object({
+  date: DateKeySchema.optional(),
+  targetGroupId: z.string().trim().min(1).max(128).optional(),
+});
+export type SendReminderRequest = z.infer<typeof SendReminderRequestSchema>;
+
+export const SendReminderResponseSchema = z.object({
+  success: z.literal(true),
+  targetDate: DateKeySchema,
+  targetGroupId: z.string(),
+  message: z.string(),
+});
+export type SendReminderResponse = z.infer<typeof SendReminderResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// Secondary Bot (Reserved boundary for repo owner Allen)
+// ---------------------------------------------------------------------------
+
+export const SecondaryBotStatusResponseSchema = z.object({
+  success: z.literal(true),
+  data: z.object({
+    reserved: z.literal(true),
+    managedBy: z.literal('external'),
+    status: z.enum(['reserved', 'connected', 'disconnected', 'disabled']),
+    enabled: z.boolean(),
+    targetGroupId: z.string().nullable(),
+    bridgeUrlConfigured: z.boolean(),
+    tokenConfigured: z.boolean(),
+    message: z.string(),
+  }),
+});
+export type SecondaryBotStatusResponse = z.infer<typeof SecondaryBotStatusResponseSchema>;
+
+export const SecondaryBotSettingsPatchSchema = z.object({
+  enabled: z.boolean().optional(),
+  targetGroupId: z.string().trim().max(128).nullable().optional(),
+  bridgeUrl: z.string().trim().max(256).nullable().optional(),
+});
+export type SecondaryBotSettingsPatch = z.infer<typeof SecondaryBotSettingsPatchSchema>;
