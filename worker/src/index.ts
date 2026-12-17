@@ -1,81 +1,112 @@
 import { Hono } from 'hono';
-import { HealthResponseSchema } from '../../shared/contracts.ts';
-import { getTaipeiNowParts } from '../../shared/dates.ts';
+import type { WorkerEnv } from './env.ts';
+import {
+  authenticateMiddleware,
+  createRateLimiter,
+  securityHeadersMiddleware,
+  type AppEnv,
+} from './security.ts';
+import { createHealthRoutes } from './routes/health.ts';
+import { createAuthRoutes } from './routes/auth.ts';
+import { createScheduleRoutes } from './routes/schedules.ts';
+import { createTodoRoutes } from './routes/todos.ts';
+import { createContributionRoutes } from './routes/contributions.ts';
+import { createAiRoutes } from './routes/ai.ts';
+import { createSeatReminderRoutes } from './routes/seatReminders.ts';
+import { createAdminRoutes } from './routes/admin.ts';
+import { createSecondaryBotRoutes } from './routes/secondaryBot.ts';
+import { createWebhookRoutes } from './routes/webhook.ts';
+import { runScheduledCron } from './services/cron.ts';
 
-export interface WorkerEnv {
-  readonly DB: D1Database;
-  readonly ASSETS?: Fetcher;
-  readonly LINE_CHANNEL_ACCESS_TOKEN?: string;
-  readonly LINE_CHANNEL_SECRET?: string;
-  readonly LINE_CHANNEL_ID?: string;
-  readonly LINE_LIFF_ID?: string;
-  readonly LINE_GROUP_ID?: string;
-  readonly GEMINI_API_KEY?: string;
-  readonly ADMIN_KEY?: string;
-  readonly ADMIN_USER_IDS?: string;
-  readonly SESSION_SECRET?: string;
-  readonly CLOUDFLARE_TURNSTILE_SITE_KEY?: string;
-  readonly CLOUDFLARE_TURNSTILE_SECRET_KEY?: string;
-  readonly SITE_URL?: string;
-  readonly WEATHER_ENABLED?: string;
-  readonly WEATHER_LOCATION?: string;
-  readonly SECONDARY_BOT_ENABLED?: string;
-  readonly SECONDARY_BOT_URL?: string;
-}
+export type { WorkerEnv } from './env.ts';
 
-const app = new Hono<{ Bindings: WorkerEnv }>();
+export function createApp(): Hono<AppEnv> {
+  const app = new Hono<AppEnv>();
 
-app.get('/health', async (c) => {
-  let dbOk = false;
-  try {
-    const row = await c.env.DB.prepare('SELECT 1 AS ok').first<{ ok: number }>();
-    dbOk = row?.ok === 1;
-  } catch {
-    dbOk = false;
-  }
+  app.use('*', securityHeadersMiddleware);
 
-  const payload = HealthResponseSchema.parse({
-    success: true,
-    status: dbOk ? 'ok' : 'degraded',
-    service: 'morrow-worker',
-    timestamp: new Date().toISOString(),
-    dbOk,
+  const generalApiLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 300,
+    message: '請求過於頻繁，請稍後再試',
+  });
+  app.use('/api/*', generalApiLimiter);
+  app.use('*', authenticateMiddleware);
+
+  app.route('/', createHealthRoutes());
+  app.route('/', createAuthRoutes());
+  app.route('/', createScheduleRoutes());
+  app.route('/', createTodoRoutes());
+  app.route('/', createContributionRoutes());
+  app.route('/', createAiRoutes());
+  app.route('/', createSeatReminderRoutes());
+  app.route('/', createAdminRoutes());
+  app.route('/', createSecondaryBotRoutes());
+  app.route('/', createWebhookRoutes());
+
+  app.get('/tutorial', (c) => c.redirect('/guide/', 301));
+  app.get('/tutorial/*', (c) => c.redirect('/guide/', 301));
+
+  app.all('/api/*', (c) =>
+    c.json(
+      {
+        success: false,
+        error: 'Endpoint not found',
+        code: 'NOT_FOUND',
+      },
+      404
+    )
+  );
+
+  app.all('*', async (c) => {
+    if (!c.env.ASSETS) {
+      return c.json({ success: false, error: 'Not found', code: 'NOT_FOUND' }, 404);
+    }
+
+    const assetResp = await c.env.ASSETS.fetch(c.req.raw);
+    const pathname = new URL(c.req.url).pathname;
+
+    if (pathname.startsWith('/fonts/') && pathname.endsWith('.woff2') && assetResp.ok) {
+      const headers = new Headers(assetResp.headers);
+      headers.set('Content-Type', 'font/woff2');
+      headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+      return new Response(assetResp.body, {
+        status: assetResp.status,
+        statusText: assetResp.statusText,
+        headers,
+      });
+    }
+
+    return assetResp;
   });
 
-  return c.json(payload, dbOk ? 200 : 503);
-});
+  app.onError((err, c) => {
+    const pathname = new URL(c.req.url).pathname;
+    if (pathname.startsWith('/api/')) {
+      return c.json(
+        {
+          success: false,
+          error: err.message || '伺服器內部錯誤',
+          code: 'INTERNAL_SERVER_ERROR',
+        },
+        500
+      );
+    }
+    return c.text('Internal Server Error', 500);
+  });
 
-app.get('/tutorial', (c) => c.redirect('/guide/', 301));
-app.get('/tutorial/*', (c) => c.redirect('/guide/', 301));
+  return app;
+}
 
-app.all('/api/*', (c) =>
-  c.json(
-    {
-      success: false,
-      error: 'Endpoint not found',
-      code: 'NOT_FOUND',
-    },
-    404
-  )
-);
-
-app.all('*', async (c) => {
-  if (c.env.ASSETS) {
-    return c.env.ASSETS.fetch(c.req.raw);
-  }
-  return c.json({ success: false, error: 'Not found', code: 'NOT_FOUND' }, 404);
-});
+const app = createApp();
 
 export default {
   fetch: app.fetch,
   async scheduled(
     controller: ScheduledController,
-    _env: WorkerEnv,
-    _ctx: ExecutionContext
+    env: WorkerEnv,
+    ctx: ExecutionContext
   ): Promise<void> {
-    const taipei = getTaipeiNowParts(new Date(controller.scheduledTime));
-    // Phase 2 backend worker replaces this stub with daily reminder, seat duty,
-    // and retention cleanup dispatch guarded by Asia/Taipei windows.
-    console.log(`[Morrow Cron] tick ${taipei.dateKey} ${taipei.timeHHMM} Asia/Taipei`);
+    ctx.waitUntil(runScheduledCron(env, controller.scheduledTime));
   },
 };
