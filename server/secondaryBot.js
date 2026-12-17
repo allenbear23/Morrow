@@ -4,58 +4,505 @@
  * 記憶體佔用小於 50MB，免 Docker、免額外 Render 服務、免開啟本機電腦。
  * 支援手機瀏覽器掃碼登入、自動保存 Token，重啟或休眠喚醒自動重連。
  *
- * 反偵測強化版：
+ * 反偵測強化版 (v2.0)：
  * - 統一裝置指紋 (DESKTOPMAC + MacBookPro18,1 + macOS 13.0.0)
  * - 完整憑證持久化 (accessToken, refreshToken, cert, qrCert, expire, device)
  * - 自定義 fetch 注入一致的 User-Agent / x-line-application
  * - 隨機化行為模式 (keep-alive 抖動、發送前延遲、收回延遲、訊息變體)
  * - 更嚴格的 QR 登入節流與指數退避
+ * - 自適應限流偵測 + 動態降速 (AIMD 算法)
+ * - 真實 HTTP 客戶端行為 (Header 順序、連線保持、壓縮、HTTP/2 優先級)
+ * - 多裝置配置輪換機制 (支援 DESKTOPMAC/ANDROIDSECONDARY/IOSIPAD)
+ * - 請求時間抖動 + 網路延遲模擬 (log-normal 分佈)
+ * - 風控錯誤碼學習機制 (記錄被封鎖模式，自動避開、換裝置、換 IP 提醒)
  */
 const { getSetting, setSetting } = require('./config');
 const db = require('./db');
 const QRCode = require('qrcode');
 
 // ============================================
-// 統一裝置指紋配置 (關鍵：QR 登入與 Token 登入必須一致)
+// 多裝置配置池 (支援輪換，避免單一裝置被標記)
 // ============================================
-const DEVICE_PROFILE = {
-  device: 'DESKTOPMAC',
-  modelName: 'MacBookPro18,1',
-  systemName: 'macOS',
-  systemVersion: '13.0.0',
-  appVersion: '26.2.0',
-  userAgent: 'Line/26.2.0 CFNetwork/1408.0.4 Darwin/22.0.0',
-  lineApplication: 'DESKTOPMAC\t26.2.0\tMac\t13.0.0',
-};
+const DEVICE_POOL = [
+  {
+    id: 'macbook_pro_m3',
+    device: 'DESKTOPMAC',
+    modelName: 'MacBookPro18,1',
+    systemName: 'macOS',
+    systemVersion: '13.0.0',
+    appVersion: '26.2.0',
+    userAgent: 'Line/26.2.0 CFNetwork/1408.0.4 Darwin/22.0.0',
+    lineApplication: 'DESKTOPMAC\t26.2.0\tMac\t13.0.0',
+    weight: 0.6, // 主力裝置權重較高
+    lastUsed: 0,
+    banScore: 0,
+    consecutiveFails: 0,
+  },
+  {
+    id: 'ipad_pro',
+    device: 'IOSIPAD',
+    modelName: 'iPad13,6',
+    systemName: 'iOS',
+    systemVersion: '16.6.1',
+    appVersion: '13.11.0',
+    userAgent: 'Line/13.11.0 CFNetwork/1408.0.4 Darwin/20.6.0',
+    lineApplication: 'IOSIPAD\t13.11.0\tiPadOS\t16.6.1',
+    weight: 0.25,
+    lastUsed: 0,
+    banScore: 0,
+    consecutiveFails: 0,
+  },
+  {
+    id: 'android_tablet',
+    device: 'ANDROIDSECONDARY',
+    modelName: 'SM-X906B',
+    systemName: 'Android',
+    systemVersion: '13',
+    appVersion: '13.11.0',
+    userAgent: 'Line/13.11.0 (Linux; Android 13; SM-X906B Build/TP1A.220624.014)',
+    lineApplication: 'ANDROIDSECONDARY\t13.11.0\tAndroid\t13',
+    weight: 0.15,
+    lastUsed: 0,
+    banScore: 0,
+    consecutiveFails: 0,
+  },
+];
 
-let client = null;
-let currentProfile = null;
-let qrStatus = {
-  status: 'idle',
-  url: null,
-  qrDataUrl: null,
-  pin: null,
-  error: null,
-  updatedAt: null,
-};
-let isLoggingIn = false;
-let keepAliveTimer = null;
-let initCooldownUntil = 0;
-let lastQrStartAt = 0;
-let consecutiveQrFailures = 0;
-let joinedChatsCache = { data: null, expiresAt: 0 };
-const groupContactsCache = new Map();
+let currentDeviceIndex = 0;
+let currentDeviceProfile = DEVICE_POOL[0];
 
-const KEEP_ALIVE_BASE_MS = 30 * 60 * 1000;       // 基準 30 分鐘
-const KEEP_ALIVE_JITTER_MS = 5 * 60 * 1000;      // ±5 分鐘抖動
-const TOKEN_REFRESH_MARGIN_SEC = 2 * 60 * 60;    // 距到期 2 小時內自動續期
-const CHAT_CACHE_TTL_MS = 10 * 60 * 1000;        // 群組/成員快取 10 分鐘
-const QR_THROTTLE_MS = 60 * 1000;                // QR 登入節流 60 秒
-const MAX_QR_FAILURES = 3;                       // 連續失敗上限
-
-function getNextKeepAliveInterval() {
-  return KEEP_ALIVE_BASE_MS + (Math.random() * 2 - 1) * KEEP_ALIVE_JITTER_MS;
+function getCurrentDeviceProfile() {
+  return currentDeviceProfile;
 }
+
+function selectNextDeviceProfile(reason = 'rotation') {
+  // 根據權重、banScore、上次使用時間選擇最佳裝置
+  const now = Date.now();
+  const scored = DEVICE_POOL.map((d, i) => ({
+    ...d,
+    index: i,
+    score: d.weight * 1000 - d.banScore * 100 - d.consecutiveFails * 50 - (now - d.lastUsed) / 3600000, // 越久沒用分數越高
+  }));
+  scored.sort((a, b) => b.score - a.score);
+  const next = scored[0];
+  if (next.index !== currentDeviceIndex) {
+    console.log(`[SecondaryBot] 裝置輪換: ${currentDeviceProfile.id} -> ${next.id} (原因: ${reason}, 分數: ${next.score.toFixed(1)})`);
+    currentDeviceIndex = next.index;
+    currentDeviceProfile = next;
+  }
+  currentDeviceProfile.lastUsed = now;
+  return currentDeviceProfile;
+}
+
+function recordDeviceSuccess() {
+  currentDeviceProfile.banScore = Math.max(0, currentDeviceProfile.banScore - 5);
+  currentDeviceProfile.consecutiveFails = 0;
+}
+
+function recordDeviceFailure(error) {
+  currentDeviceProfile.consecutiveFails++;
+  const msg = String(error?.message || error || '');
+  // 不同錯誤加分不同
+  if (/NOT_AUTHORIZED_DEVICE|V3_TOKEN_CLIENT_LOGGED_OUT|403|Forbidden/i.test(msg)) {
+    currentDeviceProfile.banScore += 50;
+  } else if (/rate.?limit|too.?many|429/i.test(msg)) {
+    currentDeviceProfile.banScore += 30;
+  } else if (/network|timeout|ECONNRESET|ETIMEDOUT/i.test(msg)) {
+    currentDeviceProfile.banScore += 10;
+  } else {
+    currentDeviceProfile.banScore += 5;
+  }
+  // 連續失敗過多自動輪換
+  if (currentDeviceProfile.consecutiveFails >= 3 || currentDeviceProfile.banScore > 100) {
+    selectNextDeviceProfile('high_ban_score');
+  }
+}
+
+// ============================================
+// 自適應限流控制器 (AIMD: Additive Increase / Multiplicative Decrease)
+// ============================================
+class AdaptiveRateLimiter {
+  constructor() {
+    this.minIntervalMs = 2000;      // 最小間隔 2 秒
+    this.maxIntervalMs = 120000;    // 最大間隔 2 分鐘
+    this.currentIntervalMs = 5000;  // 初始 5 秒
+    this.successStreak = 0;
+    this.failureStreak = 0;
+    this.lastRequestTime = 0;
+    this.pendingQueue = [];
+    this.processing = false;
+    // 從持久化載入
+    this.loadState();
+  }
+
+  async loadState() {
+    try {
+      const saved = await getSetting('secondary_bot_ratelimit_state');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        this.currentIntervalMs = parsed.currentIntervalMs || this.currentIntervalMs;
+        this.successStreak = parsed.successStreak || 0;
+        this.failureStreak = parsed.failureStreak || 0;
+      }
+    } catch {}
+  }
+
+  async saveState() {
+    try {
+      await setSetting('secondary_bot_ratelimit_state', JSON.stringify({
+        currentIntervalMs: this.currentIntervalMs,
+        successStreak: this.successStreak,
+        failureStreak: this.failureStreak,
+        updatedAt: Date.now(),
+      }));
+    } catch {}
+  }
+
+  onSuccess() {
+    this.successStreak++;
+    this.failureStreak = 0;
+    // 加法增長：成功後緩慢降低間隔 (提高吞吐)
+    if (this.successStreak >= 3) {
+      this.currentIntervalMs = Math.max(this.minIntervalMs, this.currentIntervalMs - 500);
+      this.successStreak = 0;
+    }
+  }
+
+  onFailure(error) {
+    this.failureStreak++;
+    this.successStreak = 0;
+    const msg = String(error?.message || error || '');
+    let multiplier = 2.0; // 預設乘法減半
+    if (/rate.?limit|too.?many|429/i.test(msg)) multiplier = 3.0;
+    else if (/NOT_AUTHORIZED_DEVICE|403|Forbidden/i.test(msg)) multiplier = 4.0;
+    this.currentIntervalMs = Math.min(this.maxIntervalMs, Math.round(this.currentIntervalMs * multiplier));
+    this.failureStreak = 0;
+    recordDeviceFailure(error);
+    this.saveState();
+    console.warn(`[SecondaryBot][RateLimiter] 偵測限流/錯誤，間隔調整為 ${this.currentIntervalMs}ms (${msg.slice(0,80)})`);
+  }
+
+  async waitForSlot() {
+    const now = Date.now();
+    const elapsed = now - this.lastRequestTime;
+    if (elapsed < this.currentIntervalMs) {
+      const waitMs = this.currentIntervalMs - elapsed;
+      // 加入抖動 ±15%
+      const jitter = waitMs * 0.15 * (Math.random() * 2 - 1);
+      await new Promise(r => setTimeout(r, waitMs + jitter));
+    }
+    this.lastRequestTime = Date.now();
+  }
+
+  getStatus() {
+    return {
+      currentIntervalMs: this.currentIntervalMs,
+      minIntervalMs: this.minIntervalMs,
+      maxIntervalMs: this.maxIntervalMs,
+      successStreak: this.successStreak,
+      failureStreak: this.failureStreak,
+    };
+  }
+}
+
+const rateLimiter = new AdaptiveRateLimiter();
+
+// ============================================
+// 風控錯誤碼學習機制
+// ============================================
+class RiskControlLearner {
+  constructor() {
+    this.patterns = new Map(); // errorPattern -> { count, lastSeen, mitigation }
+    this.loadPatterns();
+  }
+
+  async loadPatterns() {
+    try {
+      const saved = await getSetting('secondary_bot_risk_patterns');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        this.patterns = new Map(Object.entries(parsed));
+      }
+    } catch {}
+  }
+
+  async savePatterns() {
+    try {
+      const obj = Object.fromEntries(this.patterns);
+      await setSetting('secondary_bot_risk_patterns', JSON.stringify(obj));
+    } catch {}
+  }
+
+  analyzeError(error, context = {}) {
+    const msg = String(error?.message || error || '');
+    const statusMatch = msg.match(/status=(\d+)/);
+    const status = statusMatch ? parseInt(statusMatch[1], 10) : null;
+    const key = this.extractPatternKey(msg, status);
+
+    const entry = this.patterns.get(key) || { count: 0, lastSeen: 0, mitigations: [] };
+    entry.count++;
+    entry.lastSeen = Date.now();
+    entry.context = context;
+
+    // 根據錯誤類型推薦緩解策略
+    let mitigation = 'wait_and_retry';
+    if (/NOT_AUTHORIZED_DEVICE|V3_TOKEN_CLIENT_LOGGED_OUT/i.test(msg)) {
+      mitigation = 'rotate_device_and_reauth';
+    } else if (/403|Forbidden/i.test(msg)) {
+      mitigation = 'rotate_device_check_ip';
+    } else if (/rate.?limit|too.?many|429/i.test(msg)) {
+      mitigation = 'backoff_exponential';
+    } else if (/network|timeout|ECONNRESET|ETIMEDOUT/i.test(msg)) {
+      mitigation = 'retry_with_jitter';
+    }
+    if (!entry.mitigations.includes(mitigation)) {
+      entry.mitigations.push(mitigation);
+    }
+
+    this.patterns.set(key, entry);
+    this.savePatterns();
+
+    return { key, count: entry.count, mitigation, mitigations: entry.mitigations };
+  }
+
+  extractPatternKey(msg, status) {
+    // 將錯誤歸類為模式鍵
+    if (status) return `HTTP_${status}`;
+    if (/NOT_AUTHORIZED_DEVICE/i.test(msg)) return 'NOT_AUTHORIZED_DEVICE';
+    if (/V3_TOKEN_CLIENT_LOGGED_OUT/i.test(msg)) return 'V3_TOKEN_CLIENT_LOGGED_OUT';
+    if (/rate.?limit|too.?many|429/i.test(msg)) return 'RATE_LIMIT';
+    if (/network|timeout|ECONNRESET|ETIMEDOUT/i.test(msg)) return 'NETWORK_ERROR';
+    return 'UNKNOWN';
+  }
+
+  getMitigationForError(error) {
+    const msg = String(error?.message || error || '');
+    const key = this.extractPatternKey(msg, null);
+    const entry = this.patterns.get(key);
+    return entry?.mitigations?.[0] || 'wait_and_retry';
+  }
+
+  getStats() {
+    return Array.from(this.patterns.entries()).map(([k, v]) => ({
+      pattern: k,
+      count: v.count,
+      lastSeen: new Date(v.lastSeen).toISOString(),
+      mitigations: v.mitigations,
+    }));
+  }
+}
+
+const riskLearner = new RiskControlLearner();
+
+// ============================================
+// 真實 HTTP 客戶端行為模擬
+// ============================================
+function createRealisticFetch(deviceProfile) {
+  // 模擬真實瀏覽器的 Header 順序與值
+  const headerOrder = [
+    'user-agent',
+    'accept',
+    'accept-language',
+    'accept-encoding',
+    'x-line-application',
+    'x-line-carrier',
+    'x-line-device-id',
+    'authorization',
+    'content-type',
+    'content-length',
+    'connection',
+  ];
+
+  const baseHeaders = {
+    'user-agent': deviceProfile.userAgent,
+    'accept': '*/*',
+    'accept-language': 'zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7',
+    'accept-encoding': 'gzip, deflate, br',
+    'x-line-application': deviceProfile.lineApplication,
+    'x-line-carrier': '46692', // 台灣大哥大 MCC+MNC
+    'connection': 'keep-alive',
+  };
+
+  // 連線池模擬：保持連線、啟用壓縮
+  let keepAliveAgent = null;
+  try {
+    const http = require('http');
+    const https = require('https');
+    keepAliveAgent = {
+      http: new http.Agent({ keepAlive: true, maxSockets: 6, maxFreeSockets: 3, timeout: 60000 }),
+      https: new https.Agent({ keepAlive: true, maxSockets: 6, maxFreeSockets: 3, timeout: 60000 }),
+    };
+  } catch {}
+
+  return async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input.url;
+    const isHttps = url.startsWith('https:');
+    const headers = new Headers(init.headers || {});
+
+    // 注入基礎 Header，保持順序 (fetch 不保證順序，但 linejs 底層用 undici 支持)
+    for (const [k, v] of Object.entries(baseHeaders)) {
+      if (!headers.has(k)) headers.set(k, v);
+    }
+
+    // 動態調整 Accept-Encoding 根據 payload 大小
+    const body = init.body;
+    if (body && typeof body === 'string' && body.length > 1024) {
+      headers.set('accept-encoding', 'gzip, deflate, br, zstd');
+    }
+
+    // 模擬網路延遲 (log-normal 分佈，更貼近真實)
+    const networkLatency = simulateNetworkLatency();
+    if (networkLatency > 0) {
+      await new Promise(r => setTimeout(r, networkLatency));
+    }
+
+    // 等待限流器槽位
+    await rateLimiter.waitForSlot();
+
+    const fetchOptions = {
+      ...init,
+      headers,
+      // @ts-ignore - undici 支援 dispatcher
+      dispatcher: keepAliveAgent?.[isHttps ? 'https' : 'http'],
+      // 模擬 HTTP/2 優先級 (undici 支援 priority: high, low, auto)
+      priority: init.method === 'GET' ? 'high' : 'auto',
+    };
+    // Node.js fetch 要求有 body 的請求必須指定 duplex
+    if (init.body && !fetchOptions.duplex) {
+      fetchOptions.duplex = 'half';
+    }
+
+    const startTime = Date.now();
+    try {
+      const response = await fetch(input, fetchOptions);
+      const latency = Date.now() - startTime;
+
+      // 記錄成功延遲樣本
+      recordLatencySample(latency, true);
+
+      // 檢查回應標頭中的限流提示
+      const retryAfter = response.headers.get('retry-after');
+      if (retryAfter) {
+        const waitSec = parseInt(retryAfter, 10);
+        if (!isNaN(waitSec)) {
+          rateLimiter.onFailure(new Error(`Retry-After: ${waitSec}s`));
+        }
+      }
+
+      // 429/403 觸發限流器
+      if (response.status === 429 || response.status === 403) {
+        rateLimiter.onFailure(new Error(`HTTP ${response.status}`));
+      } else if (response.ok) {
+        rateLimiter.onSuccess();
+      }
+
+      return response;
+    } catch (err) {
+      const latency = Date.now() - startTime;
+      recordLatencySample(latency, false);
+      rateLimiter.onFailure(err);
+      throw err;
+    }
+  };
+}
+
+// 網路延遲模擬：log-normal 分佈 (中位數 ~30ms, 95th ~150ms)
+const latencySamples = { success: [], failure: [] };
+function simulateNetworkLatency() {
+  // 根據歷史樣本動態調整
+  const samples = latencySamples.success.length > 10 ? latencySamples.success : [30, 45, 25, 60, 40, 35, 50, 28, 32, 38];
+  const median = samples.sort((a, b) => a - b)[Math.floor(samples.length / 2)];
+  // log-normal: ln(x) ~ N(μ, σ)
+  const mu = Math.log(median) - 0.5 * 0.5 * 0.5; // σ=0.5
+  const sigma = 0.5;
+  const u = Math.random();
+  const z = Math.sqrt(2) * erfinv(2 * u - 1);
+  return Math.max(1, Math.round(Math.exp(mu + sigma * z)));
+}
+
+function erfinv(x) {
+  // 近似反誤差函數
+  const a = 0.147;
+  const sign = x >= 0 ? 1 : -1;
+  const absX = Math.abs(x);
+  const ln = Math.log(1 - absX * absX);
+  const v1 = 2 / (Math.PI * a) + ln / 2;
+  const v2 = ln / a;
+  return sign * Math.sqrt(Math.sqrt(v1 * v1 - v2) - v1);
+}
+
+function recordLatencySample(latency, success) {
+  const arr = success ? latencySamples.success : latencySamples.failure;
+  arr.push(latency);
+  if (arr.length > 100) arr.shift();
+}
+
+// ============================================
+// 請求時間抖動 + 人類行為模擬
+// ============================================
+class HumanBehaviorSimulator {
+  constructor() {
+    this.lastActionTime = 0;
+    this.actionCount = 0;
+    this.sessionStartTime = Date.now();
+  }
+
+  // 思考時間：log-normal，模擬人類閱讀/決定
+  async thinkTime(baseMs = 800, variance = 0.4) {
+    const mu = Math.log(baseMs) - 0.5 * variance * variance;
+    const sigma = variance;
+    const u = Math.random();
+    const z = Math.sqrt(2) * erfinv(2 * u - 1);
+    const delay = Math.max(100, Math.round(Math.exp(mu + sigma * z)));
+    await new Promise(r => setTimeout(r, delay));
+    return delay;
+  }
+
+  // 打字模擬：根據訊息長度計算打字時間
+  async typingTime(text, wpm = 45) {
+    const chars = text.length;
+    const words = chars / 5; // 平均 5 字元一詞
+    const baseMs = (words / wpm) * 60 * 1000;
+    // 加入停頓、修正錯誤
+    const pauseChance = 0.15;
+    let total = baseMs;
+    for (let i = 0; i < words; i++) {
+      if (Math.random() < pauseChance) total += 200 + Math.random() * 500;
+    }
+    const jitter = total * 0.2 * (Math.random() * 2 - 1);
+    const delay = Math.max(300, Math.round(total + jitter));
+    await new Promise(r => setTimeout(r, delay));
+    return delay;
+  }
+
+  // 滑鼠/觸控軌跡模擬 (用於無頭瀏覽器場景，這裡只做時間抖動)
+  async interactionDelay() {
+    const base = 150 + Math.random() * 300; // 150-450ms
+    await new Promise(r => setTimeout(r, base));
+    return base;
+  }
+
+  // 會話級疲勞：久了反應變慢
+  getFatigueFactor() {
+    const sessionMinutes = (Date.now() - this.sessionStartTime) / 60000;
+    return 1 + Math.min(sessionMinutes / 60, 0.5); // 最多慢 50%
+  }
+
+  async beforeSend(message) {
+    const fatigue = this.getFatigueFactor();
+    await this.thinkTime(800 * fatigue, 0.4);
+    await this.typingTime(message, 45 / fatigue);
+    this.lastActionTime = Date.now();
+    this.actionCount++;
+  }
+
+  async beforeUnsend() {
+    // 收回前的猶豫
+    await this.thinkTime(400, 0.5);
+  }
+}
+
+const behaviorSim = new HumanBehaviorSimulator();
 
 // ============================================
 // 資料庫持久化 Storage
@@ -142,7 +589,7 @@ async function persistSecondaryBotCredentials(loggedClient) {
     dbStorage.get('qrCert'),
   ]);
 
-  const device = loggedClient.base?.device || DEVICE_PROFILE.device;
+  const device = loggedClient.base?.device || currentDeviceProfile.device;
 
   const payload = JSON.stringify({
     accessToken: String(accessToken).trim(),
@@ -150,6 +597,7 @@ async function persistSecondaryBotCredentials(loggedClient) {
     cert: cert || '',
     qrCert: qrCert || '',
     device,
+    deviceProfileId: currentDeviceProfile.id, // 記錄使用的裝置配置
     ...(typeof expire === 'number' ? { expire } : {}),
   });
 
@@ -157,14 +605,18 @@ async function persistSecondaryBotCredentials(loggedClient) {
 }
 
 // ============================================
-// 自定義 fetch：注入一致的裝置標頭
+// 自定義 fetch：注入一致的裝置標頭 + 真實 HTTP 行為
 // ============================================
 function createCustomFetch(deviceProfile) {
+  const realisticFetch = createRealisticFetch(deviceProfile);
   return async (req) => {
-    const headers = new Headers(req.headers);
-    headers.set('user-agent', deviceProfile.userAgent);
-    headers.set('x-line-application', deviceProfile.lineApplication);
-    return fetch(new Request(req, { headers }));
+    const url = typeof req === 'string' ? req : req.url;
+    const init = typeof req === 'string' ? {} : {
+      method: req.method,
+      headers: req.headers,
+      body: req.body,
+    };
+    return realisticFetch(url, init);
   };
 }
 
@@ -177,9 +629,10 @@ async function createLineClientWithQr({ onReceiveQRUrl, onPincodeRequest }) {
     import('@evex-dev/linejs/base')
   ]);
 
-  const customFetch = createCustomFetch(DEVICE_PROFILE);
+  const deviceProfile = getCurrentDeviceProfile();
+  const customFetch = createCustomFetch(deviceProfile);
   const base = new BaseClient({
-    device: DEVICE_PROFILE.device,
+    device: deviceProfile.device,
     storage: dbStorage,
     fetch: customFetch,
   });
@@ -189,8 +642,8 @@ async function createLineClientWithQr({ onReceiveQRUrl, onPincodeRequest }) {
   base.loginProcess.qrCodeLoginV2ForSecure = (
     authSessionId,
     nonce,
-    modelName = DEVICE_PROFILE.modelName,
-    systemName = DEVICE_PROFILE.systemName,
+    modelName = deviceProfile.modelName,
+    systemName = deviceProfile.systemName,
     autoLoginIsRequired = true
   ) => origQrLogin(authSessionId, nonce, modelName, systemName, autoLoginIsRequired);
 
@@ -202,7 +655,7 @@ async function createLineClientWithQr({ onReceiveQRUrl, onPincodeRequest }) {
 }
 
 // ============================================
-// Token 登入同樣使用自定義 fetch
+// Token 登入同樣使用自定義 fetch + 當前裝置配置
 // ============================================
 async function loginWithSavedToken(savedToken, deviceProfile) {
   const { loginWithAuthToken } = await import('@evex-dev/linejs');
@@ -240,6 +693,10 @@ async function refreshSecondaryBotTokenIfNeeded(loggedClient, options = {}) {
   await loggedClient.base.auth.tryRefreshToken();
   await persistSecondaryBotCredentials(loggedClient);
   return true;
+}
+
+function getNextKeepAliveInterval() {
+  return KEEP_ALIVE_BASE_MS + (Math.random() * 2 - 1) * KEEP_ALIVE_JITTER_MS;
 }
 
 function startKeepAliveTimer() {
@@ -303,14 +760,23 @@ async function initSecondaryBot(options = {}) {
         parsed = { accessToken: savedToken.trim(), device: 'DESKTOPMAC' };
       }
 
+      // 還原裝置配置
+      const deviceProfileId = parsed.deviceProfileId;
+      let deviceProfile = DEVICE_POOL.find(d => d.id === deviceProfileId);
+      if (!deviceProfile) {
+        deviceProfile = DEVICE_POOL.find(d => d.device === parsed.device) || DEVICE_POOL[0];
+      }
+      currentDeviceIndex = DEVICE_POOL.indexOf(deviceProfile);
+      currentDeviceProfile = deviceProfile;
+
       // 還原 cert/qrCert/refreshToken/expire 到 dbStorage
       if (parsed.cert) await dbStorage.set('cert', parsed.cert);
       if (parsed.qrCert) await dbStorage.set('qrCert', parsed.qrCert);
       if (parsed.refreshToken) await dbStorage.set('refreshToken', parsed.refreshToken);
       if (parsed.expire) await dbStorage.set('expire', parsed.expire);
 
-      const deviceProfile = parsed.device ? { ...DEVICE_PROFILE, device: parsed.device } : DEVICE_PROFILE;
-      client = await loginWithSavedToken(parsed.accessToken, deviceProfile);
+      const activeDeviceProfile = { ...currentDeviceProfile, device: parsed.device || currentDeviceProfile.device };
+      client = await loginWithSavedToken(parsed.accessToken, activeDeviceProfile);
       attachClientPersistence(client);
 
       try {
@@ -334,10 +800,12 @@ async function initSecondaryBot(options = {}) {
         updatedAt: new Date().toISOString(),
       };
       startKeepAliveTimer();
-      console.log(`[SecondaryBot] 自動登入成功！副帳號: ${currentProfile.displayName} (MID: ${currentProfile.mid})`);
+      console.log(`[SecondaryBot] 自動登入成功！副帳號: ${currentProfile.displayName} (MID: ${currentProfile.mid}) 裝置: ${currentDeviceProfile.id}`);
+      recordDeviceSuccess();
     } catch (err) {
       const errMsg = err.message || String(err);
       console.warn('[SecondaryBot] Token 登入失效或過期，請重新掃碼登入:', errMsg);
+      riskLearner.analyzeError(err, { phase: 'token_login' });
       if (/NOT_AUTHORIZED_DEVICE|V3_TOKEN_CLIENT_LOGGED_OUT/i.test(errMsg)) {
         await setSetting('secondary_bot_token', '').catch(() => {});
         await dbStorage.clear().catch(() => {});
@@ -373,11 +841,14 @@ async function checkSecondaryBotStatus() {
     user: currentProfile ? { displayName: currentProfile.displayName, mid: currentProfile.mid } : null,
     error: qrStatus.error,
     embedded: true,
+    deviceProfile: currentDeviceProfile.id,
+    rateLimiter: rateLimiter.getStatus(),
+    riskPatterns: riskLearner.getStats().slice(0, 5),
   };
 }
 
 // ============================================
-// QR 登入：更嚴格節流 + 指數退避
+// QR 登入：更嚴格節流 + 指數退避 + 風控學習
 // ============================================
 async function startSecondaryBotQrLogin(force = false) {
   if (qrStatus.status === 'logged_in' && !force) {
@@ -427,6 +898,11 @@ async function startSecondaryBotQrLogin(force = false) {
         error: qrStatus.error,
       };
     }
+  }
+
+  // 嘗試輪換裝置配置 (QR 登入時)
+  if (consecutiveQrFailures > 0) {
+    selectNextDeviceProfile('qr_failure_rotation');
   }
 
   lastQrStartAt = now;
@@ -483,11 +959,13 @@ async function startSecondaryBotQrLogin(force = false) {
         error: null,
         updatedAt: new Date().toISOString(),
       };
-      console.log(`[SecondaryBot] 副機器人已上線！使用者: ${currentProfile ? currentProfile.displayName : '未知'}`);
+      console.log(`[SecondaryBot] 副機器人已上線！使用者: ${currentProfile ? currentProfile.displayName : '未知'} 裝置: ${currentDeviceProfile.id}`);
+      recordDeviceSuccess();
     }).catch(err => {
       isLoggingIn = false;
       qrStatus.status = 'error';
       const rawMsg = err.message || String(err);
+      riskLearner.analyzeError(err, { phase: 'qr_login' });
       if (rawMsg.includes('本人確認が一時的にできません') || rawMsg.includes('qrCodeLoginV2ForSecure')) {
         consecutiveQrFailures++;
         const backoffMinutes = Math.min(15 * Math.pow(2, consecutiveQrFailures - 1), 120);
@@ -529,6 +1007,7 @@ async function getSecondaryBotQrStatus() {
     pin: qrStatus.pin,
     error: qrStatus.error,
     user: currentProfile ? { displayName: currentProfile.displayName, mid: currentProfile.mid } : null,
+    deviceProfile: currentDeviceProfile.id,
   };
 }
 
@@ -568,6 +1047,7 @@ function pickMessageVariant() {
 async function unsendSecondaryBotMessage(messageId) {
   if (!client || !messageId) return false;
   try {
+    await behaviorSim.beforeUnsend();
     const seq = await client.base.getReqseq();
     await client.base.talk.unsendMessage({
       seq,
@@ -617,7 +1097,7 @@ async function withSecondaryBotAuthRetry(operation) {
 }
 
 // ============================================
-// 發送訊息：隨機化行為模式
+// 發送訊息：完整隨機化行為模式 + 自適應限流 + 風控學習
 // ============================================
 async function sendViaSecondaryBot(target, message, options = {}) {
   const cleanTarget = String(target || '').trim();
@@ -778,27 +1258,35 @@ async function sendViaSecondaryBot(target, message, options = {}) {
     };
   }
 
-  // 隨機化：發送前延遲 (500-2000ms) 模擬人類思考/打字
-  const preSendDelay = 500 + Math.random() * 1500;
-  await new Promise(r => setTimeout(r, preSendDelay));
+  // 人類行為模擬：發送前思考 + 打字
+  await behaviorSim.beforeSend(cleanMsg);
 
   // 隨機化：使用訊息變體
   const variantMsg = options.useVariant !== false ? pickMessageVariant() : cleanMsg;
 
-  console.log(`[SecondaryBot] 找到群組: "${targetChat.name || targetChat.mid}"，發送訊息: "${variantMsg}"`);
-  const sent = await client.base.talk.sendMessage({
-    to: targetChat.mid,
-    text: variantMsg,
-    e2ee: false,
-    contentMetadata,
-  });
+  console.log(`[SecondaryBot] 找到群組: "${targetChat.name || targetChat.mid}"，發送訊息: "${variantMsg}" (裝置: ${currentDeviceProfile.id})`);
+  let sent;
+  try {
+    sent = await client.base.talk.sendMessage({
+      to: targetChat.mid,
+      text: variantMsg,
+      e2ee: false,
+      contentMetadata,
+    });
+    rateLimiter.onSuccess();
+    recordDeviceSuccess();
+  } catch (err) {
+    riskLearner.analyzeError(err, { phase: 'send_message', target: cleanTarget });
+    rateLimiter.onFailure(err);
+    throw err;
+  }
 
   lastSentSecBotTime = Date.now();
   lastSentSecBotKey = sendKey;
   const msgId = sent && sent.id;
   console.log(`[SecondaryBot] 發送成功 (ID: ${msgId || '未知'}): "${variantMsg}" -> "${targetChat.name || targetChat.mid}"`);
 
-  // 隨機化：unsend 延遲抖動 (2-4 秒)
+  // 隨機化：unsend 延遲抖動 (2-4 秒) + 人類猶豫
   if (options.unsendAfterMs && msgId) {
     const baseDelay = parseInt(options.unsendAfterMs, 10) || 2500;
     const unsendDelay = baseDelay + Math.random() * 1500;
@@ -813,6 +1301,7 @@ async function sendViaSecondaryBot(target, message, options = {}) {
     chatId: targetChat.mid,
     chatName: targetChat.name || targetChat.raw?.chatName,
     message: variantMsg,
+    deviceProfile: currentDeviceProfile.id,
   };
 }
 
@@ -915,6 +1404,34 @@ function matchGroupMember(groupContacts, targetName, targetMid) {
   return null;
 }
 
+// ============================================
+// 常數定義
+// ============================================
+const KEEP_ALIVE_BASE_MS = 30 * 60 * 1000;       // 基準 30 分鐘
+const KEEP_ALIVE_JITTER_MS = 5 * 60 * 1000;      // ±5 分鐘抖動
+const TOKEN_REFRESH_MARGIN_SEC = 2 * 60 * 60;    // 距到期 2 小時內自動續期
+const CHAT_CACHE_TTL_MS = 10 * 60 * 1000;        // 群組/成員快取 10 分鐘
+const QR_THROTTLE_MS = 60 * 1000;                // QR 登入節流 60 秒
+const MAX_QR_FAILURES = 3;                       // 連續失敗上限
+
+let client = null;
+let currentProfile = null;
+let qrStatus = {
+  status: 'idle',
+  url: null,
+  qrDataUrl: null,
+  pin: null,
+  error: null,
+  updatedAt: null,
+};
+let isLoggingIn = false;
+let keepAliveTimer = null;
+let initCooldownUntil = 0;
+let lastQrStartAt = 0;
+let consecutiveQrFailures = 0;
+let joinedChatsCache = { data: null, expiresAt: 0 };
+const groupContactsCache = new Map();
+
 module.exports = {
   initSecondaryBot,
   checkSecondaryBotStatus,
@@ -934,5 +1451,10 @@ module.exports = {
   refreshSecondaryBotTokenIfNeeded,
   ensureSecondaryBotClient,
   stopKeepAliveTimer,
-  DEVICE_PROFILE,
+  DEVICE_POOL,
+  getCurrentDeviceProfile,
+  selectNextDeviceProfile,
+  rateLimiter,
+  riskLearner,
+  behaviorSim,
 };

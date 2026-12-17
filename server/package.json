@@ -1,0 +1,12 @@
+{
+  "name": "morrow-secondary-bot",
+  "version": "2.0.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "Standalone external LINE secondary bot bridge for Morrow (run outside Cloudflare Workers)",
+  "main": "secondaryBot.js",
+  "dependencies": {
+    "@evex-dev/linejs": "3.6.4",
+    "qrcode": "1.5.4"
+  }
+}
