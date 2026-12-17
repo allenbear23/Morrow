@@ -374,6 +374,8 @@
     window.syncSeatNumberToDb = syncSeatNumberToDb;
 
     function updateUserUI() {
+      const adminToolbarBtn = document.getElementById("tbAdminBtn");
+      if (adminToolbarBtn) adminToolbarBtn.style.display = isCurrentUserAdmin() ? "" : "none";
       const chip = document.getElementById("userProfileChip");
       if (!chip) return;
       const seatNum = getSeatNumber();
@@ -2731,8 +2733,8 @@
             const token = getSessionToken();
             adminPortalBtn.innerText = "開啟系統與推播管理後台";
             adminPortalBtn.className = "add-btn";
-            adminPortalBtn.style.background = "var(--button-primary-bg)";
-            adminPortalBtn.style.color = "var(--button-primary-fg)";
+            adminPortalBtn.style.background = "var(--button-clay-bg)";
+            adminPortalBtn.style.color = "var(--button-clay-fg)";
             adminPortalBtn.href = token ? ("/admin?admin_token=" + encodeURIComponent(token)) : "/admin";
           }
         } else {

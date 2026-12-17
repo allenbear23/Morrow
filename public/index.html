@@ -423,6 +423,16 @@
         <span class="bottom-toolbar-label">設定</span>
       </button>
 
+      <!-- 管理後台 (只有管理員看得到；其他人從設定裡用管理員金鑰登入) -->
+      <a href="/admin" class="bottom-toolbar-item" id="tbAdminBtn" onclick="handleAdminPortalClick(event)" style="display:none;" title="開啟系統與推播管理後台">
+        <div class="bottom-toolbar-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          </svg>
+        </div>
+        <span class="bottom-toolbar-label">管理</span>
+      </a>
+
       <!-- 個人身分（名稱與頭像） -->
       <button type="button" class="bottom-toolbar-item user-profile-chip" id="userProfileChip"
         onclick="if(typeof handleUserChipClick==='function'){handleUserChipClick()}else{var o=document.getElementById('loginGateOverlay');if(o){o.style.display='flex';o.style.zIndex='10005'}}"

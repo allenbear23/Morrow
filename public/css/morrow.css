@@ -97,6 +97,15 @@ button:active:not(:disabled) { transform: scale(0.98); }
 .has-items { background-color: var(--tomorrow-tint) !important; }
 .has-items:active, .has-items:hover { background-color: color-mix(in srgb, var(--clay) 22%, transparent) !important; }
 
+/* The admin entry in Settings stands out as the page's one clay action. */
+#goToAdminPortalBtn {
+  background: var(--button-clay-bg);
+  color: var(--button-clay-fg);
+  border: none;
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+}
+
 @media (prefers-reduced-motion: reduce) {
   button, button:active:not(:disabled) { transition: none; transform: none; }
 }
