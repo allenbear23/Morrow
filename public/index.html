@@ -26,10 +26,10 @@
   <link rel="icon" href="/mo/tab-32.png" type="image/png" sizes="32x32">
   <link rel="apple-touch-icon" href="/mo/app-180.png" sizes="180x180">
   <link rel="preload" href="/fonts/google-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/css/foundation.css?v=20261217_vega_1">
-  <link rel="stylesheet" href="/css/fonts.css?v=20261217_vega_1">
-  <link rel="stylesheet" href="/style.css?v=20261217_vega_1">
-  <link rel="stylesheet" href="/css/morrow.css?v=20261217_vega_1">
+  <link rel="stylesheet" href="/css/foundation.css?v=20261217_vega_2">
+  <link rel="stylesheet" href="/css/fonts.css?v=20261217_vega_2">
+  <link rel="stylesheet" href="/style.css?v=20261217_vega_2">
+  <link rel="stylesheet" href="/css/morrow.css?v=20261217_vega_2">
 </head>
 
 <body>
@@ -45,6 +45,7 @@
   <!-- 請先登入卡片遮罩 (初次進入網站或未登入時直接呈現，不自動跳轉) -->
   <div class="confirm-card-overlay" id="loginGateOverlay" style="display:none; z-index:10005;">
     <div class="confirm-card" id="loginGateCard" style="max-width:400px; text-align:left; position:relative;">
+      <div class="login-gate-mo"><picture class="mo-face"><source srcset="/mo/Mo-Dark.svg" media="(prefers-color-scheme: dark)"><img src="/mo/Mo-Light.svg" alt="" class="login-gate-mo-img" /></picture></div>
       <div class="confirm-card-header"
         style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
         <div style="display:flex; align-items:center; gap:8px;">
@@ -140,6 +141,12 @@
   </script>
 
   <div class="schedule-wrapper">
+
+    <!-- 頁首：Mo 與網站名稱 -->
+    <div class="brand-bar">
+      <picture class="mo-face"><source srcset="/mo/Mo-Small-Dark.svg" media="(prefers-color-scheme: dark)"><img src="/mo/Mo-Small-Light.svg" alt="" class="brand-mo" /></picture>
+      <span class="brand-name">Morrow</span>
+    </div>
 
     <!-- 日期與週次指引橫條 (防止放錯日期) -->
     <div class="date-guide-bar">
@@ -385,7 +392,7 @@
       <div class="bottom-toolbar-hero">
         <button type="button" class="bottom-toolbar-weibao-btn" id="openAiImportBtn" onclick="openAiImportModal()" title="AI 助理Mo：貼上訊息自動解析加入課表與待辦">
           <div class="bottom-toolbar-weibao-avatar-wrap">
-            <img src="/mo/Mo-Avatar.svg" alt="Mo" class="bottom-toolbar-weibao-avatar" />
+            <picture class="mo-face"><source srcset="/mo/Mo-Small-Dark.svg" media="(prefers-color-scheme: dark)"><img src="/mo/Mo-Small-Light.svg" alt="Mo" class="bottom-toolbar-weibao-avatar" /></picture>
           </div>
           <span class="bottom-toolbar-hero-text">Mo</span>
         </button>
@@ -592,7 +599,7 @@
       <div class="weibao-chat-header">
         <div class="weibao-header-left">
           <div class="weibao-avatar-wrap">
-            <img src="/mo/Mo-Avatar.svg" alt="Mo" class="weibao-chat-avatar" />
+            <picture class="mo-face"><source srcset="/mo/Mo-Small-Dark.svg" media="(prefers-color-scheme: dark)"><img src="/mo/Mo-Small-Light.svg" alt="Mo" class="weibao-chat-avatar" /></picture>
             <span class="weibao-online-dot" title="在線中"></span>
           </div>
           <div>
@@ -607,7 +614,7 @@
       <div class="weibao-chat-messages" id="weibaoChatMessages">
         <!-- Mo迎賓問候氣泡 -->
         <div class="weibao-msg-row msg-assistant" id="weibaoWelcomeBubble">
-          <img src="/mo/Mo-Avatar.svg" class="weibao-msg-avatar" alt="Mo" />
+          <picture class="mo-face"><source srcset="/mo/Mo-Small-Dark.svg" media="(prefers-color-scheme: dark)"><img src="/mo/Mo-Small-Light.svg" alt="Mo" class="weibao-msg-avatar" /></picture>
           <div class="weibao-msg-bubble">
             <div class="weibao-msg-sender">Mo</div>
             <div>同學好！我是班級 AI 助理Mo。</div>
@@ -636,7 +643,7 @@
 
         <!-- Mo思考/辨識中氣泡 (動態切換) -->
         <div id="weibaoTypingRow" style="display:none;" class="weibao-msg-row msg-assistant">
-          <img src="/mo/Mo-Avatar.svg" class="weibao-msg-avatar" alt="Mo" />
+          <picture class="mo-face"><source srcset="/mo/Mo-Small-Dark.svg" media="(prefers-color-scheme: dark)"><img src="/mo/Mo-Small-Light.svg" alt="Mo" class="weibao-msg-avatar" /></picture>
           <div class="weibao-msg-bubble" style="display:flex; align-items:center; gap:8px;">
             <span style="font-size:12.5px; font-weight:700;">Mo正在分析課堂資訊...</span>
             <div class="weibao-typing-indicator">
@@ -649,7 +656,7 @@
 
         <!-- Mo解析結果回覆卡片氣泡 (動態切換) -->
         <div id="aiStepConfirm" style="display:none;" class="weibao-msg-row msg-assistant" style="max-width:100%; width:100%;">
-          <img src="/mo/Mo-Avatar.svg" class="weibao-msg-avatar" alt="Mo" />
+          <picture class="mo-face"><source srcset="/mo/Mo-Small-Dark.svg" media="(prefers-color-scheme: dark)"><img src="/mo/Mo-Small-Light.svg" alt="Mo" class="weibao-msg-avatar" /></picture>
           <div class="weibao-msg-bubble" style="width:100%; max-width:100%;">
             <div class="weibao-msg-sender">Mo</div>
             <div id="aiParseSummary" style="font-size:13px; font-weight:700; margin-bottom:8px; padding:6px 8px; background:var(--bg-secondary); border-left:3px solid var(--border-primary);">
@@ -831,7 +838,7 @@
   <!-- anime.js 動畫函式庫 (由伺服器 /vendor/anime.min.js 提供) -->
   <script src="/vendor/anime.min.js"></script>
 
-  <script src="/app.js?v=20261217_vega_1"></script>
+  <script src="/app.js?v=20261217_vega_2"></script>
 
 </body>
 

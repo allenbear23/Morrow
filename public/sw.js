@@ -1,4 +1,4 @@
-const CACHE_NAME = 'morrow-cache-v2';
+const CACHE_NAME = 'morrow-cache-v3';
 const STATIC_ASSETS = [
   '/',
   '/style.css',
@@ -7,7 +7,8 @@ const STATIC_ASSETS = [
   '/css/foundation.css',
   '/css/fonts.css',
   '/css/morrow.css',
-  '/mo/Mo-Avatar.svg',
+  '/mo/Mo-Small-Light.svg',
+  '/mo/Mo-Small-Dark.svg',
   '/manifest.json'
 ];
 
