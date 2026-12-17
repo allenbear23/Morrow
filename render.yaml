@@ -4,9 +4,9 @@ services:
     runtime: node
     plan: free
     region: oregon
-    buildCommand: npm ci
+    buildCommand: npm run build:render
     startCommand: npm start
-    healthCheckPath: /
+    healthCheckPath: /health
     envVars:
       - key: NODE_VERSION
         value: 22.14.0
@@ -29,6 +29,16 @@ services:
       - key: SESSION_SECRET
         sync: false
       - key: LINE_GROUP_ID
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: SECONDARY_BOT_TOKEN
+        sync: false
+      - key: CLOUDFLARE_TURNSTILE_SITE_KEY
+        sync: false
+      - key: CLOUDFLARE_TURNSTILE_SECRET_KEY
         sync: false
       - key: SUPABASE_URL
         value: https://ejakzjzvrfvmvdwqylyw.supabase.co

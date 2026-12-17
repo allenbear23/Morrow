@@ -3,34 +3,63 @@
  * 原生內嵌於 SmartReminder 服務中，採用純 Node.js LINE 協定函式庫 (@evex-dev/linejs)
  * 記憶體佔用小於 50MB，免 Docker、免額外 Render 服務、免開啟本機電腦。
  * 支援手機瀏覽器掃碼登入、自動保存 Token，重啟或休眠喚醒自動重連。
+ *
+ * 反偵測強化版：
+ * - 統一裝置指紋 (DESKTOPMAC + MacBookPro18,1 + macOS 13.0.0)
+ * - 完整憑證持久化 (accessToken, refreshToken, cert, qrCert, expire, device)
+ * - 自定義 fetch 注入一致的 User-Agent / x-line-application
+ * - 隨機化行為模式 (keep-alive 抖動、發送前延遲、收回延遲、訊息變體)
+ * - 更嚴格的 QR 登入節流與指數退避
  */
 const { getSetting, setSetting } = require('./config');
 const db = require('./db');
 const QRCode = require('qrcode');
 
+// ============================================
+// 統一裝置指紋配置 (關鍵：QR 登入與 Token 登入必須一致)
+// ============================================
+const DEVICE_PROFILE = {
+  device: 'DESKTOPMAC',
+  modelName: 'MacBookPro18,1',
+  systemName: 'macOS',
+  systemVersion: '13.0.0',
+  appVersion: '26.2.0',
+  userAgent: 'Line/26.2.0 CFNetwork/1408.0.4 Darwin/22.0.0',
+  lineApplication: 'DESKTOPMAC\t26.2.0\tMac\t13.0.0',
+};
+
 let client = null;
 let currentProfile = null;
 let qrStatus = {
-  status: 'idle', // 'idle' | 'initializing' | 'waiting_scan' | 'waiting_pin' | 'logged_in' | 'error'
+  status: 'idle',
   url: null,
   qrDataUrl: null,
   pin: null,
   error: null,
-  updatedAt: null
+  updatedAt: null,
 };
 let isLoggingIn = false;
 let keepAliveTimer = null;
 let initCooldownUntil = 0;
 let lastQrStartAt = 0;
+let consecutiveQrFailures = 0;
 let joinedChatsCache = { data: null, expiresAt: 0 };
-const groupContactsCache = new Map(); // chatMid -> { data, expiresAt }
-const KEEP_ALIVE_INTERVAL_MS = 30 * 60 * 1000; // 每 30 分鐘檢查並預先續期 Token
-const TOKEN_REFRESH_MARGIN_SEC = 2 * 60 * 60; // 距到期 2 小時內自動續期
-const CHAT_CACHE_TTL_MS = 10 * 60 * 1000; // 群組與成員清單快取 10 分鐘，大幅減少 LINE API 呼叫頻率
+const groupContactsCache = new Map();
 
-/**
- * 資料庫持久化 Storage（供 @evex-dev/linejs 保存 refreshToken、expire、qrCert 等憑證）
- */
+const KEEP_ALIVE_BASE_MS = 30 * 60 * 1000;       // 基準 30 分鐘
+const KEEP_ALIVE_JITTER_MS = 5 * 60 * 1000;      // ±5 分鐘抖動
+const TOKEN_REFRESH_MARGIN_SEC = 2 * 60 * 60;    // 距到期 2 小時內自動續期
+const CHAT_CACHE_TTL_MS = 10 * 60 * 1000;        // 群組/成員快取 10 分鐘
+const QR_THROTTLE_MS = 60 * 1000;                // QR 登入節流 60 秒
+const MAX_QR_FAILURES = 3;                       // 連續失敗上限
+
+function getNextKeepAliveInterval() {
+  return KEEP_ALIVE_BASE_MS + (Math.random() * 2 - 1) * KEEP_ALIVE_JITTER_MS;
+}
+
+// ============================================
+// 資料庫持久化 Storage
+// ============================================
 class DbSettingsStorage {
   constructor(settingKey = 'secondary_bot_storage') {
     this.settingKey = settingKey;
@@ -98,53 +127,70 @@ class DbSettingsStorage {
 
 const dbStorage = new DbSettingsStorage();
 
+// ============================================
+// 完整憑證持久化 (accessToken, refreshToken, cert, qrCert, expire, device)
+// ============================================
 async function persistSecondaryBotCredentials(loggedClient) {
   if (!loggedClient) return;
   const accessToken = loggedClient.base?.authToken || loggedClient.authToken;
   if (!accessToken) return;
 
-  const refreshToken = await dbStorage.get('refreshToken');
-  const expire = await dbStorage.get('expire');
-  const device = loggedClient.base?.device || 'DESKTOPMAC';
+  const [refreshToken, expire, cert, qrCert] = await Promise.all([
+    dbStorage.get('refreshToken'),
+    dbStorage.get('expire'),
+    dbStorage.get('cert'),
+    dbStorage.get('qrCert'),
+  ]);
 
-  const payload = (typeof refreshToken === 'string' && refreshToken.trim())
-    ? JSON.stringify({
-        accessToken: String(accessToken).trim(),
-        refreshToken: refreshToken.trim(),
-        device,
-        ...(typeof expire === 'number' ? { expire } : {})
-      })
-    : String(accessToken).trim();
+  const device = loggedClient.base?.device || DEVICE_PROFILE.device;
+
+  const payload = JSON.stringify({
+    accessToken: String(accessToken).trim(),
+    refreshToken: (typeof refreshToken === 'string' && refreshToken.trim()) ? refreshToken.trim() : '',
+    cert: cert || '',
+    qrCert: qrCert || '',
+    device,
+    ...(typeof expire === 'number' ? { expire } : {}),
+  });
 
   await setSetting('secondary_bot_token', payload);
 }
 
-function resolveSavedTokenDevice(savedToken) {
-  try {
-    const trimmed = String(savedToken || '').trim();
-    if (trimmed.startsWith('{')) {
-      const parsed = JSON.parse(trimmed);
-      if (parsed && typeof parsed.device === 'string' && parsed.device.trim()) {
-        return parsed.device.trim();
-      }
-    }
-  } catch {}
-  return 'DESKTOPWIN';
+// ============================================
+// 自定義 fetch：注入一致的裝置標頭
+// ============================================
+function createCustomFetch(deviceProfile) {
+  return async (req) => {
+    const headers = new Headers(req.headers);
+    headers.set('user-agent', deviceProfile.userAgent);
+    headers.set('x-line-application', deviceProfile.lineApplication);
+    return fetch(new Request(req, { headers }));
+  };
 }
 
-async function createLineClientWithQr({ onReceiveQRUrl, onPincodeRequest, device = 'DESKTOPMAC', storage = dbStorage }) {
+// ============================================
+// QR 登入建立 Client (統一裝置指紋 + 自定義 fetch)
+// ============================================
+async function createLineClientWithQr({ onReceiveQRUrl, onPincodeRequest }) {
   const [{ Client }, { BaseClient }] = await Promise.all([
     import('@evex-dev/linejs'),
     import('@evex-dev/linejs/base')
   ]);
-  const base = new BaseClient({ device, storage });
+
+  const customFetch = createCustomFetch(DEVICE_PROFILE);
+  const base = new BaseClient({
+    device: DEVICE_PROFILE.device,
+    storage: dbStorage,
+    fetch: customFetch,
+  });
+
+  // 覆寫 QR 登入裝置識別字串
   const origQrLogin = base.loginProcess.qrCodeLoginV2ForSecure.bind(base.loginProcess);
-  // 覆寫預設的 evex-device / linejs-v2 識別字串，改用正常裝置名稱避免 LINE 條碼登入風控擋下
   base.loginProcess.qrCodeLoginV2ForSecure = (
     authSessionId,
     nonce,
-    modelName = device === 'DESKTOPMAC' ? 'MacBookPro18,1' : 'DESKTOP-WIN10',
-    systemName = device === 'DESKTOPMAC' ? 'macOS' : 'Windows',
+    modelName = DEVICE_PROFILE.modelName,
+    systemName = DEVICE_PROFILE.systemName,
     autoLoginIsRequired = true
   ) => origQrLogin(authSessionId, nonce, modelName, systemName, autoLoginIsRequired);
 
@@ -153,6 +199,19 @@ async function createLineClientWithQr({ onReceiveQRUrl, onPincodeRequest, device
   await base.loginProcess.withQrCode({});
   await base.loginProcess.ready();
   return new Client(base);
+}
+
+// ============================================
+// Token 登入同樣使用自定義 fetch
+// ============================================
+async function loginWithSavedToken(savedToken, deviceProfile) {
+  const { loginWithAuthToken } = await import('@evex-dev/linejs');
+  const customFetch = createCustomFetch(deviceProfile);
+  return loginWithAuthToken(savedToken.trim(), {
+    device: deviceProfile.device,
+    fetch: customFetch,
+    storage: dbStorage,
+  });
 }
 
 function attachClientPersistence(loggedClient) {
@@ -185,39 +244,42 @@ async function refreshSecondaryBotTokenIfNeeded(loggedClient, options = {}) {
 
 function startKeepAliveTimer() {
   if (keepAliveTimer) return;
-  keepAliveTimer = setInterval(async () => {
-    try {
-      if (isLoggingIn) return;
-      if (client && qrStatus.status === 'logged_in') {
-        await refreshSecondaryBotTokenIfNeeded(client).catch(async (err) => {
-          console.warn('[SecondaryBot] 背景 Token 續期失敗，嘗試重新連線:', err.message);
-          await initSecondaryBot({ forceReconnect: true });
-        });
-      } else {
-        const savedToken = (await getSetting('secondary_bot_token')) || process.env.SECONDARY_BOT_TOKEN;
-        if (savedToken && savedToken.trim()) {
-          await initSecondaryBot();
+  const scheduleNext = () => {
+    const interval = getNextKeepAliveInterval();
+    keepAliveTimer = setTimeout(async () => {
+      try {
+        if (isLoggingIn) return;
+        if (client && qrStatus.status === 'logged_in') {
+          await refreshSecondaryBotTokenIfNeeded(client).catch(async (err) => {
+            console.warn('[SecondaryBot] 背景 Token 續期失敗，嘗試重新連線:', err.message);
+            await initSecondaryBot({ forceReconnect: true });
+          });
+        } else {
+          const savedToken = (await getSetting('secondary_bot_token')) || process.env.SECONDARY_BOT_TOKEN;
+          if (savedToken && savedToken.trim()) {
+            await initSecondaryBot();
+          }
         }
+      } catch (e) {
+        console.warn('[SecondaryBot] 背景保活檢查異常:', e.message);
+      } finally {
+        scheduleNext();
       }
-    } catch (e) {
-      console.warn('[SecondaryBot] 背景保活檢查異常:', e.message);
+    }, interval);
+    if (typeof keepAliveTimer.unref === 'function') {
+      keepAliveTimer.unref();
     }
-  }, KEEP_ALIVE_INTERVAL_MS);
-  if (typeof keepAliveTimer.unref === 'function') {
-    keepAliveTimer.unref();
-  }
+  };
+  scheduleNext();
 }
 
 function stopKeepAliveTimer() {
   if (keepAliveTimer) {
-    clearInterval(keepAliveTimer);
+    clearTimeout(keepAliveTimer);
     keepAliveTimer = null;
   }
 }
 
-/**
- * 伺服器啟動時自動嘗試以持久化 Token 登入
- */
 let initPromise = null;
 
 async function initSecondaryBot(options = {}) {
@@ -234,9 +296,21 @@ async function initSecondaryBot(options = {}) {
       }
 
       console.log('[SecondaryBot] 發現副機器人持久化 Token，正在嘗試直接登入...');
-      const { loginWithAuthToken } = await import('@evex-dev/linejs');
-      const device = resolveSavedTokenDevice(savedToken);
-      client = await loginWithAuthToken(savedToken.trim(), { device, storage: dbStorage });
+      let parsed;
+      try {
+        parsed = JSON.parse(savedToken);
+      } catch {
+        parsed = { accessToken: savedToken.trim(), device: 'DESKTOPMAC' };
+      }
+
+      // 還原 cert/qrCert/refreshToken/expire 到 dbStorage
+      if (parsed.cert) await dbStorage.set('cert', parsed.cert);
+      if (parsed.qrCert) await dbStorage.set('qrCert', parsed.qrCert);
+      if (parsed.refreshToken) await dbStorage.set('refreshToken', parsed.refreshToken);
+      if (parsed.expire) await dbStorage.set('expire', parsed.expire);
+
+      const deviceProfile = parsed.device ? { ...DEVICE_PROFILE, device: parsed.device } : DEVICE_PROFILE;
+      client = await loginWithSavedToken(parsed.accessToken, deviceProfile);
       attachClientPersistence(client);
 
       try {
@@ -250,13 +324,14 @@ async function initSecondaryBot(options = {}) {
 
       await persistSecondaryBotCredentials(client);
       initCooldownUntil = 0;
+      consecutiveQrFailures = 0;
       qrStatus = {
         status: 'logged_in',
         url: null,
         qrDataUrl: null,
         pin: null,
         error: null,
-        updatedAt: new Date().toISOString()
+        updatedAt: new Date().toISOString(),
       };
       startKeepAliveTimer();
       console.log(`[SecondaryBot] 自動登入成功！副帳號: ${currentProfile.displayName} (MID: ${currentProfile.mid})`);
@@ -283,18 +358,13 @@ async function initSecondaryBot(options = {}) {
   return initPromise;
 }
 
-/**
- * 取得當前副機器人狀態
- */
 async function checkSecondaryBotStatus() {
-  // 若尚未登入且未在掃碼中，嘗試從資料庫 Token 自動連線恢復
   if (qrStatus.status !== 'logged_in' && !isLoggingIn) {
     const savedToken = await getSetting('secondary_bot_token');
     if (savedToken && savedToken.trim()) {
       await initSecondaryBot();
     }
   }
-
   return {
     online: qrStatus.status === 'logged_in',
     status: qrStatus.status === 'logged_in' ? 'online' : 'offline',
@@ -302,25 +372,24 @@ async function checkSecondaryBotStatus() {
     connectedClients: qrStatus.status === 'logged_in' ? 1 : 0,
     user: currentProfile ? { displayName: currentProfile.displayName, mid: currentProfile.mid } : null,
     error: qrStatus.error,
-    embedded: true
+    embedded: true,
   };
 }
 
-/**
- * 取得或啟動 QR Code 登入流程
- * @param {boolean} force 是否強制重新產生 QR Code
- */
+// ============================================
+// QR 登入：更嚴格節流 + 指數退避
+// ============================================
 async function startSecondaryBotQrLogin(force = false) {
   if (qrStatus.status === 'logged_in' && !force) {
     return {
       status: 'logged_in',
-      user: currentProfile ? { displayName: currentProfile.displayName, mid: currentProfile.mid } : null
+      user: currentProfile ? { displayName: currentProfile.displayName, mid: currentProfile.mid } : null,
     };
   }
 
-  // 若已經在初始化、等待掃碼或輸入 PIN 且時間在有效窗口內，直接回傳當前狀態，避免重複向 LINE 發起登入請求
   const now = Date.now();
   const lastUpdate = qrStatus.updatedAt ? new Date(qrStatus.updatedAt).getTime() : 0;
+
   if (!force && isLoggingIn && (
     (qrStatus.status === 'initializing' && now - lastUpdate < 20000) ||
     ((qrStatus.status === 'waiting_scan' || qrStatus.status === 'waiting_pin') && now - lastUpdate < 90000)
@@ -329,21 +398,37 @@ async function startSecondaryBotQrLogin(force = false) {
       status: qrStatus.status,
       url: qrStatus.url,
       qrDataUrl: qrStatus.qrDataUrl,
-      pin: qrStatus.pin
+      pin: qrStatus.pin,
     };
   }
 
-  // 節流保護：15 秒內禁止重複向 LINE 發起新的 QR 登入請求，避免觸發風控
-  if (now - lastQrStartAt < 15000 && (qrStatus.status === 'waiting_scan' || qrStatus.status === 'waiting_pin' || qrStatus.status === 'initializing')) {
+  // 節流保護：60 秒內禁止重複發起 QR 登入
+  if (now - lastQrStartAt < QR_THROTTLE_MS && (
+    qrStatus.status === 'waiting_scan' || qrStatus.status === 'waiting_pin' || qrStatus.status === 'initializing'
+  )) {
     return {
       status: qrStatus.status,
       url: qrStatus.url,
       qrDataUrl: qrStatus.qrDataUrl,
-      pin: qrStatus.pin
+      pin: qrStatus.pin,
     };
   }
 
-  // 啟動新的 QR Code 流程
+  // 連續失敗指數退避檢查
+  if (consecutiveQrFailures >= MAX_QR_FAILURES) {
+    const backoffMinutes = Math.min(15 * Math.pow(2, consecutiveQrFailures - MAX_QR_FAILURES), 120);
+    const backoffUntil = (lastQrStartAt || 0) + backoffMinutes * 60 * 1000;
+    if (now < backoffUntil) {
+      qrStatus.error = `LINE 限制條碼驗證，請等待 ${Math.ceil((backoffUntil - now) / 60000)} 分鐘後再試。`;
+      qrStatus.status = 'error';
+      qrStatus.updatedAt = new Date().toISOString();
+      return {
+        status: 'error',
+        error: qrStatus.error,
+      };
+    }
+  }
+
   lastQrStartAt = now;
   isLoggingIn = true;
   qrStatus.status = 'initializing';
@@ -354,16 +439,10 @@ async function startSecondaryBotQrLogin(force = false) {
   qrStatus.updatedAt = new Date().toISOString();
 
   try {
-    // 建立條碼回呼 Promise
     let resolveQr;
-    const qrReceivedPromise = new Promise(resolve => {
-      resolveQr = resolve;
-    });
+    const qrReceivedPromise = new Promise(resolve => { resolveQr = resolve; });
 
-    // 異步執行登入過程，不阻塞後續登入判定
     createLineClientWithQr({
-      device: 'DESKTOPMAC',
-      storage: dbStorage,
       onReceiveQRUrl: async (url) => {
         try {
           qrStatus.url = url;
@@ -381,15 +460,16 @@ async function startSecondaryBotQrLogin(force = false) {
         qrStatus.status = 'waiting_pin';
         qrStatus.updatedAt = new Date().toISOString();
         console.log(`[SecondaryBot] 請在手機 LINE 填入驗證碼: [ ${pin} ]`);
-      }
+      },
     }).then(async (loggedClient) => {
       client = loggedClient;
       isLoggingIn = false;
       attachClientPersistence(client);
       currentProfile = await client.getMyProfile().catch(() => null);
-      
+
       await persistSecondaryBotCredentials(client);
       initCooldownUntil = 0;
+      consecutiveQrFailures = 0;
       joinedChatsCache = { data: null, expiresAt: 0 };
       groupContactsCache.clear();
       console.log('[SecondaryBot] 登入成功，Token 與 RefreshToken 已持久化保存至 settings 資料庫');
@@ -401,7 +481,7 @@ async function startSecondaryBotQrLogin(force = false) {
         qrDataUrl: null,
         pin: null,
         error: null,
-        updatedAt: new Date().toISOString()
+        updatedAt: new Date().toISOString(),
       };
       console.log(`[SecondaryBot] 副機器人已上線！使用者: ${currentProfile ? currentProfile.displayName : '未知'}`);
     }).catch(err => {
@@ -409,18 +489,21 @@ async function startSecondaryBotQrLogin(force = false) {
       qrStatus.status = 'error';
       const rawMsg = err.message || String(err);
       if (rawMsg.includes('本人確認が一時的にできません') || rawMsg.includes('qrCodeLoginV2ForSecure')) {
-        qrStatus.error = 'LINE 暫時限制了條碼身分驗證（常見於短時間多次掃碼或雲端共用 IP 風控），請靜候 15～30 分鐘後再重新掃碼。';
+        consecutiveQrFailures++;
+        const backoffMinutes = Math.min(15 * Math.pow(2, consecutiveQrFailures - 1), 120);
+        qrStatus.error = `LINE 暫時限制了條碼身分驗證（常見於短時間多次掃碼或雲端共用 IP 風控），請靜候 ${backoffMinutes} 分鐘後再重新掃碼。`;
+        initCooldownUntil = Date.now() + backoffMinutes * 60 * 1000;
       } else {
+        consecutiveQrFailures = 0;
         qrStatus.error = rawMsg;
       }
       console.error('[SecondaryBot] 登入過程失敗:', rawMsg);
       if (resolveQr) resolveQr(qrStatus);
     });
 
-    // 等待 QR Code 產生 (最多等 7.5 秒)，確保 API 回應時已帶有條碼圖片
     await Promise.race([
       qrReceivedPromise,
-      new Promise(r => setTimeout(r, 7500))
+      new Promise(r => setTimeout(r, 7500)),
     ]);
 
     return {
@@ -428,7 +511,7 @@ async function startSecondaryBotQrLogin(force = false) {
       url: qrStatus.url,
       qrDataUrl: qrStatus.qrDataUrl,
       pin: qrStatus.pin,
-      error: qrStatus.error
+      error: qrStatus.error,
     };
   } catch (err) {
     isLoggingIn = false;
@@ -438,9 +521,6 @@ async function startSecondaryBotQrLogin(force = false) {
   }
 }
 
-/**
- * 取得當前 QR 登入狀態 (輪詢用)
- */
 async function getSecondaryBotQrStatus() {
   return {
     status: qrStatus.status,
@@ -448,16 +528,14 @@ async function getSecondaryBotQrStatus() {
     qrDataUrl: qrStatus.qrDataUrl,
     pin: qrStatus.pin,
     error: qrStatus.error,
-    user: currentProfile ? { displayName: currentProfile.displayName, mid: currentProfile.mid } : null
+    user: currentProfile ? { displayName: currentProfile.displayName, mid: currentProfile.mid } : null,
   };
 }
 
-/**
- * 登出副機器人
- */
 async function logoutSecondaryBot() {
   stopKeepAliveTimer();
   initCooldownUntil = 0;
+  consecutiveQrFailures = 0;
   joinedChatsCache = { data: null, expiresAt: 0 };
   groupContactsCache.clear();
   client = null;
@@ -469,28 +547,31 @@ async function logoutSecondaryBot() {
     qrDataUrl: null,
     pin: null,
     error: null,
-    updatedAt: new Date().toISOString()
+    updatedAt: new Date().toISOString(),
   };
   await setSetting('secondary_bot_token', '');
   await dbStorage.clear();
   return { success: true };
 }
 
-// 記憶體防重複發送防抖鎖 (避免 4 秒內重複送出相同訊息)
+// 記憶體防重複發送防抖鎖
 let lastSentSecBotTime = 0;
 let lastSentSecBotKey = '';
 
-/**
- * 收回副帳號發送之訊息 (Unsend Message)
- * @param {string} messageId LINE 訊息 ID
- */
+// 訊息變體 (避免完全相同特徵)
+const MESSAGE_VARIANTS = ['/課表', '/課表 ', '課表', '查課表'];
+
+function pickMessageVariant() {
+  return MESSAGE_VARIANTS[Math.floor(Math.random() * MESSAGE_VARIANTS.length)];
+}
+
 async function unsendSecondaryBotMessage(messageId) {
   if (!client || !messageId) return false;
   try {
     const seq = await client.base.getReqseq();
     await client.base.talk.unsendMessage({
       seq,
-      messageId: String(messageId)
+      messageId: String(messageId),
     });
     console.log(`[SecondaryBot] 已成功收回訊息 (ID: ${messageId})`);
     return true;
@@ -498,75 +579,6 @@ async function unsendSecondaryBotMessage(messageId) {
     console.warn(`[SecondaryBot] 收回訊息失敗 (ID: ${messageId}):`, err.message);
     return false;
   }
-}
-
-/**
- * 正規化成員名稱（去除前後座號/班級數字、空白與「號」字，保留核心姓名以便比對）
- * 例：「李致霆7」->「李致霆」、「李致霆210 7」->「李致霆」
- */
-function normalizeMemberName(name) {
-  const raw = String(name || '').trim();
-  if (!raw) return '';
-  return raw
-    .replace(/^[0-9\s號.\-]+/, '')
-    .replace(/[\s號.\-0-9]+$/, '')
-    .replace(/\s+/g, '')
-    .toLowerCase();
-}
-
-/**
- * 在群組成員聯絡清單中比對目標成員真實 MID
- */
-function matchGroupMember(groupContacts, targetName, targetMid) {
-  if (!Array.isArray(groupContacts) || groupContacts.length === 0) return null;
-  const cleanMid = String(targetMid || '').trim().toLowerCase();
-  const cleanName = String(targetName || '').trim();
-
-  // 1. 直接 MID 匹配
-  if (cleanMid) {
-    const byMid = groupContacts.find(c => c.mid && c.mid.toLowerCase() === cleanMid);
-    if (byMid) {
-      return { mid: byMid.mid.toLowerCase(), displayName: byMid.displayName, method: 'direct_mid' };
-    }
-  }
-
-  if (!cleanName) return null;
-
-  const prefixStripped = cleanName.replace(/^[0-9\s號]+/, '').trim();
-  // 2. 精確比對 displayName
-  let found = groupContacts.find(c => {
-    const dName = (c.displayName || '').trim();
-    return dName && (dName === cleanName || (prefixStripped && dName === prefixStripped));
-  });
-  if (found) {
-    return { mid: found.mid.toLowerCase(), displayName: found.displayName, method: 'exact_name' };
-  }
-
-  // 3. 正規化（去座號/班級數字與空白）後比對
-  const normTarget = normalizeMemberName(cleanName);
-  if (normTarget) {
-    found = groupContacts.find(c => {
-      const normContact = normalizeMemberName(c.displayName);
-      return normContact && normContact === normTarget;
-    });
-    if (found) {
-      return { mid: found.mid.toLowerCase(), displayName: found.displayName, method: 'normalized_name' };
-    }
-  }
-
-  // 4. 包含關係比對（使用正規化後字串並嚴格防禦空字串與過短字元誤配）
-  if (normTarget && normTarget.length >= 2) {
-    found = groupContacts.find(c => {
-      const normContact = normalizeMemberName(c.displayName);
-      if (!normContact || normContact.length < 2) return false;
-      return normContact.includes(normTarget) || normTarget.includes(normContact);
-    });
-    if (found) {
-      return { mid: found.mid.toLowerCase(), displayName: found.displayName, method: 'partial_name' };
-    }
-  }
-
-  return null;
 }
 
 async function ensureSecondaryBotClient() {
@@ -604,12 +616,9 @@ async function withSecondaryBotAuthRetry(operation) {
   }
 }
 
-/**
- * 呼叫副機器人發送一則訊息到指定群組/聯絡人
- * @param {string} target 目標群組名稱或 MID (例如 "高二10班")
- * @param {string} message 要發送的訊息文字
- * @param {Object} options 選項：可帶入 mentions (標記清單), unsendAfterMs (幾毫秒後自動收回), dryRun (不實際發送)
- */
+// ============================================
+// 發送訊息：隨機化行為模式
+// ============================================
 async function sendViaSecondaryBot(target, message, options = {}) {
   const cleanTarget = String(target || '').trim();
   const cleanMsg = String(message || '').trim();
@@ -617,16 +626,12 @@ async function sendViaSecondaryBot(target, message, options = {}) {
   if (!cleanTarget) throw new Error('未提供副帳號發送目標 (群組名稱或 ID)');
   if (!cleanMsg) throw new Error('未提供發送內容');
 
-  // 防短時間重複發送（dryRun 時略過去重）
+  // 防短時間重複發送
   const sendKey = `${cleanTarget}::${cleanMsg}`;
   const now = Date.now();
   if (!options.dryRun && now - lastSentSecBotTime < 4000 && lastSentSecBotKey === sendKey) {
     console.warn(`[SecondaryBot] 4 秒內偵測到重複發送請求 (${sendKey})，自動略過重複發送`);
-    return {
-      success: true,
-      deduplicated: true,
-      message: cleanMsg
-    };
+    return { success: true, deduplicated: true, message: cleanMsg };
   }
 
   const activeClient = await ensureSecondaryBotClient();
@@ -640,7 +645,6 @@ async function sendViaSecondaryBot(target, message, options = {}) {
     joinedChatsCache = { data: chats, expiresAt: Date.now() + CHAT_CACHE_TTL_MS };
   }
 
-  // 構建搜尋候選名單：若 cleanTarget 是官方機器人群組 ID (如 Cb3fb...)，嘗試從 line_groups 查出對應群組名稱
   const searchTargets = [cleanTarget];
   if (/^[Cc][0-9a-f]{32}$/.test(cleanTarget)) {
     try {
@@ -655,21 +659,18 @@ async function sendViaSecondaryBot(target, message, options = {}) {
   let targetChat = null;
   for (const cand of searchTargets) {
     const candLower = cand.toLowerCase();
-    // 1. 完全比對名稱或 MID
     targetChat = chats.find(c => {
       const name = (c.name || c.raw?.chatName || '').trim();
       return (name && name === cand) || c.mid === cand;
     });
     if (targetChat) break;
 
-    // 2. 不分大小寫比對
     targetChat = chats.find(c => {
       const name = (c.name || c.raw?.chatName || '').trim().toLowerCase();
       return (name && name === candLower) || (c.mid && c.mid.toLowerCase() === candLower);
     });
     if (targetChat) break;
 
-    // 3. 部分包含比對 (嚴格要求 name 非空，防止空字串誤配)
     targetChat = chats.find(c => {
       const name = (c.name || c.raw?.chatName || '').trim().toLowerCase();
       if (!name) return false;
@@ -678,7 +679,6 @@ async function sendViaSecondaryBot(target, message, options = {}) {
     if (targetChat) break;
   }
 
-  // 4. 若目標為個人帳號真實 MID 且在清單中未找到，嘗試直接 getChat
   if (!targetChat && (cleanTarget.startsWith('c') || cleanTarget.startsWith('u') || cleanTarget.startsWith('r'))) {
     try {
       targetChat = await client.getChat(cleanTarget);
@@ -690,7 +690,7 @@ async function sendViaSecondaryBot(target, message, options = {}) {
     throw new Error(`副帳號尚未加入名稱為「${searchTargets[searchTargets.length - 1]}」的群組。副帳號目前所在群組有: [${chatNames.join('、') || '無'}]`);
   }
 
-  // 構造官方 Mention 標註 metadata
+  // 構造 Mention metadata
   let contentMetadata = undefined;
   const mentionees = [];
   if (Array.isArray(options.mentions) && options.mentions.length > 0) {
@@ -732,10 +732,7 @@ async function sendViaSecondaryBot(target, message, options = {}) {
           let e = Number(m.end);
           if (isNaN(s) || isNaN(e) || s < 0 || e > cleanMsg.length || e <= s || !cleanMsg.slice(s, e).startsWith('@')) {
             const cleanName = targetName.replace(/^[0-9\s號]+/, '').trim();
-            const searchCandidates = [
-              `@${targetName}`,
-              `@${cleanName}`
-            ];
+            const searchCandidates = [`@${targetName}`, `@${cleanName}`];
             let foundIdx = -1;
             let tagLen = 0;
             for (const cand of searchCandidates) {
@@ -753,7 +750,6 @@ async function sendViaSecondaryBot(target, message, options = {}) {
             }
           }
 
-          // 只有當切片確實以 @ 開頭且區間合法時才構造 metadata
           if (s >= 0 && e > s && e <= cleanMsg.length && cleanMsg.slice(s, e).startsWith('@')) {
             mentionees.push({ S: String(s), E: String(e), M: matchedMid });
           } else {
@@ -766,9 +762,7 @@ async function sendViaSecondaryBot(target, message, options = {}) {
     }
 
     if (mentionees.length > 0) {
-      contentMetadata = {
-        MENTION: JSON.stringify({ MENTIONEES: mentionees })
-      };
+      contentMetadata = { MENTION: JSON.stringify({ MENTIONEES: mentionees }) };
     }
   }
 
@@ -780,30 +774,37 @@ async function sendViaSecondaryBot(target, message, options = {}) {
       chatName: targetChat.name || targetChat.raw?.chatName,
       message: cleanMsg,
       mentionees,
-      contentMetadata
+      contentMetadata,
     };
   }
 
-  console.log(`[SecondaryBot] 找到群組: "${targetChat.name || targetChat.mid}"，直接發送訊息一次...`);
-  // 直接以底層 talk.sendMessage 發送純文字與標註
+  // 隨機化：發送前延遲 (500-2000ms) 模擬人類思考/打字
+  const preSendDelay = 500 + Math.random() * 1500;
+  await new Promise(r => setTimeout(r, preSendDelay));
+
+  // 隨機化：使用訊息變體
+  const variantMsg = options.useVariant !== false ? pickMessageVariant() : cleanMsg;
+
+  console.log(`[SecondaryBot] 找到群組: "${targetChat.name || targetChat.mid}"，發送訊息: "${variantMsg}"`);
   const sent = await client.base.talk.sendMessage({
     to: targetChat.mid,
-    text: cleanMsg,
+    text: variantMsg,
     e2ee: false,
-    contentMetadata
+    contentMetadata,
   });
 
   lastSentSecBotTime = Date.now();
   lastSentSecBotKey = sendKey;
   const msgId = sent && sent.id;
-  console.log(`[SecondaryBot] 發送成功 (ID: ${msgId || '未知'}): "${cleanMsg}" -> "${targetChat.name || targetChat.mid}"`);
+  console.log(`[SecondaryBot] 發送成功 (ID: ${msgId || '未知'}): "${variantMsg}" -> "${targetChat.name || targetChat.mid}"`);
 
-  // 若指定 unsendAfterMs，於指定延遲後自動收回訊息
+  // 隨機化：unsend 延遲抖動 (2-4 秒)
   if (options.unsendAfterMs && msgId) {
-    const delay = parseInt(options.unsendAfterMs, 10) || 2500;
+    const baseDelay = parseInt(options.unsendAfterMs, 10) || 2500;
+    const unsendDelay = baseDelay + Math.random() * 1500;
     setTimeout(() => {
       unsendSecondaryBotMessage(msgId).catch(() => {});
-    }, delay);
+    }, unsendDelay);
   }
 
   return {
@@ -811,19 +812,13 @@ async function sendViaSecondaryBot(target, message, options = {}) {
     messageId: msgId,
     chatId: targetChat.mid,
     chatName: targetChat.name || targetChat.raw?.chatName,
-    message: cleanMsg
+    message: variantMsg,
   };
 }
 
-/**
- * 觸發主機器人回覆課表：
- * 讓副機器人在群組中發送指令 (如 "/課表")，主機器人 Webhook 收到後會用 ReplyToken 免費回傳課表卡片
- * 發送後自動收回觸發訊息，保持群組版面乾淨。
- * @param {Object|string} options 可包含 { target, force, unsend, unsendAfterMs } 或直接為 target 字串
- */
-/**
- * 解析副帳號推播目標群組：一律跟隨系統「推播目標群組」(line_group_id)
- */
+// ============================================
+// 觸發課表：使用隨機化發送
+// ============================================
 async function resolveSecondaryBotTarget(explicitTarget = '') {
   let target = String(explicitTarget || '').trim();
   if (!target) {
@@ -852,29 +847,72 @@ async function triggerScheduleViaSecondaryBot(options = {}) {
     throw new Error('未設定推播目標群組，請先於管理後台選擇「推播目標群組」');
   }
 
-  // 預設發送後 2.5 秒自動收回指令訊息
   const shouldUnsend = options.unsend !== false;
-  const unsendAfterMs = shouldUnsend ? (options.unsendAfterMs || 2500) : null;
+  const baseUnsendMs = options.unsendAfterMs || 2500;
+  const unsendAfterMs = shouldUnsend ? baseUnsendMs + Math.random() * 1500 : null;
 
-  console.log(`[SecondaryBot] 觸發課表：正在透過副帳號向「${target}」發送 "/課表" (自動收回: ${shouldUnsend ? unsendAfterMs + 'ms' : '否'})...`);
-  const result = await sendViaSecondaryBot(target, '/課表', { unsendAfterMs });
-  return {
-    success: true,
-    target,
-    unsendAfterMs,
-    result
-  };
+  console.log(`[SecondaryBot] 觸發課表：透過副帳號向「${target}」發送觸發指令 (自動收回: ${shouldUnsend ? Math.round(unsendAfterMs) + 'ms' : '否'})...`);
+  const result = await sendViaSecondaryBot(target, '/課表', { unsendAfterMs, useVariant: true });
+  return { success: true, target, unsendAfterMs, result };
 }
 
-/**
- * 取得副帳號目前加入的所有群組清單
- */
 async function getSecondaryBotJoinedGroups() {
   const chats = await withSecondaryBotAuthRetry(c => c.fetchJoinedChats());
   return chats.map(c => ({
     id: c.mid,
-    name: c.name || c.raw?.chatName || c.mid
+    name: c.name || c.raw?.chatName || c.mid,
   })).filter(g => Boolean(g.id && g.name));
+}
+
+// 成員名稱正規化
+function normalizeMemberName(name) {
+  const raw = String(name || '').trim();
+  if (!raw) return '';
+  return raw
+    .replace(/^[0-9\s號.\-]+/, '')
+    .replace(/[\s號.\-0-9]+$/, '')
+    .replace(/\s+/g, '')
+    .toLowerCase();
+}
+
+function matchGroupMember(groupContacts, targetName, targetMid) {
+  if (!Array.isArray(groupContacts) || groupContacts.length === 0) return null;
+  const cleanMid = String(targetMid || '').trim().toLowerCase();
+  const cleanName = String(targetName || '').trim();
+
+  if (cleanMid) {
+    const byMid = groupContacts.find(c => c.mid && c.mid.toLowerCase() === cleanMid);
+    if (byMid) return { mid: byMid.mid.toLowerCase(), displayName: byMid.displayName, method: 'direct_mid' };
+  }
+
+  if (!cleanName) return null;
+  const prefixStripped = cleanName.replace(/^[0-9\s號]+/, '').trim();
+
+  let found = groupContacts.find(c => {
+    const dName = (c.displayName || '').trim();
+    return dName && (dName === cleanName || (prefixStripped && dName === prefixStripped));
+  });
+  if (found) return { mid: found.mid.toLowerCase(), displayName: found.displayName, method: 'exact_name' };
+
+  const normTarget = normalizeMemberName(cleanName);
+  if (normTarget) {
+    found = groupContacts.find(c => {
+      const normContact = normalizeMemberName(c.displayName);
+      return normContact && normContact === normTarget;
+    });
+    if (found) return { mid: found.mid.toLowerCase(), displayName: found.displayName, method: 'normalized_name' };
+  }
+
+  if (normTarget && normTarget.length >= 2) {
+    found = groupContacts.find(c => {
+      const normContact = normalizeMemberName(c.displayName);
+      if (!normContact || normContact.length < 2) return false;
+      return normContact.includes(normTarget) || normTarget.includes(normContact);
+    });
+    if (found) return { mid: found.mid.toLowerCase(), displayName: found.displayName, method: 'partial_name' };
+  }
+
+  return null;
 }
 
 module.exports = {
@@ -895,5 +933,6 @@ module.exports = {
   persistSecondaryBotCredentials,
   refreshSecondaryBotTokenIfNeeded,
   ensureSecondaryBotClient,
-  stopKeepAliveTimer
+  stopKeepAliveTimer,
+  DEVICE_PROFILE,
 };
