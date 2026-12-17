@@ -459,7 +459,7 @@ export class InMemoryD1Database {
       return this._ok([], before - this.tables.contributions.length);
     }
 
-    if (/FROM contributions c .* GROUP BY c\.user_id/i.test(sql)) {
+    if (/FROM contributions c\b[\s\S]*GROUP BY c\.user_id/i.test(sql)) {
       this.reads += 1;
       let items = this.tables.contributions;
       if (sql.includes('WHERE c.created_at >= ? AND c.created_at < ?')) {
