@@ -1,9 +1,17 @@
+import type {
+  AdminLoginResponse,
+  AuthSessionResponse,
+  PublicConfigResponse,
+  SessionUser,
+  UserProfileUpdateResponse,
+} from '@shared/contracts';
 import { api, getToken, KEYS, readLocal, writeLocal } from './api';
 
-export type User = { userId: string; displayName: string; pictureUrl?: string; seatNumber?: number | null };
+export type User = SessionUser;
 
-type SessionReply = { data: User; sessionToken: string; isAdmin?: boolean };
-type PublicConfig = { data: { line_liff_id: string; turnstile_site_key: string; site_url?: string; app_version?: string } };
+export type PublicConfigData = PublicConfigResponse['data'] & {
+  appVersion?: string;
+};
 
 const LIFF_SDK = 'https://static.line-scdn.net/liff/edge/2/sdk.js';
 const LIFF_INIT_TIMEOUT_MS = 6000;
@@ -21,19 +29,48 @@ type Liff = {
   shareTargetPicker(messages: { type: 'text'; text: string }[]): Promise<unknown>;
 };
 
-declare global { interface Window { liff?: Liff } }
+declare global {
+  interface Window {
+    liff?: Liff;
+  }
+}
 
-let configPromise: Promise<PublicConfig['data']> | null = null;
-export function publicConfig() {
-  configPromise ??= api<PublicConfig>('/api/public-config', { auth: false }).then((r) => r.data);
+type RawPublicConfigReply = {
+  data: Partial<PublicConfigResponse['data']> & {
+    line_liff_id?: string;
+    turnstile_site_key?: string;
+    app_version?: string;
+  };
+};
+
+let configPromise: Promise<PublicConfigData> | null = null;
+export function publicConfig(): Promise<PublicConfigData> {
+  configPromise ??= api<RawPublicConfigReply>('/api/public-config', { auth: false }).then((r) => {
+    const d = r.data;
+    return {
+      liffId: d.liffId ?? d.line_liff_id ?? '',
+      turnstileSiteKey: d.turnstileSiteKey ?? d.turnstile_site_key ?? '',
+      weatherEnabled: d.weatherEnabled ?? true,
+      weatherLocation: d.weatherLocation ?? '臺北市',
+      semesterStart: d.semesterStart ?? '2026-08-31',
+      totalWeeks: d.totalWeeks ?? 21,
+      secondaryBotReserved: true,
+      appVersion: d.app_version ?? '2.0.0',
+    };
+  });
   return configPromise;
 }
 
-function loadScript(src: string) {
+function loadScript(src: string): Promise<void> {
   return new Promise<void>((resolve, reject) => {
-    if (document.querySelector(`script[src="${src}"]`)) { resolve(); return; }
+    if (document.querySelector(`script[src="${src}"]`)) {
+      resolve();
+      return;
+    }
     const s = document.createElement('script');
-    s.src = src; s.async = true; s.charset = 'utf-8';
+    s.src = src;
+    s.async = true;
+    s.charset = 'utf-8';
     s.onload = () => resolve();
     s.onerror = () => reject(new Error('script'));
     document.head.appendChild(s);
@@ -41,10 +78,11 @@ function loadScript(src: string) {
 }
 
 let liffPromise: Promise<Liff | null> | null = null;
-export function loadLiff() {
+export function loadLiff(): Promise<Liff | null> {
   liffPromise ??= (async () => {
     try {
-      const { line_liff_id: liffId } = await publicConfig();
+      const { liffId } = await publicConfig();
+      if (!liffId) return null;
       await loadScript(LIFF_SDK);
       const liff = window.liff;
       if (!liff) return null;
@@ -60,110 +98,144 @@ export function loadLiff() {
   return liffPromise;
 }
 
-export function isInLine() {
+export function isInLine(): boolean {
   return typeof navigator !== 'undefined' && /\bLine\//i.test(navigator.userAgent);
 }
 
 export function cachedUser(): User | null {
   if (readLocal(KEYS.loggedOut) === '1' || !getToken()) return null;
-  try { return JSON.parse(readLocal(KEYS.user) ?? 'null') as User | null; } catch { return null; }
-}
-
-export function cachedAdmin() {
-  return readLocal(KEYS.admin) === 'true';
-}
-
-function storeSession(reply: SessionReply) {
-  writeLocal(KEYS.token, reply.sessionToken);
-  writeLocal(KEYS.user, JSON.stringify(reply.data));
-  writeLocal(KEYS.admin, reply.isAdmin ? 'true' : null);
-  writeLocal(KEYS.loggedOut, null);
-  if (reply.data.seatNumber) writeLocal(KEYS.seat, String(reply.data.seatNumber));
-}
-
-/** Confirms a stored sign-in with the server; clears it when the server no longer knows it. */
-export async function refreshSession(): Promise<{ user: User; isAdmin: boolean } | null> {
-  if (!getToken() || readLocal(KEYS.loggedOut) === '1') return null;
   try {
-    const reply = await api<SessionReply>('/api/auth/session', { method: 'POST', body: { refreshOnly: true } });
-    storeSession(reply);
-    return { user: reply.data, isAdmin: !!reply.isAdmin };
-  } catch (e) {
-    if ((e as { status?: number }).status === 401) clearSession();
+    return JSON.parse(readLocal(KEYS.user) ?? 'null') as User | null;
+  } catch {
     return null;
   }
 }
 
-/** Turns a LINE sign-in that LIFF already holds into a Morrow session. */
+export function cachedAdmin(): boolean {
+  return readLocal(KEYS.admin) === 'true' && !!getToken();
+}
+
+function storeSession(token: string, user: User): void {
+  writeLocal(KEYS.token, token);
+  writeLocal(KEYS.user, JSON.stringify(user));
+  writeLocal(KEYS.admin, user.isAdmin ? 'true' : null);
+  writeLocal(KEYS.loggedOut, null);
+  if (user.seatNumber) writeLocal(KEYS.seat, String(user.seatNumber));
+}
+
+/** Confirms a stored sign-in with the server when a session endpoint is available; clears only on 401. */
+export async function refreshSession(): Promise<{ user: User; isAdmin: boolean } | null> {
+  const token = getToken();
+  if (!token || readLocal(KEYS.loggedOut) === '1') return null;
+  try {
+    const reply = await api<Partial<AuthSessionResponse> & { data?: User; isAdmin?: boolean }>('/api/auth/session', {
+      method: 'GET',
+    });
+    const user = reply.user ?? reply.data;
+    if (!user) return null;
+    const isAdmin = Boolean(user.isAdmin ?? reply.isAdmin);
+    const normalized: User = { ...user, isAdmin };
+    storeSession(reply.token ?? token, normalized);
+    return { user: normalized, isAdmin };
+  } catch (e) {
+    const status = (e as { status?: number }).status;
+    if (status === 401) clearSession();
+    return null;
+  }
+}
+
+/** Exchanges an active LIFF LINE login into a Morrow Bearer session. */
 export async function exchangeLiffSession(): Promise<{ user: User; isAdmin: boolean } | null> {
   if (readLocal(KEYS.loggedOut) === '1') return null;
   const liff = await loadLiff();
   if (!liff || !liff.isLoggedIn()) return null;
-  const profile = await liff.getProfile().catch(() => null);
-  if (!profile) return null;
-  const seat = Number(readLocal(KEYS.seat)) || null;
-  const reply = await api<SessionReply>('/api/auth/session', {
+  const idToken = liff.getIDToken() ?? undefined;
+  const accessToken = liff.getAccessToken() ?? undefined;
+  if (!idToken && !accessToken) return null;
+
+  const reply = await api<AuthSessionResponse>('/api/auth/session', {
     method: 'POST',
     auth: false,
-    body: {
-      userId: profile.userId, displayName: profile.displayName, pictureUrl: profile.pictureUrl ?? '',
-      idToken: liff.getIDToken(), accessToken: liff.getAccessToken(), seatNumber: seat,
-    },
+    body: { idToken, accessToken },
   });
-  storeSession(reply);
-  return { user: reply.data, isAdmin: !!reply.isAdmin };
+  storeSession(reply.token, reply.user);
+  return { user: reply.user, isAdmin: reply.user.isAdmin };
 }
 
-/** Sends the person to LINE to sign in; they come back to the page they were on. */
-export async function startLogin() {
+/** Starts LINE login via LIFF and returns to the current page. */
+export async function startLogin(): Promise<void> {
   writeLocal(KEYS.loggedOut, null);
   const config = await publicConfig().catch(() => null);
   const liff = await loadLiff();
-  const liffId = config?.line_liff_id ?? '';
-  if (liff && liff.isInClient()) { window.location.href = `https://liff.line.me/${liffId}`; return; }
+  const liffId = config?.liffId ?? '';
+  if (liff && liff.isInClient() && liffId) {
+    window.location.href = `https://liff.line.me/${liffId}`;
+    return;
+  }
   if (liff) {
-    try { liff.login({ redirectUri: window.location.href.split('#')[0] }); return; } catch { /* falls through */ }
+    try {
+      liff.login({ redirectUri: window.location.href.split('#')[0] });
+      return;
+    } catch {
+      // Fall through to universal LIFF URL.
+    }
   }
   if (liffId) window.location.href = `https://liff.line.me/${liffId}`;
 }
 
-export function clearSession() {
+export function clearSession(): void {
   writeLocal(KEYS.token, null);
   writeLocal(KEYS.user, null);
   writeLocal(KEYS.admin, null);
 }
 
-export async function logout() {
+export async function logout(): Promise<void> {
   await api('/api/auth/logout', { method: 'POST' }).catch(() => null);
   const liff = await loadLiff();
-  try { liff?.logout(); } catch { /* the Morrow session is already gone */ }
+  try {
+    liff?.logout();
+  } catch {
+    // Morrow session is already cleared.
+  }
   clearSession();
   writeLocal(KEYS.loggedOut, '1');
 }
 
-export async function loginWithAdminKey(adminKey: string, name: string) {
-  const reply = await api<{ sessionToken: string; name: string }>('/api/auth/login-admin', {
-    method: 'POST', auth: false, body: { adminKey: adminKey.trim(), customName: name },
+export async function loginWithAdminKey(adminKey: string, name: string): Promise<User> {
+  const reply = await api<AdminLoginResponse>('/api/auth/login-admin', {
+    method: 'POST',
+    auth: false,
+    body: { adminKey: adminKey.trim() },
   });
-  writeLocal(KEYS.token, reply.sessionToken);
-  writeLocal(KEYS.admin, 'true');
-  writeLocal(KEYS.loggedOut, null);
+  const adminUser: User = {
+    userId: 'admin',
+    displayName: name.trim() || '管理員',
+    pictureUrl: '',
+    seatNumber: null,
+    isAdmin: true,
+    isEnvAdmin: true,
+  };
+  storeSession(reply.token, adminUser);
+  return adminUser;
 }
 
-/** Saves the signed-in person's seat number and returns the user as the server now has it. */
-export async function saveSeat(user: User, seat: number | null) {
-  const reply = await api<{ data: { seatNumber: number | null } }>('/api/user/profile', { method: 'POST', body: { seatNumber: seat } });
-  const next = { ...user, seatNumber: reply.data.seatNumber };
-  writeLocal(KEYS.user, JSON.stringify(next));
-  writeLocal(KEYS.seat, next.seatNumber ? String(next.seatNumber) : null);
-  return next;
+/** Saves the signed-in person's seat number and returns the updated user record. */
+export async function saveSeat(user: User, seat: number | null): Promise<User> {
+  const reply = await api<UserProfileUpdateResponse>('/api/user/profile', {
+    method: 'POST',
+    body: { seatNumber: seat },
+  });
+  storeSession(getToken(), reply.user);
+  return reply.user;
 }
 
-/** Opens LINE's friend and group picker with a link to Morrow; false when LINE can't do it here. */
-export async function shareInLine() {
+/** Opens LINE ShareTargetPicker with a link to Morrow; returns false outside LINE. */
+export async function shareInLine(): Promise<boolean> {
   const liff = await loadLiff();
   const config = await publicConfig().catch(() => null);
-  if (!liff || !config || !liff.isApiAvailable('shareTargetPicker')) return false;
-  await liff.shareTargetPicker([{ type: 'text', text: `高二10班課表與事項通知系統（LINE MINI App）：\n${`https://liff.line.me/${config.line_liff_id}`}` }]);
+  if (!liff || !config?.liffId || !liff.isApiAvailable('shareTargetPicker')) return false;
+  await liff.shareTargetPicker([
+    { type: 'text', text: `高二10班課表與事項通知系統（LINE MINI App）：\nhttps://liff.line.me/${config.liffId}` },
+  ]);
   return true;
 }

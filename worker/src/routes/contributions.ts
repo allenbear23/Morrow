@@ -1,0 +1,72 @@
+import { Hono } from 'hono';
+import {
+  LeaderboardResponseSchema,
+  RevokeContributionRequestSchema,
+  RevokeContributionResponseSchema,
+} from '../../../shared/contracts.ts';
+import { queryLeaderboard, revokeContributions } from '../db/repositories.ts';
+import { createRateLimiter, requireAuth, type AppEnv } from '../security.ts';
+import { parseJsonBody } from './validate.ts';
+
+export function createContributionRoutes(): Hono<AppEnv> {
+  const router = new Hono<AppEnv>();
+
+  const writeLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 60,
+    message: '資料變更操作過於頻繁，請稍後再試',
+  });
+
+  router.get('/api/leaderboard', async (c) => {
+    const rawPeriod = c.req.query('period');
+    const period: 'week' | 'all' = rawPeriod === 'week' ? 'week' : 'all';
+    const data = await queryLeaderboard(c.env, period);
+
+    return c.json(
+      LeaderboardResponseSchema.parse({
+        success: true,
+        period,
+        rules: {
+          exam: 3,
+          homework: 2,
+          bring: 2,
+          other: 1,
+        },
+        data,
+      })
+    );
+  });
+
+  router.post('/api/contributions/revoke', writeLimiter, requireAuth, async (c) => {
+    const parsed = await parseJsonBody(c, RevokeContributionRequestSchema);
+    if (!parsed.ok) return parsed.response;
+
+    const user = c.get('user')!;
+    const allowedItems = user.isAdmin
+      ? parsed.data.items
+      : parsed.data.items.filter(
+          (item) => (item.author?.userId ?? '').trim() === user.userId
+        );
+
+    if (allowedItems.length === 0) {
+      return c.json(
+        {
+          success: false,
+          error: '權限不足：無法回收其他成員之貢獻積分',
+          code: 'FORBIDDEN',
+        },
+        403
+      );
+    }
+
+    const result = await revokeContributions(c.env, allowedItems);
+    return c.json(
+      RevokeContributionResponseSchema.parse({
+        success: true,
+        removed: result.removed,
+      })
+    );
+  });
+
+  return router;
+}

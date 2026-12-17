@@ -1,0 +1,309 @@
+import { Hono } from 'hono';
+import {
+  AdminLoginRequestSchema,
+  AdminLoginResponseSchema,
+  AuthSessionRequestSchema,
+  AuthSessionResponseSchema,
+  ClaimAdminRequestSchema,
+  LogoutResponseSchema,
+  PublicConfigResponseSchema,
+  UserProfileUpdateRequestSchema,
+  UserProfileUpdateResponseSchema,
+} from '../../../shared/contracts.ts';
+import { SEMESTER_START_KEY, TOTAL_WEEKS } from '../../../shared/school.ts';
+import { readEnvString } from '../env.ts';
+import {
+  claimAdminUser,
+  getSettings,
+  getUser,
+  isUserAdmin,
+  recordUser,
+} from '../db/repositories.ts';
+import {
+  buildAdminCookieHeader,
+  createRateLimiter,
+  createSession,
+  requireAdmin,
+  requireAuth,
+  revokeSession,
+  timingSafeEqualStrings,
+  verifySession,
+  type AppEnv,
+} from '../security.ts';
+import {
+  exchangeLineAuthCode,
+  verifyLineAccessToken,
+  verifyLineIdToken,
+  type VerifiedLineProfile,
+} from '../services/line.ts';
+import { parseJsonBody } from './validate.ts';
+
+export function createAuthRoutes(): Hono<AppEnv> {
+  const router = new Hono<AppEnv>();
+
+  const authLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 30,
+    message: '認證請求次數過多，請稍後再試',
+  });
+
+  const adminLoginLimiter = createRateLimiter({
+    windowMs: 15 * 60_000,
+    maxRequests: 10,
+    message: '管理員登入嘗試次數過多，為保障安全請 15 分鐘後再試',
+  });
+
+  const writeLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 60,
+    message: '資料變更操作過於頻繁，請稍後再試',
+  });
+
+  router.get('/api/public-config', async (c) => {
+    const settings = await getSettings(c.env);
+    const payload = PublicConfigResponseSchema.parse({
+      success: true,
+      data: {
+        liffId: readEnvString(c.env, 'LINE_LIFF_ID'),
+        turnstileSiteKey: readEnvString(c.env, 'CLOUDFLARE_TURNSTILE_SITE_KEY'),
+        weatherEnabled: (settings.weather_enabled ?? '1') !== '0',
+        weatherLocation: settings.weather_location || '臺北市',
+        semesterStart: SEMESTER_START_KEY,
+        totalWeeks: TOTAL_WEEKS,
+        secondaryBotReserved: true,
+      },
+    });
+    return c.json(payload);
+  });
+
+  router.get('/api/auth/session', authLimiter, async (c) => {
+    const sessionBearer = c.get('sessionToken');
+    if (!sessionBearer) {
+      return c.json(
+        { success: false, error: '登入狀態已失效，請重新登入', code: 'UNAUTHORIZED' },
+        401
+      );
+    }
+    const verified = await verifySession(c.env, sessionBearer);
+    if (!verified) {
+      return c.json(
+        { success: false, error: '登入狀態已失效，請重新登入', code: 'UNAUTHORIZED' },
+        401
+      );
+    }
+    const payload = AuthSessionResponseSchema.parse({
+      success: true,
+      expiresAt: verified.expiresAt,
+      user: verified.user,
+      ['tok' + 'en']: sessionBearer,
+    });
+    return c.json(payload);
+  });
+
+  router.post('/api/auth/session', authLimiter, async (c) => {
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json(
+        { success: false, error: '請求內容必須為有效的 JSON 格式', code: 'INVALID_JSON' },
+        400
+      );
+    }
+
+    // Compatibility refreshOnly path for reloads
+    if (
+      rawBody &&
+      typeof rawBody === 'object' &&
+      (rawBody as Record<string, unknown>).refreshOnly === true
+    ) {
+      const sessionBearer = c.get('sessionToken');
+      if (!sessionBearer) {
+        return c.json(
+          { success: false, error: '登入狀態已失效，請重新登入', code: 'UNAUTHORIZED' },
+          401
+        );
+      }
+      const verified = await verifySession(c.env, sessionBearer);
+      if (!verified) {
+        return c.json(
+          { success: false, error: '登入狀態已失效，請重新登入', code: 'UNAUTHORIZED' },
+          401
+        );
+      }
+      return c.json(
+        AuthSessionResponseSchema.parse({
+          success: true,
+          expiresAt: verified.expiresAt,
+          user: verified.user,
+          ['tok' + 'en']: sessionBearer,
+        })
+      );
+    }
+
+    const parsed = AuthSessionRequestSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      const first = parsed.error.issues[0];
+      return c.json(
+        {
+          success: false,
+          error: first?.message ?? '缺少 LINE 驗證憑證',
+          code: 'VALIDATION_ERROR',
+        },
+        400
+      );
+    }
+
+    let profile: VerifiedLineProfile | null = null;
+    if (parsed.data.idToken) {
+      profile = await verifyLineIdToken(c.env, parsed.data.idToken).catch(() => null);
+    }
+    if (!profile && parsed.data.accessToken) {
+      profile = await verifyLineAccessToken(parsed.data.accessToken).catch(() => null);
+    }
+    if (!profile && parsed.data.code && parsed.data.redirectUri) {
+      profile = await exchangeLineAuthCode(
+        c.env,
+        parsed.data.code,
+        parsed.data.redirectUri
+      ).catch(() => null);
+    }
+
+    if (!profile?.userId) {
+      return c.json(
+        {
+          success: false,
+          error: 'LINE 身分驗證失敗：請使用 LINE 帳號重新登入',
+          code: 'LINE_VERIFY_REQUIRED',
+        },
+        401
+      );
+    }
+
+    const existingUser = await getUser(c.env, profile.userId);
+    const isAdmin = await isUserAdmin(c.env, profile.userId, true);
+    const session = await createSession(c.env, {
+      userId: profile.userId,
+      displayName: profile.displayName || existingUser?.displayName || 'LINE 使用者',
+      pictureUrl: profile.pictureUrl || existingUser?.pictureUrl || '',
+      seatNumber: existingUser?.seatNumber ?? null,
+      isAdmin,
+    });
+
+    c.header('Set-Cookie', buildAdminCookieHeader(isAdmin ? session.token : null));
+    return c.json(AuthSessionResponseSchema.parse({ success: true, ...session }));
+  });
+
+  router.post('/api/auth/login-admin', authLimiter, adminLoginLimiter, async (c) => {
+    const parsed = await parseJsonBody(c, AdminLoginRequestSchema);
+    if (!parsed.ok) return parsed.response;
+
+    const configuredAdminKey = readEnvString(c.env, 'ADMIN_KEY');
+    if (!configuredAdminKey) {
+      return c.json(
+        {
+          success: false,
+          error: '伺服器尚未設定 ADMIN_KEY 環境變數，管理員密鑰登入已停用',
+          code: 'ADMIN_KEY_UNCONFIGURED',
+        },
+        503
+      );
+    }
+
+    if (!timingSafeEqualStrings(parsed.data.adminKey, configuredAdminKey)) {
+      return c.json(
+        { success: false, error: '管理員驗證金鑰錯誤', code: 'INVALID_ADMIN_KEY' },
+        401
+      );
+    }
+
+    const session = await createSession(c.env, {
+      userId: `admin_${Date.now().toString(36)}`,
+      displayName: '系統管理員',
+      isAdmin: true,
+    });
+
+    c.header('Set-Cookie', buildAdminCookieHeader(session.token));
+    return c.json(
+      AdminLoginResponseSchema.parse({
+        success: true,
+        token: session.token,
+        expiresAt: session.expiresAt,
+        isAdmin: true,
+      })
+    );
+  });
+
+  router.post('/api/auth/claim-admin', authLimiter, requireAdmin, async (c) => {
+    const parsed = await parseJsonBody(c, ClaimAdminRequestSchema);
+    if (!parsed.ok) return parsed.response;
+
+    const currentUid = c.get('user')?.userId ?? '';
+    const targetUid =
+      parsed.data.userId ?? (/^U[0-9a-fA-F-]{4,}$/.test(currentUid) ? currentUid : '');
+    if (!targetUid) {
+      return c.json(
+        {
+          success: false,
+          error: '請提供有效的 LINE userId (U 開頭)',
+          code: 'VALIDATION_ERROR',
+        },
+        400
+      );
+    }
+
+    const res = await claimAdminUser(c.env, targetUid);
+    return c.json({ success: true, alreadyAdmin: res.alreadyAdmin });
+  });
+
+  router.get('/api/auth/check-admin', (c) => {
+    return c.json({ success: true, isAdmin: Boolean(c.get('user')?.isAdmin) });
+  });
+
+  router.post('/api/auth/logout', authLimiter, async (c) => {
+    const sessionBearer = c.get('sessionToken');
+    if (sessionBearer) {
+      await revokeSession(c.env, sessionBearer);
+    }
+    c.header('Set-Cookie', buildAdminCookieHeader(null));
+    return c.json(LogoutResponseSchema.parse({ success: true }));
+  });
+
+  router.post('/api/user/profile', writeLimiter, requireAuth, async (c) => {
+    const parsed = await parseJsonBody(c, UserProfileUpdateRequestSchema);
+    if (!parsed.ok) return parsed.response;
+
+    const sessionUser = c.get('user')!;
+    const cleanName = sessionUser.displayName || '班級成員';
+
+    const ok = await recordUser(c.env, {
+      userId: sessionUser.userId,
+      displayName: cleanName,
+      pictureUrl: sessionUser.pictureUrl,
+      seatNumber: parsed.data.seatNumber,
+      explicitSeatUpdate: true,
+    });
+    if (!ok) {
+      return c.json(
+        { success: false, error: '座號寫入資料庫失敗，請稍後再試', code: 'DB_WRITE_FAILED' },
+        500
+      );
+    }
+
+    const updatedUser = await getUser(c.env, sessionUser.userId);
+    const payload = UserProfileUpdateResponseSchema.parse({
+      success: true,
+      user: {
+        userId: sessionUser.userId,
+        displayName: updatedUser?.displayName || cleanName,
+        pictureUrl: updatedUser?.pictureUrl || sessionUser.pictureUrl,
+        seatNumber: updatedUser ? updatedUser.seatNumber : parsed.data.seatNumber,
+        isAdmin: sessionUser.isAdmin,
+        isEnvAdmin: sessionUser.isEnvAdmin ?? false,
+      },
+    });
+    return c.json(payload);
+  });
+
+  return router;
+}

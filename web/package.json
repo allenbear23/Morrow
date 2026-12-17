@@ -4,8 +4,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "build:pages": "next build && echo 'Build output in ./out for Cloudflare Pages'",
-    "preview": "npx serve out -p 3000"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "next": "16.5.1",

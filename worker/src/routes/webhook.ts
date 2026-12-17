@@ -1,0 +1,498 @@
+// LINE Messaging API Webhook handler for Cloudflare Workers.
+// Verifies x-line-signature via Web Crypto HMAC-SHA256 before parsing events.
+
+import { Hono } from 'hono';
+import { readEnvString, type WorkerEnv } from '../env.ts';
+import {
+  deletePendingTask,
+  getAllTodos,
+  getPendingTask,
+  getSettings,
+  getUser,
+  isUserAdmin,
+  recordLinePushLog,
+  setSetting,
+  upsertLineGroup,
+} from '../db/repositories.ts';
+import {
+  createRateLimiter,
+  verifyLineWebhookSignature,
+  type AppEnv,
+} from '../security.ts';
+import {
+  createAiTaskConfirmationCard,
+  createAiTaskDeletionCard,
+  createGroupBindCard,
+  createGroupInfoCard,
+  createGroupWelcomeCard,
+  createPromptInjectionWarningCard,
+  createUserProfileCard,
+  getGroupSummary,
+  getLineUserProfile,
+  sendLineReplyMessage,
+} from '../services/line.ts';
+import {
+  MAX_AI_INPUT_CHARS,
+  MAX_QA_INPUT_CHARS,
+  appendTasksToTodos,
+  deleteTasksFromTodos,
+  isPromptInjectionAttempt,
+  mightBeScheduleRelated,
+  parseTasksWithGemini,
+} from '../services/aiParser.ts';
+import { buildTomorrowPreview } from '../services/reminder.ts';
+import { getScheduledDutiesForDate } from '../services/seatReminders.ts';
+import { addDaysToKey, dayOfWeekOfKey, getTaipeiNowParts } from '../../../shared/dates.ts';
+import { FULL_DAY_NAMES } from '../../../shared/school.ts';
+
+const BOT_MENTION = new RegExp('[@＠]Mo(?![A-Za-z])', 'i');
+const BOT_MENTION_ALL = new RegExp('[@＠]Mo(?![A-Za-z])', 'gi');
+const SCHEDULE_COMMANDS = new Set(['課表', '明日課表', '明天課表']);
+
+// Per-isolate replay guard & group AI cooldown
+const processedReplyTokens = new Set<string>();
+const groupCooldowns = new Map<string, number>();
+
+interface LineWebhookEvent {
+  type?: string;
+  replyToken?: string;
+  source?: {
+    type?: string;
+    groupId?: string;
+    roomId?: string;
+    userId?: string;
+  };
+  message?: {
+    type?: string;
+    text?: string;
+  };
+  postback?: {
+    data?: string;
+  };
+}
+
+async function buildDutiesContextForAi(env: WorkerEnv, daysAhead = 7): Promise<string> {
+  try {
+    const todayKey = getTaipeiNowParts().dateKey;
+    const lines: string[] = [];
+    for (let i = 0; i <= daysAhead; i += 1) {
+      const dateKey = addDaysToKey(todayKey, i);
+      const dow = dayOfWeekOfKey(dateKey);
+      const dayName = FULL_DAY_NAMES[dow] ?? '';
+      const duties = await getScheduledDutiesForDate(env, dateKey);
+      if (duties.length > 0) {
+        lines.push(`- ${dateKey} (${dayName}): ${duties.map((d) => d.summaryText).join(' ｜ ')}`);
+      }
+    }
+    return lines.join('\n');
+  } catch {
+    return '';
+  }
+}
+
+async function processWebhookEvents(
+  env: WorkerEnv,
+  events: readonly LineWebhookEvent[]
+): Promise<void> {
+  const settings = await getSettings(env);
+  const lineCred = readEnvString(env, 'LINE_CHANNEL_ACCESS_TOKEN');
+  const siteUrl =
+    settings.site_url || readEnvString(env, 'SITE_URL') || 'https://morrow.example.com';
+
+  for (const evt of events) {
+    if (evt.replyToken) {
+      if (processedReplyTokens.has(evt.replyToken)) continue;
+      processedReplyTokens.add(evt.replyToken);
+      if (processedReplyTokens.size > 500) {
+        const oldest = processedReplyTokens.values().next().value;
+        if (oldest) processedReplyTokens.delete(oldest);
+      }
+    }
+
+    const source = evt.source ?? {};
+    const groupId = source.groupId || source.roomId || '';
+
+    if (groupId) {
+      await setSetting(env, 'last_detected_group_id', groupId).catch(() => undefined);
+      const summary = lineCred ? await getGroupSummary(lineCred, groupId) : null;
+      await upsertLineGroup(
+        env,
+        groupId,
+        summary?.groupName ?? null,
+        summary?.pictureUrl ?? null
+      ).catch(() => undefined);
+    }
+
+    if (evt.type === 'join' && groupId && evt.replyToken && lineCred) {
+      const card = createGroupWelcomeCard(groupId, settings.remind_time || '18:00', siteUrl);
+      await sendLineReplyMessage(lineCred, evt.replyToken, card).catch(() => undefined);
+      continue;
+    }
+
+    if (evt.type === 'leave' && groupId) {
+      if (settings.line_group_id === groupId) {
+        await setSetting(env, 'line_group_id', '').catch(() => undefined);
+      }
+      continue;
+    }
+
+    if (evt.type === 'message' && evt.replyToken && lineCred) {
+      if (evt.message?.type !== 'text' || !evt.message.text) continue;
+      const text = evt.message.text.trim();
+
+      const mentionCmd = BOT_MENTION.test(text)
+        ? text.replace(BOT_MENTION_ALL, '').trim()
+        : '';
+      const isScheduleMention = SCHEDULE_COMMANDS.has(mentionCmd);
+      const isSlashCmd = text.startsWith('/') || text.startsWith('／') || isScheduleMention;
+
+      if (isSlashCmd) {
+        const cleanCmd = isScheduleMention
+          ? mentionCmd
+          : text.replace(new RegExp('^[/／]'), '').trim();
+        const cleanCmdLower = cleanCmd.toLowerCase();
+
+        if (SCHEDULE_COMMANDS.has(cleanCmd)) {
+          const preview = await buildTomorrowPreview(env);
+          await sendLineReplyMessage(lineCred, evt.replyToken, preview.flexMessage).catch(
+            () => undefined
+          );
+          const todayKey = getTaipeiNowParts().dateKey;
+          await setSetting(env, 'last_daily_schedule_date', todayKey).catch(() => undefined);
+          await recordLinePushLog(env, {
+            targetId: groupId,
+            messageType: 'reply_schedule',
+            status: 'success',
+          }).catch(() => undefined);
+        } else if (cleanCmdLower === '群組id' || cleanCmdLower === 'groupid') {
+          const card = groupId
+            ? createGroupInfoCard(groupId, groupId === settings.line_group_id, siteUrl)
+            : createUserProfileCard(source.userId ?? '', siteUrl);
+          await sendLineReplyMessage(lineCred, evt.replyToken, card).catch(() => undefined);
+        } else if (cleanCmd === '綁定' || cleanCmd === '綁定群組' || cleanCmdLower === 'bind') {
+          if (!groupId) {
+            await sendLineReplyMessage(lineCred, evt.replyToken, {
+              type: 'text',
+              text: '綁定指令僅限於 LINE 群組中使用。',
+            }).catch(() => undefined);
+          } else {
+            const adminOk = source.userId
+              ? await isUserAdmin(env, source.userId, true)
+              : false;
+            if (!adminOk) {
+              await sendLineReplyMessage(lineCred, evt.replyToken, {
+                type: 'text',
+                text: '權限不足：推播群組設定僅限「系統管理員」操作。',
+              }).catch(() => undefined);
+            } else {
+              await setSetting(env, 'line_group_id', groupId);
+              const bindCard = createGroupBindCard(groupId, siteUrl);
+              await sendLineReplyMessage(lineCred, evt.replyToken, bindCard).catch(() => undefined);
+            }
+          }
+        } else if (
+          cleanCmd === '介紹' ||
+          cleanCmd === '使用說明' ||
+          cleanCmd === '功能' ||
+          cleanCmd === '說明' ||
+          cleanCmdLower === 'help' ||
+          cleanCmd === '?'
+        ) {
+          const card = createGroupWelcomeCard(
+            groupId || '個人頻道',
+            settings.remind_time || '18:00',
+            siteUrl
+          );
+          await sendLineReplyMessage(lineCred, evt.replyToken, card).catch(() => undefined);
+        }
+        continue;
+      }
+
+      const pushGroupId = (settings.line_group_id ?? '').trim();
+      const isFromPushGroup = Boolean(pushGroupId && groupId && groupId === pushGroupId);
+      const hasMention = BOT_MENTION.test(text);
+
+      if (!isFromPushGroup) {
+        if (hasMention && !groupId) {
+          await sendLineReplyMessage(lineCred, evt.replyToken, {
+            type: 'text',
+            text: '@Mo AI 課表功能僅限於「班級官方推播群組」內使用，請至班級群組中使用。',
+          }).catch(() => undefined);
+        }
+        continue;
+      }
+
+      const cleanText = text.replace(BOT_MENTION_ALL, '').trim();
+
+      if (!hasMention) {
+        if (!mightBeScheduleRelated(cleanText) || cleanText.length > MAX_QA_INPUT_CHARS) {
+          continue;
+        }
+        if (isPromptInjectionAttempt(cleanText)) {
+          await sendLineReplyMessage(
+            lineCred,
+            evt.replyToken,
+            createPromptInjectionWarningCard(siteUrl)
+          ).catch(() => undefined);
+          continue;
+        }
+        const now = Date.now();
+        const cooldownKey = `query_${groupId}`;
+        if (now - (groupCooldowns.get(cooldownKey) ?? 0) < 3000) continue;
+        groupCooldowns.set(cooldownKey, now);
+
+        try {
+          const [allTodos, dutiesContext] = await Promise.all([
+            getAllTodos(env),
+            buildDutiesContextForAi(env),
+          ]);
+          const parsedResult = await parseTasksWithGemini(env, cleanText, [], {
+            allTodos,
+            dutiesContext,
+          });
+          if (parsedResult.action === 'answer' && parsedResult.answer) {
+            await sendLineReplyMessage(lineCred, evt.replyToken, {
+              type: 'text',
+              text: parsedResult.answer,
+            }).catch(() => undefined);
+          }
+        } catch {
+          // Ignore silent Q&A failures in group chat
+        }
+        continue;
+      }
+
+      // @Mo mentioned in official push group
+      if (!cleanText || cleanText.length < 2) {
+        await sendLineReplyMessage(lineCred, evt.replyToken, {
+          type: 'text',
+          text: [
+            '您好！請在 @Mo 後面附上課表問題或欲登記/刪除的課堂事項。',
+            '例如：「@Mo 明天要考數學嗎」或「@Mo 明天第三節數學小考」。',
+          ].join('\n'),
+        }).catch(() => undefined);
+        continue;
+      }
+
+      if (cleanText.length > MAX_AI_INPUT_CHARS) {
+        await sendLineReplyMessage(lineCred, evt.replyToken, {
+          type: 'text',
+          text: `訊息內容過長（目前 ${cleanText.length} 字，限制 ${MAX_AI_INPUT_CHARS} 字以內）。請精簡內容後再標註 @Mo。`,
+        }).catch(() => undefined);
+        continue;
+      }
+
+      if (isPromptInjectionAttempt(cleanText)) {
+        await sendLineReplyMessage(
+          lineCred,
+          evt.replyToken,
+          createPromptInjectionWarningCard(siteUrl)
+        ).catch(() => undefined);
+        continue;
+      }
+
+      const now = Date.now();
+      const cooldownKey = `mention_${groupId || source.userId || 'global'}`;
+      if (now - (groupCooldowns.get(cooldownKey) ?? 0) < 3000) continue;
+      groupCooldowns.set(cooldownKey, now);
+
+      try {
+        const [allTodos, dutiesContext] = await Promise.all([
+          getAllTodos(env),
+          buildDutiesContextForAi(env),
+        ]);
+        const parsedResult = await parseTasksWithGemini(env, cleanText, [], {
+          allTodos,
+          dutiesContext,
+        });
+
+        if (parsedResult.action === 'injection_blocked') {
+          await sendLineReplyMessage(
+            lineCred,
+            evt.replyToken,
+            createPromptInjectionWarningCard(siteUrl)
+          ).catch(() => undefined);
+        } else if (parsedResult.action === 'answer' && parsedResult.answer) {
+          await sendLineReplyMessage(lineCred, evt.replyToken, {
+            type: 'text',
+            text: parsedResult.answer,
+          }).catch(() => undefined);
+        } else if (parsedResult.action === 'delete') {
+          const { deletedCount, deletedItems, error: delError } = await deleteTasksFromTodos(
+            env,
+            parsedResult,
+            allTodos
+          );
+          if (delError) {
+            await sendLineReplyMessage(lineCred, evt.replyToken, {
+              type: 'text',
+              text: delError,
+            }).catch(() => undefined);
+          } else if (deletedCount > 0) {
+            const existingUser = source.userId
+              ? await getUser(env, source.userId).catch(() => null)
+              : null;
+            const authorName = existingUser?.displayName || '同學';
+            await sendLineReplyMessage(
+              lineCred,
+              evt.replyToken,
+              createAiTaskDeletionCard(deletedItems, siteUrl, authorName)
+            ).catch(() => undefined);
+          } else {
+            await sendLineReplyMessage(lineCred, evt.replyToken, {
+              type: 'text',
+              text: '未在課表中找到符合條件的事項可刪除。',
+            }).catch(() => undefined);
+          }
+        } else if (parsedResult.tasks.length > 0) {
+          const [userProfile, existingUser] = await Promise.all([
+            source.userId ? getLineUserProfile(lineCred, source.userId, groupId) : null,
+            source.userId ? getUser(env, source.userId).catch(() => null) : null,
+          ]);
+          const authorName =
+            existingUser?.displayName || userProfile?.displayName || '同學';
+          const pictureUrl = userProfile?.pictureUrl || existingUser?.pictureUrl || '';
+          const seatNumber = existingUser?.seatNumber ?? null;
+
+          await appendTasksToTodos(env, parsedResult.tasks, {
+            userId: source.userId ?? '',
+            name: authorName,
+            displayName: authorName,
+            pictureUrl,
+            seatNumber,
+          });
+
+          await sendLineReplyMessage(
+            lineCred,
+            evt.replyToken,
+            createAiTaskConfirmationCard(parsedResult.tasks, siteUrl, authorName)
+          ).catch(() => undefined);
+        } else {
+          await sendLineReplyMessage(lineCred, evt.replyToken, {
+            type: 'text',
+            text: '未在訊息中辨識出具體的事項或問題。請確認包含星期、節次/科目或待辦內容。',
+          }).catch(() => undefined);
+        }
+      } catch {
+        await sendLineReplyMessage(lineCred, evt.replyToken, {
+          type: 'text',
+          text: 'AI 解析服務暫時忙碌中，請稍後再試或直接至課表網站手動登記。',
+        }).catch(() => undefined);
+      }
+      continue;
+    }
+
+    if (evt.type === 'postback' && evt.postback?.data && lineCred) {
+      const params = new URLSearchParams(evt.postback.data);
+      const action = params.get('action');
+      const taskId = params.get('taskId');
+      if (!taskId) continue;
+
+      if (action === 'confirm_ai_task') {
+        const pushGroupId = (settings.line_group_id ?? '').trim();
+        if (pushGroupId && groupId && groupId !== pushGroupId) {
+          if (evt.replyToken) {
+            await sendLineReplyMessage(lineCred, evt.replyToken, {
+              type: 'text',
+              text: '僅限班級官方推播群組成員可執行此確認操作。',
+            }).catch(() => undefined);
+          }
+          continue;
+        }
+        const entry = await getPendingTask(env, taskId);
+        if (!entry) {
+          if (evt.replyToken) {
+            await sendLineReplyMessage(lineCred, evt.replyToken, {
+              type: 'text',
+              text: '此確認卡片已過期或已處理完畢。',
+            }).catch(() => undefined);
+          }
+          continue;
+        }
+        await deletePendingTask(env, taskId);
+        const profile = source.userId
+          ? await getLineUserProfile(lineCred, source.userId, groupId)
+          : null;
+        const authorName = profile?.displayName || '同學';
+        await appendTasksToTodos(env, entry.tasks, {
+          userId: source.userId ?? '',
+          name: authorName,
+          displayName: authorName,
+          pictureUrl: profile?.pictureUrl || '',
+          seatNumber: null,
+        });
+        if (evt.replyToken) {
+          await sendLineReplyMessage(
+            lineCred,
+            evt.replyToken,
+            createAiTaskConfirmationCard(entry.tasks, siteUrl, authorName)
+          ).catch(() => undefined);
+        }
+      } else if (action === 'dismiss_ai_task') {
+        await deletePendingTask(env, taskId);
+        if (evt.replyToken) {
+          await sendLineReplyMessage(lineCred, evt.replyToken, {
+            type: 'text',
+            text: '已忽略該排程項目，未寫入課表。',
+          }).catch(() => undefined);
+        }
+      }
+    }
+  }
+}
+
+export function createWebhookRoutes(): Hono<AppEnv> {
+  const router = new Hono<AppEnv>();
+
+  const webhookLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 300,
+    message: 'Webhook 請求量過大，請稍後再試',
+  });
+
+  router.post('/api/webhook', webhookLimiter, async (c) => {
+    const channelVerifier = readEnvString(c.env, 'LINE_CHANNEL_SECRET');
+    if (!channelVerifier) {
+      return c.json(
+        { success: false, error: 'Channel secret not configured', code: 'MISSING_SECRET' },
+        503
+      );
+    }
+
+    const rawBody = await c.req.text();
+    const signature = c.req.header('x-line-signature');
+    const valid = await verifyLineWebhookSignature(rawBody, channelVerifier, signature);
+    if (!valid) {
+      return c.json(
+        { success: false, error: 'Invalid signature', code: 'INVALID_SIGNATURE' },
+        401
+      );
+    }
+
+    let payload: { events?: LineWebhookEvent[] } = {};
+    try {
+      payload = JSON.parse(rawBody) as { events?: LineWebhookEvent[] };
+    } catch {
+      return c.json({ success: false, error: 'Invalid JSON', code: 'INVALID_JSON' }, 400);
+    }
+
+    const events = Array.isArray(payload.events) ? payload.events : [];
+    const work = processWebhookEvents(c.env, events);
+
+    // Use waitUntil in Workers runtime; await in test runtimes without ExecutionContext
+    let hasExecutionCtx = false;
+    try {
+      c.executionCtx.waitUntil(work);
+      hasExecutionCtx = true;
+    } catch {
+      hasExecutionCtx = false;
+    }
+    if (!hasExecutionCtx) {
+      await work;
+    }
+
+    return c.json({ success: true });
+  });
+
+  return router;
+}

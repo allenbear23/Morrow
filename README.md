@@ -1,110 +1,199 @@
 # Morrow（智慧課表提醒）
 
-給一個班級使用的課表與課堂事項系統：網頁上管理週課表與待辦，LINE 機器人「Mo」在班級群組裡回答課表問題、登記課堂事項，並在平日定時推播「明日課表」。
+給班級使用的課表與課堂事項系統：採用 **Cloudflare Workers + Hono + TypeScript + D1** 後端與 **Next.js 靜態匯出** 前端，搭配 LINE 機器人「Mo」在班級群組回答課表問題、AI 解析聯絡簿與課堂事項，並在平日定時推播「明日課表」與值日座號提醒。
 
 ---
 
-## 功能
+## 功能與介面
 
-- **週課表與課堂事項**：週課表格與清單兩種檢視，課堂事項（考試、作業、帶東西等）可在網頁新增與確認。
-- **LINE 機器人（Mo）**：在班級官方群組中，以 `@Mo 課表` 或 `/課表` 查詢明日課表；`@Mo` 加上自然語言可詢問課表、新增或刪除課堂事項（由 Gemini 解析，新增前會先出確認卡片）。只有系統管理員能更改推播目標群組。
-- **每日推播**：週一至週五在設定的時間（預設 18:00，時區 Asia/Taipei）把明日課表以卡片推播到指定群組，可附上明日天氣；週末與國定假日不推播。
-- **座號提醒**：依座號做值日輪替，支援依序、隨機、循環抽籤、固定分組每週輪替，可用 AI 以自然語言建立規則，並在 LINE 中 @ 該座號的使用者。
-- **貢獻分數與排行榜**：班級成員透過 AI 登記事項會累積分數（考試 +3、作業或帶東西 +2、其他 +1）。
-- **管理後台**（`/admin`）：管理使用者與管理員、推播設定、座號提醒、LINE 推播額度與紀錄、副帳號。
-- **副帳號**：以掃 QR Code 登入的第二個 LINE 帳號（`@evex-dev/linejs`），用來觸發機器人免額度回覆課表；登入憑證由系統存入資料庫並自動續期。
-- 登入方式：LINE 登入（LIFF）；管理員另可用 `ADMIN_KEY` 登入。AI 解析課堂事項時需通過 Cloudflare Turnstile 人機驗證。
+- **四主分頁導覽（支援手機底部 TabBar 與電腦左側 Sidebar）**：
+  - **今天（`/`）**：今日／下一上課日單日時間軸、明日要注意清單（可展開）、今日值日橫幅與段考倒數。
+  - **課表（`/timetable`）**：第 1–20 週週次切換、整週／單日檢視切換、假日與段考標示，點選節次可開啟抽屜（電腦版為右側檢視欄）新增／編輯／刪除課堂事項（含 5 秒復原提示）。
+  - **Mo 助理（`/mo`）**：獨立 AI 貼上解析工作區，支援貼上文字、圖片或 PDF 經 Gemini 解析並預覽核對後登記（與 LINE 卡片跳轉頁 `/confirm-task` 共用核對元件）。
+  - **我的（`/me`）**：LINE LIFF 登入與座號設定（1–99）、外觀深淺模式切換（跟隨系統／淺色／深色）、可展開班級貢獻排行榜（考試 +3、作業／帶東西 +2、其他 +1）、使用教學（`/guide`，舊路徑 `/tutorial` 自動 301 轉址）、隱私權政策（`/privacy`）、服務條款（`/terms`）與管理員登入。
+- **管理後台（`/admin`）**：分為「推播與課表（含明日 Flex 卡片預覽與 LINE 額度）」、「值日提醒（支援依序、隨機、循環抽籤、固定分組 4 種模式及 AI 規則建立）」、「成員管理」、「副帳號（預留外接狀態區）」四個分區。
+- **LINE 機器人（Mo）**：於班級群組支援 `@Mo 課表`、`/課表`、自然語言問答與新增／刪除待辦確認卡片，並內建 Prompt Injection 防護。
+- **每日定時推播與值日輪替**：由 Cloudflare Cron Triggers 統一排程（Asia/Taipei 週一至週五每 15 分鐘檢查一次），週末與國定假日不推播且零資料庫寫入。
+- **自託管字體與跨瀏覽器深淺模式**：內建本地 `.woff2` 字體（Google Sans 與 Noto Sans TC），不連線外部 CDN；使用跨瀏覽器 CSS 語義變數與渲染前初始化腳本消除閃白。
 
-## 專案結構
+---
 
-| 路徑 | 內容 |
+## 專案架構
+
+| 路徑 | 說明 |
 |---|---|
-| `server/` | Express 後端：API、LINE Webhook、排程、AI 解析、資料庫（`db.js`） |
-| `web/` | 前端（Next.js 靜態匯出，只做手機版）；`npm run build` 產生 `web/out`，由伺服器託管 |
-| `tests/` | 測試（Node 內建 `node:test`） |
-| `supabase.sql` | Supabase 資料表結構（伺服器啟動時也會自動建立缺少的資料表） |
-| `video/` | 宣傳影片（Remotion），與伺服器無關 |
-| `render.yaml` | Render 部署設定 |
-
-資料庫：設定了 `DATABASE_URL` 就使用 Supabase Postgres；沒有設定則使用本機 SQLite（`server/database.sqlite`），僅供本機開發與測試。
+| `worker/src/` | Cloudflare Workers 後端（Hono 路由、D1 資料存取與快取、Web Crypto 驗簽、LINE Flex 卡片、Gemini AI 解析、座號提醒、Cron 排程） |
+| `web/` | Next.js 靜態匯出前端（輸出至 `web/out`，由 Workers Static Assets `ASSETS` 託管） |
+| `shared/` | 前後端共用的單一資料來源：課表／假日／段考（`school.ts`）、Taipei 時區日期工具（`dates.ts`）、API Zod 合約（`contracts.ts`） |
+| `migrations/` | Cloudflare D1 資料庫結構遷移檔（`0001_initial.sql`） |
+| `scripts/` | 供應鏈白名單檢查（`check-deps.mjs`）、Worker 打包體積檢查（`check-bundle.mjs`）、Supabase 匯入轉換工具（`migrate-from-supabase.mjs`） |
+| `tests/` | Node 22 內建 `node:test` 自動化測試（零第三方測試套件依賴） |
+| `server/secondaryBot.js` | **保留原檔不動**：交由倉庫擁有者（Allen）自行維護與外部對接的副帳號機器人程式 |
+| `wrangler.toml` | Cloudflare Workers、Static Assets、D1 與統一 Cron Trigger 設定檔 |
+| `.github/workflows/ci.yml` | GitHub Actions CI（供應鏈檢查、`npm audit`、嚴格 TypeScript 檢查、`node:test`、`next build`、`wrangler deploy --dry-run` 體積檢查） |
 
 ---
 
-## 本機執行
+## 部署到自己的 Cloudflare 帳號（給 Allen 的設定步驟）
 
-需要 Node.js 22。
+> 本倉庫 `wrangler.toml` 刻意不寫入 `account_id`，並將 `database_id` 設為 `REPLACE_WITH_D1_DATABASE_ID`，請在**你自己的 Cloudflare 帳號**執行以下步驟完成部署。
+
+### 前置需求
+
+- Node.js 22
+- Cloudflare 帳號（免費方案即可）
+- LINE Developers Console 頻道（Messaging API + LINE Login / LIFF）
+- Google AI Studio API Key（選用，供 AI 解析使用）
+- Cloudflare Turnstile Widget（正式環境建議設定，供 AI 解析人機驗證）
+
+### 步驟 1：安裝依賴與登入 Wrangler
 
 ```bash
-npm install
-npm run build            # 建置前端到 web/out
-cp .env.example .env     # 然後依 .env 內的說明填入需要的值
-npm start                # 伺服器在 http://localhost:3001
+npm ci --ignore-scripts
+npm --prefix web ci --ignore-scripts
+npx wrangler login
 ```
 
-- 沒填 `DATABASE_URL` 時使用本機 SQLite，不會連到正式資料庫。
-- 要登入管理後台，需在 `.env` 設定 `ADMIN_KEY`，再用它登入。
-- LINE 與 AI 相關功能需要對應的環境變數（見下表）；沒設定的功能會停用或回報未設定。
-- 執行測試：`node --test "tests/*.test.js"`。
-- 改了前端後執行 `npm run build`，再用 `npm start` 在 `http://localhost:3001` 看整個網站；`npm run web` 只開前端（網址 `http://localhost:3000`，沒有 API）。
-- 前端照 Vega 設計規範；`/admin` 只有管理員打得開。
+### 步驟 2：建立 D1 資料庫並填入 `database_id`
 
-## 部署到 Render
+```bash
+npx wrangler d1 create morrow-db
+```
 
-1. 在 Render 以這個 repository 建立 Web Service（可直接使用 `render.yaml` 的 Blueprint）；建置指令 `npm ci && npm run build`，啟動指令 `npm start`，健康檢查路徑 `/`。
-2. 在服務的 **Environment** 填入下方表格中標示「機敏」與必要的環境變數。`render.yaml` 內 `sync: false` 的項目不會從檔案帶值，必須在 Render 後台自行填寫。
-3. 到 LINE Developers Console，把 Messaging API 的 Webhook URL 設為 `https://<你的網址>/api/webhook` 並啟用。
-4. 把機器人加入班級群組，在管理後台選擇推播目標群組。
+指令輸出會顯示新的 `database_id`（UUID）。請打開 `wrangler.toml`，將：
 
-四個憑證 `LINE_CHANNEL_ACCESS_TOKEN`、`LINE_CHANNEL_SECRET`、`LINE_LIFF_ID`、`GEMINI_API_KEY` **只讀環境變數**：資料庫與網頁設定頁裡即使有這些值也一律忽略，網頁也不能寫入。沒設定時，對應功能（推播、Webhook、AI）會停用。
+```toml
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+```
 
-> **Cloudflare Turnstile 注意**：`CLOUDFLARE_TURNSTILE_SECRET_KEY` 沒設定時，程式會改用 Cloudflare 官方的測試金鑰，這把金鑰會讓**所有**驗證都通過，等於沒有人機驗證。正式環境請在 Cloudflare 後台建立 Turnstile Widget，把 Site Key 與 Secret Key 都填進環境變數。
+替換成你剛剛取得的新 `database_id`（**請勿提交個人帳號專用設定時外洩任何金鑰**）。
+
+### 步驟 3：執行 D1 資料表結構遷移
+
+```bash
+npm run db:migrate:remote
+```
+
+（若只要在本機開發測試，可改執行 `npm run db:migrate:local`。）
+
+### 步驟 4：（選用）從舊版 Supabase 匯入既有資料
+
+如果你原本有執行中的 Supabase 資料，可先從 Supabase 匯出 JSON 或 `pg_dump` SQL，再用內建零依賴轉換工具轉成 D1 相容的 SQL（會自動過濾所有機敏金鑰，不會把密鑰寫進 D1）：
+
+```bash
+node scripts/migrate-from-supabase.mjs --input export.json --output d1-import.sql
+npx wrangler d1 execute morrow-db --remote --file=d1-import.sql
+```
+
+確認匯入完成後，建議將本機暫存的 `d1-import.sql` 與 `export.json` 刪除，避免留存班級資料檔案。
+
+### 步驟 5：設定 Cloudflare Worker Secrets 與環境變數
+
+請使用 `wrangler secret put` 逐一寫入機敏金鑰與執行環境設定（完整清單與說明請參考 `.env.example`）：
+
+```bash
+# 必填或核心機敏金鑰
+npx wrangler secret put LINE_CHANNEL_ACCESS_TOKEN
+npx wrangler secret put LINE_CHANNEL_SECRET
+npx wrangler secret put SESSION_SECRET
+npx wrangler secret put ADMIN_KEY
+npx wrangler secret put GEMINI_API_KEY
+npx wrangler secret put CLOUDFLARE_TURNSTILE_SECRET_KEY
+
+# 公開或設定型變數（可用 secret put 或於 wrangler.toml 的 [vars] 設定）
+npx wrangler secret put LINE_CHANNEL_ID
+npx wrangler secret put LINE_LIFF_ID
+npx wrangler secret put ADMIN_USER_IDS
+npx wrangler secret put CLOUDFLARE_TURNSTILE_SITE_KEY
+npx wrangler secret put SITE_URL
+npx wrangler secret put ENVIRONMENT   # 正式環境請填 production
+```
+
+> **重要安全提醒**：當 `ENVIRONMENT=production` 時，若未設定 `CLOUDFLARE_TURNSTILE_SECRET_KEY`，AI 解析端點會採取安全失敗（Fail-Closed）並拒絕請求；請務必到 Cloudflare Dashboard 建立 Turnstile Widget 並同時設定 Site Key 與 Secret Key。
+
+### 步驟 6：建置靜態前端並部署 Worker
+
+```bash
+npm run build:web
+npm run deploy
+```
+
+部署成功後終端機會顯示你的 Worker 網址（例如 `https://morrow.<你的子網域>.workers.dev`）。
+
+### 步驟 7：設定 LINE Developers Console 與管理後台
+
+1. 若先前未填入 `SITE_URL`，請補上實際 Worker 網址：
+   ```bash
+   npx wrangler secret put SITE_URL
+   ```
+2. 到 **LINE Developers Console > Messaging API**，將 Webhook URL 設為 `https://<你的-worker-網址>/api/webhook` 並開啟 **Use webhook**。
+3. 到 **LINE Developers Console > LIFF**，確認 Endpoint URL 指向你的 Worker 網址。
+4. 把 Mo 機器人加入班級群組，開啟網站的 `/me` 登入管理員（可用 LINE 白名單或 `ADMIN_KEY`），進入 `/admin` 的「推播與課表」分區選擇推播目標群組並測試預覽卡片。
 
 ---
 
-## 環境變數
+## 本機開發
 
-「機敏」代表外洩會造成風險，只能放環境變數（本機 `.env`、Render Environment），不可寫進程式碼、文件或提交紀錄。
+```bash
+cp .dev.vars.example .dev.vars   # 依需要填入測試變數（.dev.vars 已加入 .gitignore）
+npm run db:migrate:local         # 初始化本機 D1 SQLite
+npm run build:web                # 產生 web/out 靜態資源
+npm run dev                      # 啟動 wrangler dev（預設 http://localhost:8787）
+```
 
-| 變數 | 說明 | 機敏 | 取得位置 |
+常用檢查指令：
+
+```bash
+npm run check:deps               # 檢查供應鏈白名單與 .npmrc
+npm run typecheck                # Worker + shared 嚴格型別檢查
+npm run typecheck:web            # Web 前端嚴格型別檢查
+npm test                         # 執行全部 node:test 單元與安全測試
+npm run check:bundle             # 驗證 Worker 打包體積 <= 1.5 MiB gzip
+```
+
+---
+
+## Cloudflare 免費方案 50% 預算天花板
+
+本架構以 **Cloudflare 免費方案上限的 50%** 作為硬性設計預算，確保班級長期穩定運行且不觸及限額：
+
+| 資源項目 | Cloudflare 免費上限 | 本專案 50% 預算天花板 | 架構落實方式 |
 |---|---|---|---|
-| `LINE_CHANNEL_ACCESS_TOKEN` | 機器人推播與回覆用的 Channel access token（僅限環境變數） | 是 | LINE Developers Console > Messaging API 頁籤 |
-| `LINE_CHANNEL_SECRET` | Webhook 簽章驗證與授權碼交換（僅限環境變數；未設定時 Webhook 停用） | 是 | LINE Developers Console > Basic settings |
-| `LINE_LIFF_ID` | 前端 LINE 登入的 LIFF ID（僅限環境變數） | 否 | LINE Developers Console > LIFF 分頁 |
-| `LINE_CHANNEL_ID` | LINE Login 的 Channel ID（純數字） | 否 | LINE Developers Console > Basic settings |
-| `LINE_GROUP_ID` | 推播目標群組 ID（C 開頭）；留空則用管理後台選定的群組 | 否 | 機器人入群後由 Webhook 偵測，於管理後台選擇 |
-| `LINE_REMIND_TIME` | 每日推播時間 HH:MM（預設 18:00）；留空則用網頁設定 | 否 | 自行決定 |
-| `LINE_IS_ACTIVE` | 是否啟用每日推播（1 或 0）；留空則用網頁設定 | 否 | 自行決定 |
-| `GEMINI_API_KEY` | Gemini AI 解析課堂事項與座號提醒（僅限環境變數；未設定時 AI 功能停用） | 是 | Google AI Studio |
-| `ADMIN_KEY` | 管理員金鑰登入用；未設定則停用此登入方式 | 是 | 自行產生一組長隨機字串 |
-| `ADMIN_USER_IDS` | 初始管理員的 LINE User ID，逗號分隔 | 否 | LINE Developers Console 的 Your user ID，或登入後於管理後台查看 |
-| `SESSION_SECRET` | 登入 Session 的簽章密鑰；未設定則每次啟動隨機產生，重啟後所有人需重新登入 | 是 | 自行產生一組長隨機字串 |
-| `DATABASE_URL` | Supabase Postgres 連線字串（含資料庫密碼）；未設定則用本機 SQLite | 是 | Supabase 專案 > Connect |
-| `SUPABASE_URL` | Supabase 專案網址 | 否 | Supabase 專案 > Project Settings > API |
-| `SUPABASE_SERVICE_ROLE_KEY` | Supabase service_role 金鑰，可讀寫刪除整個資料庫 | 是 | Supabase 專案 > Project Settings > API |
-| `SECONDARY_BOT_TOKEN` | 副帳號登入憑證的備用初始值；通常由管理後台掃碼登入後自動存入資料庫，不必設定 | 是 | 由掃碼登入產生 |
-| `SECONDARY_BOT_ENABLED` | 是否啟用副帳號（1 或 0）；留空則用網頁設定 | 否 | 自行決定 |
-| `SECONDARY_BOT_TARGET`、`SECONDARY_BOT_URL` | 保留欄位，目前程式不使用 | 否 | 無需設定 |
-| `SITE_URL` | 網站對外網址，用於產生連結（預設 `https://smartreminder-cwaw.onrender.com`） | 否 | 換網域時才設定 |
-| `WEATHER_ENABLED`、`WEATHER_LOCATION` | 推播是否附天氣、天氣縣市（預設啟用、臺北市） | 否 | 自行決定 |
-| `TRUST_CLOUDFLARE` | 設為 1 才採用 Cloudflare 的 `cf-connecting-ip`；僅在服務位於 Cloudflare 之後才設 | 否 | 自行決定（`render.yaml` 設為 1） |
-| `CLOUDFLARE_TURNSTILE_SITE_KEY` | Turnstile 人機驗證的 Site Key（公開，會送到瀏覽器） | 否 | Cloudflare 後台 > Turnstile |
-| `CLOUDFLARE_TURNSTILE_SECRET_KEY` | Turnstile 的 Secret Key；未設定時改用「永遠通過」的測試金鑰 | 是 | Cloudflare 後台 > Turnstile |
-| `PORT` | 伺服器監聽埠（預設 3001；Render 自動提供） | 否 | 通常不用設定 |
-| `TZ` | 時區（預設 Asia/Taipei） | 否 | `render.yaml` 已設定 |
-| `DB_PATH` | 本機 SQLite 檔案路徑（僅在未設定 `DATABASE_URL` 時使用） | 否 | 通常不用設定 |
-
-另有 `NODE_ENV`、`NODE_VERSION`（`render.yaml` 已設定），不需手動處理。`TURNSTILE_SITE_KEY`、`TURNSTILE_SECRET_KEY` 是上述兩個 Turnstile 變數的舊名稱，程式仍會讀取。
+| **Worker 請求數** | 100,000 次／日 | **≤ 50,000 次／日** | 靜態頁面、字體與圖片由 Workers Static Assets 直接提供；僅 `/api/*`、`/health`、`/tutorial*` 先經 Worker |
+| **單次 CPU 時間** | 10 ms／次 | **≤ 5 ms／次** | 零肥大套件；LINE 驗簽與 Session 簽章改用硬體加速 Web Crypto API |
+| **Worker 打包體積** | 3 MiB（gzip） | **≤ 1.5 MiB（gzip）** | 僅含 `hono`、`zod` 與精簡 TypeScript 程式；CI 以 `npm run check:bundle` 自動把關 |
+| **D1 每日讀取列數** | 5,000,000 列／日 | **≤ 2,500,000 列／日** | `settings`、公開設定與天氣預報使用短時快取；高頻查詢皆建立索引避免全表掃描 |
+| **D1 每日寫入列數** | 100,000 列／日 | **≤ 50,000 列／日** | `users.last_seen` 節流為每小時最多更新 1 次；Cron 於週末／國定假日與非推播時段保持 0 寫入 |
+| **D1 儲存容量** | 5 GB | **≤ 2.5 GB** | Cron 每週自動清理過期 Session 與超過 90 天的推播紀錄 |
+| **Cron Triggers** | 5 個排程 | **≤ 2 個排程** | 僅註冊 **1 個** 統一排程（`*/15 * * * 0-5` UTC），涵蓋台灣時間週一至週五全部推播與清理任務 |
 
 ---
 
-## 更換金鑰
+## 供應鏈安全與程式防護政策
 
-金鑰外洩後，依下列順序更換，**新值只放進 Render 的環境變數**（本機則放 `.env`），不要寫進程式碼、文件或提交紀錄。
+1. **禁止安裝期執行腳本**：根目錄與 `web/` 皆設有 `.npmrc`，強制開啟 `ignore-scripts=true` 與 `save-exact=true`。
+2. **嚴格依賴白名單（CI 強制檢查）**：`scripts/check-deps.mjs` 與 `.github/workflows/ci.yml` 會拒絕任何未核准套件或 `^` / `~` 浮動版號：
+   - Worker 正式環境僅允許 `hono`、`zod`（兩者皆為零連帶依賴）。
+   - 前端正式環境僅允許 `next`、`react`、`react-dom`（無任何第三方 UI／CSS／圖示庫或外部字體 CDN）。
+   - 測試全面使用 Node.js 22 內建 `node:test`。
+3. **確定性安裝與漏洞掃描**：CI 一律執行 `npm ci --ignore-scripts` 與 `npm audit --audit-level=high`。
+4. **GitHub Actions 最小權限與雜湊鎖定**：CI 工作流程外部 Action 皆鎖定 40 碼完整 Commit SHA，並限制 `permissions: contents: read`。
+5. **機敏金鑰嚴格隔離**：`LINE_CHANNEL_ACCESS_TOKEN`、`LINE_CHANNEL_SECRET`、`LINE_LIFF_ID`、`GEMINI_API_KEY`、`ADMIN_KEY`、`SESSION_SECRET`、`CLOUDFLARE_TURNSTILE_SECRET_KEY` 僅能從 Worker 環境變數／Secrets 讀取，D1 `settings` 資料表與 `/api/settings` 明確拒絕讀取與寫入這些鍵值；管理員登入改用 `Authorization: Bearer` 標頭與 `HttpOnly` Cookie，移除舊版會外洩憑證的 `?admin_token=` 網址參數。
 
-1. **Supabase service_role 金鑰**（最優先，它能讀寫刪除整個資料庫）：到 Supabase 專案的 Project Settings > API 重新產生，再更新 `SUPABASE_SERVICE_ROLE_KEY`。若連資料庫連線字串也可能外洩，一併重設資料庫密碼並更新 `DATABASE_URL`。
-2. **管理員密碼 `ADMIN_KEY`**：產生新的長隨機字串，更新 `ADMIN_KEY`。同時更換 `SESSION_SECRET` 會讓所有已登入的 Session 失效（包含可能已被冒用的管理員登入），所有人需重新登入。
-3. **LINE Channel secret `LINE_CHANNEL_SECRET`**：到 LINE Developers Console 的 Basic settings 重新發行，更新 `LINE_CHANNEL_SECRET`。若 Channel access token 也可能外洩，一併重新發行並更新 `LINE_CHANNEL_ACCESS_TOKEN`。
-4. 其他曾出現在文件、對話或程式碼中的金鑰（`GEMINI_API_KEY`、`CLOUDFLARE_TURNSTILE_SECRET_KEY` 等）同樣重新產生。
-5. 更新 Render 環境變數後重新部署（Render 通常會自動重啟），再確認 LINE Webhook 驗證成功、管理員可登入、AI 功能正常。
+---
 
-之後換任何金鑰都只需要改環境變數這一處。
+## 副帳號預留邊界（給倉庫擁有者）
+
+為尊重既有副帳號分工並維持 Worker 輕量與安全，本重設計刻意保留明確的對接邊界：
+
+- **原始程式完整保留**：`server/secondaryBot.js` 完全未改動，Worker 也不引入 `@evex-dev/linejs` 或任何副帳號輪詢邏輯。
+- **D1 設定欄位預留**：`migrations/0001_initial.sql` 的 `settings` 資料表保留 `secondary_bot_enabled`、`secondary_bot_target`、`secondary_bot_url`、`secondary_bot_token`、`secondary_bot_storage` 鍵值。
+- **Worker API 預留端點**：`worker/src/routes/secondaryBot.ts` 提供管理員專用的 `GET /api/secondary-bot/status` 與 `PATCH /api/secondary-bot/settings`（其餘 `/api/secondary-bot/*` 回傳 `501 SECONDARY_BOT_RESERVED`），並對應 `/admin` 中的「副帳號」狀態面板，方便 Allen 後續自行對接外部副帳號橋接服務。
+
+---
+
+## 金鑰外洩更換程序
+
+1. **立即輪替高權限密鑰**：透過 `npx wrangler secret put` 重新產生並覆寫 `SESSION_SECRET`（使所有既有登入 Session 立即失效）、`ADMIN_KEY` 與 `LINE_CHANNEL_SECRET`。
+2. **更新第三方服務憑證**：於 LINE Developers Console 重新發行 `LINE_CHANNEL_ACCESS_TOKEN`，於 Google AI Studio 重新發行 `GEMINI_API_KEY`，並於 Cloudflare Turnstile 更新 `CLOUDFLARE_TURNSTILE_SECRET_KEY`，各自執行 `npx wrangler secret put <KEY>`。
+3. **驗證服務**：確認 LINE Webhook 驗簽正常、管理員重新登入成功、Mo AI 助理可正常驗證與解析。

@@ -1,83 +1,128 @@
 'use client';
 
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { InlineError } from '../../components/Controls';
-import { Icon } from '../../components/Icon';
+import { Icon, type AnyIconName } from '../../components/Icon';
 import { Leaderboard } from '../../components/Leaderboard';
 import { PageHead } from '../../components/PageHead';
 import { Sheet } from '../../components/Sheet';
-import { getToken } from '../../lib/api';
 import { isInLine, loadLiff, loginWithAdminKey, logout, publicConfig, saveSeat, shareInLine, type User } from '../../lib/auth';
 import { useApp } from '../../lib/store';
+import { useTheme, type ThemePreference } from '../../lib/theme';
 
 const SEAT_MIN = 1;
 const SEAT_MAX = 99;
 
+const THEME_OPTIONS: { value: ThemePreference; label: string; icon: AnyIconName }[] = [
+  { value: 'system', label: '跟隨系統', icon: 'monitor' },
+  { value: 'light', label: '淺色', icon: 'sun' },
+  { value: 'dark', label: '深色', icon: 'moon' },
+];
+
 export default function MePage() {
   const app = useApp();
+  const router = useRouter();
+  const { theme, setTheme } = useTheme();
   const [canShare, setCanShare] = useState(false);
   const [version, setVersion] = useState('');
   const [adminKeyOpen, setAdminKeyOpen] = useState(false);
 
   useEffect(() => {
-    publicConfig().then((c) => setVersion(c.app_version ?? '')).catch(() => null);
+    publicConfig().then((c) => setVersion(c.appVersion ?? '2.0.0')).catch(() => null);
     if (isInLine()) void loadLiff().then((l) => setCanShare(!!l?.isApiAvailable('shareTargetPicker')));
   }, []);
 
   const signOut = async () => {
     await logout();
-    app.setUser(null);
+    app.setUser(null, false);
   };
 
   return (
     <main>
       <PageHead title="我的" />
       <div className="page-body">
-        {app.user ? <Profile user={app.user} isAdmin={app.isAdmin} /> : (
+        {app.user ? (
+          <Profile user={app.user} isAdmin={app.isAdmin} />
+        ) : (
           <section className="profile glass">
-            <span className="avatar" aria-hidden="true"><Icon name="user" /></span>
+            <span className="avatar" aria-hidden="true">
+              <Icon name="user" />
+            </span>
             <div className="profile-main">
-              <p className="profile-name">還沒登入</p>
-              <p className="row-sub">登入後可以新增事項、勾完成，登記的事項也會算進排行榜。</p>
+              <p className="profile-name">{'還沒登入'}</p>
+              <p className="row-sub">{'登入後可以新增事項、勾完成，登記的事項也會算進班級排行榜。'}</p>
             </div>
-            <button type="button" className="button primary wide" onClick={app.login}>用 LINE 登入</button>
+            <button type="button" className="button primary wide" onClick={app.login}>
+              {'用 LINE 登入'}
+            </button>
           </section>
         )}
 
+        <section className="section" aria-labelledby="appearance-title">
+          <h2 id="appearance-title" className="section-title">
+            {'外觀設定'}
+          </h2>
+          <div className="segmented" role="radiogroup" aria-label="深淺模式">
+            {THEME_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                role="radio"
+                aria-checked={theme === opt.value}
+                onClick={() => setTheme(opt.value)}
+              >
+                <Icon name={opt.icon} />
+                <span>{opt.label}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+
         <Leaderboard me={app.user?.userId} />
 
-        <section className="section" aria-label="更多">
+        <section className="section" aria-label="更多功能">
           <ul className="rows glass">
             <li>
-              <a className="row" href="/guide/">
+              <Link className="row" href="/guide/">
                 <Icon name="book" />
-                <span className="row-main"><span className="row-title">使用教學</span></span>
+                <span className="row-main">
+                  <span className="row-title">{'使用教學'}</span>
+                  <span className="row-sub">{'課表操作、Mo 助理與 LINE 指令說明'}</span>
+                </span>
                 <Icon name="chevronRight" />
-              </a>
+              </Link>
             </li>
             {canShare && (
               <li>
                 <button type="button" className="row" onClick={() => void shareInLine().catch(() => null)}>
                   <Icon name="share" />
-                  <span className="row-main"><span className="row-title">分享給同學</span></span>
+                  <span className="row-main">
+                    <span className="row-title">{'分享給同學'}</span>
+                  </span>
                   <Icon name="chevronRight" />
                 </button>
               </li>
             )}
-            {app.isAdmin && (
+            {app.isAdmin ? (
               <li>
-                <a className="row" href={`/admin/?admin_token=${encodeURIComponent(getToken() ?? '')}`}>
+                <Link className="row" href="/admin/">
                   <Icon name="settings" />
-                  <span className="row-main"><span className="row-title">管理</span><span className="row-sub">推播、值日、使用者</span></span>
+                  <span className="row-main">
+                    <span className="row-title">{'管理後台'}</span>
+                    <span className="row-sub">{'推播與課表、值日提醒、成員管理、副帳號'}</span>
+                  </span>
                   <Icon name="chevronRight" />
-                </a>
+                </Link>
               </li>
-            )}
-            {!app.isAdmin && (
+            ) : (
               <li>
                 <button type="button" className="row" onClick={() => setAdminKeyOpen(true)}>
                   <Icon name="key" />
-                  <span className="row-main"><span className="row-title">管理員金鑰登入</span></span>
+                  <span className="row-main">
+                    <span className="row-title">{'管理員金鑰登入'}</span>
+                  </span>
                   <Icon name="chevronRight" />
                 </button>
               </li>
@@ -86,7 +131,9 @@ export default function MePage() {
               <li>
                 <button type="button" className="row danger" onClick={() => void signOut()}>
                   <Icon name="logout" />
-                  <span className="row-main"><span className="row-title">登出</span></span>
+                  <span className="row-main">
+                    <span className="row-title">{'登出'}</span>
+                  </span>
                 </button>
               </li>
             )}
@@ -94,13 +141,28 @@ export default function MePage() {
         </section>
 
         <footer className="page-foot">
-          <a href="/privacy/">隱私權政策</a>
-          <span aria-hidden="true">・</span>
-          <a href="/terms/">服務條款</a>
-          {version && <><span aria-hidden="true">・</span><span>版本 {version}</span></>}
+          <Link href="/privacy/">{'隱私權政策'}</Link>
+          <span aria-hidden="true">{'・'}</span>
+          <Link href="/terms/">{'服務條款'}</Link>
+          {version && (
+            <>
+              <span aria-hidden="true">{'・'}</span>
+              <span>{`版本 ${version}`}</span>
+            </>
+          )}
         </footer>
       </div>
-      {adminKeyOpen && <AdminKeySheet onClose={() => setAdminKeyOpen(false)} />}
+
+      {adminKeyOpen && (
+        <AdminKeySheet
+          onClose={() => setAdminKeyOpen(false)}
+          onSuccess={(adminUser) => {
+            app.setUser(adminUser, true);
+            setAdminKeyOpen(false);
+            router.push('/admin/');
+          }}
+        />
+      )}
     </main>
   );
 }
@@ -131,28 +193,62 @@ function Profile({ user, isAdmin }: { user: User; isAdmin: boolean }) {
 
   return (
     <section className="profile glass">
-      {user.pictureUrl
-        ? <img className="avatar" src={user.pictureUrl} alt="" referrerPolicy="no-referrer" />
-        : <span className="avatar" aria-hidden="true">{user.displayName.slice(0, 1)}</span>}
+      {user.pictureUrl ? (
+        <img className="avatar" src={user.pictureUrl} alt="" referrerPolicy="no-referrer" />
+      ) : (
+        <span className="avatar" aria-hidden="true">
+          {user.displayName.slice(0, 1)}
+        </span>
+      )}
       <div className="profile-main">
-        <p className="profile-name">{user.displayName}{isAdmin && <span className="badge">管理員</span>}</p>
+        <p className="profile-name">
+          <span>{user.displayName}</span>
+          {isAdmin && <span className="badge">{'管理員'}</span>}
+        </p>
         {!editing && (
           <p className="row-sub">
-            {user.seatNumber ? `${user.seatNumber} 號` : '還沒設定座號'}
-            <button type="button" className="link-button" onClick={() => setEditing(true)}>{user.seatNumber ? '修改' : '設定'}</button>
+            <span>{user.seatNumber ? `${user.seatNumber} 號` : '還沒設定座號'}</span>
+            <button type="button" className="link-button" onClick={() => setEditing(true)}>
+              {user.seatNumber ? '修改' : '設定'}
+            </button>
           </p>
         )}
       </div>
       {editing && (
-        <form className="seat-form" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <form
+          className="seat-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save();
+          }}
+        >
           <label className="field">
-            <span className="field-label">座號（{SEAT_MIN}–{SEAT_MAX}）</span>
-            <input className="input" inputMode="numeric" pattern="[0-9]*" value={seat} onChange={(e) => setSeat(e.target.value.replace(/\D/g, ''))} autoFocus aria-invalid={!valid} />
+            <span className="field-label">{`座號（${SEAT_MIN}–${SEAT_MAX}）`}</span>
+            <input
+              className="input"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              value={seat}
+              onChange={(e) => setSeat(e.target.value.replace(/\D/g, ''))}
+              autoFocus
+              aria-invalid={!valid}
+            />
           </label>
-          {!valid && <p className="hint">座號要是 {SEAT_MIN} 到 {SEAT_MAX} 之間的數字。</p>}
+          {!valid && <p className="hint">{`座號要是 ${SEAT_MIN} 到 ${SEAT_MAX} 之間的數字。`}</p>}
           <div className="button-row">
-            <button type="button" className="button" onClick={() => { setEditing(false); setSeat(user.seatNumber ? String(user.seatNumber) : ''); }}>取消</button>
-            <button type="submit" className="button primary" disabled={!valid || busy}>{busy ? '儲存中…' : '儲存'}</button>
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                setEditing(false);
+                setSeat(user.seatNumber ? String(user.seatNumber) : '');
+              }}
+            >
+              {'取消'}
+            </button>
+            <button type="submit" className="button primary" disabled={!valid || busy}>
+              {busy ? '儲存中…' : '儲存'}
+            </button>
           </div>
           {error && <InlineError message={error} />}
         </form>
@@ -161,7 +257,7 @@ function Profile({ user, isAdmin }: { user: User; isAdmin: boolean }) {
   );
 }
 
-function AdminKeySheet({ onClose }: { onClose: () => void }) {
+function AdminKeySheet({ onClose, onSuccess }: { onClose: () => void; onSuccess: (u: User) => void }) {
   const [key, setKey] = useState('');
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -171,8 +267,8 @@ function AdminKeySheet({ onClose }: { onClose: () => void }) {
     setBusy(true);
     setError('');
     try {
-      await loginWithAdminKey(key, name.trim() || '管理員');
-      window.location.href = `/admin/?admin_token=${encodeURIComponent(getToken() ?? '')}`;
+      const adminUser = await loginWithAdminKey(key, name.trim() || '管理員');
+      onSuccess(adminUser);
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);
@@ -181,16 +277,37 @@ function AdminKeySheet({ onClose }: { onClose: () => void }) {
 
   return (
     <Sheet title="管理員金鑰登入" onClose={onClose}>
-      <form className="add" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+      <form
+        className="add"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
         <label className="field">
-          <span className="field-label">管理員金鑰</span>
-          <input className="input" type="password" autoComplete="current-password" value={key} onChange={(e) => setKey(e.target.value)} autoFocus />
+          <span className="field-label">{'管理員金鑰'}</span>
+          <input
+            className="input"
+            type="password"
+            autoComplete="current-password"
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+            autoFocus
+          />
         </label>
         <label className="field">
-          <span className="field-label">顯示名稱</span>
-          <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="管理員" maxLength={30} />
+          <span className="field-label">{'顯示名稱'}</span>
+          <input
+            className="input"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="管理員"
+            maxLength={30}
+          />
         </label>
-        <button type="submit" className="button primary wide" disabled={!key.trim() || busy}>{busy ? '登入中…' : '登入'}</button>
+        <button type="submit" className="button primary wide" disabled={!key.trim() || busy}>
+          {busy ? '登入中…' : '登入'}
+        </button>
         {error && <InlineError message={error} />}
       </form>
     </Sheet>

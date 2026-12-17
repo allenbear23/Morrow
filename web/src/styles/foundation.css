@@ -1,6 +1,6 @@
-/* Copied unchanged from Vega's Foundation.md, CSS section. */
+/* Vega Foundation tokens with explicit light/dark media + data-theme rules for cross-browser stability. */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
 
   --gray-000: #ffffff; --gray-050: #faf9f5; --gray-100: #f5f4ed; --gray-150: #f0eee6;
   --gray-200: #e8e6dc; --gray-250: #dedcd1; --gray-300: #d1cfc5; --gray-350: #c2c0b6;
@@ -10,37 +10,38 @@
   --gray-1000: #000000;
   --clay: #d97757; --clay-interactive: #c6613f; --oat: #e3dacc;
 
-  /* Each role: light-dark(light, dark). */
-  --bg-primary: light-dark(var(--gray-050), var(--gray-950));
-  --bg-secondary: light-dark(var(--gray-100), var(--gray-900));
-  --bg-tertiary: light-dark(var(--gray-200), var(--gray-800));
-  --bg-raised: light-dark(var(--gray-000), var(--gray-900));
-  --border-primary: light-dark(var(--gray-350), var(--gray-600));
-  --border-secondary: light-dark(var(--gray-250), var(--gray-700));
-  --border-tertiary: light-dark(var(--gray-150), var(--gray-750));
-  --text-primary: light-dark(var(--gray-950), var(--gray-050));
-  --text-secondary: light-dark(var(--gray-750), var(--gray-400));
-  --text-tertiary: light-dark(var(--gray-600), var(--gray-500));
-  --text-quaternary: light-dark(var(--gray-500), var(--gray-600));
-  --button-primary-bg: light-dark(var(--gray-950), var(--gray-050));
-  --button-primary-fg: light-dark(var(--gray-050), var(--gray-950));
-  --button-secondary-bg: light-dark(var(--gray-200), var(--gray-750));
-  --button-secondary-border: light-dark(var(--gray-250), var(--gray-750));
-  --button-secondary-fg: light-dark(var(--gray-750), var(--gray-050));
-  --button-tertiary-bg: light-dark(var(--gray-100), var(--gray-800));
-  --button-tertiary-border: light-dark(var(--gray-200), var(--gray-700));
-  --button-tertiary-fg: light-dark(var(--gray-700), var(--gray-050));
-  --button-clay-bg: var(--clay-interactive); --button-clay-fg: var(--gray-000);
-  --focus-ring: light-dark(#154c92, #90c3f6);
-  --success: light-dark(#2f7613, #65bb30);
-  --danger: light-dark(#b53333, #fe8181);
-  --warning: light-dark(#875a08, #da9e25);
-  --info: light-dark(#1b67b2, #74abe2);
-  --shadow-color: light-dark(rgb(0 0 0 / 15%), rgb(0 0 0 / 30%));
-  --shadow-ring: light-dark(rgb(0 0 0 / 12.5%), rgb(0 0 0 / 25%));
+  /* Light roles (default). */
+  --bg-primary: var(--gray-050);
+  --bg-secondary: var(--gray-100);
+  --bg-tertiary: var(--gray-200);
+  --bg-raised: var(--gray-000);
+  --border-primary: var(--gray-350);
+  --border-secondary: var(--gray-250);
+  --border-tertiary: var(--gray-150);
+  --text-primary: var(--gray-950);
+  --text-secondary: var(--gray-750);
+  --text-tertiary: var(--gray-600);
+  --text-quaternary: var(--gray-500);
+  --button-primary-bg: var(--gray-950);
+  --button-primary-fg: var(--gray-050);
+  --button-secondary-bg: var(--gray-200);
+  --button-secondary-border: var(--gray-250);
+  --button-secondary-fg: var(--gray-750);
+  --button-tertiary-bg: var(--gray-100);
+  --button-tertiary-border: var(--gray-200);
+  --button-tertiary-fg: var(--gray-700);
+  --button-clay-bg: var(--clay-interactive);
+  --button-clay-fg: var(--gray-000);
+  --focus-ring: #154c92;
+  --success: #2f7613;
+  --danger: #b53333;
+  --warning: #875a08;
+  --info: #1b67b2;
+  --shadow-color: rgb(0 0 0 / 15%);
+  --shadow-ring: rgb(0 0 0 / 12.5%);
   --shadow-float: 0 4px 32px var(--shadow-color), 0 0 0 0.5px var(--shadow-ring);
 
-  --font-sans: "Google Sans", "Noto Sans TC", system-ui, sans-serif;
+  --font-sans: "Google Sans", "Noto Sans TC", system-ui, -apple-system, sans-serif;
   --font-serif: "Noto Serif", "Noto Serif TC", serif;
   --font-mono: "Google Sans Code", ui-monospace, monospace;
 
@@ -56,34 +57,134 @@
   --radius-xl: 24px; --radius-2xl: 32px; --radius-full: 9999px;
 }
 
-/* Tool screens (Tool-Interfaces): the Claude desktop app's own values, measured from its style
-   sheets (3.6556.2, 10-26; card shadow rechecked in 4.29.0, 10-28). Put class="tool" on the root
-   of a tool screen; everything not listed here stays as above. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
+    --bg-primary: var(--gray-950);
+    --bg-secondary: var(--gray-900);
+    --bg-tertiary: var(--gray-800);
+    --bg-raised: var(--gray-900);
+    --border-primary: var(--gray-600);
+    --border-secondary: var(--gray-700);
+    --border-tertiary: var(--gray-750);
+    --text-primary: var(--gray-050);
+    --text-secondary: var(--gray-400);
+    --text-tertiary: var(--gray-500);
+    --text-quaternary: var(--gray-600);
+    --button-primary-bg: var(--gray-050);
+    --button-primary-fg: var(--gray-950);
+    --button-secondary-bg: var(--gray-750);
+    --button-secondary-border: var(--gray-750);
+    --button-secondary-fg: var(--gray-050);
+    --button-tertiary-bg: var(--gray-800);
+    --button-tertiary-border: var(--gray-700);
+    --button-tertiary-fg: var(--gray-050);
+    --focus-ring: #90c3f6;
+    --success: #65bb30;
+    --danger: #fe8181;
+    --warning: #da9e25;
+    --info: #74abe2;
+    --shadow-color: rgb(0 0 0 / 30%);
+    --shadow-ring: rgb(0 0 0 / 25%);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-primary: var(--gray-950);
+  --bg-secondary: var(--gray-900);
+  --bg-tertiary: var(--gray-800);
+  --bg-raised: var(--gray-900);
+  --border-primary: var(--gray-600);
+  --border-secondary: var(--gray-700);
+  --border-tertiary: var(--gray-750);
+  --text-primary: var(--gray-050);
+  --text-secondary: var(--gray-400);
+  --text-tertiary: var(--gray-500);
+  --text-quaternary: var(--gray-600);
+  --button-primary-bg: var(--gray-050);
+  --button-primary-fg: var(--gray-950);
+  --button-secondary-bg: var(--gray-750);
+  --button-secondary-border: var(--gray-750);
+  --button-secondary-fg: var(--gray-050);
+  --button-tertiary-bg: var(--gray-800);
+  --button-tertiary-border: var(--gray-700);
+  --button-tertiary-fg: var(--gray-050);
+  --focus-ring: #90c3f6;
+  --success: #65bb30;
+  --danger: #fe8181;
+  --warning: #da9e25;
+  --info: #74abe2;
+  --shadow-color: rgb(0 0 0 / 30%);
+  --shadow-ring: rgb(0 0 0 / 25%);
+}
+
+/* Tool screens (Tool-Interfaces): Claude desktop app measured values. */
 .tool {
-  --bg-primary: light-dark(#fcfcfb, #151515);
-  --bg-secondary: light-dark(#f9f9f7, #0b0b0b);
-  --bg-raised: light-dark(#ffffff, #1a1a19);
-  --bg-menu: light-dark(#ffffff, #20201f);
-  --text-primary: light-dark(#0b0b0b, #f0efec);
-  --text-secondary: light-dark(#52514e, #c3c2b7);
+  --bg-primary: #fcfcfb;
+  --bg-secondary: #f9f9f7;
+  --bg-raised: #ffffff;
+  --bg-menu: #ffffff;
+  --text-primary: #0b0b0b;
+  --text-secondary: #52514e;
   --text-tertiary: #898781;
-  --text-accent: light-dark(#184f95, #6da7ec);
-  --border-tertiary: light-dark(rgb(0 0 0 / 10%), rgb(255 255 255 / 10%));
-  --border-primary: light-dark(rgb(0 0 0 / 20%), rgb(255 255 255 / 20%));
-  --fill-hover: light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 5%));
-  --fill-selected: light-dark(rgb(0 0 0 / 10%), rgb(255 255 255 / 10%));
+  --text-accent: #184f95;
+  --border-tertiary: rgb(0 0 0 / 10%);
+  --border-primary: rgb(0 0 0 / 20%);
+  --fill-hover: rgb(0 0 0 / 5%);
+  --fill-selected: rgb(0 0 0 / 10%);
   --fill-accent: #2a78d6;
-  --button-primary-bg: light-dark(#0b0b0b, #ffffff);
-  --button-primary-fg: light-dark(#ffffff, #0b0b0b);
-  --button-primary-hover: light-dark(#2c2c2a, #f0efec);
-  --shadow-card: 0 0 0 1px var(--border-tertiary), 0 4px 24px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 8%));
+  --button-primary-bg: #0b0b0b;
+  --button-primary-fg: #ffffff;
+  --button-primary-hover: #2c2c2a;
+  --shadow-card: 0 0 0 1px var(--border-tertiary), 0 4px 24px rgb(0 0 0 / 6%);
   --shadow-panel: 0 0 0 1px var(--border-tertiary), 0 1px 2px rgb(0 0 0 / 6%), 0 2px 8px rgb(0 0 0 / 8%);
-  --shadow-float: 0 8px 24px light-dark(rgb(0 0 0 / 12%), rgb(0 0 0 / 32%)), 0 2px 6px light-dark(rgb(0 0 0 / 8%), rgb(0 0 0 / 20%));
-  --backdrop: light-dark(rgb(0 0 0 / 40%), rgb(0 0 0 / 50%));
+  --shadow-float: 0 8px 24px rgb(0 0 0 / 12%), 0 2px 6px rgb(0 0 0 / 8%);
+  --backdrop: rgb(0 0 0 / 40%);
   --focus-ring: 0 0 0 1px var(--fill-accent), 0 0 6px 1px #cde2fb;
   --ease-snap: cubic-bezier(.32, .72, 0, 1); --duration-fast: 0.12s; --duration-slow: 0.3s;
 }
 
-/* The web page switch; without it the system setting decides. */
-:root[data-theme="light"] { color-scheme: light; }
-:root[data-theme="dark"] { color-scheme: dark; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .tool {
+    --bg-primary: #151515;
+    --bg-secondary: #0b0b0b;
+    --bg-raised: #1a1a19;
+    --bg-menu: #20201f;
+    --text-primary: #f0efec;
+    --text-secondary: #c3c2b7;
+    --text-accent: #6da7ec;
+    --border-tertiary: rgb(255 255 255 / 10%);
+    --border-primary: rgb(255 255 255 / 20%);
+    --fill-hover: rgb(255 255 255 / 5%);
+    --fill-selected: rgb(255 255 255 / 10%);
+    --button-primary-bg: #ffffff;
+    --button-primary-fg: #0b0b0b;
+    --button-primary-hover: #f0efec;
+    --shadow-card: 0 0 0 1px var(--border-tertiary), 0 4px 24px rgb(0 0 0 / 8%);
+    --shadow-float: 0 8px 24px rgb(0 0 0 / 32%), 0 2px 6px rgb(0 0 0 / 20%);
+    --backdrop: rgb(0 0 0 / 50%);
+  }
+}
+
+:root[data-theme="dark"] .tool {
+  --bg-primary: #151515;
+  --bg-secondary: #0b0b0b;
+  --bg-raised: #1a1a19;
+  --bg-menu: #20201f;
+  --text-primary: #f0efec;
+  --text-secondary: #c3c2b7;
+  --text-accent: #6da7ec;
+  --border-tertiary: rgb(255 255 255 / 10%);
+  --border-primary: rgb(255 255 255 / 20%);
+  --fill-hover: rgb(255 255 255 / 5%);
+  --fill-selected: rgb(255 255 255 / 10%);
+  --button-primary-bg: #ffffff;
+  --button-primary-fg: #0b0b0b;
+  --button-primary-hover: #f0efec;
+  --shadow-card: 0 0 0 1px var(--border-tertiary), 0 4px 24px rgb(0 0 0 / 8%);
+  --shadow-float: 0 8px 24px rgb(0 0 0 / 32%), 0 2px 6px rgb(0 0 0 / 20%);
+  --backdrop: rgb(0 0 0 / 50%);
+}

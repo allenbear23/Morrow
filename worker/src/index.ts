@@ -1,0 +1,112 @@
+import { Hono } from 'hono';
+import type { WorkerEnv } from './env.ts';
+import {
+  authenticateMiddleware,
+  createRateLimiter,
+  securityHeadersMiddleware,
+  type AppEnv,
+} from './security.ts';
+import { createHealthRoutes } from './routes/health.ts';
+import { createAuthRoutes } from './routes/auth.ts';
+import { createScheduleRoutes } from './routes/schedules.ts';
+import { createTodoRoutes } from './routes/todos.ts';
+import { createContributionRoutes } from './routes/contributions.ts';
+import { createAiRoutes } from './routes/ai.ts';
+import { createSeatReminderRoutes } from './routes/seatReminders.ts';
+import { createAdminRoutes } from './routes/admin.ts';
+import { createSecondaryBotRoutes } from './routes/secondaryBot.ts';
+import { createWebhookRoutes } from './routes/webhook.ts';
+import { runScheduledCron } from './services/cron.ts';
+
+export type { WorkerEnv } from './env.ts';
+
+export function createApp(): Hono<AppEnv> {
+  const app = new Hono<AppEnv>();
+
+  app.use('*', securityHeadersMiddleware);
+
+  const generalApiLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 300,
+    message: '請求過於頻繁，請稍後再試',
+  });
+  app.use('/api/*', generalApiLimiter);
+  app.use('*', authenticateMiddleware);
+
+  app.route('/', createHealthRoutes());
+  app.route('/', createAuthRoutes());
+  app.route('/', createScheduleRoutes());
+  app.route('/', createTodoRoutes());
+  app.route('/', createContributionRoutes());
+  app.route('/', createAiRoutes());
+  app.route('/', createSeatReminderRoutes());
+  app.route('/', createAdminRoutes());
+  app.route('/', createSecondaryBotRoutes());
+  app.route('/', createWebhookRoutes());
+
+  app.get('/tutorial', (c) => c.redirect('/guide/', 301));
+  app.get('/tutorial/*', (c) => c.redirect('/guide/', 301));
+
+  app.all('/api/*', (c) =>
+    c.json(
+      {
+        success: false,
+        error: 'Endpoint not found',
+        code: 'NOT_FOUND',
+      },
+      404
+    )
+  );
+
+  app.all('*', async (c) => {
+    if (!c.env.ASSETS) {
+      return c.json({ success: false, error: 'Not found', code: 'NOT_FOUND' }, 404);
+    }
+
+    const assetResp = await c.env.ASSETS.fetch(c.req.raw);
+    const pathname = new URL(c.req.url).pathname;
+
+    if (pathname.startsWith('/fonts/') && pathname.endsWith('.woff2') && assetResp.ok) {
+      const headers = new Headers(assetResp.headers);
+      headers.set('Content-Type', 'font/woff2');
+      headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+      return new Response(assetResp.body, {
+        status: assetResp.status,
+        statusText: assetResp.statusText,
+        headers,
+      });
+    }
+
+    return assetResp;
+  });
+
+  app.onError((err, c) => {
+    const pathname = new URL(c.req.url).pathname;
+    if (pathname.startsWith('/api/')) {
+      return c.json(
+        {
+          success: false,
+          error: err.message || '伺服器內部錯誤',
+          code: 'INTERNAL_SERVER_ERROR',
+        },
+        500
+      );
+    }
+    return c.text('Internal Server Error', 500);
+  });
+
+  return app;
+}
+
+const app = createApp();
+
+export default {
+  fetch: app.fetch,
+  async scheduled(
+    controller: ScheduledController,
+    env: WorkerEnv,
+    ctx: ExecutionContext
+  ): Promise<void> {
+    ctx.waitUntil(runScheduledCron(env, controller.scheduledTime));
+  },
+};

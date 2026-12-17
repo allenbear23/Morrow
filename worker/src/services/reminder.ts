@@ -1,0 +1,212 @@
+// Tomorrow schedule reminder builder & dispatcher shared by admin routes, webhook, and cron.
+
+import { readEnvString, type WorkerEnv } from '../env.ts';
+import { getAllTodos, getSetting, getSettings, setSetting } from '../db/repositories.ts';
+import { getWeatherForecast, type DetailedWeatherForecast } from './weather.ts';
+import { getScheduledDutiesForDate } from './seatReminders.ts';
+import {
+  buildTomorrowScheduleMessage,
+  sendLinePushMessage,
+  type ScheduleCardClassInput,
+} from './line.ts';
+import {
+  ALL_PERIODS,
+  PERIOD_NAME,
+  PERIOD_TIME,
+  examOn,
+  nextExamCountdown,
+  subjectFor,
+} from '../../../shared/school.ts';
+import {
+  clampWeek,
+  dayOfWeekOfKey,
+  displayDateTitle,
+  formatDateKey,
+  getTaipeiNowParts,
+  holidayName,
+  isHoliday,
+  isSchoolDay,
+  isWeekend,
+  nextBusinessDay,
+  schoolDayOfKey,
+  weekOf,
+} from '../../../shared/dates.ts';
+import type { DutyEntry, ReminderPreviewResponse } from '../../../shared/contracts.ts';
+
+export interface TomorrowSchedulePayload {
+  readonly targetDate: string;
+  readonly displayDateTitle: string;
+  readonly weekNum: number;
+  readonly isWeekend: boolean;
+  readonly isHoliday: boolean;
+  readonly holidayName: string | null;
+  readonly exam: { readonly start: string; readonly end: string; readonly name: string } | null;
+  readonly examCountdown: { readonly examName: string; readonly days: number } | null;
+  readonly weather: DetailedWeatherForecast | null;
+  readonly duties: DutyEntry[];
+  readonly classes: ScheduleCardClassInput[];
+  readonly text: string;
+  readonly flexMessage: Record<string, unknown>;
+}
+
+export async function buildScheduleDataForTargetDate(
+  env: WorkerEnv,
+  targetDateKey: string
+): Promise<TomorrowSchedulePayload> {
+  const weekNum = clampWeek(weekOf(targetDateKey));
+  const schoolDay = schoolDayOfKey(targetDateKey);
+  const weekend = isWeekend(targetDateKey);
+  const holiday = holidayName(targetDateKey);
+  const exam = examOn(targetDateKey);
+  const countdown = nextExamCountdown(targetDateKey);
+  const title = displayDateTitle(targetDateKey);
+
+  const todosAll = await getAllTodos(env);
+  const classes: ScheduleCardClassInput[] = [];
+
+  if (!weekend && !holiday && schoolDay !== null) {
+    for (const period of ALL_PERIODS) {
+      if (exam && period !== 9) continue;
+      const slotKey = `w${weekNum}_${period}-${schoolDay}`;
+      const slotTodos = (todosAll[slotKey] ?? []).filter((t) => !t.done);
+      if (slotTodos.length === 0) continue;
+
+      const subject =
+        period === 9 ? '其他事項' : subjectFor(weekNum, schoolDay, period).full;
+      classes.push({
+        period,
+        periodName: PERIOD_NAME[period],
+        time: PERIOD_TIME[period],
+        subject,
+        todos: slotTodos,
+      });
+    }
+  }
+
+  const settings = await getSettings(env);
+  const weatherEnabled = (settings.weather_enabled ?? '1') !== '0';
+  const weatherLocation = settings.weather_location || '臺北市';
+  const weather = weatherEnabled
+    ? await getWeatherForecast(targetDateKey, weatherLocation)
+    : null;
+
+  const duties = await getScheduledDutiesForDate(env, targetDateKey).catch(() => []);
+  const siteUrl = settings.site_url || readEnvString(env, 'SITE_URL') || 'https://morrow.example.com';
+
+  const examCountdown =
+    !exam && countdown ? { examName: countdown.exam.name, days: countdown.days } : null;
+
+  const { text, flexMessage } = buildTomorrowScheduleMessage({
+    targetDate: targetDateKey,
+    displayDateTitle: title,
+    isHoliday: Boolean(holiday),
+    holidayName: holiday,
+    isWeekend: weekend,
+    exam,
+    examCountdown,
+    weather,
+    duties,
+    classes,
+    siteUrl,
+  });
+
+  return {
+    targetDate: targetDateKey,
+    displayDateTitle: title,
+    weekNum,
+    isWeekend: weekend,
+    isHoliday: Boolean(holiday),
+    holidayName: holiday,
+    exam,
+    examCountdown,
+    weather,
+    duties,
+    classes,
+    text,
+    flexMessage,
+  };
+}
+
+export async function buildTomorrowPreview(
+  env: WorkerEnv,
+  referenceDate: Date | string = new Date()
+): Promise<ReminderPreviewResponse['data']> {
+  const refKey = formatDateKey(referenceDate);
+  const targetDateKey = nextBusinessDay(refKey);
+  const data = await buildScheduleDataForTargetDate(env, targetDateKey);
+
+  return {
+    targetDate: data.targetDate,
+    displayDateTitle: data.displayDateTitle,
+    weekNum: data.weekNum,
+    isHoliday: data.isHoliday,
+    holidayName: data.holidayName,
+    exam: data.exam,
+    examCountdown: data.examCountdown,
+    weather: data.weather
+      ? {
+          cityName: data.weather.cityName,
+          condition: data.weather.condition,
+          tempMin: data.weather.tempMin,
+          tempMax: data.weather.tempMax,
+          pop: data.weather.pop,
+          singleLineText: data.weather.singleLineText,
+        }
+      : null,
+    duties: data.duties,
+    classes: data.classes,
+    text: data.text,
+    flexMessage: data.flexMessage,
+  };
+}
+
+export async function sendDailyReminder(
+  env: WorkerEnv,
+  options: {
+    readonly referenceDate?: Date;
+    readonly targetDate?: string | undefined;
+    readonly targetGroupId?: string | undefined;
+    readonly forceSend?: boolean;
+  } = {}
+): Promise<
+  | { skipped: true; reason: string; date: string }
+  | { skipped: false; targetDate: string; targetGroupId: string; message: string }
+> {
+  const now = options.referenceDate ?? new Date();
+  const todayKey = getTaipeiNowParts(now).dateKey;
+
+  if (!options.forceSend) {
+    if (!isSchoolDay(todayKey)) {
+      const reason = isHoliday(todayKey) ? 'holiday' : 'weekend';
+      return { skipped: true, reason, date: todayKey };
+    }
+    const lastSent = await getSetting(env, 'last_daily_schedule_date');
+    if (lastSent === todayKey) {
+      return { skipped: true, reason: 'already_sent_today', date: todayKey };
+    }
+  }
+
+  const targetDateKey = options.targetDate ?? nextBusinessDay(todayKey);
+  if (!options.forceSend && (isWeekend(targetDateKey) || isHoliday(targetDateKey))) {
+    const dow = dayOfWeekOfKey(targetDateKey);
+    const reason = dow === 0 || dow === 6 ? 'weekend' : 'holiday';
+    return { skipped: true, reason, date: targetDateKey };
+  }
+
+  const lineCredential = readEnvString(env, 'LINE_CHANNEL_ACCESS_TOKEN');
+  const groupId = options.targetGroupId?.trim() || (await getSetting(env, 'line_group_id')) || '';
+  if (!lineCredential || !groupId) {
+    throw new Error('未設定完整的 LINE Token 或目標 Group ID，無法發送');
+  }
+
+  const data = await buildScheduleDataForTargetDate(env, targetDateKey);
+  await sendLinePushMessage(env, lineCredential, groupId, [data.flexMessage]);
+  await setSetting(env, 'last_daily_schedule_date', todayKey);
+
+  return {
+    skipped: false,
+    targetDate: targetDateKey,
+    targetGroupId: groupId,
+    message: '明日課表與提醒已成功推播至 LINE 群組',
+  };
+}
