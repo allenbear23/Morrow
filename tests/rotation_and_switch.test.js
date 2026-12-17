@@ -13,10 +13,8 @@ const db = require('../server/db');
 const { normalizeMemberName, matchGroupMember, resolveSecondaryBotTarget } = require('../server/secondaryBot');
 const { createSeatReminder, updateSeatReminder, getSeatReminderById, executeSeatReminder, setSeatReminderNextSeat, getScheduledDutiesForDate } = require('../server/seatReminders');
 const seatRemindersSource = fs.readFileSync(path.join(__dirname, '../server/seatReminders.js'), 'utf8');
-const adminDir = path.join(__dirname, '../web/src/components/admin');
-const adminSettingsSource = fs.readFileSync(path.join(adminDir, 'Settings.tsx'), 'utf8');
-const adminSecondaryBotSource = fs.readFileSync(path.join(adminDir, 'SecondaryBot.tsx'), 'utf8');
-const adminSeatRemindersSource = fs.readFileSync(path.join(adminDir, 'SeatReminders.tsx'), 'utf8');
+const adminJsSource = fs.readFileSync(path.join(__dirname, '../server/admin_views/admin.js'), 'utf8');
+const adminHtmlSource = fs.readFileSync(path.join(__dirname, '../server/admin_views/admin.html'), 'utf8');
 const schedulerSource = fs.readFileSync(path.join(__dirname, '../server/scheduler.js'), 'utf8');
 const indexSource = fs.readFileSync(path.join(__dirname, '../server/index.js'), 'utf8');
 
@@ -47,11 +45,13 @@ test('normalizeMemberName 與 matchGroupMember 正確處理座號後綴、空字
   assert.equal(matchGroupMember(contacts, '', ''), null);
 });
 
-test('管理頁的副帳號目標群組跟隨主推播群組設定，且編輯輪值不重置下一號', () => {
-  assert.match(adminSecondaryBotSource, /跟著推播群組/);
-  assert.doesNotMatch(adminSecondaryBotSource + adminSettingsSource, /selectSecondaryBotTarget|inputSecondaryBotTarget/);
-  assert.match(adminSettingsSource, /secondary_bot_target:\s*''/);
-  assert.match(adminSeatRemindersSource, /reminder\?\.next_seat\s*\?\?\s*state\.next_seat/);
+test('admin.html 與 admin.js 目標群組跟隨主推播群組設定，且編輯輪值不重置 srNextSeat', () => {
+  assert.match(adminHtmlSource, /secBotFollowGroupDisplay/);
+  assert.doesNotMatch(adminHtmlSource, /selectSecondaryBotTarget|inputSecondaryBotTarget/);
+  assert.match(adminJsSource, /window\.onGroupSelectChange\s*=\s*function/);
+  assert.match(adminJsSource, /secondary_bot_target:\s*""/);
+  assert.match(adminJsSource, /item\.next_seat\s*\?\?\s*parsedCurState\.next_seat/);
+  assert.match(adminHtmlSource, /admin\.js\?v=20261111_admin_9/);
 });
 
 test('resolveSecondaryBotTarget 一律優先跟隨 line_group_id 而非殘留 secondary_bot_target', async () => {
@@ -321,14 +321,22 @@ test('DbSettingsStorage and persistSecondaryBotCredentials persist refreshToken 
   assert.equal(savedAfter.refreshToken, 'rt-refreshed-456');
 });
 
-test('admin QR login uses GET /api/secondary-bot/login-qr and handles the waiting_scan status', () => {
-  assert.match(adminSecondaryBotSource, /api<[^>]*>\(`\/api\/secondary-bot\/login-qr\$\{/);
-  assert.match(adminSecondaryBotSource, /\/api\/secondary-bot\/poll-status/);
-  assert.match(adminSecondaryBotSource, /qr\.status === 'waiting_scan'/);
-  assert.match(adminSecondaryBotSource, /qr\.qrDataUrl && <img/);
-  assert.match(adminSecondaryBotSource, /qr\.url \|\| qr\.loginUrl/);
-  assert.match(adminSecondaryBotSource, /已登入：/);
-  assert.match(adminSecondaryBotSource, /qr\.status === 'error'/);
+test('admin.js QR login uses GET /api/secondary-bot/login-qr and matches admin.html element IDs & waiting_scan status', () => {
+  const adminHtml = fs.readFileSync(path.join(__dirname, '../server/admin_views/admin.html'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(__dirname, '../server/admin_views/admin.js'), 'utf8');
+
+  assert.match(adminHtml, /id="secBotQrImg"/);
+  assert.match(adminHtml, /id="secBotDirectLink"/);
+  assert.match(adminHtml, /id="secBotLoggedInUser"/);
+  assert.match(adminHtml, /id="secBotQrError"/);
+
+  assert.match(adminJs, /fetch\(`\/api\/secondary-bot\/login-qr\$\{qs\}`[\s\S]*method:\s*'GET'/);
+  assert.match(adminJs, /getElementById\("secBotQrImg"\)/);
+  assert.match(adminJs, /getElementById\("secBotDirectLink"\)/);
+  assert.match(adminJs, /getElementById\("secBotLoggedInUser"\)/);
+  assert.match(adminJs, /data\.status === 'waiting_scan'/);
+  assert.doesNotMatch(adminJs, /getElementById\("secBotQrImage"\)/);
+  assert.doesNotMatch(adminJs, /getElementById\("secBotSuccessUser"\)/);
 });
 
 test('mightBeScheduleRelated matches duties/next-period/subject keywords and index.js passes dutiesContext', () => {

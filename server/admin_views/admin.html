@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>系統與推播管理 — 班級課表與推播管理後台</title>
+  <link rel="icon" href="/mo/Mo-Tab.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/foundation.css?v=20261217_vega_1">
+  <link rel="stylesheet" href="/css/fonts.css?v=20261217_vega_1">
+  <link rel="stylesheet" href="/style.css?v=20261217_vega_1">
+  <link rel="stylesheet" href="/css/morrow.css?v=20261217_vega_1">
+  <meta name="theme-color" content="#ffffff">
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+    html, body {
+      display: block !important;
+      width: 100% !important;
+      min-height: 100vh !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      background: var(--bg-secondary) !important;
+      color: var(--text-primary) !important;
+      font-family: var(--font-sans);
+      overflow-x: hidden !important;
+    }
+    .admin-modal-wrapper {
+      max-width: 580px;
+      width: 95%;
+      margin: 20px auto 40px;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-primary);
+      box-shadow: 4px 4px 0 #000;
+      padding: 18px;
+      box-sizing: border-box;
+    }
+    @media (max-width: 600px) {
+      .admin-modal-wrapper {
+        width: 100%;
+        margin: 0;
+        border: none;
+        box-shadow: none;
+        padding: 14px 10px 40px;
+      }
+      .settings-tabs {
+        overflow-x: auto;
+        white-space: nowrap;
+      }
+      .settings-tab-btn {
+        padding: 7px 10px;
+        font-size: 12.5px;
+      }
+      .settings-grid-row {
+        grid-template-columns: 1fr !important;
+        gap: 8px !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="admin-modal-wrapper" id="settingsModalContent">
+    <div class="modal-header" style="margin-bottom:12px; display:flex; justify-content:space-between; align-items:flex-start;">
+      <div>
+        <div class="modal-title">系統與推播管理</div>
+        <div class="modal-week-indicator" id="statusSummary">管理員專屬設定面板</div>
+      </div>
+      <a href="/" class="close-btn" style="text-decoration:none; display:flex; align-items:center; justify-content:center; cursor:pointer;" title="返回課表首頁">&times;</a>
+    </div>
+
+    <!-- 分頁切換選單 -->
+    <div class="settings-tabs">
+      <button type="button" class="settings-tab-btn active" id="tabBtnLine" onclick="switchAdminTab('line')">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>每日課表推播
+      </button>
+      <button type="button" class="settings-tab-btn" id="tabBtnSeat" onclick="switchAdminTab('seat')">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>客製化座號提醒
+      </button>
+      <button type="button" class="settings-tab-btn" id="tabBtnUsers" onclick="switchAdminTab('users')">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>人員與權限
+      </button>
+    </div>
+
+    <!-- 分頁 1: 每日課表與群組設定 -->
+    <div id="tabContentLine">
+      <form onsubmit="handleSaveSettings(event)">
+        <!-- LINE 推播額度即時監控儀表板 -->
+        <div class="form-row" id="lineQuotaMonitorBox"
+          style="background:var(--bg-secondary); border:1px solid var(--border-secondary); border-radius:8px; padding:12px; margin-bottom:14px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+            <div style="display:flex; align-items:center; gap:6px;">
+              <span style="font-weight:700; font-size:13px; color:var(--text-primary);">本月主動推播額度</span>
+              <span id="quotaStatusBadge"
+                style="font-size:11px; padding:1px 6px; border-radius:4px; font-weight:600; background:var(--bg-tertiary); color:var(--text-secondary);">檢查中...</span>
+            </div>
+            <button type="button" onclick="fetchAndRenderLineQuota()"
+              style="background:none; border:none; color:var(--info); font-size:11.5px; cursor:pointer; font-weight:600; padding:0;">重新整理</button>
+          </div>
+
+          <!-- 進度條 -->
+          <div style="width:100%; height:8px; background:var(--bg-tertiary); border-radius:4px; overflow:hidden; margin:8px 0;">
+            <div id="quotaProgressBar"
+              style="width:0%; height:100%; background:var(--button-primary-bg); transition:width 0.3s ease;"></div>
+          </div>
+
+          <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--text-secondary); margin-bottom:6px;">
+            <span>已使用：<b id="quotaUsedText" style="color:var(--text-primary);">-</b> 則</span>
+            <span>剩餘額度：<b id="quotaRemainingText" style="color:var(--text-primary);">-</b> 則</span>
+            <span>每月上限：<b id="quotaLimitText" style="color:var(--text-primary);">-</b> 則</span>
+          </div>
+
+          <div style="font-size:11.5px; color:var(--text-tertiary); line-height:1.45; border-top:1px dashed var(--border-secondary); padding-top:6px; margin-top:6px;">
+            * 僅「每日定時推播」與「測試發送」計入額度（免費方案上限 200 則/月）。<br>
+            * 群組即時問答與待辦回覆屬於「回覆訊息 (Reply)」，完全不扣額度。每月 1 號自動重置。
+          </div>
+        </div>
+
+        <div class="form-row">
+          <label class="form-label">推播發送目標群組</label>
+          <select id="groupSelectDropdown" class="form-control" onchange="onGroupSelectChange(this.value)">
+            <option value="">-- 請選擇推播目標群組 --</option>
+          </select>
+          <div style="font-size:11.5px; color:var(--text-tertiary); margin-top:3px; line-height:1.4;">機器人加入群組並輸入「綁定」或「課表」後，此處即可選擇推播目標群組。</div>
+        </div>
+
+        <div class="settings-grid-row">
+          <div class="form-row">
+            <label class="form-label">每日提醒時間</label>
+            <input type="time" id="inputRemindTime" class="form-control" value="15:00" required />
+          </div>
+          <div class="form-row">
+            <label class="form-label">自動推播狀態</label>
+            <select id="inputIsActive" class="form-control">
+              <option value="1">啟用自動推播</option>
+              <option value="0">暫停推播</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="settings-grid-row">
+          <div class="form-row">
+            <label class="form-label">推播天氣預報</label>
+            <select id="inputWeatherEnabled" class="form-control">
+              <option value="1">包含隔天天氣預報</option>
+              <option value="0">不包含天氣預報</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label class="form-label">預報所在縣市</label>
+            <select id="inputWeatherLocation" class="form-control">
+              <option value="臺北市">臺北市</option>
+              <option value="新北市">新北市</option>
+              <option value="基隆市">基隆市</option>
+              <option value="桃園市">桃園市</option>
+              <option value="新竹市">新竹市</option>
+              <option value="新竹縣">新竹縣</option>
+              <option value="苗栗縣">苗栗縣</option>
+              <option value="臺中市">臺中市</option>
+              <option value="彰化縣">彰化縣</option>
+              <option value="南投縣">南投縣</option>
+              <option value="雲林縣">雲林縣</option>
+              <option value="嘉義市">嘉義市</option>
+              <option value="嘉義縣">嘉義縣</option>
+              <option value="臺南市">臺南市</option>
+              <option value="高雄市">高雄市</option>
+              <option value="屏東縣">屏東縣</option>
+              <option value="宜蘭縣">宜蘭縣</option>
+              <option value="花蓮縣">花蓮縣</option>
+              <option value="臺東縣">臺東縣</option>
+              <option value="澎湖縣">澎湖縣</option>
+              <option value="金門縣">金門縣</option>
+              <option value="連江縣">連江縣</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- 副機器人零額度聯動推播區塊 -->
+        <div class="seat-reminder-card" style="margin-top:12px; margin-bottom:14px; background:var(--bg-raised);">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <div style="font-weight:800; font-size:13.5px; color:var(--text-primary);">
+              副帳號自動推播設定
+            </div>
+            <span id="secBotStatusBadge" style="font-size:11px; color:var(--text-primary); background:var(--bg-raised); border:1px solid var(--border-primary); padding:1px 6px; border-radius:2px; font-weight:700;">
+              檢查中...
+            </span>
+          </div>
+          <div style="font-size:12px; color:var(--text-secondary); margin-bottom:10px; line-height:1.5;">
+            副帳號於群組發送指令觸發主機器人回傳課表，發送後 2.5 秒自動收回指令訊息；早晨輪值提醒亦會由副帳號直接於群組發送藍字標記 (@)。
+          </div>
+          <div class="settings-grid-row">
+            <div class="form-row">
+              <label class="form-label">推播機制</label>
+              <select id="inputSecondaryBotEnabled" class="form-control">
+                <option value="0">停用 (使用主機器人官方推播)</option>
+                <option value="1">啟用 (由副帳號發送指令回傳)</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label class="form-label">目標群組</label>
+              <div id="secBotFollowGroupDisplay" class="form-control" style="background:var(--bg-secondary); color:var(--text-secondary); display:flex; align-items:center; min-height:36px; font-size:12.5px;">
+                自動跟隨上方「推播目標群組」
+              </div>
+            </div>
+          </div>
+          <div style="display:flex; gap:6px; margin-top:8px; align-items:center; flex-wrap:wrap;">
+            <button type="button" class="add-btn" onclick="openSecondaryBotQrModal()" style="font-size:12px; padding:6px 12px;">
+              掃碼登入副帳號
+            </button>
+            <button type="button" class="sec-btn" onclick="openSecondaryBotMentionModal()" style="font-size:12px; padding:6px 12px;">
+              測試 @人標記發送
+            </button>
+            <button type="button" class="sec-btn" onclick="handleSecondaryBotTestTrigger()" style="font-size:12px; padding:6px 12px;">
+              測試發送
+            </button>
+            <button type="button" class="sec-btn" onclick="handleSecondaryBotLogout()" style="font-size:12px; padding:6px 12px; color:var(--danger); border-color:var(--danger);">
+              登出副帳號
+            </button>
+            <button type="button" class="sec-btn" onclick="checkSecondaryBotStatusUI()" style="font-size:12px; padding:6px 10px;">
+              重新檢查
+            </button>
+          </div>
+        </div>
+
+        <!-- 明日推播內容預覽區塊 (支援 LINE 卡片視覺與純文字) -->
+        <div style="margin-top:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+            <label class="form-label" style="margin-bottom:0;">明日推播訊息預覽</label>
+            <div style="display:flex; gap:5px;">
+              <button type="button" class="sec-btn" id="previewModeCardBtn"
+                style="padding:3px 9px; font-size:12px; background:var(--button-primary-bg); color:var(--button-primary-fg);"
+                onclick="switchPreviewMode('card')">LINE 卡片視覺</button>
+              <button type="button" class="sec-btn" id="previewModeTextBtn" style="padding:3px 9px; font-size:12px;"
+                onclick="switchPreviewMode('text')">純文字</button>
+              <button type="button" class="sec-btn" style="padding:3px 8px; font-size:12px;"
+                onclick="loadPreview()">重整</button>
+            </div>
+          </div>
+
+          <!-- LINE 聊天室卡片視覺容器 -->
+          <div id="previewCardContainer" class="line-chat-bg">
+            <div class="line-flex-card">
+              <div class="line-flex-header-clean">
+                <div style="font-size:10px; font-weight:700; color:var(--text-tertiary); text-transform:uppercase; letter-spacing:0.5px; margin-bottom:2px;">班級行程提醒</div>
+                <div class="line-flex-large-date" id="flexCardLargeDate">載入中...</div>
+                <div class="line-flex-weather-bar" id="flexCardWeatherBar" style="display:none; margin-top:8px;"></div>
+              </div>
+              <div class="line-flex-body-clean" id="flexCardBody">
+                載入中...
+              </div>
+              <div style="padding:12px 0 0; background:var(--bg-raised); text-align:center;">
+                <a href="/" target="_blank"
+                  style="display:block; width:100%; height:38px; line-height:38px; background:var(--button-primary-bg); color:var(--button-primary-fg); text-decoration:none; font-size:14px; font-weight:bold; border-radius:4px; text-align:center;">開啟課表與待辦事項</a>
+              </div>
+            </div>
+          </div>
+
+          <!-- 純文字容器 (預設隱藏，可切換) -->
+          <div id="previewTextContainer" class="line-preview-box" style="display:none;">
+            <div class="line-msg-bubble" id="previewTextContent">載入中...</div>
+          </div>
+        </div>
+
+        <div
+          style="display:flex; justify-content:space-between; gap:6px; margin-top:14px; padding-top:10px; border-top:1px solid var(--border-primary); position:sticky; bottom:-16px; background:var(--bg-raised); z-index:10;">
+          <button type="button" class="sec-btn" id="testSendBtn" onclick="handleSendTest()">發送測試至 LINE</button>
+          <div style="display:flex; gap:6px;">
+            <a href="/" class="sec-btn" style="text-decoration:none; display:inline-flex; align-items:center;">返回課表</a>
+            <button type="submit" class="add-btn">儲存設定</button>
+          </div>
+        </div>
+      </form>
+    </div>
+
+    <!-- 分頁 2: 客製化座號提醒系統 -->
+    <div id="tabContentSeat" style="display:none;">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:12px; gap:8px;">
+        <div>
+          <div style="font-weight:800; font-size:14px; color:var(--text-primary);">座號定時發送工具</div>
+          <div style="font-size:12px; color:var(--text-tertiary); margin-top:2px;">以學生座號為基準，自訂依序輪替或抽籤定時提醒（如值日生、環境整潔、作業抽查等）</div>
+        </div>
+        <button type="button" class="add-btn" onclick="openSeatReminderFormModal()"
+          style="padding:6px 12px; font-size:12.5px; white-space:nowrap; display:inline-flex; align-items:center; gap:4px;">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+          新增提醒
+        </button>
+      </div>
+
+      <!-- 自然語言智慧排人設定區塊 -->
+      <div class="seat-reminder-card" style="margin-bottom:14px; background:var(--bg-raised);">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <div style="font-weight:800; font-size:13.5px; color:var(--text-primary);">
+            智慧排人自然語言設定
+          </div>
+          <span style="font-size:11px; color:var(--text-primary); background:var(--bg-raised); border:1px solid var(--border-primary); padding:1px 6px; border-radius:2px; font-weight:700;">
+            AI 分析
+          </span>
+        </div>
+        <div style="font-size:12px; color:var(--text-secondary); margin-bottom:8px; line-height:1.5;">
+          輸入中文排班需求（如值日生、環境整潔、作業抽查等），系統將自動解析規則並建立提醒項目。
+        </div>
+        <div style="display:flex; gap:6px; margin-bottom:8px;">
+          <input type="text" id="srAiLogicInput" class="form-control" style="font-size:12.5px;"
+            placeholder="例：排平日值日生每天2人，從5號開始輪流，排除3號和18號，早上07:30提醒" />
+          <button type="button" class="add-btn" id="srAiApplyBtn" onclick="handleAiApplySeatReminder()"
+            style="padding:6px 14px; font-size:12px; white-space:nowrap;">
+            自動設定
+          </button>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:5px; align-items:center;">
+          <span style="font-size:11px; color:var(--text-tertiary); font-weight:700;">範例：</span>
+          <button type="button" class="sec-btn" style="padding:2px 7px; font-size:11px;"
+            onclick="setSrAiLogicPrompt('幫我排平日值日生每天2人，從1號開始依序輪流，排除3號，早上 07:30 提醒')">
+            平日雙人值日生輪流
+          </button>
+          <button type="button" class="sec-btn" style="padding:2px 7px; font-size:11px;"
+            onclick="setSrAiLogicPrompt('排平日放學環境打掃3人，按照座號順序輪替，放學 16:00 提醒')">
+            放學3人打掃依序輪替
+          </button>
+          <button type="button" class="sec-btn" style="padding:2px 7px; font-size:11px;"
+            onclick="setSrAiLogicPrompt('每週五作業抽查5人，隨機抽籤不重複')">
+            週五作業抽查隨機抽
+          </button>
+        </div>
+      </div>
+
+      <!-- 座號提醒清單容器 -->
+      <div id="seatRemindersListContainer" style="min-height:160px; max-height:480px; overflow-y:auto; padding-right:2px;">
+        <div style="text-align:center; padding:30px 10px; color:var(--text-tertiary); font-size:13px;">載入中...</div>
+      </div>
+
+      <div style="display:flex; justify-content:flex-end; margin-top:14px; padding-top:10px; border-top:1px solid var(--border-secondary);">
+        <a href="/" class="sec-btn" style="text-decoration:none; padding:6px 16px;">返回課表</a>
+      </div>
+    </div>
+
+    <!-- 分頁 3: 人員與權限管理 -->
+    <div id="tabContentUsers" style="display:none;">
+      <div class="form-row" id="adminBindingRow">
+        <label class="form-label" style="font-weight:800; font-size:13.5px;">管理員帳號綁定</label>
+        <div style="display:flex; gap:6px; align-items:stretch; margin-top:4px;">
+          <input type="text" id="inputAdminBindUserId" class="form-control" placeholder="貼上 LINE User ID (U 開頭)"
+            style="flex:1;" />
+          <button type="button" class="add-btn" onclick="bindCurrentAdmin()"
+            style="white-space:nowrap;">設為管理員</button>
+        </div>
+        <div style="font-size:11.5px; color:var(--text-tertiary); margin-top:4px; line-height:1.4;">
+          將指定 LINE 帳號加入管理員名單。該帳號重新以 LINE 登入即可取得管理權限。<span id="adminBindStatus"></span>
+        </div>
+      </div>
+
+      <div class="form-row" style="margin-top:16px;">
+        <label class="form-label" style="font-weight:800; font-size:13.5px;">
+          已註冊使用者 <span id="userListCount" style="color:var(--text-tertiary); font-weight:400;"></span>
+        </label>
+        <div id="userListContainer"
+          style="max-height:240px; overflow-y:auto; border:1px solid var(--border-primary); border-radius:0; padding:8px; background:var(--bg-raised);">
+          <div style="font-size:12px; color:var(--text-tertiary); padding:10px; text-align:center;">載入中...</div>
+        </div>
+        <div style="font-size:11.5px; color:var(--text-tertiary); margin-top:4px; line-height:1.4;">
+          所有曾以 LINE 登入本服務的使用者。可快速授予或移除管理員權限。
+        </div>
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-top:18px; padding-top:12px; border-top:1px solid var(--border-primary);">
+        <button type="button" class="sec-btn" onclick="handleAdminLogout()" style="color:var(--danger); border-color:var(--danger); padding:6px 14px;">登出管理員身分</button>
+        <a href="/" class="sec-btn" style="text-decoration:none; padding:6px 16px;">返回課表</a>
+      </div>
+    </div>
+
+    <!-- 法律宣告與系統資訊 -->
+    <footer class="app-footer settings-modal-footer">
+      <div class="footer-links">
+        <a href="/guide" target="_blank" rel="noopener noreferrer">使用教學</a>
+        <span class="footer-sep">·</span>
+        <a href="/terms" target="_blank" rel="noopener noreferrer">服務條款</a>
+        <span class="footer-sep">·</span>
+        <a href="/privacy" target="_blank" rel="noopener noreferrer">隱私權政策</a>
+      </div>
+      <div class="footer-copy">
+        © 2026 班級智慧提醒系統 ｜ 管理後台專用
+      </div>
+    </footer>
+  </div>
+
+  <!-- 新增 / 編輯客製化座號提醒彈窗 -->
+  <div class="modal-overlay" id="seatReminderEditModal" style="display:none; z-index:10005;">
+    <div class="modal-content" style="max-width:480px; width:94%; max-height:90vh; overflow-y:auto;">
+      <div class="modal-header" style="display:flex; justify-content:space-between; align-items:flex-start;">
+        <div style="flex:1; min-width:0;">
+          <div class="modal-title" id="srModalTitle">新增客製化座號提醒</div>
+          <div class="modal-week-indicator">設定提醒名稱、任務內容與排號碼方式</div>
+        </div>
+        <button type="button" class="close-btn" onclick="closeSeatReminderFormModal()" style="flex-shrink:0; width:30px; height:30px; display:flex; align-items:center; justify-content:center; font-size:20px; font-weight:bold; cursor:pointer; background:var(--bg-raised); border:1px solid var(--border-primary); color:var(--text-primary); border-radius:0; line-height:1; margin-left:8px;" title="關閉">&times;</button>
+      </div>
+
+      <form onsubmit="handleSaveSeatReminder(event)">
+        <input type="hidden" id="srFormId" value="" />
+
+        <div class="form-row">
+          <label class="form-label">提醒項目名稱</label>
+          <input type="text" id="srTitle" class="form-control" placeholder="例如：值日生提醒、環境打掃" required />
+        </div>
+
+        <div class="form-row">
+          <label class="form-label">任務內容說明</label>
+          <input type="text" id="srContent" class="form-control" placeholder="例如：負責擦黑板、維護教室整潔，放學前請確認門窗鎖妥。" />
+        </div>
+
+        <div class="settings-grid-row">
+          <div class="form-row">
+            <label class="form-label">輪替模式</label>
+            <select id="srMode" class="form-control" onchange="updateSrNextSeatVisibility()">
+              <option value="order">依序輪替 (1 -> 2 -> 3 循環)</option>
+              <option value="fixed_groups">固定分組每週輪替 (每週順延一天)</option>
+              <option value="random_cycle">循環抽籤 (不重複抽完一輪才重置)</option>
+              <option value="random">純隨機抽籤 (每次獨立抽取)</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label class="form-label">推播管道與格式</label>
+            <select id="srSendFormat" class="form-control" disabled style="background:var(--bg-secondary); cursor:not-allowed;">
+              <option value="text" selected>副機器人專屬推播 (文字 + 官方藍字 @標記)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="settings-grid-row">
+          <div class="form-row">
+            <label class="form-label">每次選取人數</label>
+            <input type="number" id="srCountPerTime" class="form-control" min="1" max="20" value="1" required />
+          </div>
+          <div class="form-row">
+            <label class="form-label">每日提醒時間 (24H)</label>
+            <input type="time" id="srScheduleTime" class="form-control" value="07:30" required />
+          </div>
+        </div>
+
+        <div class="settings-grid-row">
+          <div class="form-row">
+            <label class="form-label">最小座號</label>
+            <input type="number" id="srSeatMin" class="form-control" min="1" max="99" value="1" required />
+          </div>
+          <div class="form-row">
+            <label class="form-label">最大座號</label>
+            <input type="number" id="srSeatMax" class="form-control" min="1" max="99" value="45" required />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <label class="form-label">排除座號 (以逗號分隔，如 3, 18, 25)</label>
+          <input type="text" id="srExcludeSeats" class="form-control" placeholder="若無請留空" />
+        </div>
+
+        <div class="form-row" id="srNextSeatGroup">
+          <label class="form-label">指定下次起始座號（僅依序輪替模式有效；修改後將立即作為下次與今日待排起點）</label>
+          <input type="number" id="srNextSeat" class="form-control" min="1" max="99" value="1" />
+        </div>
+
+        <div id="srFixedGroupsContainer" style="display:none; border:1px solid var(--border-secondary); padding:10px; background:var(--bg-secondary); margin-bottom:12px;">
+          <div class="form-row">
+            <label class="form-label">固定分組名單（每行一組，對應基準週 週一～週五，座號以逗號分隔）</label>
+            <textarea id="srFixedGroups" class="form-control" rows="5" placeholder="3,10&#10;2,11&#10;31,28&#10;17,34&#10;20,27"></textarea>
+          </div>
+          <div class="form-row" style="margin-bottom:0;">
+            <label class="form-label">基準週週一日期（該週週一即對應上方第 1 組）</label>
+            <input type="date" id="srAnchorWeekStart" class="form-control" value="2026-11-09" />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <label class="form-label">推播星期 (複選)</label>
+          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:4px;" id="srDaysPicker">
+            <label style="font-size:12px; display:inline-flex; align-items:center; gap:3px;"><input type="checkbox" name="srDays" value="1" checked /> 週一</label>
+            <label style="font-size:12px; display:inline-flex; align-items:center; gap:3px;"><input type="checkbox" name="srDays" value="2" checked /> 週二</label>
+            <label style="font-size:12px; display:inline-flex; align-items:center; gap:3px;"><input type="checkbox" name="srDays" value="3" checked /> 週三</label>
+            <label style="font-size:12px; display:inline-flex; align-items:center; gap:3px;"><input type="checkbox" name="srDays" value="4" checked /> 週四</label>
+            <label style="font-size:12px; display:inline-flex; align-items:center; gap:3px;"><input type="checkbox" name="srDays" value="5" checked /> 週五</label>
+            <label style="font-size:12px; display:inline-flex; align-items:center; gap:3px;"><input type="checkbox" name="srDays" value="6" /> 週六</label>
+            <label style="font-size:12px; display:inline-flex; align-items:center; gap:3px;"><input type="checkbox" name="srDays" value="0" /> 週日</label>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <label class="form-label">啟用狀態</label>
+          <select id="srIsActive" class="form-control">
+            <option value="1">啟用推播</option>
+            <option value="0">暫停推播</option>
+          </select>
+        </div>
+
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
+          <button type="button" class="sec-btn" onclick="closeSeatReminderFormModal()">取消</button>
+          <button type="submit" class="add-btn">儲存提醒項目</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 副帳號掃碼登入彈窗 -->
+  <div class="modal-overlay" id="secBotQrModal" style="display:none; z-index:10006;">
+    <div class="modal-content" style="max-width:400px; width:92%; text-align:center;">
+      <div class="modal-header" style="justify-content:space-between; display:flex; align-items:flex-start;">
+        <div style="text-align:left; flex:1; min-width:0;">
+          <div class="modal-title" style="font-size:16px;">副帳號掃碼登入</div>
+          <div class="modal-week-indicator" id="secBotModalSub">Node.js 協定直接登入</div>
+        </div>
+        <button type="button" class="close-btn" onclick="closeSecondaryBotQrModal()" style="flex-shrink:0; width:30px; height:30px; display:flex; align-items:center; justify-content:center; font-size:20px; font-weight:bold; cursor:pointer; background:var(--bg-raised); border:1px solid var(--border-primary); color:var(--text-primary); border-radius:0; line-height:1; margin-left:8px;" title="關閉">&times;</button>
+      </div>
+
+      <div style="padding:14px 6px 6px;">
+        <div id="secBotQrLoading" style="padding:24px 0; color:var(--text-tertiary);">
+          <div style="font-size:14px; font-weight:700; margin-bottom:6px;">正在請求 LINE 登入條碼...</div>
+          <div style="font-size:12px; color:var(--text-tertiary);">初次連線約需 2 至 5 秒</div>
+        </div>
+
+        <div id="secBotQrBox" style="display:none;">
+          <div style="background:var(--bg-raised); border:1px solid var(--border-primary); padding:10px; display:inline-block; margin-bottom:10px;">
+            <img id="secBotQrImg" src="" alt="LINE QR Code" style="width:220px; height:220px; display:block;" />
+          </div>
+          <div style="font-size:13px; font-weight:700; color:var(--text-primary); margin-bottom:6px;">
+            請使用副帳號手機掃描條碼，或直接點擊下方登入
+          </div>
+          <div style="margin-top:6px; margin-bottom:8px;">
+            <a id="secBotDirectLink" href="#" target="_blank" class="add-btn" style="display:none; text-decoration:none; padding:7px 16px; font-size:12px; margin:0 auto;">
+              手機直接點此授權登入
+            </a>
+          </div>
+          <div id="secBotPinBox" style="display:none; background:var(--bg-secondary); border:1px solid var(--border-primary); padding:8px; margin-top:8px;">
+            <div style="font-size:12px; color:var(--text-secondary); margin-bottom:3px;">若手機要求輸入驗證碼，請於 LINE 輸入：</div>
+            <div id="secBotPinCode" style="font-size:22px; font-weight:800; letter-spacing:4px; color:var(--text-primary);">------</div>
+          </div>
+        </div>
+
+        <div id="secBotQrSuccess" style="display:none; padding:16px 0;">
+          <div style="font-size:15px; font-weight:800; color:var(--text-primary); margin-bottom:4px;">副帳號登入成功</div>
+          <div id="secBotLoggedInUser" style="font-size:13px; color:var(--text-tertiary);">已連線就緒</div>
+        </div>
+
+        <div id="secBotQrError" style="display:none; padding:14px 0; color:var(--danger); font-size:13px;"></div>
+
+        <div style="margin-top:14px; display:flex; justify-content:center; gap:8px;">
+          <button type="button" class="sec-btn" onclick="requestNewSecondaryBotQr()" style="font-size:12px; padding:6px 12px;">
+            重新整理條碼
+          </button>
+          <button type="button" class="add-btn" onclick="closeSecondaryBotQrModal()" style="font-size:12px; padding:6px 14px;">
+            完成關閉
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 副帳號測試 @ 標記發送彈窗 -->
+  <div class="modal-overlay" id="secBotMentionModal" style="display:none; z-index:10007;">
+    <div class="modal-content" style="max-width:480px; width:94%; max-height:90vh; overflow-y:auto;">
+      <div class="modal-header" style="justify-content:space-between; display:flex; align-items:flex-start;">
+        <div style="text-align:left; flex:1; min-width:0;">
+          <div class="modal-title" style="font-size:16px;">測試副機器人 @ 標記發送</div>
+          <div class="modal-week-indicator">向指定群組發送藍字標註並測試訊息收回</div>
+        </div>
+        <button type="button" class="close-btn" onclick="closeSecondaryBotMentionModal()" style="flex-shrink:0; width:30px; height:30px; display:flex; align-items:center; justify-content:center; font-size:20px; font-weight:bold; cursor:pointer; background:var(--bg-raised); border:1px solid var(--border-primary); color:var(--text-primary); border-radius:0; line-height:1; margin-left:8px;" title="關閉">&times;</button>
+      </div>
+      <form onsubmit="handleSendSecBotMention(event)">
+        <div class="form-row">
+          <label class="form-label">發送目標群組</label>
+          <input type="text" id="secMentionTarget" class="form-control" required placeholder="群組名稱或 MID" />
+        </div>
+
+        <div class="form-row">
+          <label class="form-label">標記對象類型</label>
+          <select id="secMentionType" class="form-control" onchange="onSecMentionTypeChange(this.value)">
+            <option value="all">@All 全體成員標記 (官方全體藍字 Tag)</option>
+            <option value="student">@指定學生 (從班級名冊選擇)</option>
+            <option value="custom">自訂 LINE User ID (手動輸入 U 開頭)</option>
+          </select>
+        </div>
+
+        <div class="form-row" id="secMentionStudentGroup" style="display:none;">
+          <label class="form-label">選擇學生</label>
+          <select id="secMentionStudentSelect" class="form-control" onchange="onSecMentionStudentSelect(this.value)">
+            <option value="">-- 請選擇學生 --</option>
+          </select>
+          <div id="secMentionStudentHint" style="font-size:11px; color:var(--text-tertiary); margin-top:4px;"></div>
+        </div>
+
+        <div class="form-row" id="secMentionCustomGroup" style="display:none;">
+          <label class="form-label">指定 LINE User ID (MID)</label>
+          <input type="text" id="secMentionCustomMid" class="form-control" placeholder="以 U 開頭之 33 碼 ID" />
+          <input type="text" id="secMentionCustomName" class="form-control" placeholder="顯示暱稱 (例如: 小明)" style="margin-top:4px;" />
+        </div>
+
+        <div class="form-row">
+          <label class="form-label">訊息文字內容</label>
+          <textarea id="secMentionMessage" class="form-control" rows="3" style="height:auto !important; min-height:85px; resize:vertical; padding:8px; line-height:1.5; font-size:13px; width:100%; box-sizing:border-box;" required placeholder="輸入訊息內容，若未輸入 @ 符號系統會自動補於開頭">【系統測試】這是一則由副帳號發送的 @ 標記測試訊息，收到請確認藍字標註是否正常。</textarea>
+        </div>
+
+        <div class="form-row">
+          <label class="form-label">發送後自動收回 (Unsend)</label>
+          <select id="secMentionUnsend" class="form-control">
+            <option value="0">不收回 (永久保留訊息)</option>
+            <option value="3000">3 秒後自動收回</option>
+            <option value="5000">5 秒後自動收回</option>
+            <option value="10000">10 秒後自動收回</option>
+          </select>
+        </div>
+
+        <div id="secMentionFeedback" style="font-size:12.5px; margin-top:10px; display:none; padding:10px; border:1px solid var(--border-primary); font-weight:600; line-height:1.5; white-space:pre-wrap;"></div>
+
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
+          <button type="button" class="sec-btn" onclick="closeSecondaryBotMentionModal()">取消</button>
+          <button type="submit" id="secMentionSubmitBtn" class="add-btn">立即發送測試</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 自訂確認與通知卡片 (取代系統原生彈窗) -->
+  <div class="confirm-card-overlay" id="customConfirmOverlay" style="z-index:20010;">
+    <div class="confirm-card" id="customConfirmCard">
+      <div class="confirm-card-header">
+        <span class="confirm-card-badge" id="customConfirmBadge">確認</span>
+        <div class="confirm-card-title" id="customConfirmTitle">操作確認</div>
+      </div>
+      <div class="confirm-card-body" id="customConfirmBody">確認執行此動作嗎？</div>
+      <div class="confirm-card-actions">
+        <button type="button" class="sec-btn" id="customCancelBtn" style="padding:6px 14px;">取消</button>
+        <button type="button" class="add-btn" id="customOkBtn" style="padding:6px 16px;">確認</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 自訂輸入對話框 (取代系統 prompt) -->
+  <div class="confirm-card-overlay" id="customPromptOverlay" style="z-index:20011;">
+    <div class="confirm-card" id="customPromptCard">
+      <div class="confirm-card-header">
+        <span class="confirm-card-badge" id="customPromptBadge">編輯</span>
+        <div class="confirm-card-title" id="customPromptTitle">編輯事項</div>
+      </div>
+      <div class="confirm-card-body" id="customPromptBody" style="margin-bottom:10px;"></div>
+      <input type="text" id="customPromptInput" class="form-control"
+        style="width:100%; margin-bottom:14px; font-size:14px; height:36px;" />
+      <div class="confirm-card-actions">
+        <button type="button" class="sec-btn" id="customPromptCancelBtn" style="padding:6px 14px;">取消</button>
+        <button type="button" class="add-btn" id="customPromptOkBtn" style="padding:6px 16px;">儲存</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/admin/admin.js?v=20261111_admin_9"></script>
+</body>
+</html>

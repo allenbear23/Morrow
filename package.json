@@ -6,8 +6,8 @@
   "scripts": {
     "dev": "node server/index.js",
     "web": "npm --prefix web run dev",
+    "build": "node -e \"console.log('網站直接由 public/ 提供，不需要建置')\"",
     "build:web": "npm ci --prefix web --include=dev && npm --prefix web run build",
-    "postinstall": "npm run build:web",
     "video:dev": "npm --prefix video run dev",
     "video:render": "npx --prefix video remotion render SmartReminderPromo out/smartreminder_intro.mp4",
     "start": "node server/index.js",
