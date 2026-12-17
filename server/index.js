@@ -286,8 +286,36 @@ app.get('/admin/admin.js', requireAdmin, (req, res) => {
   res.sendFile(path.join(__dirname, 'admin_views/admin.js'));
 });
 
-app.use(express.static(publicDir, { setHeaders: staticCacheHeaders }));
-app.use(express.static(clientDist, { setHeaders: staticCacheHeaders }));
+app.use(express.static(publicDir, { setHeaders: staticCacheHeaders, index: 'index.html' }));
+app.use(express.static(clientDist, { setHeaders: staticCacheHeaders, index: 'index.html' }));
+
+// 健康檢查端點 (給 Render health check 用，不經認證、不快取)
+app.get('/health', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.json({ status: 'ok', version: APP_VERSION, timestamp: new Date().toISOString() });
+});
+
+// 根路徑明確服務 index.html (確保 / 正確回應)
+app.get('/', (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  res.sendFile(path.join(publicDir, 'index.html'));
+});
+
+// SPA 回退路由：非 /api、非 /admin、非靜態資源的 GET 請求都回傳 index.html
+// 使用 middleware 而非 route pattern，避免 path-to-regexp v6+ 相容性問題
+app.use((req, res, next) => {
+  if (req.method !== 'GET') return next();
+  const url = req.path;
+  if (url.startsWith('/api/') || url.startsWith('/admin') || url.startsWith('/vendor/') || url.startsWith('/health')) {
+    return next();
+  }
+  // 過濾明顯的靜態資源副檔名
+  if (/\.(js|css|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot|json|txt|map)(\?.*)?$/i.test(url)) {
+    return next();
+  }
+  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  res.sendFile(path.join(publicDir, 'index.html'));
+});
 
 // anime.js 動畫函式庫 (npm 安裝版 UMD bundle，供前台排行榜等動畫使用)
 app.get('/vendor/anime.min.js', (req, res) => {
