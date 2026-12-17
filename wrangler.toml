@@ -11,7 +11,7 @@ run_worker_first = ["/api/*", "/health", "/tutorial", "/tutorial/*"]
 [[d1_databases]]
 binding = "DB"
 database_name = "morrow-db"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
 migrations_dir = "migrations"
 
 [triggers]
