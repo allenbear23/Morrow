@@ -95,9 +95,9 @@ async function runTest() {
     process.exit(1);
   }
 
-  console.log('\n--- 3. 測試「群組接收問答」與「變更事項強制 @威寶」邏輯 ---');
+  console.log('\n--- 3. 測試「群組接收問答」與「變更事項強制 @Mo」邏輯 ---');
   const { mightBeScheduleRelated, cleanNoEmoji } = require('./aiParser');
-  const triggerRegex = /[@＠]威寶/i;
+  const triggerRegex = /[@＠]Mo(?![A-Za-z])/i;
 
   const q1 = "明天要考數學嗎";
   const q2 = "今天有什麼作業嗎？";
@@ -109,7 +109,7 @@ async function runTest() {
 
   // 3.1 課表問答關鍵篩選測試
   if (mightBeScheduleRelated(q1) && mightBeScheduleRelated(q2) && mightBeScheduleRelated(q3)) {
-    console.log('PASS: 課堂與課表提問（包含「明天要考數學嗎」）成功通過前置篩選，威寶將直接解答');
+    console.log('PASS: 課堂與課表提問（包含「明天要考數學嗎」）成功通過前置篩選，Mo將直接解答');
   } else {
     console.error('FAIL: 課表提問未通過前置篩選');
     process.exit(1);
@@ -122,12 +122,12 @@ async function runTest() {
     process.exit(1);
   }
 
-  // 3.2 變更事項權限防護：未標註 @威寶 絕不執行資料庫寫入或刪除
+  // 3.2 變更事項權限防護：未標註 @Mo 絕不執行資料庫寫入或刪除
   const simulateGroupMessageProcessing = (text, parsedAction) => {
     const hasMention = triggerRegex.test(text);
     if (!hasMention) {
       if (parsedAction === 'answer') return 'REPLY_ANSWER';
-      // 更改事項一定要 @威寶：未 @威寶 嚴格禁止寫入或刪除
+      // 更改事項一定要 @Mo：未 @Mo 嚴格禁止寫入或刪除
       return 'IGNORE_MUTATION';
     } else {
       if (parsedAction === 'answer') return 'REPLY_ANSWER';
@@ -137,39 +137,39 @@ async function runTest() {
     }
   };
 
-  // 驗證未 @威寶 提問可直接回答
+  // 驗證未 @Mo 提問可直接回答
   if (simulateGroupMessageProcessing("明天要考數學嗎", "answer") === 'REPLY_ANSWER') {
-    console.log('PASS: 未標註 @威寶 但提出課表問題，威寶直接回覆答案');
+    console.log('PASS: 未標註 @Mo 但提出課表問題，Mo直接回覆答案');
   } else {
-    console.error('FAIL: 未 @威寶 提問回覆邏輯異常');
+    console.error('FAIL: 未 @Mo 提問回覆邏輯異常');
     process.exit(1);
   }
 
-  // 驗證未 @威寶 企圖新增事項被安全阻擋
+  // 驗證未 @Mo 企圖新增事項被安全阻擋
   if (simulateGroupMessageProcessing(cmdAdd, "add") === 'IGNORE_MUTATION') {
-    console.log('PASS: 未標註 @威寶 企圖新增事項，系統強制攔截，絕不寫入課表資料庫');
+    console.log('PASS: 未標註 @Mo 企圖新增事項，系統強制攔截，絕不寫入課表資料庫');
   } else {
-    console.error('FAIL: 未 @威寶 新增事項未被攔截');
+    console.error('FAIL: 未 @Mo 新增事項未被攔截');
     process.exit(1);
   }
 
-  // 驗證未 @威寶 企圖刪除事項被安全阻擋
+  // 驗證未 @Mo 企圖刪除事項被安全阻擋
   if (simulateGroupMessageProcessing("刪除明天第三節數學", "delete") === 'IGNORE_MUTATION') {
-    console.log('PASS: 未標註 @威寶 企圖刪除事項，系統強制攔截，絕不刪除課表資料庫');
+    console.log('PASS: 未標註 @Mo 企圖刪除事項，系統強制攔截，絕不刪除課表資料庫');
   } else {
-    console.error('FAIL: 未 @威寶 刪除事項未被攔截');
+    console.error('FAIL: 未 @Mo 刪除事項未被攔截');
     process.exit(1);
   }
 
-  // 驗證有標註 @威寶 可以正常執行新增與刪除
+  // 驗證有標註 @Mo 可以正常執行新增與刪除
   if (
-    simulateGroupMessageProcessing("@威寶 " + cmdAdd, "add") === 'EXECUTE_ADD' &&
-    simulateGroupMessageProcessing("@威寶 刪除明天第三節數學", "delete") === 'EXECUTE_DELETE' &&
-    simulateGroupMessageProcessing("@威寶 明天要考數學嗎", "answer") === 'REPLY_ANSWER'
+    simulateGroupMessageProcessing("@Mo " + cmdAdd, "add") === 'EXECUTE_ADD' &&
+    simulateGroupMessageProcessing("@Mo 刪除明天第三節數學", "delete") === 'EXECUTE_DELETE' &&
+    simulateGroupMessageProcessing("@Mo 明天要考數學嗎", "answer") === 'REPLY_ANSWER'
   ) {
-    console.log('PASS: 有標註 @威寶 時，新增事項、刪除事項與問題解答均正常執行');
+    console.log('PASS: 有標註 @Mo 時，新增事項、刪除事項與問題解答均正常執行');
   } else {
-    console.error('FAIL: 有 @威寶 操作執行邏輯異常');
+    console.error('FAIL: 有 @Mo 操作執行邏輯異常');
     process.exit(1);
   }
 
@@ -185,7 +185,7 @@ async function runTest() {
 
   console.log('\n--- 4. 測試「僅採納推播群組」防護過濾 ---');
   const officialPushGroupId = 'c_official_class_10';
-  const testMsg = '@威寶 明天第二節英文小考';
+  const testMsg = '@Mo 明天第二節英文小考';
 
   const groupCheck1 = (groupId) => !!(officialPushGroupId && groupId && groupId === officialPushGroupId);
 

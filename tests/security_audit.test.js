@@ -180,17 +180,18 @@ test('Security Audit Test Suite', async (t) => {
       path: '/admin',
       headers: adminHeaders
     });
+    // 管理頁來自 web/out (要先執行 npm run build)
     assert.strictEqual(resHtml.statusCode, 200);
-    assert.ok(resHtml.body.includes('班級課表與推播管理後台'));
+    assert.ok(resHtml.body.includes('<h1>管理</h1>'));
+    assert.ok(resHtml.body.includes('座號提醒'));
 
-    // 存取 /admin/admin.js (JS)
-    const resJs = await request({
+    // 存取 /admin 底下的頁面資料檔 (index.txt 是 Next.js 切換頁面時讀的資料)
+    const resData = await request({
       method: 'GET',
-      path: '/admin/admin.js',
+      path: '/admin/index.txt',
       headers: adminHeaders
     });
-    assert.strictEqual(resJs.statusCode, 200);
-    assert.ok(resJs.body.includes('checkSecondaryBotStatusUI'));
+    assert.strictEqual(resData.statusCode, 200);
 
     // 存取 /api/settings (JSON)
     const resSettings = await request({

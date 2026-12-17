@@ -1282,7 +1282,7 @@ function createPromptInjectionWarningCard(detail = '', siteUrl = 'https://smartr
               },
               {
                 type: 'text',
-                text: '服務規範：威寶僅限查詢與管理高二10班課表、小考與作業事項。',
+                text: '服務規範：Mo僅限查詢與管理高二10班課表、小考與作業事項。',
                 size: 'xs',
                 color: '#64748B',
                 wrap: true

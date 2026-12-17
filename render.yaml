@@ -4,9 +4,9 @@ services:
     runtime: node
     plan: free
     region: oregon
-    buildCommand: npm ci
+    buildCommand: npm ci && npm run build
     startCommand: npm start
-    healthCheckPath: /healthhealth
+    healthCheckPath: /
     envVars:
       - key: NODE_VERSION
         value: 22.14.0
