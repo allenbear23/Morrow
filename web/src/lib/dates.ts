@@ -1,83 +1,96 @@
-import { DAYS, HOLIDAYS, SEMESTER_START, TOTAL_WEEKS, type Day } from './school';
+// Browser Date wrappers backed by timezone-safe Asia/Taipei helpers in shared/dates.ts.
+import {
+  DAYS,
+  addDaysToKey,
+  clampWeek,
+  dateKeyOf,
+  dayOfWeekOfKey,
+  diffDays,
+  displayDateTitle,
+  formatDateKey,
+  fullSlotKey,
+  getTaipeiNowParts,
+  holidayName,
+  homeWeek as sharedHomeWeek,
+  isHoliday,
+  isSchoolDay as sharedIsSchoolDay,
+  isWeekend,
+  nextBusinessDay,
+  parseDateKey,
+  parseFullSlotKey,
+  schoolDayOfKey,
+  slotKey,
+  weekOf as sharedWeekOf,
+  weekRangeLabel,
+} from '@shared/dates';
+import type { Period, SchoolDay } from '@shared/school';
 
-const DAY_MS = 86_400_000;
+export {
+  DAYS,
+  addDaysToKey,
+  clampWeek,
+  dateKeyOf,
+  dayOfWeekOfKey,
+  diffDays,
+  displayDateTitle,
+  formatDateKey,
+  fullSlotKey,
+  getTaipeiNowParts,
+  holidayName,
+  isHoliday,
+  isWeekend,
+  nextBusinessDay,
+  parseDateKey,
+  parseFullSlotKey,
+  schoolDayOfKey,
+  slotKey,
+  weekRangeLabel,
+};
 
-// Calendar dates are handled as local midnight; the class is in Taiwan and so are its users.
-export function startOfDay(d: Date) {
+export function startOfDay(d: Date): Date {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate());
 }
 
-export function dateKey(d: Date) {
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+export function dateKey(d: Date | string): string {
+  return formatDateKey(d);
 }
 
-export function addDays(d: Date, n: number) {
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+export function addDays(d: Date, n: number): Date {
+  const key = addDaysToKey(formatDateKey(d), n);
+  const parts = parseDateKey(key);
+  return new Date(parts.year, parts.month - 1, parts.day);
 }
 
-function semesterStart() {
-  return new Date(SEMESTER_START.year, SEMESTER_START.month - 1, SEMESTER_START.day);
+export function weekOf(d: Date | string): number {
+  return sharedWeekOf(d);
 }
 
-export function clampWeek(week: number) {
-  return Math.min(TOTAL_WEEKS, Math.max(1, week));
+export function dateOf(week: number, day: SchoolDay): Date {
+  const parts = parseDateKey(dateKeyOf(week, day));
+  return new Date(parts.year, parts.month - 1, parts.day);
 }
 
-/** The semester week that contains `d`, unclamped (week 1 starts on SEMESTER_START). */
-export function weekOf(d: Date) {
-  const diff = Math.round((startOfDay(d).getTime() - semesterStart().getTime()) / DAY_MS);
-  return Math.floor(diff / 7) + 1;
+export function schoolDayOf(d: Date | string): SchoolDay | null {
+  return schoolDayOfKey(formatDateKey(d));
 }
 
-export function dateOf(week: number, day: Day) {
-  return addDays(semesterStart(), (week - 1) * 7 + (day - 1));
+export function isSchoolDay(d: Date | string): boolean {
+  return sharedIsSchoolDay(d);
 }
 
-/** Monday to Friday of a week as "12/14 – 12/18". */
-export function weekRangeLabel(week: number) {
-  const a = dateOf(week, 1);
-  const b = dateOf(week, 5);
-  return `${a.getMonth() + 1}/${a.getDate()} – ${b.getMonth() + 1}/${b.getDate()}`;
+export function nextSchoolDay(now: Date): Date {
+  const parts = parseDateKey(nextBusinessDay(now));
+  return new Date(parts.year, parts.month - 1, parts.day);
 }
 
-/** 1 for Monday … 5 for Friday; null on a weekend. */
-export function schoolDayOf(d: Date): Day | null {
-  const js = d.getDay();
-  return js >= 1 && js <= 5 ? (js as Day) : null;
+export function homeWeek(now: Date = new Date()): number {
+  return sharedHomeWeek(now);
 }
 
-export function isSchoolDay(d: Date) {
-  return schoolDayOf(d) !== null && !HOLIDAYS[dateKey(d)];
+export function fullKey(week: number, period: Period, day: SchoolDay): string {
+  return fullSlotKey(week, period, day);
 }
 
-/** The next school day after `now`: skips weekends and national holidays (rule 10). */
-export function nextSchoolDay(now: Date) {
-  let d = addDays(startOfDay(now), 1);
-  for (let i = 0; i < 30 && !isSchoolDay(d); i += 1) d = addDays(d, 1);
-  return d;
-}
-
-/** The week the home screen shows: this week on school days, next week from Saturday. */
-export function homeWeek(now: Date) {
-  const js = now.getDay();
-  const base = js === 6 || js === 0 ? addDays(startOfDay(now), js === 6 ? 2 : 1) : now;
-  return clampWeek(weekOf(base));
-}
-
-export function slotKey(period: number, day: Day) {
-  return `${period}-${day}`;
-}
-
-export function fullKey(week: number, period: number, day: Day) {
-  return `w${week}_${slotKey(period, day)}`;
-}
-
-/** Splits "w12_3-4" into its week, period and day. */
 export function parseFullKey(key: string) {
-  const m = /^w(\d+)_(\d+)-([1-5])$/.exec(key);
-  if (!m) return null;
-  return { week: Number(m[1]), period: Number(m[2]), day: Number(m[3]) as Day };
+  return parseFullSlotKey(key);
 }
-
-export { DAYS };

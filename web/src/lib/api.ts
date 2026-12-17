@@ -1,9 +1,8 @@
-// Calls to Morrow's existing API. The base address comes from NEXT_PUBLIC_API_BASE and is the
-// same site when it is not set, so the build runs behind Express today and anywhere static later.
+// Calls to Morrow's Worker API. Uses same-origin by default so session cookies and Bearer auth both work.
 
 export const API_BASE = (process.env.NEXT_PUBLIC_API_BASE ?? '').replace(/\/+$/, '');
 
-// Storage keys shared with the earlier frontend, so people stay signed in across the switch.
+// Storage keys preserved for seamless sign-in continuity across upgrades.
 export const KEYS = {
   token: 'ckhs_session_token',
   user: 'ckhs_line_user',
@@ -17,45 +16,71 @@ export const KEYS = {
 
 const TOKEN_PATTERN = /^[A-Za-z0-9_\-.]+$/;
 
-export function readLocal(key: string) {
-  try { return localStorage.getItem(key) ?? sessionStorage.getItem(key); } catch { return null; }
-}
-
-export function writeLocal(key: string, value: string | null) {
+export function readLocal(key: string): string | null {
   try {
-    if (value === null) { localStorage.removeItem(key); sessionStorage.removeItem(key); }
-    else { localStorage.setItem(key, value); }
-  } catch { /* storage can be off in private modes; the app still works for this visit */ }
+    return localStorage.getItem(key) ?? sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
 }
 
-export function getToken() {
+export function writeLocal(key: string, value: string | null): void {
+  try {
+    if (value === null) {
+      localStorage.removeItem(key);
+      sessionStorage.removeItem(key);
+    } else {
+      localStorage.setItem(key, value);
+    }
+  } catch {
+    // Storage can be disabled in restricted WebViews; in-memory state still works.
+  }
+}
+
+export function getToken(): string {
   const t = (readLocal(KEYS.token) ?? '').trim();
   return TOKEN_PATTERN.test(t) ? t : '';
 }
 
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number, readonly code?: string) { super(message); }
+  constructor(message: string, readonly status: number, readonly code?: string) {
+    super(message);
+  }
 }
 
 type Options = { method?: string; body?: unknown; auth?: boolean; signal?: AbortSignal };
 
-export async function api<T = unknown>(path: string, { method = 'GET', body, auth = true, signal }: Options = {}): Promise<T> {
+export async function api<T = unknown>(
+  path: string,
+  { method = 'GET', body, auth = true, signal }: Options = {}
+): Promise<T> {
   const headers: Record<string, string> = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const token = auth ? getToken() : '';
   if (token) headers.Authorization = `Bearer ${token}`;
+
   let res: Response;
   try {
     res = await fetch(API_BASE + path, {
-      method, headers, signal, cache: 'no-store',
+      method,
+      headers,
+      signal,
+      cache: 'no-store',
+      credentials: 'same-origin',
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
     throw new ApiError('連不上伺服器，請檢查網路。', 0, 'OFFLINE');
   }
+
   const json = (await res.json().catch(() => null)) as { success?: boolean; error?: string; code?: string } | null;
   if (!res.ok || !json || json.success === false) {
-    const fallback = res.status === 401 ? '登入已失效，請重新登入。' : res.status === 403 ? '沒有權限做這件事。' : '伺服器出了問題，請再試一次。';
+    const fallback =
+      res.status === 401
+        ? '登入已失效，請重新登入。'
+        : res.status === 403
+          ? '沒有權限做這件事。'
+          : '伺服器出了問題，請再試一次。';
     throw new ApiError(json?.error || fallback, res.status, json?.code);
   }
   return json as T;
