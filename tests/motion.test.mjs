@@ -580,6 +580,11 @@ describe('component motion wiring (source regression)', () => {
     // Intent lock + capture happen once, after ~9px of horizontal travel.
     assert.match(weekGridSource, /resolveGestureIntent\(dx, dy\)/);
     assert.match(weekGridSource, /setPointerCapture\(e\.pointerId\)/);
+    assert.match(
+      weekGridSource,
+      /if \(e\.target !== e\.currentTarget\) return;/,
+      'a descendant losing implicit touch capture must not cancel the drag'
+    );
     assert.match(weekGridSource, /viewportRef\.current\?\.classList\.add\('is-dragging'\)/);
     assert.match(weekGridSource, /resistOffset\(raw, widthRef\.current, drag\.hasPrev, drag\.hasNext\)/);
     assert.match(weekGridSource, /track\.style\.transform = `translate3d\(\$\{-width \+ visual\}px, 0, 0\)`/);
