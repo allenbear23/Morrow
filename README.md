@@ -24,7 +24,7 @@
 | `worker/src/` | Cloudflare Workers 後端（Hono 路由、D1 資料存取與快取、Web Crypto 驗簽、LINE Flex 卡片、Gemini AI 解析、座號提醒、Cron 排程） |
 | `web/` | Next.js 靜態匯出前端（輸出至 `web/out`，由 Workers Static Assets `ASSETS` 託管） |
 | `shared/` | 前後端共用的單一資料來源：課表／假日／段考（`school.ts`）、Taipei 時區日期工具（`dates.ts`）、API Zod 合約（`contracts.ts`） |
-| `migrations/` | Cloudflare D1 資料庫結構遷移檔（`0001_initial.sql`） |
+| `migrations/` | Cloudflare D1 資料庫結構遷移檔（`0001_initial.sql`、`0002_line_group_members.sql`） |
 | `scripts/` | 供應鏈白名單檢查（`check-deps.mjs`）、Worker 打包體積檢查（`check-bundle.mjs`）、Supabase 匯入轉換工具（`migrate-from-supabase.mjs`） |
 | `tests/` | Node 22 內建 `node:test` 自動化測試（零第三方測試套件依賴） |
 | `server/secondaryBot.js` | 既有副帳號 LINE 機器人程式（保留不動）：由外部 Node 程序執行，Worker 不直接載入 |

@@ -23,6 +23,7 @@ export class InMemoryD1Database {
       ]),
       todos: new Map([['all', '{}']]),
       line_groups: new Map(),
+      line_group_members: new Map(),
       admin_users: new Map(),
       sessions: new Map(),
       users: new Map(),
@@ -413,6 +414,19 @@ export class InMemoryD1Database {
       return this._ok([], changes);
     }
 
+    if (/^DELETE FROM sessions WHERE user_id = \? AND is_admin = 0$/i.test(sql)) {
+      this.writes += 1;
+      const uid = String(params[0]);
+      let changes = 0;
+      for (const [tok, s] of this.tables.sessions.entries()) {
+        if (s.user_id === uid && Number(s.is_admin) !== 1) {
+          this.tables.sessions.delete(tok);
+          changes += 1;
+        }
+      }
+      return this._ok([], changes);
+    }
+
     if (/^DELETE FROM sessions WHERE expires_at < \?$/i.test(sql)) {
       this.writes += 1;
       const cutoff = Number(params[0]);
@@ -530,6 +544,45 @@ export class InMemoryD1Database {
         b.updated_at.localeCompare(a.updated_at)
       );
       return this._ok(rows.map((r) => ({ ...r })));
+    }
+
+    // --- LINE GROUP MEMBERS ---
+    if (/^INSERT INTO line_group_members/i.test(sql)) {
+      this.writes += 1;
+      const gid = String(params[0]);
+      const uid = String(params[1]);
+      const key = `${gid}\u0000${uid}`;
+      const prev = this.tables.line_group_members.get(key);
+      this.tables.line_group_members.set(key, {
+        group_id: gid,
+        user_id: uid,
+        display_name: params[2] ?? prev?.display_name ?? null,
+        picture_url: params[3] ?? prev?.picture_url ?? null,
+        is_active: 1,
+        first_seen_at: prev?.first_seen_at ?? nowIso,
+        last_seen_at: nowIso,
+      });
+      return this._ok([], 1);
+    }
+
+    if (/^UPDATE line_group_members SET is_active = 0/i.test(sql)) {
+      this.writes += 1;
+      const gid = String(params[0]);
+      const uid = String(params[1]);
+      const key = `${gid}\u0000${uid}`;
+      const prev = this.tables.line_group_members.get(key);
+      if (!prev) return this._ok([], 0);
+      prev.is_active = 0;
+      prev.last_seen_at = nowIso;
+      return this._ok([], 1);
+    }
+
+    if (/^SELECT 1 AS found FROM line_group_members WHERE group_id = \? AND user_id = \? AND is_active = 1$/i.test(sql)) {
+      this.reads += 1;
+      const gid = String(params[0]);
+      const uid = String(params[1]);
+      const row = this.tables.line_group_members.get(`${gid}\u0000${uid}`);
+      return this._ok(row && Number(row.is_active) === 1 ? [{ found: 1 }] : []);
     }
 
     // --- LINE PUSH LOGS ---

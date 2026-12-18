@@ -173,12 +173,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const params = new URLSearchParams(window.location.search);
         const returningFromLine = params.has('code') || params.has('liff.state');
         let session = await refreshSession();
+        let loginReason = '';
         if (!session && (returningFromLine || isInLine())) {
-          session = await exchangeLiffSession().catch(() => null);
+          try {
+            session = await exchangeLiffSession();
+          } catch (e) {
+            loginReason = (e as Error).message;
+          }
         }
         if (cancelled) return;
         if (session) {
           setUser(session.user, session.isAdmin);
+          // A successful sign-in replaces any stale sign-in prompt or error sheet.
+          setSheet((current) => (current?.kind === 'login' ? null : current));
           const pending = readLocal(KEYS.pendingSlot);
           if (pending) {
             writeLocal(KEYS.pendingSlot, null);
@@ -190,6 +197,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
         } else {
           setUser(null, false);
+          if (loginReason && !/^\/admin(?:\/|$)/.test(window.location.pathname)) {
+            setSheet({ kind: 'login', auto: true, reason: loginReason });
+          }
         }
         if (returningFromLine) window.history.replaceState(null, '', window.location.pathname);
       } finally {

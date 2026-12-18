@@ -28,7 +28,7 @@ export function Sheets() {
     return (
       <Sheet title={sheet.auto ? '用 LINE 登入 Morrow' : '先登入 LINE'} onClose={() => app.openSheet(null)}>
         <p className="sheet-sub">{sheet.reason}</p>
-        <p className="hint">{'班級課表、事項與值日資料只開放給已登入的班級成員查看；登入後才能新增事項、勾選完成與使用 Mo 助理。'}</p>
+        <p className="hint">{'班級課表、事項與值日資料只開放給班級 LINE 群組成員；非群組成員無法登入或查看資料。'}</p>
         <div className="button-row">
           <SheetDismissButton>{'稍後再說'}</SheetDismissButton>
           <button type="button" className="button primary" onClick={app.login}>

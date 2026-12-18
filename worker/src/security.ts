@@ -11,6 +11,8 @@ import {
   createSessionRecord,
   deleteSessionRecord,
   getSessionRecord,
+  getSettings,
+  isActiveGroupMember,
   recordUser,
   touchUserLastSeen,
 } from './db/repositories.ts';
@@ -237,6 +239,18 @@ export async function verifySession(
 
     const isEnvAdmin =
       Number(row.is_env_admin ?? 0) === 1 || getEnvAdminUserIds(env).includes(row.user_id);
+    const isAdmin = Number(row.is_admin) === 1 || isEnvAdmin;
+
+    // Non-admin sessions stay valid only while the LINE user is an active
+    // member of the configured class group. A missing group setting leaves
+    // established sessions alone, but new LINE logins are still denied.
+    if (!isAdmin) {
+      const settings = await getSettings(env);
+      const groupId = (settings.line_group_id ?? '').trim();
+      if (groupId && !(await isActiveGroupMember(env, groupId, row.user_id))) {
+        return null;
+      }
+    }
 
     // Hourly throttled last_seen update on verified requests
     await touchUserLastSeen(env, row.user_id).catch(() => false);
@@ -248,7 +262,7 @@ export async function verifySession(
         displayName: row.display_name,
         pictureUrl: row.picture_url ?? '',
         seatNumber: row.seat_number ?? null,
-        isAdmin: Number(row.is_admin) === 1 || isEnvAdmin,
+        isAdmin,
         isEnvAdmin,
       },
     };

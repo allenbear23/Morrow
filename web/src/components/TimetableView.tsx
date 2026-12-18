@@ -145,7 +145,7 @@ export function TimetableView() {
               <Icon name="shield" />
             </span>
             <h2 id="signin-gate-title" className="section-title">{'登入後查看班級課表'}</h2>
-            <p className="hint">{'班級課表、事項與值日提醒只開放給已登入的班級成員。請先用 LINE 登入。'}</p>
+            <p className="hint">{'班級課表、事項與值日提醒只開放給班級 LINE 群組成員。請先用 LINE 登入。'}</p>
             <button type="button" className="button primary" onClick={app.login}>
               {'用 LINE 登入'}
             </button>

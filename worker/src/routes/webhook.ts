@@ -10,9 +10,12 @@ import {
   getSettings,
   getUser,
   isUserAdmin,
+  markLineGroupMemberLeft,
   recordLinePushLog,
+  revokeStudentSessionsForUser,
   setSetting,
   upsertLineGroup,
+  upsertLineGroupMember,
 } from '../db/repositories.ts';
 import {
   createRateLimiter,
@@ -70,6 +73,12 @@ interface LineWebhookEvent {
   postback?: {
     data?: string;
   };
+  joined?: {
+    members?: Array<{ userId?: string }>;
+  };
+  left?: {
+    members?: Array<{ userId?: string }>;
+  };
 }
 
 async function buildDutiesContextForAi(env: WorkerEnv, daysAhead = 7): Promise<string> {
@@ -99,6 +108,7 @@ async function processWebhookEvents(
   const lineCred = readEnvString(env, 'LINE_CHANNEL_ACCESS_TOKEN');
   const siteUrl =
     settings.site_url || readEnvString(env, 'SITE_URL') || 'https://morrow.example.com';
+  let configuredGroupId = (settings.line_group_id ?? '').trim();
 
   for (const evt of events) {
     if (evt.replyToken) {
@@ -131,10 +141,42 @@ async function processWebhookEvents(
     }
 
     if (evt.type === 'leave' && groupId) {
-      if (settings.line_group_id === groupId) {
+      if (configuredGroupId === groupId) {
+        configuredGroupId = '';
         await setSetting(env, 'line_group_id', '').catch(() => undefined);
       }
       continue;
+    }
+
+    // Track membership of the configured class group from signed webhooks.
+    // Only this group is recorded; unrelated groups the bot may be in are ignored.
+    if (groupId && configuredGroupId && groupId === configuredGroupId) {
+      if (evt.type === 'memberJoined') {
+        for (const member of evt.joined?.members ?? []) {
+          const uid = member.userId?.trim();
+          if (uid) {
+            await upsertLineGroupMember(env, groupId, uid).catch(() => undefined);
+          }
+        }
+        continue;
+      }
+
+      if (evt.type === 'memberLeft') {
+        for (const member of evt.left?.members ?? []) {
+          const uid = member.userId?.trim();
+          if (!uid) continue;
+          await markLineGroupMemberLeft(env, groupId, uid).catch(() => undefined);
+          await revokeStudentSessionsForUser(env, uid).catch(() => undefined);
+        }
+        continue;
+      }
+
+      if (evt.type !== 'join' && evt.type !== 'leave') {
+        const uid = source.userId?.trim();
+        if (uid) {
+          await upsertLineGroupMember(env, groupId, uid).catch(() => undefined);
+        }
+      }
     }
 
     if (evt.type === 'message' && evt.replyToken && lineCred) {

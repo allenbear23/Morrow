@@ -43,6 +43,7 @@ import {
   publicConfigCacheKey,
   serveWithEdgeCache,
 } from '../services/edgeCache.ts';
+import { verifyClassAccess } from '../services/classAccess.ts';
 import { parseJsonBody } from './validate.ts';
 
 export function createAuthRoutes(): Hono<AppEnv> {
@@ -195,6 +196,16 @@ export function createAuthRoutes(): Hono<AppEnv> {
 
     const existingUser = await getUser(c.env, profile.userId);
     const isAdmin = await isUserAdmin(c.env, profile.userId, true);
+    if (!isAdmin) {
+      const access = await verifyClassAccess(c.env, profile);
+      if (!access.allowed) {
+        c.header('Cache-Control', 'no-store');
+        return c.json(
+          { success: false, error: access.error, code: access.code },
+          access.status
+        );
+      }
+    }
     const session = await createSession(c.env, {
       userId: profile.userId,
       displayName: profile.displayName || existingUser?.displayName || 'LINE 使用者',

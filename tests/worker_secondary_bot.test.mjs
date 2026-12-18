@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createApp } from '../worker/src/index.ts';
 import { createSession } from '../worker/src/security.ts';
 import { clearIsolateCache } from '../worker/src/db/cache.ts';
-import { invalidateSettingsCache } from '../worker/src/db/repositories.ts';
+import { invalidateSettingsCache, upsertLineGroupMember } from '../worker/src/db/repositories.ts';
 import { sendDailyReminder } from '../worker/src/services/reminder.ts';
 import {
   SecondaryBotGroupsResponseSchema,
@@ -281,6 +281,7 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
       displayName: 'Student',
       isAdmin: false,
     });
+    await upsertLineGroupMember(env, 'C_MAIN_GROUP', 'U_STUDENT_SEC');
 
     const calls = [];
     globalThis.fetch = async (url, init) => {

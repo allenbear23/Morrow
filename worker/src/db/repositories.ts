@@ -969,6 +969,85 @@ export async function listLineGroups(env: WorkerEnv): Promise<LineGroup[]> {
   }));
 }
 
+export interface LineGroupMemberInput {
+  readonly displayName?: string | null;
+  readonly pictureUrl?: string | null;
+}
+
+/** Marks a LINE user as an active member of the observed class group. */
+export async function upsertLineGroupMember(
+  env: WorkerEnv,
+  groupId: string,
+  userId: string,
+  profile: LineGroupMemberInput = {}
+): Promise<void> {
+  const gid = groupId.trim();
+  const uid = userId.trim();
+  if (!gid || !uid) return;
+  await env.DB.prepare(
+    `INSERT INTO line_group_members
+       (group_id, user_id, display_name, picture_url, is_active, first_seen_at, last_seen_at)
+     VALUES (?, ?, ?, ?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+     ON CONFLICT(group_id, user_id) DO UPDATE SET
+       display_name = COALESCE(excluded.display_name, line_group_members.display_name),
+       picture_url = COALESCE(excluded.picture_url, line_group_members.picture_url),
+       is_active = 1,
+       last_seen_at = CURRENT_TIMESTAMP`
+  )
+    .bind(gid, uid, profile.displayName || null, profile.pictureUrl || null)
+    .run();
+}
+
+/** Marks a LINE user as no longer a member of the class group. */
+export async function markLineGroupMemberLeft(
+  env: WorkerEnv,
+  groupId: string,
+  userId: string
+): Promise<void> {
+  const gid = groupId.trim();
+  const uid = userId.trim();
+  if (!gid || !uid) return;
+  await env.DB.prepare(
+    `UPDATE line_group_members
+     SET is_active = 0, last_seen_at = CURRENT_TIMESTAMP
+     WHERE group_id = ? AND user_id = ?`
+  )
+    .bind(gid, uid)
+    .run();
+}
+
+export async function isActiveGroupMember(
+  env: WorkerEnv,
+  groupId: string,
+  userId: string
+): Promise<boolean> {
+  const gid = groupId.trim();
+  const uid = userId.trim();
+  if (!gid || !uid) return false;
+  const row = await env.DB.prepare(
+    `SELECT 1 AS found FROM line_group_members
+     WHERE group_id = ? AND user_id = ? AND is_active = 1`
+  )
+    .bind(gid, uid)
+    .first<{ found: number }>();
+  return Boolean(row);
+}
+
+/** Revokes every non-admin session belonging to a LINE user who left the class group. */
+export async function revokeStudentSessionsForUser(
+  env: WorkerEnv,
+  userId: string
+): Promise<number> {
+  const uid = userId.trim();
+  if (!uid || uid.startsWith('admin_')) return 0;
+  const res = await env.DB.prepare(
+    'DELETE FROM sessions WHERE user_id = ? AND is_admin = 0'
+  )
+    .bind(uid)
+    .run();
+  return res.meta.changes ?? 0;
+}
+
 export async function recordLinePushLog(
   env: WorkerEnv,
   params: {

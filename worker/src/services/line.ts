@@ -344,6 +344,37 @@ export async function getGroupSummary(
   }
 }
 
+export type GroupMembershipStatus = 'member' | 'not_member' | 'unavailable';
+
+/**
+ * Authoritative single-user check against the class LINE group using the
+ * Messaging API group member profile endpoint (available to all Official
+ * Accounts, including non-verified ones). A 200 means the user is in the
+ * group; a 404 means they are not (or the bot is no longer in the group);
+ * any other outcome is treated as unverifiable so callers can fall back to
+ * webhook-observed membership or fail closed.
+ */
+export async function checkGroupMembership(
+  token: string,
+  groupId: string,
+  userId: string
+): Promise<GroupMembershipStatus> {
+  if (!token.trim() || !groupId.trim() || !userId.trim()) return 'unavailable';
+  try {
+    const resp = await fetch(
+      `https://api.line.me/v2/bot/group/${encodeURIComponent(groupId)}/member/${encodeURIComponent(userId)}`,
+      {
+        headers: { Authorization: `Bearer ${token.trim()}` },
+      }
+    );
+    if (resp.ok) return 'member';
+    if (resp.status === 404) return 'not_member';
+    return 'unavailable';
+  } catch {
+    return 'unavailable';
+  }
+}
+
 export async function getLineUserProfile(
   token: string,
   userId: string,
