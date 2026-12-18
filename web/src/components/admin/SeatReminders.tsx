@@ -53,6 +53,7 @@ type ReminderState = {
 };
 
 type ExtendedReminder = SeatReminder & {
+  next_seat?: number | null;
   preview_next_seats?: number[];
   today_assigned?: number[];
 };
@@ -96,11 +97,20 @@ export function SeatRemindersTab() {
         await api(`/api/seat-reminders/${r.id}/reset`, { method: 'POST' });
         setNote({ ok: true, text: `已重設「${r.title}」的進度。` });
       } else {
-        const res = await api<{ message?: string }>(`/api/seat-reminders/${r.id}/trigger`, {
+        const res = await api<{
+          message?: string;
+          data?: { pushSent?: boolean; pushError?: string | null };
+        }>(`/api/seat-reminders/${r.id}/trigger`, {
           method: 'POST',
           body: { sendLine: true },
         });
-        setNote({ ok: true, text: res.message || '已推播。' });
+        const pushFailed = res.data?.pushSent === false;
+        setNote({
+          ok: !pushFailed,
+          text:
+            res.message ||
+            (pushFailed ? '已排定號碼，但 LINE 推播失敗。' : '已推播。'),
+        });
       }
       load();
     } catch (e) {
@@ -160,7 +170,7 @@ function ReminderRow({
   onAct: (k: 'trigger' | 'reset' | 'delete') => void;
 }) {
   const state = stateOf(r);
-  const nextSeat = state.next_seat ?? r.seat_min;
+  const nextSeat = r.next_seat ?? state.next_seat ?? r.seat_min;
   const preview = r.preview_next_seats?.length ? formatSeats(r.preview_next_seats) : `${nextSeat} 號`;
   let status = '';
   if (r.today_assigned?.length) {
@@ -358,7 +368,7 @@ function ReminderForm({
     min: String(reminder?.seat_min ?? 1),
     max: String(reminder?.seat_max ?? DEFAULT_SEAT_MAX),
     exclude: reminder?.exclude_seats ?? '',
-    next: String(state.next_seat ?? reminder?.seat_min ?? 1),
+    next: String(reminder?.next_seat ?? state.next_seat ?? reminder?.seat_min ?? 1),
     days: new Set((reminder?.schedule_days ?? '1,2,3,4,5').split(',').map((d) => d.trim())),
     active: reminder ? Boolean(reminder.is_active) : true,
     groups: (state.fixed_groups ?? []).map((g) => g.join(',')).join('\n'),
@@ -411,12 +421,6 @@ function ReminderForm({
         method: reminder ? 'PUT' : 'POST',
         body,
       });
-      if (reminder && f.mode === 'order') {
-        await api(`/api/seat-reminders/${reminder.id}/next-seat`, {
-          method: 'POST',
-          body: { next_seat: nextSeat },
-        }).catch(() => null);
-      }
       onSaved();
     } catch (e) {
       setError(`沒有儲存：${(e as Error).message}`);

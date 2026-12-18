@@ -275,6 +275,18 @@ export async function sendLinePushMessage(
       Authorization: `Bearer ${token.trim()}`,
     },
     body: JSON.stringify(payload),
+  }).catch(async (err: unknown) => {
+    const errMsg = `LINE API 網路錯誤: ${err instanceof Error ? err.message : String(err)}`.slice(
+      0,
+      300
+    );
+    await recordLinePushLog(env, {
+      targetId,
+      messageType: 'push',
+      status: 'failed',
+      errorMessage: errMsg,
+    }).catch(() => undefined);
+    throw new Error(errMsg);
   });
 
   if (!resp.ok) {

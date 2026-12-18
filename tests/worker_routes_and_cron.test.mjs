@@ -11,6 +11,7 @@ import {
 } from '../worker/src/db/repositories.ts';
 import { clearIsolateCache } from '../worker/src/db/cache.ts';
 import { runScheduledCron } from '../worker/src/services/cron.ts';
+import { createSeatReminder, getSeatReminderById } from '../worker/src/services/seatReminders.ts';
 import {
   HealthResponseSchema,
   LeaderboardResponseSchema,
@@ -507,5 +508,106 @@ describe('worker routes, contributions, caching, assets & cron', () => {
     const secondWeekdayRun = await runScheduledCron(env, Date.parse('2026-09-24T10:05:00.000Z'));
     assert.equal(secondWeekdayRun.dailyPushSent, false);
     assert.equal(linePushCalls, 1);
+  });
+
+  it('advances an order seat reminder and records failure when scheduled LINE push is rate-limited', async () => {
+    const created = await createSeatReminder(env, {
+      title: '值日生',
+      content: '',
+      mode: 'order',
+      count_per_time: 2,
+      seat_min: 1,
+      seat_max: 6,
+      exclude_seats: '',
+      schedule_time: '07:30',
+      schedule_days: '1,2,3,4,5',
+      send_format: 'text',
+      is_active: true,
+      // Previous rotation state (1,2 assigned on the prior school day).
+      current_state: {
+        last_seat: 2,
+        last_assigned: [1, 2],
+        last_assigned_date: '2026-09-22',
+        last_assigned_at: '2026-09-22T00:00:00.000Z',
+      },
+    });
+
+    let pushCalls = 0;
+    globalThis.fetch = async (url) => {
+      assert.ok(String(url).includes('api.line.me/v2/bot/message/push'));
+      pushCalls += 1;
+      return new Response(
+        JSON.stringify({ message: 'You have reached your monthly limit.' }),
+        { status: 429 }
+      );
+    };
+
+    // 2026-09-22T23:30:00Z = Wednesday 2026-09-23 07:30 Asia/Taipei
+    const run = await runScheduledCron(env, Date.parse('2026-09-22T23:30:00.000Z'));
+    assert.equal(run.skipped, false);
+    assert.equal(run.seatRemindersDispatched, 1);
+    assert.equal(pushCalls, 1);
+
+    const after = await getSeatReminderById(env, created.id, '2026-09-23');
+    assert.deepEqual(after?.current_state.last_assigned, [3, 4]);
+    assert.equal(after?.current_state.last_assigned_date, '2026-09-23');
+    assert.equal(after?.next_seat, 5);
+    assert.equal(db.tables.line_push_logs.at(-1)?.status, 'failed');
+
+    // Same-day idempotency: rerunning the window does not advance or push again.
+    const rerun = await runScheduledCron(env, Date.parse('2026-09-22T23:35:00.000Z'));
+    assert.equal(rerun.seatRemindersDispatched, 0);
+    assert.equal(pushCalls, 1);
+    const still = await getSeatReminderById(env, created.id, '2026-09-23');
+    assert.deepEqual(still?.current_state.last_assigned, [3, 4]);
+  });
+
+  it('manual seat reminder trigger reports push failure while keeping the advanced rota', async () => {
+    const created = await createSeatReminder(env, {
+      title: '值日生',
+      content: '',
+      mode: 'order',
+      count_per_time: 1,
+      seat_min: 1,
+      seat_max: 5,
+      exclude_seats: '',
+      schedule_time: '07:30',
+      schedule_days: '1,2,3,4,5',
+      send_format: 'text',
+      is_active: true,
+      next_seat: 3,
+    });
+    const admin = await createSession(env, {
+      userId: 'admin_duty_1',
+      displayName: '管理員',
+      isAdmin: true,
+    });
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ message: 'You have reached your monthly limit.' }), {
+        status: 429,
+      });
+
+    const res = await app.fetch(
+      new Request(`https://morrow.test/api/seat-reminders/${created.id}/trigger`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${admin.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ sendLine: true }),
+      }),
+      env
+    );
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.success, true);
+    assert.equal(json.data.pushSent, false);
+    assert.match(json.data.pushError, /429/);
+    assert.match(json.message, /已排定號碼/);
+    assert.match(json.message, /LINE 推播失敗/);
+
+    const after = await getSeatReminderById(env, created.id);
+    assert.deepEqual(after?.current_state.last_assigned, [3]);
+    assert.equal(after?.next_seat, 4);
   });
 });

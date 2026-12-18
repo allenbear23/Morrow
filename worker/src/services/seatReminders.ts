@@ -5,7 +5,7 @@
 // - fixed_groups: fixed group pairs/teams shifting +1 weekday per week
 
 import { readEnvString, type WorkerEnv } from '../env.ts';
-import { getSetting, getSettings } from '../db/repositories.ts';
+import { getSetting, getSettings, recordLinePushLog } from '../db/repositories.ts';
 import { sendLinePushMessage } from './line.ts';
 import { dayOfWeekOfKey, formatDateKey, getTaipeiNowParts, isHoliday } from '../../../shared/dates.ts';
 import { FULL_DAY_NAMES } from '../../../shared/school.ts';
@@ -418,9 +418,15 @@ export async function updateSeatReminder(
   const sendFormat = data.send_format ?? existing.send_format;
   const isActive = data.is_active ?? existing.is_active;
 
-  const state: Record<string, unknown> = data.current_state
-    ? { ...data.current_state }
-    : { ...existing.current_state };
+  // Merge incoming state so editing a reminder never discards rotation progress
+  // (last_seat, last_assigned, drawn_seats, fixed_groups, ...) unless explicitly changed.
+  const state: Record<string, unknown> = { ...existing.current_state };
+  if (data.current_state) {
+    for (const [key, value] of Object.entries(data.current_state)) {
+      if (mode === 'order' && key === 'next_seat') continue;
+      state[key] = value;
+    }
+  }
 
   if (mode === 'fixed_groups' && (data.fixed_groups !== undefined || data.anchor_week_start !== undefined)) {
     if (data.fixed_groups !== undefined) {
@@ -950,6 +956,8 @@ export async function executeSeatReminder(
   flexMessage: Record<string, unknown>;
   messagesCount: number;
   dryRun: boolean;
+  pushSent: boolean;
+  pushError: string | null;
 }> {
   const reminder = await getSeatReminderById(env, id);
   if (!reminder) throw new Error('找不到指定的座號提醒項目');
@@ -977,24 +985,39 @@ export async function executeSeatReminder(
         ? [textMessage, flexMessage]
         : [textMessage];
 
-  if (options.sendLine) {
-    const lineCredential = readEnvString(env, 'LINE_CHANNEL_ACCESS_TOKEN');
-    const groupId = (await getSetting(env, 'line_group_id')) ?? '';
-    if (!lineCredential || !groupId) {
-      throw new Error('未設定完整的 LINE Token 或推播目標群組，無法發送座號提醒');
-    }
-    if (!options.dryRun) {
-      await sendLinePushMessage(env, lineCredential, groupId, messagesToSend);
-    }
-  }
-
-  // Only advance current_state after LINE push (if requested) succeeded
+  // Persist the rotation before attempting delivery. LINE quota/network failures
+  // must never freeze the duty rota (last_assigned_date also drives cron idempotency).
   if (!options.dryRun) {
     await env.DB.prepare(
       'UPDATE seat_reminders SET current_state = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
     )
       .bind(JSON.stringify(nextState), id)
       .run();
+  }
+
+  let pushSent = false;
+  let pushError: string | null = null;
+
+  if (options.sendLine && !options.dryRun) {
+    const lineCredential = readEnvString(env, 'LINE_CHANNEL_ACCESS_TOKEN');
+    const groupId = (await getSetting(env, 'line_group_id')) ?? '';
+    if (!lineCredential || !groupId) {
+      pushError = '未設定完整的 LINE Token 或推播目標群組，無法發送座號提醒';
+      await recordLinePushLog(env, {
+        targetId: groupId || null,
+        messageType: 'push',
+        status: 'failed',
+        errorMessage: pushError,
+      }).catch(() => undefined);
+    } else {
+      try {
+        await sendLinePushMessage(env, lineCredential, groupId, messagesToSend);
+        pushSent = true;
+      } catch (err) {
+        // sendLinePushMessage records HTTP/network failures in line_push_logs.
+        pushError = err instanceof Error ? err.message : String(err);
+      }
+    }
   }
 
   return {
@@ -1007,6 +1030,8 @@ export async function executeSeatReminder(
     flexMessage,
     messagesCount: messagesToSend.length,
     dryRun: Boolean(options.dryRun),
+    pushSent,
+    pushError,
   };
 }
 

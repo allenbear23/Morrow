@@ -258,12 +258,20 @@ export function createSeatReminderRoutes(): Hono<AppEnv> {
         manualSeats,
       });
       await invalidateDutiesTodayCache();
+      const assignedText = result.assignedList.map((a) => a.label).join('、');
+      if (sendLine && !result.pushSent) {
+        return c.json({
+          success: true,
+          data: result,
+          message: `已排定號碼（${assignedText}），但 LINE 推播失敗：${result.pushError ?? '未知錯誤'}（輪值進度已更新）`,
+        });
+      }
       return c.json({
         success: true,
         data: result,
         message: sendLine
-          ? `已排定號碼（${result.assignedList.map((a) => a.label).join('、')}）並成功推播至 LINE 群組！`
-          : `已排定號碼：${result.assignedList.map((a) => a.label).join('、')}`,
+          ? `已排定號碼（${assignedText}）並成功推播至 LINE 群組！`
+          : `已排定號碼：${assignedText}`,
       });
     } catch (err) {
       return c.json(
