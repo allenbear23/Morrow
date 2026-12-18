@@ -11,7 +11,7 @@ run_worker_first = ["/api/*", "/health", "/tutorial", "/tutorial/*"]
 [[d1_databases]]
 binding = "DB"
 database_name = "morrow-db"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "7a547e41-cee7-4537-b804-1318366d32d6"
 migrations_dir = "migrations"
 
 [triggers]
@@ -20,4 +20,13 @@ migrations_dir = "migrations"
 # Running every 15 minutes on Sun-Fri UTC covers Mon 00:00 through Fri 23:45
 # Taipei time (including Mon 07:30 seat reminders at Sun 23:30 UTC) while
 # keeping daily Worker invocations < 0.2% of the 50,000/day budget ceiling.
-crons = ["*/15 * * * 0-5"]
+crons = ["*/15 * * * 1-6"]
+
+[vars]
+SITE_URL = "https://morrow.allenwesu.workers.dev"
+ENVIRONMENT = "production"
+TRUST_CLOUDFLARE = "1"
+WEATHER_ENABLED = "1"
+WEATHER_LOCATION = "臺北市"
+SECONDARY_BOT_ENABLED = "0"
+CLOUDFLARE_TURNSTILE_SITE_KEY = "0x4AAAAAAG0oHQ7Vrnu9Yy2u"
