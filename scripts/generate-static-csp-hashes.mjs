@@ -1,0 +1,164 @@
+#!/usr/bin/env node
+// Post-build step for the Next.js static export: renders per-page Content-Security-Policy
+// rules (with the sha256 hashes of that page's inline scripts) into web/out/_headers.
+//
+// Cloudflare Workers Static Assets ignores _headers lines longer than 2000 characters, so
+// a single CSP line containing every exported page's hashes cannot be used. Instead we
+// render one rule block per exported page path from the web/public/_headers template.
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { join, relative, resolve, sep } from 'node:path';
+
+const ROOT = resolve(import.meta.dirname, '..');
+const OUT_DIR = resolve(ROOT, 'web/out');
+const TEMPLATE_PATH = resolve(ROOT, 'web/public/_headers');
+const HEADERS_PATH = resolve(OUT_DIR, '_headers');
+const MARKER = '# __CSP_RULES__';
+const MAX_HEADER_LINE_LENGTH = 2000;
+const SCRIPT_TAG = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
+const CSP_TEMPLATE =
+  "default-src 'self'; script-src 'self' {{SCRIPT_HASHES}} https://static.line-scdn.net https://challenges.cloudflare.com https://access.line.me https://liff.line.me; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://static.line-scdn.net https://profile.line-scdn.net; font-src 'self' data:; connect-src 'self' https://api.line.me https://access.line.me https://liff.line.me https://static.line-scdn.net https://challenges.cloudflare.com; object-src 'none'; frame-src 'self' https://challenges.cloudflare.com https://access.line.me https://liff.line.me; frame-ancestors 'self' https://access.line.me https://liff.line.me; base-uri 'self'; form-action 'self'";
+
+function fail(message) {
+  console.error(`[csp-hashes] ${message}`);
+  process.exit(1);
+}
+
+function collectHtmlFiles(dir) {
+  const files = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) files.push(...collectHtmlFiles(full));
+    else if (entry.isFile() && entry.name.toLowerCase().endsWith('.html')) files.push(full);
+  }
+  return files;
+}
+
+function pathRulesForFile(relPath) {
+  if (relPath === 'index.html') return ['/'];
+  if (relPath.endsWith('/index.html')) {
+    const dir = relPath.slice(0, -'/index.html'.length);
+    return [`/${dir}/`, `/${dir}`];
+  }
+  return [`/${relPath}`];
+}
+
+function hashInlineScripts(html) {
+  const hashes = new Set();
+  let inlineCount = 0;
+  SCRIPT_TAG.lastIndex = 0;
+  let match;
+  while ((match = SCRIPT_TAG.exec(html)) !== null) {
+    const attrs = match[1] ?? '';
+    const content = match[2] ?? '';
+    if (/\bsrc\s*=/i.test(attrs)) continue;
+    if (content.trim() === '') continue;
+    inlineCount += 1;
+    const digest = createHash('sha256').update(content, 'utf8').digest('base64');
+    hashes.add(`'sha256-${digest}'`);
+  }
+  return { hashes: [...hashes].sort(), inlineCount };
+}
+
+if (!existsSync(OUT_DIR) || !statSync(OUT_DIR).isDirectory()) {
+  fail(`static export directory not found: ${OUT_DIR}. Run the Next.js build first.`);
+}
+if (!existsSync(TEMPLATE_PATH)) {
+  fail(`_headers template not found at ${TEMPLATE_PATH}.`);
+}
+
+const template = readFileSync(TEMPLATE_PATH, 'utf8');
+const templateLines = template.split(/\r?\n/);
+const markerIndexes = templateLines.flatMap((line, index) =>
+  line === MARKER ? [index] : []
+);
+if (markerIndexes.length === 0) {
+  fail(`${MARKER} marker is missing from ${relative(ROOT, TEMPLATE_PATH)}.`);
+}
+if (markerIndexes.length > 1) {
+  fail(`found ${markerIndexes.length} ${MARKER} markers in ${relative(ROOT, TEMPLATE_PATH)}; expected exactly 1.`);
+}
+const markerIndex = markerIndexes[0];
+
+const files = collectHtmlFiles(OUT_DIR).sort();
+if (files.length === 0) {
+  fail(`no HTML files found under ${OUT_DIR}.`);
+}
+
+const pages = [];
+let totalInlineScripts = 0;
+const allHashes = new Set();
+
+for (const file of files) {
+  const relPath = relative(OUT_DIR, file).split(sep).join('/');
+  const html = readFileSync(file, 'utf8');
+  const { hashes, inlineCount } = hashInlineScripts(html);
+  totalInlineScripts += inlineCount;
+  for (const hash of hashes) allHashes.add(hash);
+  pages.push({
+    relPath,
+    paths: pathRulesForFile(relPath),
+    hashes,
+  });
+}
+
+// Next also emits 404/index.html and _not-found/index.html in current builds (covered by the
+// generic dir/index.html mapping above). If a build only emits 404.html, still cover the
+// /404/ and /404 aliases with that page's hashes.
+const mappedPaths = new Set(pages.flatMap((page) => page.paths));
+const root404 = pages.find((page) => page.relPath === '404.html');
+if (root404 && !mappedPaths.has('/404/')) {
+  root404.paths = ['/404.html', '/404/', '/404'];
+}
+
+pages.sort((a, b) => (a.paths[0] < b.paths[0] ? -1 : a.paths[0] > b.paths[0] ? 1 : 0));
+
+const seenRulePaths = new Set();
+const generatedLines = ['# Generated by scripts/generate-static-csp-hashes.mjs'];
+for (const page of pages) {
+  const scriptSources = page.hashes.length > 0 ? page.hashes.join(' ') : "'none'";
+  const csp = CSP_TEMPLATE.replace('{{SCRIPT_HASHES}}', () => scriptSources);
+  for (const rulePath of page.paths) {
+    if (seenRulePaths.has(rulePath)) {
+      fail(`duplicate _headers path rule generated for ${rulePath} (from ${page.relPath}).`);
+    }
+    seenRulePaths.add(rulePath);
+    generatedLines.push(rulePath);
+    generatedLines.push(`  Content-Security-Policy: ${csp}`);
+  }
+}
+
+const outputLines = [
+  ...templateLines.slice(0, markerIndex),
+  ...generatedLines,
+  ...templateLines.slice(markerIndex + 1),
+];
+
+let maxLineLength = 0;
+let maxLineNumber = 0;
+for (let index = 0; index < outputLines.length; index += 1) {
+  const line = outputLines[index];
+  const length = line.length;
+  if (length > maxLineLength) {
+    maxLineLength = length;
+    maxLineNumber = index + 1;
+  }
+  if (length > MAX_HEADER_LINE_LENGTH) {
+    fail(
+      `generated ${relative(ROOT, HEADERS_PATH)} line ${index + 1} is ${length} characters ` +
+        `(max ${MAX_HEADER_LINE_LENGTH}); Cloudflare would ignore it.`
+    );
+  }
+}
+
+const output = outputLines.join('\n');
+if (output.split('\n').includes(MARKER)) {
+  fail(`refusing to write: generated _headers still contains ${MARKER}.`);
+}
+writeFileSync(HEADERS_PATH, output, 'utf8');
+
+console.log(
+  `[csp-hashes] pages=${pages.length} rules=${seenRulePaths.size} ` +
+    `inlineScripts=${totalInlineScripts} uniqueHashes=${allHashes.size} ` +
+    `maxLineLength=${maxLineLength} (line ${maxLineNumber})`
+);

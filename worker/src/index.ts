@@ -81,12 +81,15 @@ export function createApp(): Hono<AppEnv> {
   });
 
   app.onError((err, c) => {
+    console.error('[worker]', err);
+    c.header('Cache-Control', 'no-store');
+    c.header('X-Content-Type-Options', 'nosniff');
     const pathname = new URL(c.req.url).pathname;
     if (pathname.startsWith('/api/')) {
       return c.json(
         {
           success: false,
-          error: err.message || '伺服器內部錯誤',
+          error: '伺服器內部錯誤，請稍後再試',
           code: 'INTERNAL_SERVER_ERROR',
         },
         500

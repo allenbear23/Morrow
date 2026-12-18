@@ -53,11 +53,20 @@ function authHeaders(token, extra = {}) {
   return { Authorization: `Bearer ${token}`, ...extra };
 }
 
+function addDbAdmin(db, userId) {
+  db.tables.admin_users.set(userId, {
+    user_id: userId,
+    user_name: '',
+    created_at: new Date().toISOString(),
+  });
+}
+
 async function setupBridgeConfigured(db, env, app) {
   db.tables.settings.set('secondary_bot_enabled', '1');
   db.tables.settings.set('secondary_bot_target', 'C_SEC_GROUP');
   db.tables.settings.set('secondary_bot_url', BRIDGE_URL);
   db.tables.settings.set('line_group_id', 'C_MAIN_GROUP');
+  addDbAdmin(db, 'U_ADMIN_SEC_1');
   const admin = await createSession(env, {
     userId: 'U_ADMIN_SEC_1',
     displayName: 'Admin',
@@ -92,6 +101,7 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
     };
     db.tables.settings.set('line_group_id', 'C_MAIN_GROUP');
     invalidateSettingsCache();
+    addDbAdmin(db, 'U_ADMIN_STATUS');
     const admin = await createSession(env, {
       userId: 'U_ADMIN_STATUS',
       displayName: 'Admin',
@@ -163,6 +173,40 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
     assert.equal(seen.length, 1);
     assert.equal(seen[0].url, `${BRIDGE_URL}/status`);
     assert.equal(seen[0].init.headers.Authorization, `Bearer ${BRIDGE_TOKEN}`);
+    assert.equal(seen[0].init.redirect, 'error');
+    assert.equal(seen[0].init.credentials, 'omit');
+  });
+
+  it('rejects oversized bridge responses without leaking the token', async () => {
+    const { admin } = await setupBridgeConfigured(db, env, app);
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            online: true,
+            status: 'online',
+            login_status: 'logged_in',
+            user: null,
+            error: 'x'.repeat(300 * 1024),
+            deviceProfile: 'chrome',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+
+    const res = await app.fetch(
+      new Request('https://morrow.test/api/secondary-bot/status', {
+        headers: authHeaders(admin.token),
+      }),
+      env
+    );
+    assert.equal(res.status, 200);
+    const text = await res.text();
+    assert.equal(text.includes(BRIDGE_TOKEN), false);
+    const json = SecondaryBotStatusResponseSchema.parse(JSON.parse(text));
+    assert.equal(json.data.status, 'disconnected');
+    assert.match(json.data.lastError ?? '', /過大/);
   });
 
   it('returns 200 disconnected when bridge is unreachable or rejects the token, without leaking the token', async () => {
@@ -201,6 +245,7 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
   });
 
   it('PATCH settings validates bridge URL and persists values; settings exposes env token flag', async () => {
+    addDbAdmin(db, 'U_ADMIN_PATCH');
     const admin = await createSession(env, {
       userId: 'U_ADMIN_PATCH',
       displayName: 'Admin',
@@ -248,6 +293,19 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
     assert.equal(db.tables.settings.get('secondary_bot_target'), 'C_TARGET_9');
     assert.equal(db.tables.settings.get('secondary_bot_url'), 'https://bridge.example.test/');
 
+    const settingsAudit = db.tables.audit_logs.filter(
+      (row) => row.action === 'secondary_bot_settings'
+    );
+    assert.equal(settingsAudit.length, 1);
+    assert.equal(settingsAudit[0].actor_user_id, 'U_ADMIN_PATCH');
+    assert.equal(settingsAudit[0].target, 'secondary_bot');
+    assert.deepEqual(JSON.parse(settingsAudit[0].detail).fields, [
+      'enabled',
+      'targetGroupId',
+      'bridgeUrl',
+    ]);
+    assert.equal(String(settingsAudit[0].detail).includes(BRIDGE_TOKEN), false);
+
     const settingsRes = await app.fetch(
       new Request('https://morrow.test/api/settings', {
         headers: authHeaders(admin.token),
@@ -272,6 +330,123 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
     assert.equal(db.tables.settings.get('secondary_bot_enabled'), '0');
     assert.equal(db.tables.settings.get('secondary_bot_target'), '');
     assert.equal(db.tables.settings.get('secondary_bot_url'), '');
+  });
+
+  it('rejects http, loopback, private, link-local, and credentialed bridge URLs in PATCH settings', async () => {
+    addDbAdmin(db, 'U_ADMIN_BAD_URL');
+    const admin = await createSession(env, {
+      userId: 'U_ADMIN_BAD_URL',
+      displayName: 'Admin',
+      isAdmin: true,
+    });
+    const invalidUrls = [
+      'http://bridge.example.test',
+      'http://127.0.0.1:8989',
+      'https://127.0.0.1',
+      'https://10.0.0.5',
+      'https://172.16.0.1',
+      'https://192.168.1.10',
+      'https://169.254.169.254',
+      'https://localhost',
+      'https://bridge.local',
+      'https://bridge.internal',
+      'https://[::1]',
+      'https://user:pass@bridge.example.test',
+    ];
+    for (const url of invalidUrls) {
+      const res = await app.fetch(
+        new Request('https://morrow.test/api/secondary-bot/settings', {
+          method: 'PATCH',
+          headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ bridgeUrl: url }),
+        }),
+        env
+      );
+      assert.equal(res.status, 400, `expected 400 for ${url}`);
+      const json = await res.json();
+      assert.equal(json.success, false);
+      assert.equal(json.code, 'VALIDATION_ERROR');
+    }
+    assert.equal(db.tables.settings.get('secondary_bot_url'), '');
+    assert.equal(db.tables.audit_logs.length, 0);
+  });
+
+  it('locks bridge URL edits when SECONDARY_BOT_URL env var is set and prefers env over D1', async () => {
+    const lockedEnv = makeEnv(db, {
+      SECONDARY_BOT_TOKEN: BRIDGE_TOKEN,
+      SECONDARY_BOT_URL: 'https://locked.example.test',
+    });
+    db.tables.settings.set('secondary_bot_enabled', '1');
+    db.tables.settings.set('secondary_bot_url', 'https://db.example.test');
+    invalidateSettingsCache();
+    addDbAdmin(db, 'U_ADMIN_LOCKED');
+    const admin = await createSession(lockedEnv, {
+      userId: 'U_ADMIN_LOCKED',
+      displayName: 'Admin',
+      isAdmin: true,
+    });
+
+    const lockRes = await app.fetch(
+      new Request('https://morrow.test/api/secondary-bot/settings', {
+        method: 'PATCH',
+        headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ bridgeUrl: 'https://other.example.test' }),
+      }),
+      lockedEnv
+    );
+    assert.equal(lockRes.status, 400);
+    const lockJson = await lockRes.json();
+    assert.equal(lockJson.success, false);
+    assert.equal(lockJson.code, 'BRIDGE_URL_ENV_LOCKED');
+    assert.equal(db.tables.settings.get('secondary_bot_url'), 'https://db.example.test');
+
+    const combinedRes = await app.fetch(
+      new Request('https://morrow.test/api/secondary-bot/settings', {
+        method: 'PATCH',
+        headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ enabled: false, targetGroupId: 'C_OTHER', bridgeUrl: 'https://other.example.test' }),
+      }),
+      lockedEnv
+    );
+    assert.equal(combinedRes.status, 400);
+    assert.equal((await combinedRes.json()).code, 'BRIDGE_URL_ENV_LOCKED');
+    assert.equal(db.tables.settings.get('secondary_bot_enabled'), '1');
+    assert.equal(db.tables.settings.get('secondary_bot_target'), '');
+
+    const allowedRes = await app.fetch(
+      new Request('https://morrow.test/api/secondary-bot/settings', {
+        method: 'PATCH',
+        headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ enabled: true, targetGroupId: 'C_ENV_TARGET' }),
+      }),
+      lockedEnv
+    );
+    assert.equal(allowedRes.status, 200);
+    assert.equal(db.tables.settings.get('secondary_bot_target'), 'C_ENV_TARGET');
+
+    const seen = [];
+    globalThis.fetch = async (url) => {
+      seen.push(String(url));
+      return jsonResponse({
+        success: true,
+        data: {
+          online: true,
+          status: 'online',
+          login_status: 'logged_in',
+          user: { displayName: '副帳號', mid: 'U_bot_1' },
+          error: null,
+          deviceProfile: 'chrome',
+        },
+      });
+    };
+    const statusRes = await app.fetch(
+      new Request('https://morrow.test/api/secondary-bot/status', {
+        headers: authHeaders(admin.token),
+      }),
+      lockedEnv
+    );
+    assert.equal(statusRes.status, 200);
+    assert.deepEqual(seen, ['https://locked.example.test/status']);
   });
 
   it('proxies login-qr, poll-status, groups, logout, trigger, send, unsend and enforces admin auth', async () => {
@@ -354,7 +529,7 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
 
     // Auth guards
     const qrAnon = await app.fetch(
-      new Request('https://morrow.test/api/secondary-bot/login-qr'),
+      new Request('https://morrow.test/api/secondary-bot/login-qr', { method: 'POST' }),
       env
     );
     assert.equal(qrAnon.status, 401);
@@ -368,13 +543,23 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
     );
     assert.equal(sendStudent.status, 403);
 
+    const qrGetRes = await app.fetch(
+      new Request('https://morrow.test/api/secondary-bot/login-qr', {
+        headers: authHeaders(admin.token),
+      }),
+      env
+    );
+    assert.equal(qrGetRes.status, 404);
+
     const qrRes = await app.fetch(
       new Request('https://morrow.test/api/secondary-bot/login-qr?force=1', {
+        method: 'POST',
         headers: authHeaders(admin.token),
       }),
       env
     );
     assert.equal(qrRes.status, 200);
+    assert.equal(qrRes.headers.get('cache-control')?.includes('no-store'), true);
     const qrJson = SecondaryBotQrResponseSchema.parse(await qrRes.json());
     assert.equal(qrJson.data.status, 'waiting_scan');
     assert.equal(qrJson.data.pin, '1234');
@@ -409,6 +594,16 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
     const logoutJson = await logoutRes.json();
     assert.equal(SecondaryBotLogoutResponseSchema.parse(logoutJson).data.success, true);
     assert.equal(JSON.stringify(logoutJson).includes(BRIDGE_TOKEN), false);
+    assert.ok(
+      db.tables.audit_logs.some(
+        (row) => row.action === 'secondary_bot_login_qr' && row.actor_user_id === 'U_ADMIN_SEC_1'
+      )
+    );
+    assert.ok(
+      db.tables.audit_logs.some(
+        (row) => row.action === 'secondary_bot_logout' && row.actor_user_id === 'U_ADMIN_SEC_1'
+      )
+    );
 
     const triggerRes = await app.fetch(
       new Request('https://morrow.test/api/secondary-bot/trigger', {
@@ -422,6 +617,13 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
     const triggerJson = SecondaryBotTriggerResponseSchema.parse(await triggerRes.json());
     assert.equal(triggerJson.data.target, 'C_SEC_GROUP');
     assert.equal(triggerJson.data.messageId, 'msg_trigger_1');
+    const triggerAudit = db.tables.audit_logs.find(
+      (row) => row.action === 'secondary_bot_trigger'
+    );
+    assert.ok(triggerAudit);
+    assert.equal(triggerAudit.actor_user_id, 'U_ADMIN_SEC_1');
+    assert.equal(triggerAudit.target, 'C_SEC_GROUP');
+    assert.deepEqual(JSON.parse(triggerAudit.detail), { skipped: false });
 
     const sendRes = await app.fetch(
       new Request('https://morrow.test/api/secondary-bot/send', {
@@ -439,6 +641,13 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
     const sendJson = SecondaryBotSendResponseSchema.parse(await sendRes.json());
     assert.equal(sendJson.data.messageId, 'msg_send_1');
     assert.equal(sendJson.data.deduplicated, false);
+    const sendAudit = db.tables.audit_logs.find((row) => row.action === 'secondary_bot_send');
+    assert.ok(sendAudit);
+    assert.equal(sendAudit.actor_user_id, 'U_ADMIN_SEC_1');
+    assert.equal(sendAudit.target, 'C_SEC_GROUP');
+    assert.deepEqual(JSON.parse(sendAudit.detail), { messageLength: 2, unsendAfterMs: 3000 });
+    // Audit never stores the message content itself.
+    assert.equal(String(sendAudit.detail).includes('測試'), false);
 
     const unsendRes = await app.fetch(
       new Request('https://morrow.test/api/secondary-bot/unsend', {
@@ -451,8 +660,15 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
     assert.equal(unsendRes.status, 200);
     const unsendJson = SecondaryBotUnsendResponseSchema.parse(await unsendRes.json());
     assert.equal(unsendJson.data.unsent, true);
+    const unsendAudit = db.tables.audit_logs.find(
+      (row) => row.action === 'secondary_bot_unsend'
+    );
+    assert.ok(unsendAudit);
+    assert.equal(unsendAudit.actor_user_id, 'U_ADMIN_SEC_1');
+    assert.equal(unsendAudit.target, 'msg_send_1');
 
     const qrCall = calls.find((c) => c.pathname === '/login-qr');
+    assert.equal(qrCall.method, 'POST');
     assert.deepEqual(qrCall.body, { force: true });
     const triggerCall = calls.find((c) => c.pathname === '/trigger');
     assert.deepEqual(triggerCall.body, { target: 'C_SEC_GROUP', force: true });
@@ -505,6 +721,11 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
     assert.equal(skipRes.status, 400);
     const skipJson = await skipRes.json();
     assert.equal(skipJson.code, 'SECONDARY_BOT_SKIPPED');
+    // Failed / skipped trigger attempts are not audited as successful triggers.
+    assert.equal(
+      db.tables.audit_logs.filter((row) => row.action === 'secondary_bot_trigger').length,
+      0
+    );
 
     db.tables.settings.set('secondary_bot_enabled', '0');
     invalidateSettingsCache();
@@ -831,5 +1052,174 @@ describe('server/bridge-server.js', () => {
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
+  });
+
+  it('returns 429 after too many unauthorized attempts from the same client', async () => {
+    const server = createBridgeServer({
+      token: BRIDGE_TOKEN,
+      bot: {},
+      logger: { log() {}, error() {} },
+      getSetting: async () => null,
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    const base = `http://127.0.0.1:${address.port}`;
+    try {
+      for (let i = 0; i < 20; i += 1) {
+        const res = await fetch(`${base}/status`, {
+          headers: { Authorization: 'Bearer wrong-token' },
+        });
+        assert.equal(res.status, 401, `attempt ${i + 1} should be 401`);
+        await res.arrayBuffer();
+      }
+      const limited = await fetch(`${base}/status`, {
+        headers: { Authorization: 'Bearer wrong-token' },
+      });
+      assert.equal(limited.status, 429);
+      const retryAfter = limited.headers.get('retry-after');
+      assert.ok(retryAfter && Number(retryAfter) >= 1);
+      const body = await limited.json();
+      assert.equal(body.success, false);
+      assert.equal(body.code, 'RATE_LIMITED');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('blocks state-changing routes with 403 when secondary_bot_enabled is explicitly 0', async () => {
+    const bot = {
+      async sendViaSecondaryBot() {
+        throw new Error('should not be called when disabled');
+      },
+    };
+    const server = createBridgeServer({
+      token: BRIDGE_TOKEN,
+      bot,
+      logger: { log() {}, error() {} },
+      getSetting: async (key) => (key === 'secondary_bot_enabled' ? '0' : null),
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    const base = `http://127.0.0.1:${address.port}`;
+    try {
+      const health = await fetch(`${base}/health`, {
+        headers: { Authorization: `Bearer ${BRIDGE_TOKEN}` },
+      });
+      assert.equal(health.status, 200);
+      await health.arrayBuffer();
+
+      const send = await fetch(`${base}/send`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${BRIDGE_TOKEN}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ message: 'hi' }),
+      });
+      assert.equal(send.status, 403);
+      const body = await send.json();
+      assert.equal(body.success, false);
+      assert.equal(body.code, 'SECONDARY_BOT_DISABLED');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('fails closed (403) and logs when reading the local setting throws', async () => {
+    const bot = {
+      async sendViaSecondaryBot() {
+        throw new Error('should not be called when the setting read fails');
+      },
+    };
+    const logs = [];
+    const server = createBridgeServer({
+      token: BRIDGE_TOKEN,
+      bot,
+      logger: {
+        log(line) {
+          logs.push(String(line));
+        },
+        error(line) {
+          logs.push(String(line));
+        },
+      },
+      getSetting: async () => {
+        throw new Error('sqlite unavailable');
+      },
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    const base = `http://127.0.0.1:${address.port}`;
+    try {
+      const health = await fetch(`${base}/health`, {
+        headers: { Authorization: `Bearer ${BRIDGE_TOKEN}` },
+      });
+      assert.equal(health.status, 200);
+      await health.arrayBuffer();
+
+      const send = await fetch(`${base}/send`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${BRIDGE_TOKEN}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ message: 'hi' }),
+      });
+      assert.equal(send.status, 403);
+      const body = await send.json();
+      assert.equal(body.success, false);
+      assert.equal(body.code, 'SECONDARY_BOT_DISABLED');
+      assert.ok(
+        logs.some((line) => line.includes('sqlite unavailable')),
+        'setting read error should be logged'
+      );
+      assert.equal(logs.some((line) => line.includes(BRIDGE_TOKEN)), false);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('only trusts cf-connecting-ip from loopback peers and keeps the 128-char cap', () => {
+    const { getClientIp } = bridgeServerModule;
+    // Non-loopback peers cannot spoof the Cloudflare client IP header.
+    assert.equal(
+      getClientIp({
+        headers: { 'cf-connecting-ip': '198.51.100.7' },
+        socket: { remoteAddress: '203.0.113.9' },
+      }),
+      '203.0.113.9'
+    );
+    assert.equal(
+      getClientIp({
+        headers: { 'cf-connecting-ip': '198.51.100.7' },
+        socket: { remoteAddress: '10.0.0.5' },
+      }),
+      '10.0.0.5'
+    );
+    // Loopback peers (local tunnel) may supply the header.
+    for (const remoteAddress of ['127.0.0.1', '::1', '::ffff:127.0.0.1']) {
+      assert.equal(
+        getClientIp({
+          headers: { 'cf-connecting-ip': '198.51.100.7' },
+          socket: { remoteAddress },
+        }),
+        '198.51.100.7',
+        `loopback peer ${remoteAddress} should trust cf-connecting-ip`
+      );
+    }
+    assert.equal(
+      getClientIp({
+        headers: { 'cf-connecting-ip': 'x'.repeat(300) },
+        socket: { remoteAddress: '127.0.0.1' },
+      }).length,
+      128
+    );
+    assert.equal(
+      getClientIp({
+        headers: { 'cf-connecting-ip': '198.51.100.7' },
+        socket: { remoteAddress: '' },
+      }),
+      'unknown'
+    );
   });
 });

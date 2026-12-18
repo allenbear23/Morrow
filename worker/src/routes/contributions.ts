@@ -39,6 +39,7 @@ export function createContributionRoutes(): Hono<AppEnv> {
   });
 
   router.post('/api/contributions/revoke', writeLimiter, requireAuth, async (c) => {
+    c.header('Cache-Control', 'no-store');
     const parsed = await parseJsonBody(c, RevokeContributionRequestSchema);
     if (!parsed.ok) return parsed.response;
 

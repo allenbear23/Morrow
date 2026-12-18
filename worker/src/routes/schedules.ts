@@ -10,7 +10,7 @@ import {
   listSchedules,
   updateSchedule,
 } from '../db/repositories.ts';
-import { createRateLimiter, requireAdmin, type AppEnv } from '../security.ts';
+import { createRateLimiter, requireAdmin, requireAuth, type AppEnv } from '../security.ts';
 import { parseJsonBody } from './validate.ts';
 
 export function createScheduleRoutes(): Hono<AppEnv> {
@@ -22,7 +22,8 @@ export function createScheduleRoutes(): Hono<AppEnv> {
     message: '資料變更操作過於頻繁，請稍後再試',
   });
 
-  router.get('/api/schedules', async (c) => {
+  router.get('/api/schedules', requireAuth, async (c) => {
+    c.header('Cache-Control', 'no-store');
     const rawDow = c.req.query('day_of_week');
     let dayOfWeek: number | null = null;
     if (rawDow !== undefined && rawDow !== '') {

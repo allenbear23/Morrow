@@ -2,10 +2,11 @@
 // Worker never imports @evex-dev/linejs or runs LINE polling: it only calls the
 // bridge over HTTP with a bearer token read from the SECONDARY_BOT_TOKEN secret.
 
-import type {
-  SecondaryBotGroup,
-  SecondaryBotQrState,
-  SecondaryBotSendRequest,
+import {
+  isPublicHttpsUrl,
+  type SecondaryBotGroup,
+  type SecondaryBotQrState,
+  type SecondaryBotSendRequest,
 } from '../../../shared/contracts.ts';
 import { getSettings } from '../db/repositories.ts';
 import { readEnvString, type WorkerEnv } from '../env.ts';
@@ -15,6 +16,9 @@ export const BRIDGE_TIMEOUTS = {
   loginQr: 12_000,
   default: 10_000,
 } as const;
+
+/** Maximum bridge response body we are willing to buffer. */
+export const MAX_BRIDGE_RESPONSE_BYTES = 256 * 1024;
 
 const QR_STATUSES: readonly string[] = [
   'idle',
@@ -32,6 +36,7 @@ export interface SecondaryBotConfig {
   readonly bridgeUrl: string;
   readonly bridgeUrlRaw: string;
   readonly bridgeUrlInvalid: boolean;
+  readonly bridgeUrlEnvLocked: boolean;
   readonly token: string;
   readonly tokenConfigured: boolean;
   readonly ready: boolean;
@@ -77,15 +82,13 @@ export interface BridgeSendResult {
   readonly deduplicated: boolean;
 }
 
-/** Normalize and validate an admin-supplied bridge base URL (http/https only, no credentials). */
+/** Normalize and validate an admin-supplied bridge base URL (public https only, no credentials). */
 export function normalizeBridgeBaseUrl(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
+  if (!isPublicHttpsUrl(trimmed)) return null;
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    if (!parsed.hostname) return null;
-    if (parsed.username || parsed.password) return null;
     const path = parsed.pathname.replace(/\/+$/, '');
     return `${parsed.origin}${path}`;
   } catch {
@@ -111,9 +114,12 @@ export async function resolveSecondaryBotConfig(env: WorkerEnv): Promise<Seconda
   const mainTarget = (settings.line_group_id ?? '').trim();
   const targetGroupId = configuredTarget || mainTarget || null;
 
-  const rawUrl = (
-    (settings.secondary_bot_url ?? '').trim() || readEnvString(env, 'SECONDARY_BOT_URL')
-  ).trim();
+  // Environment variable explicitly wins over the D1 setting; when set, the URL is
+  // locked from admin edits (enforced in PATCH /api/secondary-bot/settings).
+  const envBridgeUrl = readEnvString(env, 'SECONDARY_BOT_URL');
+  const dbBridgeUrl = (settings.secondary_bot_url ?? '').trim();
+  const rawUrl = envBridgeUrl || dbBridgeUrl;
+  const bridgeUrlEnvLocked = Boolean(envBridgeUrl);
   const normalizedUrl = normalizeBridgeBaseUrl(rawUrl);
   const bridgeUrl = normalizedUrl ?? '';
   const token = readEnvString(env, 'SECONDARY_BOT_TOKEN');
@@ -126,6 +132,7 @@ export async function resolveSecondaryBotConfig(env: WorkerEnv): Promise<Seconda
     bridgeUrl,
     bridgeUrlRaw: rawUrl,
     bridgeUrlInvalid: Boolean(rawUrl && !normalizedUrl),
+    bridgeUrlEnvLocked,
     token,
     tokenConfigured,
     ready: enabled && Boolean(bridgeUrl) && tokenConfigured,
@@ -256,6 +263,75 @@ function bridgeError(
   return { ok: false, code, error, reason };
 }
 
+type BoundedReadResult =
+  | { readonly ok: true; readonly text: string }
+  | { readonly ok: false; readonly reason: 'too_large' | 'read' };
+
+/**
+ * Read a fetch Response body up to `limit` bytes. Checks Content-Length first and then
+ * streams with a hard byte cap so a hostile/buggy bridge cannot exhaust Worker memory.
+ */
+async function readResponseTextLimited(
+  resp: Response,
+  limit = MAX_BRIDGE_RESPONSE_BYTES
+): Promise<BoundedReadResult> {
+  const declaredHeader = resp.headers.get('content-length');
+  if (declaredHeader !== null) {
+    const declared = Number(declaredHeader);
+    if (Number.isFinite(declared) && declared > limit) {
+      try {
+        await resp.body?.cancel();
+      } catch {
+        /* ignore cancel failures */
+      }
+      return { ok: false, reason: 'too_large' };
+    }
+  }
+
+  if (!resp.body) {
+    try {
+      const text = await resp.text();
+      if (new TextEncoder().encode(text).byteLength > limit) {
+        return { ok: false, reason: 'too_large' };
+      }
+      return { ok: true, text };
+    } catch {
+      return { ok: false, reason: 'read' };
+    }
+  }
+
+  const reader = resp.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > limit) {
+        try {
+          await reader.cancel();
+        } catch {
+          /* ignore cancel failures */
+        }
+        return { ok: false, reason: 'too_large' };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { ok: false, reason: 'read' };
+  }
+
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, text: new TextDecoder().decode(merged) };
+}
+
 async function callBridge<T>(
   config: SecondaryBotConfig,
   method: 'GET' | 'POST',
@@ -279,10 +355,14 @@ async function callBridge<T>(
       Authorization: `Bearer ${config.token}`,
       Accept: 'application/json',
     };
-    const init: RequestInit = {
+    // Workers' RequestInit type omits `credentials`, but the runtime accepts it.
+    const init: RequestInit & { credentials: 'omit' } = {
       method,
       headers,
       signal: controller.signal,
+      // Never auto-follow redirects with the bearer token, and never attach ambient cookies.
+      redirect: 'error',
+      credentials: 'omit',
     };
     if (body !== undefined) {
       headers['Content-Type'] = 'application/json';
@@ -302,7 +382,17 @@ async function callBridge<T>(
       );
     }
 
-    const text = await resp.text().catch(() => '');
+    const read = await readResponseTextLimited(resp);
+    if (!read.ok) {
+      if (read.reason === 'too_large') {
+        return bridgeError('副帳號橋接服務回應內容過大', 'too_large');
+      }
+      if (controller.signal.aborted) {
+        return bridgeError('副帳號橋接服務回應逾時，請稍後再試', 'timeout');
+      }
+      return bridgeError('無法讀取副帳號橋接服務回應', 'read');
+    }
+    const text = read.text;
     let parsed: unknown = null;
     if (text.trim()) {
       try {

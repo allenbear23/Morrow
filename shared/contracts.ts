@@ -38,6 +38,57 @@ export const ApiErrorSchema = z.object({
 });
 export type ApiErrorResponse = z.infer<typeof ApiErrorSchema>;
 
+// Hostname-level SSRF defense for server-side fetches: rejects localhost,
+// internal-only suffixes and every IP literal (IPv4/IPv6, including the integer,
+// hex and octal forms the WHATWG URL parser normalizes to dotted-quad).
+// It cannot stop a DNS name from resolving to a private address at fetch time;
+// Workers egress controls remain the backstop for that case.
+function isPrivateHostname(hostname: string): boolean {
+  const host = hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
+  if (!host) return true;
+  // Any IPv6 literal (brackets stripped above): loopback, unspecified,
+  // IPv4-mapped/compatible, NAT64, 6to4, ULA/link-local/site-local/documentation.
+  if (host.includes(':')) return true;
+  // Every IPv4 dotted-quad literal, including CGNAT (100.64/10), 0.0.0.0,
+  // loopback, link-local and RFC1918 ranges.
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return true;
+  // Single-label names (`localhost`, `metadata`, `instance-data`, `kubernetes`, ...)
+  // are never valid public bridge targets.
+  if (!host.includes('.')) return true;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.svc') ||
+    host.endsWith('.localdomain') ||
+    host === 'home.arpa' ||
+    host.endsWith('.home.arpa') ||
+    host === 'lan' ||
+    host.endsWith('.lan')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/** HTTPS URL without credentials pointing at a public host (SSRF-safe for server-side fetches). */
+export function isPublicHttpsUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'https:') return false;
+    if (!parsed.hostname) return false;
+    if (parsed.username || parsed.password) return false;
+    if (isPrivateHostname(parsed.hostname)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Health
 // ---------------------------------------------------------------------------
@@ -98,7 +149,6 @@ export type AuthSessionRequest = z.infer<typeof AuthSessionRequestSchema>;
 
 export const AuthSessionResponseSchema = z.object({
   success: z.literal(true),
-  token: z.string().min(1),
   expiresAt: z.number().int().positive(),
   user: SessionUserSchema,
 });
@@ -106,12 +156,12 @@ export type AuthSessionResponse = z.infer<typeof AuthSessionResponseSchema>;
 
 export const AdminLoginRequestSchema = z.object({
   adminKey: z.string().min(1).max(256),
+  turnstileToken: z.string().max(2048).optional(),
 });
 export type AdminLoginRequest = z.infer<typeof AdminLoginRequestSchema>;
 
 export const AdminLoginResponseSchema = z.object({
   success: z.literal(true),
-  token: z.string().min(1),
   expiresAt: z.number().int().positive(),
   isAdmin: z.literal(true),
 });
@@ -367,6 +417,7 @@ export const PendingTaskRecordSchema = z.object({
   rawText: z.string(),
   createdAt: z.string(),
   expiresAt: z.number().int().positive(),
+  createdByUserId: z.string().nullable(),
 });
 export type PendingTaskRecord = z.infer<typeof PendingTaskRecordSchema>;
 
@@ -488,16 +539,22 @@ export const SettingsPayloadSchema = z.object({
 });
 export type SettingsPayload = z.infer<typeof SettingsPayloadSchema>;
 
+const OptionalSiteUrlSchema = z
+  .string()
+  .trim()
+  .max(256)
+  .refine((v) => v === '' || isPublicHttpsUrl(v), '網址必須為不含帳密的公開 https:// 網址');
+
 export const UpdateSettingsRequestSchema = z.object({
   remind_time: TimeHHMMSchema.optional(),
   is_active: z.union([z.boolean(), z.literal('0'), z.literal('1')]).optional(),
   line_group_id: z.string().trim().max(128).optional(),
   weather_enabled: z.union([z.boolean(), z.literal('0'), z.literal('1')]).optional(),
   weather_location: z.string().trim().min(1).max(40).optional(),
-  site_url: z.string().trim().max(256).optional(),
+  site_url: OptionalSiteUrlSchema.optional(),
   secondary_bot_enabled: z.union([z.boolean(), z.literal('0'), z.literal('1')]).optional(),
   secondary_bot_target: z.string().trim().max(128).optional(),
-  secondary_bot_url: z.string().trim().max(256).optional(),
+  secondary_bot_url: OptionalSiteUrlSchema.optional(),
 });
 export type UpdateSettingsRequest = z.infer<typeof UpdateSettingsRequestSchema>;
 
@@ -638,17 +695,14 @@ export type SendReminderResponse = z.infer<typeof SendReminderResponseSchema>;
 // Secondary Bot (External LINE account bridge, admin-only)
 // ---------------------------------------------------------------------------
 
-function isHttpUrl(value: string): boolean {
-  try {
-    const parsed = new URL(value);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-    if (!parsed.hostname) return false;
-    if (parsed.username || parsed.password) return false;
-    return true;
-  } catch {
-    return false;
-  }
-}
+const SecondaryBotBridgeUrlSchema = z
+  .string()
+  .trim()
+  .max(256)
+  .refine(
+    (value) => value === '' || isPublicHttpsUrl(value),
+    '橋接網址必須為不含帳密的公開 https:// 網址'
+  );
 
 export const SecondaryBotStatusValueSchema = z.enum([
   'connected',
@@ -676,6 +730,7 @@ export const SecondaryBotStatusResponseSchema = z
         connected: z.boolean(),
         targetGroupId: z.string().nullable(),
         bridgeUrlConfigured: z.boolean(),
+        bridgeUrlEnvLocked: z.boolean(),
         tokenConfigured: z.boolean(),
         user: SecondaryBotUserSchema.nullable(),
         loginStatus: z.string().nullable(),
@@ -687,15 +742,6 @@ export const SecondaryBotStatusResponseSchema = z
   })
   .strict();
 export type SecondaryBotStatusResponse = z.infer<typeof SecondaryBotStatusResponseSchema>;
-
-export const SecondaryBotBridgeUrlSchema = z
-  .string()
-  .trim()
-  .max(256)
-  .refine(
-    (value) => value === '' || isHttpUrl(value),
-    '橋接網址必須為 http:// 或 https:// 開頭的有效網址'
-  );
 
 export const SecondaryBotSettingsPatchSchema = z
   .object({

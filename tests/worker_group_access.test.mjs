@@ -47,6 +47,14 @@ function sessionsFor(db, userId) {
   return Array.from(db.tables.sessions.values()).filter((s) => s.user_id === userId);
 }
 
+function addDbAdmin(db, userId) {
+  db.tables.admin_users.set(userId, {
+    user_id: userId,
+    user_name: '',
+    created_at: new Date().toISOString(),
+  });
+}
+
 describe('LINE class-group access control', () => {
   let db;
   let env;
@@ -234,6 +242,7 @@ describe('LINE class-group access control', () => {
       displayName: 'Student',
       isAdmin: false,
     });
+    addDbAdmin(db, 'U_SESSION_ADMIN');
     const admin = await createSession(env, {
       userId: 'U_SESSION_ADMIN',
       displayName: 'Admin',
@@ -332,23 +341,54 @@ describe('LINE class-group access control', () => {
       displayName: 'Joined Student',
       isAdmin: false,
     });
-    const admin = await createSession(env, {
-      userId: 'U_JOINED_1',
-      displayName: 'Joined Admin',
+    // A DB admin's session is revoked on memberLeft, while env-managed admins
+    // (ADMIN_USER_IDS) keep their sessions.
+    addDbAdmin(db, 'U_JOINED_ADMIN');
+    await upsertLineGroupMember(env, CLASS_GROUP, 'U_JOINED_ADMIN');
+    const dbAdmin = await createSession(env, {
+      userId: 'U_JOINED_ADMIN',
+      displayName: 'Joined DB Admin',
+      isAdmin: true,
+    });
+    const envAdminEnv = makeEnv(db, { ADMIN_USER_IDS: 'U_JOINED_ENV_ADMIN' });
+    await upsertLineGroupMember(env, CLASS_GROUP, 'U_JOINED_ENV_ADMIN');
+    const envAdmin = await createSession(envAdminEnv, {
+      userId: 'U_JOINED_ENV_ADMIN',
+      displayName: 'Joined Env Admin',
       isAdmin: true,
     });
 
-    const leftRes = await webhook([
-      {
-        type: 'memberLeft',
-        source: { type: 'group', groupId: CLASS_GROUP },
-        left: { members: [{ type: 'user', userId: 'U_JOINED_1' }] },
-      },
-    ]);
+    const leftBody = JSON.stringify({
+      events: [
+        {
+          type: 'memberLeft',
+          source: { type: 'group', groupId: CLASS_GROUP },
+          left: {
+            members: [
+              { type: 'user', userId: 'U_JOINED_1' },
+              { type: 'user', userId: 'U_JOINED_ADMIN' },
+              { type: 'user', userId: 'U_JOINED_ENV_ADMIN' },
+            ],
+          },
+        },
+      ],
+    });
+    const leftRes = await app.fetch(
+      new Request('https://morrow.test/api/webhook', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-line-signature': lineSignature(leftBody, envAdminEnv.LINE_CHANNEL_SECRET),
+        },
+        body: leftBody,
+      }),
+      envAdminEnv
+    );
     assert.equal(leftRes.status, 200);
     assert.equal(await isActiveGroupMember(env, CLASS_GROUP, 'U_JOINED_1'), false);
     assert.equal(db.tables.sessions.has(student.token), false);
-    assert.equal(db.tables.sessions.has(admin.token), true);
+    assert.equal(db.tables.sessions.has(dbAdmin.token), false);
+    assert.equal(db.tables.sessions.has(envAdmin.token), true);
 
     const denied = await app.fetch(
       new Request('https://morrow.test/api/todos', {
@@ -357,5 +397,19 @@ describe('LINE class-group access control', () => {
       env
     );
     assert.equal(denied.status, 401);
+    const dbAdminDenied = await app.fetch(
+      new Request('https://morrow.test/api/todos', {
+        headers: { Authorization: `Bearer ${dbAdmin.token}` },
+      }),
+      env
+    );
+    assert.equal(dbAdminDenied.status, 401);
+    const envAdminAllowed = await app.fetch(
+      new Request('https://morrow.test/api/todos', {
+        headers: { Authorization: `Bearer ${envAdmin.token}` },
+      }),
+      envAdminEnv
+    );
+    assert.equal(envAdminAllowed.status, 200);
   });
 });

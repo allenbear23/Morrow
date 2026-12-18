@@ -1,5 +1,6 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { createApp } from '../worker/src/index.ts';
 import { createSession } from '../worker/src/security.ts';
 import {
@@ -11,6 +12,8 @@ import {
 } from '../worker/src/db/repositories.ts';
 import { clearIsolateCache } from '../worker/src/db/cache.ts';
 import { runScheduledCron } from '../worker/src/services/cron.ts';
+import { deleteTasksFromTodos } from '../worker/src/services/aiParser.ts';
+import { recordAuditLog } from '../worker/src/services/auditLog.ts';
 import { createSeatReminder, getSeatReminderById } from '../worker/src/services/seatReminders.ts';
 import {
   HealthResponseSchema,
@@ -217,6 +220,7 @@ describe('worker routes, contributions, caching, assets & cron', () => {
     await createPendingTask(env, {
       id: 'pt_confirm_1',
       rawText: '明天第三節數學小考',
+      createdByUserId: 'U_CAROL_003',
       tasks: [
         {
           date: '2026-09-01',
@@ -276,6 +280,7 @@ describe('worker routes, contributions, caching, assets & cron', () => {
     await createPendingTask(env, {
       id: 'pt_cancel_1',
       rawText: 'cancel me',
+      createdByUserId: 'U_CAROL_003',
       tasks: [],
     });
     const cancelRes = await app.fetch(
@@ -309,6 +314,7 @@ describe('worker routes, contributions, caching, assets & cron', () => {
     await createPendingTask(env, {
       id: 'pt_spoof_1',
       rawText: '明天帶課本',
+      createdByUserId: 'U_DANA_004',
       tasks: [
         {
           date: '2026-09-01',
@@ -409,9 +415,22 @@ describe('worker routes, contributions, caching, assets & cron', () => {
     assert.equal(items[0].author.displayName, 'Dana');
     assert.equal(items[0].author.seatNumber, 9);
 
-    // Public non-personal endpoints stay reachable without login.
-    const schedulesRes = await app.fetch(new Request('https://morrow.test/api/schedules'), env);
+    // Public non-personal endpoints stay reachable without login; schedules requires login too.
+    const anonSchedulesRes = await app.fetch(
+      new Request('https://morrow.test/api/schedules'),
+      env
+    );
+    assert.equal(anonSchedulesRes.status, 401);
+    assert.equal(anonSchedulesRes.headers.get('Cache-Control'), 'no-store');
+
+    const schedulesRes = await app.fetch(
+      new Request('https://morrow.test/api/schedules', {
+        headers: { Authorization: `Bearer ${student.token}` },
+      }),
+      env
+    );
     assert.equal(schedulesRes.status, 200);
+    assert.equal(schedulesRes.headers.get('Cache-Control'), 'no-store');
   });
 
   it('returns secondary-bot status reading non-secret D1 flag without leaking secrets', async () => {
@@ -602,12 +621,1147 @@ describe('worker routes, contributions, caching, assets & cron', () => {
     const json = await res.json();
     assert.equal(json.success, true);
     assert.equal(json.data.pushSent, false);
-    assert.match(json.data.pushError, /429/);
+    assert.equal(json.data.pushError, null);
+    assert.equal(JSON.stringify(json).includes('429'), false);
+    assert.equal(JSON.stringify(json).includes('monthly limit'), false);
     assert.match(json.message, /已排定號碼/);
     assert.match(json.message, /LINE 推播失敗/);
+    // Push error details stay server-side; the client message is generic.
+    assert.match(json.message, /請稍後再試/);
+    assert.equal(json.message.includes('429'), false);
+    assert.equal(json.message.includes('monthly limit'), false);
 
     const after = await getSeatReminderById(env, created.id);
     assert.deepEqual(after?.current_state.last_assigned, [3]);
     assert.equal(after?.next_seat, 4);
+  });
+
+  it('protects others todos from non-admin bulk overwrite/delete while allowing own edits and admin replace', async () => {
+    const alice = await createClassStudent({
+      userId: 'U_TODO_ALICE_001',
+      displayName: 'AliceTodo',
+      seatNumber: 11,
+    });
+    const bob = await createClassStudent({
+      userId: 'U_TODO_BOB_002',
+      displayName: 'BobTodo',
+      seatNumber: 12,
+    });
+    const admin = await createSession(env, {
+      userId: 'admin_todo_003',
+      displayName: 'AdminTodo',
+      isAdmin: true,
+    });
+
+    const postTodos = (token, todos, query = '') =>
+      app.fetch(
+        new Request(`https://morrow.test/api/todos${query}`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ todos }),
+        }),
+        env
+      );
+    const readStoredTodos = () => JSON.parse(db.tables.todos.get('all'));
+
+    const SLOT = 'w1_1-1';
+    const aliceItem = {
+      text: '[考試] 化學小考',
+      category: 'exam',
+      done: false,
+      createdAt: '2026-09-01T01:00:00.000Z',
+    };
+    assert.equal((await postTodos(alice.token, { [SLOT]: [aliceItem] })).status, 200);
+    let items = Object.values(readStoredTodos()).flat();
+    assert.equal(items.length, 1);
+    assert.equal(items[0].author.userId, 'U_TODO_ALICE_001');
+
+    // Bob omits Alice's item and adds his own: Alice's item must survive.
+    const bobItem = {
+      text: '[作業] 數學習作',
+      category: 'homework',
+      done: false,
+      createdAt: '2026-09-01T02:00:00.000Z',
+    };
+    assert.equal((await postTodos(bob.token, { [SLOT]: [bobItem] })).status, 200);
+    items = Object.values(readStoredTodos()).flat();
+    assert.equal(items.length, 2);
+    const storedAlice = items.find((i) => i.createdAt === aliceItem.createdAt);
+    const storedBob = items.find((i) => i.createdAt === bobItem.createdAt);
+    assert.ok(storedAlice);
+    assert.ok(storedBob);
+    assert.equal(storedAlice.text, aliceItem.text);
+    assert.equal(storedAlice.author.userId, 'U_TODO_ALICE_001');
+    assert.equal(storedBob.author.userId, 'U_TODO_BOB_002');
+
+    // Bob alters Alice's item (same createdAt) and tries to re-author it.
+    assert.equal(
+      (
+        await postTodos(bob.token, {
+          [SLOT]: [
+            {
+              text: '被竄改的項目',
+              category: 'exam',
+              done: true,
+              author: { userId: 'U_TODO_BOB_002', displayName: 'BobTodo' },
+              createdAt: aliceItem.createdAt,
+            },
+            bobItem,
+          ],
+        })
+      ).status,
+      200
+    );
+    items = Object.values(readStoredTodos()).flat();
+    assert.equal(items.length, 2);
+    const afterTamperAlice = items.find((i) => i.createdAt === aliceItem.createdAt);
+    assert.ok(afterTamperAlice);
+    assert.equal(afterTamperAlice.text, aliceItem.text);
+    assert.equal(afterTamperAlice.done, false);
+    assert.equal(afterTamperAlice.author.userId, 'U_TODO_ALICE_001');
+
+    // Alice can edit her own item while Bob's item remains intact.
+    const editedAliceItem = { ...aliceItem, text: '[考試] 化學期末考', done: true };
+    assert.equal(
+      (await postTodos(alice.token, { [SLOT]: [editedAliceItem, bobItem] })).status,
+      200
+    );
+    items = Object.values(readStoredTodos()).flat();
+    const afterAliceEdit = items.find((i) => i.createdAt === aliceItem.createdAt);
+    assert.equal(afterAliceEdit?.text, '[考試] 化學期末考');
+    assert.equal(afterAliceEdit?.author.userId, 'U_TODO_ALICE_001');
+
+    // Alice can delete her own item; Bob's item is preserved.
+    assert.equal((await postTodos(alice.token, { [SLOT]: [bobItem] })).status, 200);
+    items = Object.values(readStoredTodos()).flat();
+    assert.equal(items.some((i) => i.createdAt === aliceItem.createdAt), false);
+    assert.ok(items.some((i) => i.createdAt === bobItem.createdAt));
+
+    // Bob adds another item and omits the original slot entirely: Alice's items survive.
+    const aliceSecond = {
+      text: '[考試] 英文小考',
+      category: 'exam',
+      done: false,
+      createdAt: '2026-09-01T04:00:00.000Z',
+    };
+    assert.equal(
+      (await postTodos(alice.token, { [SLOT]: [bobItem, aliceSecond] })).status,
+      200
+    );
+    const bobSecond = {
+      text: '[帶] 帶名牌',
+      category: 'bring',
+      done: false,
+      createdAt: '2026-09-01T03:00:00.000Z',
+    };
+    assert.equal(
+      (await postTodos(bob.token, { 'w1_1-2': [bobSecond] })).status,
+      200
+    );
+    items = Object.values(readStoredTodos()).flat();
+    assert.equal(items.length, 2);
+    assert.ok(items.some((i) => i.createdAt === aliceSecond.createdAt));
+    assert.ok(items.some((i) => i.createdAt === bobSecond.createdAt));
+
+    // Admin full replace can delete Alice's item.
+    const adminRes = await postTodos(admin.token, {
+      'w1_1-2': [bobSecond],
+    });
+    assert.equal(adminRes.status, 200);
+    items = Object.values(readStoredTodos()).flat();
+    assert.equal(items.some((i) => i.author?.userId === 'U_TODO_ALICE_001'), false);
+    assert.equal(items.length, 1);
+    assert.equal(items[0].createdAt, bobSecond.createdAt);
+  });
+
+  it('preserves legacy author-less todos from non-admin bulk overwrite/delete', async () => {
+    const student = await createClassStudent({
+      userId: 'U_TODO_LEGACY_001',
+      displayName: 'LegacyStudent',
+      seatNumber: 14,
+    });
+    const legacyItem = {
+      text: '舊資料項目',
+      category: 'other',
+      done: false,
+      author: null,
+      createdAt: '2026-08-01T00:00:00.000Z',
+    };
+    db.tables.todos.set('all', JSON.stringify({ legacy_slot: [legacyItem] }));
+
+    const res = await app.fetch(
+      new Request('https://morrow.test/api/todos', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${student.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          todos: {
+            'w1_1-1': [
+              {
+                text: '新項目',
+                category: 'other',
+                done: false,
+                createdAt: '2026-09-02T00:00:00.000Z',
+              },
+            ],
+          },
+        }),
+      }),
+      env
+    );
+    assert.equal(res.status, 200);
+    const stored = JSON.parse(db.tables.todos.get('all'));
+    assert.deepEqual(stored.legacy_slot, [legacyItem]);
+    assert.equal(stored['w1_1-1'].length, 1);
+    assert.equal(stored['w1_1-1'][0].author.userId, 'U_TODO_LEGACY_001');
+  });
+
+  it('rejects prototype-named todo slot keys with 400 instead of 500', async () => {
+    const student = await createClassStudent({
+      userId: 'U_TODO_PROTO_001',
+      displayName: 'ProtoStudent',
+      seatNumber: 19,
+    });
+    const admin = await createSession(env, {
+      userId: 'admin_todo_proto_002',
+      displayName: 'ProtoAdmin',
+      isAdmin: true,
+    });
+
+    // Seed an existing slot (authored by someone else) so the empty-store
+    // shortcut cannot swallow the request and the slot survives later merges.
+    const seedItem = {
+      text: '[考試] 既有項目',
+      category: 'exam',
+      done: false,
+      author: {
+        userId: 'U_TODO_PROTO_OTHER',
+        name: 'ProtoOther',
+        displayName: 'ProtoOther',
+        pictureUrl: '',
+        seatNumber: 30,
+      },
+      createdAt: '2026-09-01T00:00:00.000Z',
+    };
+    db.tables.todos.set('all', JSON.stringify({ 'w1_1-1': [seedItem] }));
+
+    const reservedKeys = [
+      'constructor',
+      '__proto__',
+      'prototype',
+      'toString',
+      'valueOf',
+      'hasOwnProperty',
+      'isPrototypeOf',
+      'propertyIsEnumerable',
+      'toLocaleString',
+    ];
+    for (const token of [student.token, admin.token]) {
+      for (const key of reservedKeys) {
+        const body = JSON.stringify({
+          todos: {
+            [key]: [
+              {
+                text: '惡意項目',
+                category: 'other',
+                done: false,
+                createdAt: '2026-09-02T00:00:00.000Z',
+              },
+            ],
+          },
+        });
+        const res = await app.fetch(
+          new Request('https://morrow.test/api/todos', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body,
+          }),
+          env
+        );
+        assert.equal(res.status, 400, `slot key "${key}" must be rejected with 400`);
+        const json = await res.json();
+        assert.equal(json.success, false);
+        assert.equal(json.code, 'VALIDATION_ERROR');
+        assert.equal(json.error, '課堂事項的欄位格式錯誤');
+      }
+    }
+
+    // Stored data is untouched by the rejected requests.
+    assert.deepEqual(JSON.parse(db.tables.todos.get('all')), { 'w1_1-1': [seedItem] });
+
+    // Normal slot keys keep working.
+    const okRes = await app.fetch(
+      new Request('https://morrow.test/api/todos', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${student.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          todos: {
+            'w1_2-3': [
+              {
+                text: '[作業] 正常項目',
+                category: 'homework',
+                done: false,
+                createdAt: '2026-09-03T00:00:00.000Z',
+              },
+            ],
+          },
+        }),
+      }),
+      env
+    );
+    assert.equal(okRes.status, 200);
+    const stored = JSON.parse(db.tables.todos.get('all'));
+    assert.equal(stored['w1_1-1'].length, 1);
+    assert.equal(stored['w1_2-3'].length, 1);
+    assert.equal(stored['w1_2-3'][0].author.userId, 'U_TODO_PROTO_001');
+  });
+
+  it('updates the caller own todo item when another item shares the same createdAt', async () => {
+    const student = await createClassStudent({
+      userId: 'U_TODO_AMB_001',
+      displayName: 'AmbStudent',
+      seatNumber: 20,
+    });
+    await createClassStudent({
+      userId: 'U_TODO_AMB_002',
+      displayName: 'AmbOther',
+      seatNumber: 21,
+    });
+    const sharedCreatedAt = '2026-09-05T01:00:00.000Z';
+    const otherItem = {
+      text: '[考試] 別人的項目',
+      category: 'exam',
+      done: false,
+      author: {
+        userId: 'U_TODO_AMB_002',
+        name: 'AmbOther',
+        displayName: 'AmbOther',
+        pictureUrl: '',
+        seatNumber: 21,
+      },
+      createdAt: sharedCreatedAt,
+    };
+    const ownItem = {
+      text: '[作業] 我的項目',
+      category: 'homework',
+      done: false,
+      author: {
+        userId: 'U_TODO_AMB_001',
+        name: 'AmbStudent',
+        displayName: 'AmbStudent',
+        pictureUrl: '',
+        seatNumber: 20,
+      },
+      createdAt: sharedCreatedAt,
+    };
+    // The other user's item is stored first so a naive first match would pick it.
+    db.tables.todos.set('all', JSON.stringify({ 'w1_1-1': [otherItem, ownItem] }));
+
+    const res = await app.fetch(
+      new Request('https://morrow.test/api/todos', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${student.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          todos: {
+            'w1_1-1': [
+              {
+                text: '[作業] 我改過的項目',
+                category: 'homework',
+                done: true,
+                createdAt: sharedCreatedAt,
+              },
+            ],
+          },
+        }),
+      }),
+      env
+    );
+    assert.equal(res.status, 200);
+    const storedItems = JSON.parse(db.tables.todos.get('all'))['w1_1-1'];
+    assert.equal(storedItems.length, 2);
+    const storedOwn = storedItems.find((i) => i.author?.userId === 'U_TODO_AMB_001');
+    const storedOther = storedItems.find((i) => i.author?.userId === 'U_TODO_AMB_002');
+    assert.ok(storedOwn);
+    assert.ok(storedOther);
+    assert.equal(storedOwn.text, '[作業] 我改過的項目');
+    assert.equal(storedOwn.done, true);
+    assert.equal(storedOwn.createdAt, sharedCreatedAt);
+    assert.equal(storedOther.text, otherItem.text);
+    assert.equal(storedOther.done, false);
+    assert.equal(storedOther.createdAt, sharedCreatedAt);
+  });
+
+  it('enforces pending-task ownership on get, confirm and cancel', async () => {
+    const owner = await createClassStudent({
+      userId: 'U_PT_OWNER_001',
+      displayName: 'Owner',
+      seatNumber: 7,
+    });
+    const other = await createClassStudent({
+      userId: 'U_PT_OTHER_002',
+      displayName: 'Other',
+      seatNumber: 8,
+    });
+    const admin = await createSession(env, {
+      userId: 'admin_pt_003',
+      displayName: 'Admin',
+      isAdmin: true,
+    });
+
+    await createPendingTask(env, {
+      id: 'pt_owner_only_1',
+      rawText: '明天帶課本',
+      createdByUserId: 'U_PT_OWNER_001',
+      tasks: [
+        {
+          date: '2026-09-01',
+          week: 1,
+          day_of_week: 2,
+          day_name: '星期二',
+          period: 2,
+          period_name: '第二節',
+          subject: '國文',
+          slot_key: '2-2',
+          category: 'bring',
+          category_tag: '[帶]',
+          content: '帶課本',
+          text: '帶課本',
+        },
+      ],
+    });
+
+    const otherGet = await app.fetch(
+      new Request('https://morrow.test/api/pending-task/pt_owner_only_1', {
+        headers: { Authorization: `Bearer ${other.token}` },
+      }),
+      env
+    );
+    assert.equal(otherGet.status, 404);
+
+    const otherConfirm = await app.fetch(
+      new Request('https://morrow.test/api/confirm-pending-task', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${other.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ taskId: 'pt_owner_only_1' }),
+      }),
+      env
+    );
+    assert.equal(otherConfirm.status, 404);
+
+    const otherCancel = await app.fetch(
+      new Request('https://morrow.test/api/cancel-pending-task', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${other.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ taskId: 'pt_owner_only_1' }),
+      }),
+      env
+    );
+    assert.equal(otherCancel.status, 404);
+
+    // Another user's attempts must not mutate or delete the pending task.
+    assert.equal(db.tables.pending_tasks.has('pt_owner_only_1'), true);
+    assert.equal(db.tables.todos.get('all'), '{}');
+
+    // Owner can read it and admins can inspect it.
+    const ownerGet = await app.fetch(
+      new Request('https://morrow.test/api/pending-task/pt_owner_only_1', {
+        headers: { Authorization: `Bearer ${owner.token}` },
+      }),
+      env
+    );
+    assert.equal(ownerGet.status, 200);
+    const ownerJson = await ownerGet.json();
+    assert.equal(ownerJson.data.createdByUserId, 'U_PT_OWNER_001');
+
+    const adminGet = await app.fetch(
+      new Request('https://morrow.test/api/pending-task/pt_owner_only_1', {
+        headers: { Authorization: `Bearer ${admin.token}` },
+      }),
+      env
+    );
+    assert.equal(adminGet.status, 200);
+
+    // Owner can cancel their own task.
+    const ownerCancel = await app.fetch(
+      new Request('https://morrow.test/api/cancel-pending-task', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${owner.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ taskId: 'pt_owner_only_1' }),
+      }),
+      env
+    );
+    assert.equal(ownerCancel.status, 200);
+    assert.equal(db.tables.pending_tasks.has('pt_owner_only_1'), false);
+  });
+
+  it('persists webhook event replay protection and rejects oversized payloads', async () => {
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+    const signedWebhook = (events) => {
+      const body = JSON.stringify({ events });
+      const signature = crypto
+        .createHmac('sha256', env.LINE_CHANNEL_SECRET)
+        .update(body)
+        .digest('base64');
+      return new Request('https://morrow.test/api/webhook', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-line-signature': signature,
+        },
+        body,
+      });
+    };
+
+    const firstRes = await app.fetch(
+      signedWebhook([
+        {
+          webhookEventId: 'evt_replay_001',
+          type: 'memberJoined',
+          source: { type: 'group', groupId: CLASS_GROUP },
+          joined: { members: [{ type: 'user', userId: 'U_REPLAY_1' }] },
+        },
+      ]),
+      env
+    );
+    assert.equal(firstRes.status, 200);
+    assert.equal(db.tables.line_group_members.has(`${CLASS_GROUP}\u0000U_REPLAY_1`), true);
+
+    // Same webhookEventId with a different payload is ignored.
+    const duplicateRes = await app.fetch(
+      signedWebhook([
+        {
+          webhookEventId: 'evt_replay_001',
+          type: 'memberJoined',
+          source: { type: 'group', groupId: CLASS_GROUP },
+          joined: { members: [{ type: 'user', userId: 'U_REPLAY_2' }] },
+        },
+      ]),
+      env
+    );
+    assert.equal(duplicateRes.status, 200);
+    assert.equal(db.tables.webhook_events.size, 1);
+    assert.equal(
+      db.tables.line_group_members.has(`${CLASS_GROUP}\u0000U_REPLAY_2`),
+      false
+    );
+
+    // A fresh event id is processed normally.
+    const freshRes = await app.fetch(
+      signedWebhook([
+        {
+          webhookEventId: 'evt_replay_002',
+          type: 'memberJoined',
+          source: { type: 'group', groupId: CLASS_GROUP },
+          joined: { members: [{ type: 'user', userId: 'U_REPLAY_2' }] },
+        },
+      ]),
+      env
+    );
+    assert.equal(freshRes.status, 200);
+    assert.equal(db.tables.webhook_events.size, 2);
+    assert.equal(db.tables.line_group_members.has(`${CLASS_GROUP}\u0000U_REPLAY_2`), true);
+
+    // Oversized Content-Length is rejected with 413 before reading the body.
+    const largeHeaderRes = await app.fetch(
+      new Request('https://morrow.test/api/webhook', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'content-length': String(1_048_576 + 1),
+          'x-line-signature': 'ignored',
+        },
+        body: '{}',
+      }),
+      env
+    );
+    assert.equal(largeHeaderRes.status, 413);
+    assert.equal((await largeHeaderRes.json()).code, 'PAYLOAD_TOO_LARGE');
+
+    // Streaming body over the 1 MiB limit is also rejected with 413.
+    const largeBodyRes = await app.fetch(
+      new Request('https://morrow.test/api/webhook', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-line-signature': 'ignored',
+        },
+        body: 'x'.repeat(1_048_576 + 1),
+      }),
+      env
+    );
+    assert.equal(largeBodyRes.status, 413);
+    assert.equal((await largeBodyRes.json()).code, 'PAYLOAD_TOO_LARGE');
+  });
+
+  it('records admin audit logs, sets no-store on admin GETs, and enforces env-locked bridge URL', async () => {
+    const admin = await createSession(env, {
+      userId: 'admin_audit_001',
+      displayName: 'AdminAudit',
+      isAdmin: true,
+    });
+    await createClassStudent({
+      userId: 'U_STUDENT_AUDIT_002',
+      displayName: 'StudentAudit',
+      seatNumber: 21,
+    });
+
+    globalThis.fetch = async (url) => {
+      const href = String(url);
+      if (href.includes('api.line.me/v2/bot/message/quota/consumption')) {
+        return new Response(JSON.stringify({ totalUsage: 10 }), { status: 200 });
+      }
+      if (href.includes('api.line.me/v2/bot/message/quota')) {
+        return new Response(JSON.stringify({ type: 'limited', value: 1000 }), { status: 200 });
+      }
+      if (href.includes('api.line.me')) {
+        return new Response(JSON.stringify({}), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          daily: {
+            time: ['2026-09-29'],
+            weather_code: [1],
+            temperature_2m_max: [28],
+            temperature_2m_min: [22],
+            precipitation_probability_max: [10],
+          },
+        }),
+        { status: 200 }
+      );
+    };
+
+    const adminHeaders = {
+      Authorization: `Bearer ${admin.token}`,
+      'Content-Type': 'application/json',
+    };
+
+    // Settings update is audited with key names only (never values).
+    const settingsRes = await app.fetch(
+      new Request('https://morrow.test/api/settings', {
+        method: 'POST',
+        headers: adminHeaders,
+        body: JSON.stringify({ weather_location: '新北市', remind_time: '19:30' }),
+      }),
+      env
+    );
+    assert.equal(settingsRes.status, 200);
+    const settingsAudit = db.tables.audit_logs.find((l) => l.action === 'settings_update');
+    assert.ok(settingsAudit);
+    assert.equal(settingsAudit.actor_user_id, 'admin_audit_001');
+    assert.equal(settingsAudit.target, 'settings');
+    const settingsDetail = JSON.parse(settingsAudit.detail);
+    assert.deepEqual([...settingsDetail.keys].sort(), ['remind_time', 'weather_location']);
+    assert.equal(settingsAudit.detail.includes('新北市'), false);
+    assert.equal(settingsAudit.detail.includes('19:30'), false);
+
+    // Contract validation rejects non-https site_url.
+    const badSiteRes = await app.fetch(
+      new Request('https://morrow.test/api/settings', {
+        method: 'POST',
+        headers: adminHeaders,
+        body: JSON.stringify({ site_url: 'http://insecure.example.test' }),
+      }),
+      env
+    );
+    assert.equal(badSiteRes.status, 400);
+    assert.equal((await badSiteRes.json()).code, 'VALIDATION_ERROR');
+
+    // Env-locked bridge URL cannot be changed via the settings API.
+    const lockedEnv = makeEnv(db, { SECONDARY_BOT_URL: 'https://env-bridge.example.test' });
+    const auditCountBeforeLock = db.tables.audit_logs.length;
+    const lockedRes = await app.fetch(
+      new Request('https://morrow.test/api/settings', {
+        method: 'POST',
+        headers: adminHeaders,
+        body: JSON.stringify({ secondary_bot_url: 'https://new-bridge.example.test' }),
+      }),
+      lockedEnv
+    );
+    assert.equal(lockedRes.status, 400);
+    assert.equal((await lockedRes.json()).code, 'BRIDGE_URL_ENV_LOCKED');
+    assert.equal(db.tables.settings.get('secondary_bot_url'), '');
+    assert.equal(db.tables.audit_logs.length, auditCountBeforeLock);
+
+    // User admin toggle & delete are audited.
+    const toggleRes = await app.fetch(
+      new Request('https://morrow.test/api/users/U_STUDENT_AUDIT_002/admin', {
+        method: 'POST',
+        headers: adminHeaders,
+        body: JSON.stringify({ isAdmin: true }),
+      }),
+      env
+    );
+    assert.equal(toggleRes.status, 200);
+    const toggleAudit = db.tables.audit_logs.find((l) => l.action === 'set_user_admin');
+    assert.ok(toggleAudit);
+    assert.equal(toggleAudit.target, 'U_STUDENT_AUDIT_002');
+    assert.deepEqual(JSON.parse(toggleAudit.detail), { isAdmin: true });
+
+    const deleteRes = await app.fetch(
+      new Request('https://morrow.test/api/users/U_STUDENT_AUDIT_002', {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${admin.token}` },
+      }),
+      env
+    );
+    assert.equal(deleteRes.status, 200);
+    const deleteAudit = db.tables.audit_logs.find((l) => l.action === 'delete_user');
+    assert.ok(deleteAudit);
+    assert.equal(deleteAudit.target, 'U_STUDENT_AUDIT_002');
+
+    // Reminder send is audited with requested target info.
+    const sendRes = await app.fetch(
+      new Request('https://morrow.test/api/reminder/send', {
+        method: 'POST',
+        headers: adminHeaders,
+        body: JSON.stringify({ date: '2026-09-29', targetGroupId: 'C_MAIN_GROUP' }),
+      }),
+      env
+    );
+    assert.equal(sendRes.status, 200);
+    const sendAudit = db.tables.audit_logs.find((l) => l.action === 'reminder_send');
+    assert.ok(sendAudit);
+    assert.equal(sendAudit.target, '2026-09-29');
+    assert.deepEqual(JSON.parse(sendAudit.detail), { targetGroupId: 'C_MAIN_GROUP' });
+
+    // Admin GET endpoints are not cacheable.
+    for (const path of [
+      '/api/settings',
+      '/api/users',
+      '/api/groups',
+      '/api/line-quota',
+      '/api/reminder/preview',
+      '/api/seat-reminders',
+    ]) {
+      const res = await app.fetch(
+        new Request(`https://morrow.test${path}`, {
+          headers: { Authorization: `Bearer ${admin.token}` },
+        }),
+        env
+      );
+      assert.equal(res.status, 200, `GET ${path} should succeed`);
+      assert.equal(res.headers.get('Cache-Control'), 'no-store', `GET ${path} must be no-store`);
+    }
+  });
+
+  it('audits admin user profile updates and LINE group selection', async () => {
+    const admin = await createSession(env, {
+      userId: 'admin_audit_profile_001',
+      displayName: 'AdminProfile',
+      isAdmin: true,
+    });
+    await createClassStudent({
+      userId: 'U_PROFILE_TARGET_002',
+      displayName: 'TargetStudent',
+      seatNumber: 21,
+    });
+    const adminHeaders = {
+      Authorization: `Bearer ${admin.token}`,
+      'Content-Type': 'application/json',
+    };
+
+    const updateRes = await app.fetch(
+      new Request('https://morrow.test/api/users/U_PROFILE_TARGET_002', {
+        method: 'PUT',
+        headers: adminHeaders,
+        body: JSON.stringify({ displayName: 'UpdatedStudent', seatNumber: 33 }),
+      }),
+      env
+    );
+    assert.equal(updateRes.status, 200);
+    const updateAudit = db.tables.audit_logs.find((l) => l.action === 'update_user');
+    assert.ok(updateAudit);
+    assert.equal(updateAudit.actor_user_id, 'admin_audit_profile_001');
+    assert.equal(updateAudit.target, 'U_PROFILE_TARGET_002');
+    assert.deepEqual([...JSON.parse(updateAudit.detail).fields].sort(), [
+      'displayName',
+      'seatNumber',
+    ]);
+    assert.equal(updateAudit.detail.includes('UpdatedStudent'), false);
+    assert.equal(db.tables.users.get('U_PROFILE_TARGET_002')?.display_name, 'UpdatedStudent');
+
+    const selectRes = await app.fetch(
+      new Request('https://morrow.test/api/groups/select', {
+        method: 'POST',
+        headers: adminHeaders,
+        body: JSON.stringify({ groupId: 'C_SELECTED_GROUP' }),
+      }),
+      env
+    );
+    assert.equal(selectRes.status, 200);
+    assert.equal(db.tables.settings.get('line_group_id'), 'C_SELECTED_GROUP');
+    const selectAudit = db.tables.audit_logs.find((l) => l.action === 'select_group');
+    assert.ok(selectAudit);
+    assert.equal(selectAudit.actor_user_id, 'admin_audit_profile_001');
+    assert.equal(selectAudit.target, 'C_SELECTED_GROUP');
+    assert.deepEqual(JSON.parse(selectAudit.detail), { groupId: 'C_SELECTED_GROUP' });
+
+    // Secret-like JSON keys (apiToken, adminKey, ...) and Bearer text are redacted.
+    await recordAuditLog(env, {
+      actorUserId: 'admin_audit_profile_001',
+      action: 'redaction_probe',
+      target: 'probe',
+      detail: {
+        apiToken: 'super-secret-value',
+        nested: { adminKey: 'nested-key-value' },
+        note: 'Bearer abc.def.ghi',
+      },
+    });
+    const probeAudit = db.tables.audit_logs.find((l) => l.action === 'redaction_probe');
+    assert.ok(probeAudit);
+    assert.equal(probeAudit.detail.includes('super-secret-value'), false);
+    assert.equal(probeAudit.detail.includes('nested-key-value'), false);
+    assert.equal(probeAudit.detail.includes('abc.def.ghi'), false);
+    assert.match(probeAudit.detail, /\[redacted\]/);
+  });
+
+  it('returns generic AI parse errors without leaking upstream or config details', async () => {
+    const student = await createClassStudent({
+      userId: 'U_AI_ERR_001',
+      displayName: 'AiStudent',
+      seatNumber: 13,
+    });
+    const envWithoutGemini = makeEnv(db, { GEMINI_API_KEY: '' });
+
+    const res = await app.fetch(
+      new Request('https://morrow.test/api/ai/parse', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${student.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ text: '明天帶課本' }),
+      }),
+      envWithoutGemini
+    );
+    assert.equal(res.status, 400);
+    const json = await res.json();
+    assert.equal(json.success, false);
+    assert.equal(json.code, 'MISSING_GEMINI_CONFIG');
+    assert.equal(json.error, 'AI 解析服務暫時無法使用，請稍後再試');
+    assert.equal(JSON.stringify(json).includes('GEMINI_API_KEY'), false);
+
+    const badAttachmentRes = await app.fetch(
+      new Request('https://morrow.test/api/ai/parse', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${student.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          text: '明天帶課本',
+          attachments: [{ mimeType: 'image/png', data: '!!!not-base64!!!' }],
+        }),
+      }),
+      env
+    );
+    assert.equal(badAttachmentRes.status, 400);
+    const badAttachmentJson = await badAttachmentRes.json();
+    assert.equal(badAttachmentJson.code, 'INVALID_ATTACHMENT');
+    assert.equal(badAttachmentJson.error, '附件格式或大小不符，請確認後重新上傳');
+  });
+
+  it('ignores prototype-named todo keys from tampered storage', async () => {
+    const student = await createClassStudent({
+      userId: 'U_TODO_TAMPER_001',
+      displayName: 'TamperStudent',
+      seatNumber: 22,
+    });
+    const normal = {
+      text: '正常項目',
+      category: 'other',
+      done: false,
+      createdAt: '2026-09-03T00:00:00.000Z',
+      author: { userId: 'U_TODO_TAMPER_001', displayName: 'TamperStudent' },
+    };
+    db.tables.todos.set(
+      'all',
+      `{"__proto__":[{"text":"夾帶"}],"constructor":[{"text":"夾帶2"}],"w1_1-1":${JSON.stringify([normal])}}`
+    );
+    const res = await app.fetch(
+      new Request('https://morrow.test/api/todos', {
+        headers: { Authorization: `Bearer ${student.token}` },
+      }),
+      env
+    );
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.deepEqual(Object.keys(json.data), ['w1_1-1']);
+    assert.equal(json.data['w1_1-1'].length, 1);
+    assert.equal(json.data['w1_1-1'][0].text, '正常項目');
+  });
+
+  it('restricts @Mo todo deletions to owned items for non-admins and keeps admin override', async () => {
+    const makeItem = (text, userId, createdAt) => ({
+      text,
+      category: 'other',
+      done: false,
+      createdAt,
+      author: userId ? { userId, displayName: userId } : null,
+    });
+    const parsed = (overrides = {}) => ({
+      success: true,
+      action: 'delete',
+      summary: '刪除',
+      tasks: [],
+      matched_ids: [],
+      delete_criteria: {
+        week_num: null,
+        day_of_week: null,
+        period: null,
+        subject: null,
+        category: null,
+        keywords: [],
+      },
+      ...overrides,
+    });
+
+    // matched_ids pointing at another member's item are ignored for non-admins.
+    const victim = makeItem('受害者的秘密事項', 'U_VICTIM_DEL', '2026-09-10T00:00:00.000Z');
+    const own = makeItem('攻擊者自己的事項', 'U_ATTACKER_DEL', '2026-09-10T01:00:00.000Z');
+    const store = { 'w1_1-1': [victim, own] };
+    const denied = await deleteTasksFromTodos(
+      env,
+      parsed({ matched_ids: ['w1_1-1_0'] }),
+      store,
+      { requesterUserId: 'U_ATTACKER_DEL', isAdmin: false }
+    );
+    assert.equal(denied.deletedCount, 0);
+    assert.equal(denied.error, undefined);
+    assert.ok(store['w1_1-1'].includes(victim));
+    assert.ok(store['w1_1-1'].includes(own));
+
+    // Missing identity fails closed.
+    const anonymous = await deleteTasksFromTodos(
+      env,
+      parsed({ matched_ids: ['w1_1-1_0'] }),
+      store
+    );
+    assert.equal(anonymous.deletedCount, 0);
+    assert.ok(store['w1_1-1'].includes(victim));
+
+    // Criteria matching only removes the requester's own items; identical text
+    // owned by another member in another slot is never deleted by text equality.
+    const victimSame = makeItem('共同文字 秘密', 'U_VICTIM_DEL', '2026-09-10T02:00:00.000Z');
+    const ownSame = makeItem('共同文字 秘密', 'U_ATTACKER_DEL', '2026-09-10T03:00:00.000Z');
+    const ownExtra = makeItem('共同文字 秘密 自己的', 'U_ATTACKER_DEL', '2026-09-10T04:00:00.000Z');
+    const criteriaStore = {
+      'w1_1-1': [victimSame],
+      'w1_1-2': [ownSame, ownExtra],
+    };
+    const criteriaResult = await deleteTasksFromTodos(
+      env,
+      parsed({
+        matched_ids: [],
+        delete_criteria: {
+          week_num: 1,
+          day_of_week: 1,
+          period: null,
+          subject: null,
+          category: null,
+          keywords: ['共同文字'],
+        },
+      }),
+      criteriaStore,
+      { requesterUserId: 'U_ATTACKER_DEL', isAdmin: false }
+    );
+    assert.equal(criteriaResult.deletedCount, 2);
+    assert.deepEqual(criteriaStore['w1_1-1'], [victimSame]);
+    assert.equal(Object.hasOwn(criteriaStore, 'w1_1-2'), false);
+
+    // Admin override can delete another member's matched item.
+    const adminStore = { 'w1_1-1': [victim, own] };
+    const adminResult = await deleteTasksFromTodos(
+      env,
+      parsed({ matched_ids: ['w1_1-1_0'] }),
+      adminStore,
+      { requesterUserId: 'U_ADMIN_DEL', isAdmin: true }
+    );
+    assert.equal(adminResult.deletedCount, 1);
+    assert.deepEqual(adminStore['w1_1-1'], [own]);
+
+    // Blanket guard still applies to matched targets.
+    const many = Array.from({ length: 6 }, (_, i) =>
+      makeItem(`自己的事項 ${i}`, 'U_ATTACKER_DEL', `2026-09-11T0${i}:00:00.000Z`)
+    );
+    const guardStore = { 'w1_1-1': many };
+    const guardResult = await deleteTasksFromTodos(
+      env,
+      parsed({ matched_ids: many.map((_, i) => `w1_1-1_${i}`) }),
+      guardStore,
+      { requesterUserId: 'U_ATTACKER_DEL', isAdmin: false }
+    );
+    assert.equal(guardResult.deletedCount, 0);
+    assert.match(guardResult.error, /防護/);
+    assert.equal(guardStore['w1_1-1'].length, 6);
+  });
+
+  it('enforces @Mo deletion ownership using the LINE webhook sender identity', async () => {
+    const victim = {
+      text: '被刪的受害者事項',
+      category: 'exam',
+      done: false,
+      createdAt: '2026-09-12T00:00:00.000Z',
+      author: { userId: 'U_LINE_VICTIM_001', displayName: 'Victim' },
+    };
+    const attacker = {
+      text: '攻擊者自己的事項',
+      category: 'homework',
+      done: false,
+      createdAt: '2026-09-12T01:00:00.000Z',
+      author: { userId: 'U_LINE_ATTACKER_001', displayName: 'Attacker' },
+    };
+    db.tables.todos.set('all', JSON.stringify({ 'w1_1-1': [victim, attacker] }));
+
+    const geminiPayload = {
+      action: 'delete',
+      summary: '刪除課堂事項',
+      matched_ids: ['w1_1-1_0', 'w1_1-1_1'],
+    };
+    const lineReplies = [];
+    globalThis.fetch = async (url, init) => {
+      const href = String(url);
+      if (href.includes('generativelanguage.googleapis.com')) {
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(geminiPayload) }] } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (href.includes('api.line.me/v2/bot/message/reply')) {
+        lineReplies.push(JSON.parse(init.body));
+        return new Response(JSON.stringify({}), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    const body = JSON.stringify({
+      events: [
+        {
+          webhookEventId: 'evt_ai_delete_owner_001',
+          type: 'message',
+          replyToken: 'reply_ai_delete_owner_001',
+          source: { type: 'group', groupId: CLASS_GROUP, userId: 'U_LINE_ATTACKER_001' },
+          message: { type: 'text', id: 'msg_ai_delete_001', text: '@Mo 幫我刪除事項' },
+        },
+      ],
+    });
+    const signature = crypto
+      .createHmac('sha256', env.LINE_CHANNEL_SECRET)
+      .update(body)
+      .digest('base64');
+    const res = await app.fetch(
+      new Request('https://morrow.test/api/webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-line-signature': signature },
+        body,
+      }),
+      env
+    );
+    assert.equal(res.status, 200);
+
+    const stored = JSON.parse(db.tables.todos.get('all'));
+    assert.equal(stored['w1_1-1'].length, 1);
+    assert.equal(stored['w1_1-1'][0].author.userId, 'U_LINE_VICTIM_001');
+    assert.equal(lineReplies.length, 1);
+  });
+
+  it('lets admins delete other members items via @Mo webhook', async () => {
+    db.tables.settings.set('line_group_id', 'C_TEST_GROUP_ADMIN_DEL');
+    invalidateSettingsCache();
+    const adminEnv = makeEnv(db, { ADMIN_USER_IDS: 'U_LINE_ADMIN_DEL_001' });
+    const victim = {
+      text: '受害者事項',
+      category: 'exam',
+      done: false,
+      createdAt: '2026-09-13T00:00:00.000Z',
+      author: { userId: 'U_LINE_VICTIM_DEL_002', displayName: 'Victim' },
+    };
+    db.tables.todos.set('all', JSON.stringify({ 'w1_1-1': [victim] }));
+
+    globalThis.fetch = async (url) => {
+      const href = String(url);
+      if (href.includes('generativelanguage.googleapis.com')) {
+        const geminiPayload = {
+          action: 'delete',
+          summary: '刪除課堂事項',
+          matched_ids: ['w1_1-1_0'],
+        };
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(geminiPayload) }] } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    const body = JSON.stringify({
+      events: [
+        {
+          webhookEventId: 'evt_ai_delete_admin_001',
+          type: 'message',
+          replyToken: 'reply_ai_delete_admin_001',
+          source: {
+            type: 'group',
+            groupId: 'C_TEST_GROUP_ADMIN_DEL',
+            userId: 'U_LINE_ADMIN_DEL_001',
+          },
+          message: { type: 'text', id: 'msg_ai_delete_002', text: '@Mo 刪除事項' },
+        },
+      ],
+    });
+    const signature = crypto
+      .createHmac('sha256', adminEnv.LINE_CHANNEL_SECRET)
+      .update(body)
+      .digest('base64');
+    const res = await app.fetch(
+      new Request('https://morrow.test/api/webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-line-signature': signature },
+        body,
+      }),
+      adminEnv
+    );
+    assert.equal(res.status, 200);
+
+    const stored = JSON.parse(db.tables.todos.get('all'));
+    assert.equal(Object.hasOwn(stored, 'w1_1-1'), false);
   });
 });

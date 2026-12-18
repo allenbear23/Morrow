@@ -30,6 +30,7 @@ import {
   invalidateDutiesTodayCache,
   invalidatePublicConfigCache,
 } from '../services/edgeCache.ts';
+import { recordAuditLog } from '../services/auditLog.ts';
 import { getGroupSummary, getLineQuotaInfo } from '../services/line.ts';
 import { buildTomorrowPreview, sendDailyReminder } from '../services/reminder.ts';
 import { parseJsonBody } from './validate.ts';
@@ -54,6 +55,7 @@ export function createAdminRoutes(): Hono<AppEnv> {
   // -------------------------------------------------------------------------
 
   router.get('/api/users', requireAdmin, async (c) => {
+    c.header('Cache-Control', 'no-store');
     const data = await listUsers(c.env);
     return c.json(ListUsersResponseSchema.parse({ success: true, data }));
   });
@@ -74,6 +76,12 @@ export function createAdminRoutes(): Hono<AppEnv> {
         400
       );
     }
+    await recordAuditLog(c.env, {
+      actorUserId: c.get('user')!.userId,
+      action: 'set_user_admin',
+      target: userId,
+      detail: { isAdmin: parsed.data.isAdmin },
+    });
     const data = await listUsers(c.env);
     return c.json(ListUsersResponseSchema.parse({ success: true, data }));
   });
@@ -90,6 +98,12 @@ export function createAdminRoutes(): Hono<AppEnv> {
         400
       );
     }
+    await recordAuditLog(c.env, {
+      actorUserId: c.get('user')!.userId,
+      action: 'update_user',
+      target: userId,
+      detail: { fields: Object.keys(parsed.data) },
+    });
     // Display name / seat number changes are reflected in scheduled duty labels.
     await invalidateDutiesTodayCache();
     const data = await listUsers(c.env);
@@ -106,6 +120,11 @@ export function createAdminRoutes(): Hono<AppEnv> {
       );
     }
     await invalidateDutiesTodayCache();
+    await recordAuditLog(c.env, {
+      actorUserId: c.get('user')!.userId,
+      action: 'delete_user',
+      target: userId,
+    });
     const data = await listUsers(c.env);
     return c.json(ListUsersResponseSchema.parse({ success: true, data }));
   });
@@ -115,6 +134,7 @@ export function createAdminRoutes(): Hono<AppEnv> {
   // -------------------------------------------------------------------------
 
   router.get('/api/groups', requireAdmin, async (c) => {
+    c.header('Cache-Control', 'no-store');
     const settings = await getSettings(c.env);
     const lineCred = readEnvString(c.env, 'LINE_CHANNEL_ACCESS_TOKEN');
     const selectedGroupId = (settings.line_group_id ?? '').trim();
@@ -144,6 +164,12 @@ export function createAdminRoutes(): Hono<AppEnv> {
     if (!parsed.ok) return parsed.response;
 
     await setSetting(c.env, 'line_group_id', parsed.data.groupId);
+    await recordAuditLog(c.env, {
+      actorUserId: c.get('user')!.userId,
+      action: 'select_group',
+      target: parsed.data.groupId,
+      detail: { groupId: parsed.data.groupId },
+    });
     return c.json({ success: true, line_group_id: parsed.data.groupId });
   });
 
@@ -152,6 +178,7 @@ export function createAdminRoutes(): Hono<AppEnv> {
   // -------------------------------------------------------------------------
 
   router.get('/api/settings', requireAdmin, async (c) => {
+    c.header('Cache-Control', 'no-store');
     const raw = await getSettings(c.env);
     const payload = SettingsPayloadSchema.parse({
       remind_time: /^\d{2}:\d{2}$/.test(raw.remind_time ?? '') ? raw.remind_time : '18:00',
@@ -217,6 +244,22 @@ export function createAdminRoutes(): Hono<AppEnv> {
     }
 
     const d = parsed.data;
+
+    // The bridge URL is locked when configured via the environment variable.
+    if (
+      readEnvString(c.env, 'SECONDARY_BOT_URL') !== '' &&
+      d.secondary_bot_url !== undefined
+    ) {
+      return c.json(
+        {
+          success: false,
+          error: '橋接網址由環境變數 SECONDARY_BOT_URL 鎖定，無法由後台修改',
+          code: 'BRIDGE_URL_ENV_LOCKED',
+        },
+        400
+      );
+    }
+
     const batch: Array<readonly [string, string]> = [];
     if (d.remind_time !== undefined) batch.push(['remind_time', d.remind_time]);
     if (d.is_active !== undefined) {
@@ -246,6 +289,14 @@ export function createAdminRoutes(): Hono<AppEnv> {
 
     await setSettingsBatch(c.env, batch);
     await invalidatePublicConfigCache();
+    if (batch.length > 0) {
+      await recordAuditLog(c.env, {
+        actorUserId: c.get('user')!.userId,
+        action: 'settings_update',
+        target: 'settings',
+        detail: { keys: batch.map(([k]) => k) },
+      });
+    }
     return c.json({ success: true });
   });
 
@@ -254,6 +305,7 @@ export function createAdminRoutes(): Hono<AppEnv> {
   // -------------------------------------------------------------------------
 
   async function handleLineQuota(c: Context<AppEnv>): Promise<Response> {
+    c.header('Cache-Control', 'no-store');
     const lineCred = readEnvString(c.env, 'LINE_CHANNEL_ACCESS_TOKEN');
     const [official, localMonthlyPushes] = await Promise.all([
       getLineQuotaInfo(lineCred),
@@ -330,6 +382,12 @@ export function createAdminRoutes(): Hono<AppEnv> {
       if (res.skipped) {
         return c.json({ success: false, error: '推播略過', code: 'SKIPPED' }, 400);
       }
+      await recordAuditLog(c.env, {
+        actorUserId: c.get('user')!.userId,
+        action: 'reminder_send',
+        target: targetDate ?? 'auto',
+        detail: { targetGroupId: targetGroupId ?? null },
+      });
       return c.json(
         SendReminderResponseSchema.parse({
           success: true,
@@ -339,10 +397,11 @@ export function createAdminRoutes(): Hono<AppEnv> {
         })
       );
     } catch (err) {
+      console.error('[admin-reminder-send]', err);
       return c.json(
         {
           success: false,
-          error: err instanceof Error ? err.message : '發送推播失敗',
+          error: '發送推播失敗，請稍後再試',
           code: 'SEND_FAILED',
         },
         400

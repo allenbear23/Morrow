@@ -3,7 +3,7 @@
 import type { DutyEntry, GetTodosResponse, TodayDutiesResponse } from '@shared/contracts';
 import type { Period, SchoolDay } from '@shared/school';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, ApiError, getToken, KEYS, readLocal, writeLocal } from './api';
+import { api, ApiError, hasSessionHint, KEYS, readLocal, writeLocal } from './api';
 import { clearSession, exchangeLiffSession, isInLine, refreshSession, startLogin, type User } from './auth';
 import { sanitizeStore, type Item, type ItemStore } from './items';
 
@@ -89,7 +89,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [clearPrivateData]);
 
   const reloadItems = useCallback(async () => {
-    if (!getToken()) {
+    if (!hasSessionHint()) {
       clearPrivateData();
       return;
     }
@@ -113,7 +113,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const changeItems = useCallback(
     async (change: (s: ItemStore) => ItemStore) => {
-      if (!getToken()) return false;
+      if (!hasSessionHint()) return false;
       const epoch = authEpoch.current;
       try {
         const latest = sanitizeStore((await api<GetTodosResponse>('/api/todos')).data);
@@ -212,7 +212,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     window.addEventListener('online', update);
     window.addEventListener('offline', update);
     const onVisible = () => {
-      if (document.visibilityState === 'visible' && getToken()) void reloadItems();
+      if (document.visibilityState === 'visible' && hasSessionHint()) void reloadItems();
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
@@ -256,7 +256,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     // Re-fetch when connectivity comes back for an active session.
-    if (online && !wasOnline.current && getToken()) void reloadItems();
+    if (online && !wasOnline.current && hasSessionHint()) void reloadItems();
     wasOnline.current = online;
   }, [online, reloadItems]);
 

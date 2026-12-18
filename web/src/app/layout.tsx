@@ -10,8 +10,6 @@ import '../styles/app.css';
 import '../styles/week-motion.css';
 import '../styles/chrome-motion.css';
 
-const THEME_BOOT_SCRIPT = `(function(){try{var k=localStorage.getItem('morrow_theme');var r=document.documentElement;if(k==='light'||k==='dark'){r.dataset.theme=k;}else{delete r.dataset.theme;}var d=k==='dark'||(k!=='light'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',d?'#151311':'#f6f1ea');}catch(e){}})();`;
-
 export const metadata: Metadata = {
   title: 'Morrow',
   description: '班級的課表、作業和考試，一眼看完。',
@@ -43,7 +41,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           type="font/woff2"
           crossOrigin="anonymous"
         />
-        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
+        <script src="/theme-boot.js" />
       </head>
       <body className="tool">
         <div className="ambient-backdrop" aria-hidden="true" />

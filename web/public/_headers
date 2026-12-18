@@ -3,6 +3,15 @@
 # HTML (/, /mo/, /admin/, ...) and .txt payloads keep the default
 # "public, max-age=0, must-revalidate" so new releases appear promptly.
 
+# Security headers for every static asset. Per-page Content-Security-Policy rules
+# are generated at the end of this file by scripts/generate-static-csp-hashes.mjs.
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: SAMEORIGIN
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+
 # Content-hashed Next.js build output (JS chunks, CSS, media).
 /_next/static/*
   Cache-Control: public, max-age=31536000, immutable
@@ -38,3 +47,6 @@
 # Service worker script: always revalidate so updates roll out promptly.
 /sw.js
   Cache-Control: no-cache
+
+# Per-page Content-Security-Policy rules are generated below at build time.
+# __CSP_RULES__

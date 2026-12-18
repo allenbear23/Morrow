@@ -306,6 +306,15 @@ export async function getAllTodos(env: WorkerEnv): Promise<TodoStore> {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     const out: TodoStore = {};
     for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      // Never copy prototype-named keys (legacy/tampered JSON could otherwise set
+      // the prototype of `out` via the `__proto__` setter or shadow Object.prototype).
+      if (
+        k === '__proto__' ||
+        k === 'prototype' ||
+        Object.prototype.hasOwnProperty.call(Object.prototype, k)
+      ) {
+        continue;
+      }
       if (Array.isArray(v)) {
         out[k] = v as TodoItem[];
       }
@@ -589,6 +598,7 @@ export async function setUserAdmin(
     await env.DB.batch([
       env.DB.prepare('DELETE FROM admin_users WHERE user_id = ?').bind(uid),
       env.DB.prepare('UPDATE users SET is_admin = 0 WHERE user_id = ?').bind(uid),
+      env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(uid),
     ]);
   }
   return { success: true };
@@ -1033,18 +1043,19 @@ export async function isActiveGroupMember(
   return Boolean(row);
 }
 
-/** Revokes every non-admin session belonging to a LINE user who left the class group. */
+/**
+ * Revokes every session belonging to a LINE user who left the class group or
+ * was verified as no longer a member. Environment-managed admins
+ * (ADMIN_USER_IDS) keep their sessions; database admins do not.
+ */
 export async function revokeStudentSessionsForUser(
   env: WorkerEnv,
   userId: string
 ): Promise<number> {
   const uid = userId.trim();
   if (!uid || uid.startsWith('admin_')) return 0;
-  const res = await env.DB.prepare(
-    'DELETE FROM sessions WHERE user_id = ? AND is_admin = 0'
-  )
-    .bind(uid)
-    .run();
+  if (getEnvAdminUserIds(env).includes(uid)) return 0;
+  const res = await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(uid).run();
   return res.meta.changes ?? 0;
 }
 
@@ -1105,6 +1116,7 @@ interface RawPendingTaskRow {
   raw_text: string;
   expires_at: number;
   created_at: string;
+  created_by_user_id: string | null;
 }
 
 export async function createPendingTask(
@@ -1144,6 +1156,7 @@ export async function createPendingTask(
     rawText: params.rawText,
     createdAt,
     expiresAt,
+    createdByUserId: params.createdByUserId ?? null,
   };
 }
 
@@ -1153,7 +1166,7 @@ export async function getPendingTask(
   nowMs = Date.now()
 ): Promise<PendingTaskRecord | null> {
   const row = await env.DB.prepare(
-    'SELECT id, tasks_json, raw_text, expires_at, created_at FROM pending_tasks WHERE id = ?'
+    'SELECT id, tasks_json, raw_text, expires_at, created_at, created_by_user_id FROM pending_tasks WHERE id = ?'
   )
     .bind(id)
     .first<RawPendingTaskRow>();
@@ -1170,6 +1183,7 @@ export async function getPendingTask(
       rawText: row.raw_text,
       createdAt: row.created_at,
       expiresAt: Number(row.expires_at),
+      createdByUserId: row.created_by_user_id ?? null,
     };
   } catch {
     return null;

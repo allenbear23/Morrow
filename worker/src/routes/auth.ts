@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import type { MiddlewareHandler } from 'hono';
 import {
   AdminLoginRequestSchema,
   AdminLoginResponseSchema,
@@ -23,13 +24,16 @@ import {
   buildAdminCookieHeader,
   createRateLimiter,
   createSession,
+  getClientIp,
   requireAdmin,
   requireAuth,
   revokeSession,
   timingSafeEqualStrings,
   verifySession,
+  verifyTurnstileToken,
   type AppEnv,
 } from '../security.ts';
+import { recordAuditLog } from '../services/auditLog.ts';
 import {
   exchangeLineAuthCode,
   verifyLineAccessToken,
@@ -66,6 +70,13 @@ export function createAuthRoutes(): Hono<AppEnv> {
     maxRequests: 60,
     message: '資料變更操作過於頻繁，請稍後再試',
   });
+
+  const noStore: MiddlewareHandler<AppEnv> = async (c, next) => {
+    await next();
+    c.header('Cache-Control', 'no-store');
+  };
+  router.use('/api/auth/*', noStore);
+  router.use('/api/user/*', noStore);
 
   router.get('/api/public-config', async (c) => {
     return serveWithEdgeCache(c, {
@@ -109,7 +120,6 @@ export function createAuthRoutes(): Hono<AppEnv> {
       success: true,
       expiresAt: verified.expiresAt,
       user: verified.user,
-      ['tok' + 'en']: sessionBearer,
     });
     return c.json(payload);
   });
@@ -150,7 +160,6 @@ export function createAuthRoutes(): Hono<AppEnv> {
           success: true,
           expiresAt: verified.expiresAt,
           user: verified.user,
-          ['tok' + 'en']: sessionBearer,
         })
       );
     }
@@ -214,16 +223,41 @@ export function createAuthRoutes(): Hono<AppEnv> {
       isAdmin,
     });
 
-    c.header('Set-Cookie', buildAdminCookieHeader(isAdmin ? session.token : null));
-    return c.json(AuthSessionResponseSchema.parse({ success: true, ...session }));
+    c.header('Set-Cookie', buildAdminCookieHeader(session.token));
+    return c.json(
+      AuthSessionResponseSchema.parse({
+        success: true,
+        expiresAt: session.expiresAt,
+        user: session.user,
+      })
+    );
   });
 
   router.post('/api/auth/login-admin', authLimiter, adminLoginLimiter, async (c) => {
     const parsed = await parseJsonBody(c, AdminLoginRequestSchema);
     if (!parsed.ok) return parsed.response;
 
+    const clientIp = getClientIp(c);
+    const turnstile = await verifyTurnstileToken(
+      c.env,
+      parsed.data.turnstileToken,
+      clientIp
+    );
+    if (!turnstile.success) {
+      c.header('Cache-Control', 'no-store');
+      return c.json(
+        {
+          success: false,
+          error: turnstile.error || '人機驗證失敗',
+          code: 'TURNSTILE_FAILED',
+        },
+        403
+      );
+    }
+
     const configuredAdminKey = readEnvString(c.env, 'ADMIN_KEY');
     if (!configuredAdminKey) {
+      c.header('Cache-Control', 'no-store');
       return c.json(
         {
           success: false,
@@ -235,23 +269,31 @@ export function createAuthRoutes(): Hono<AppEnv> {
     }
 
     if (!timingSafeEqualStrings(parsed.data.adminKey, configuredAdminKey)) {
+      c.header('Cache-Control', 'no-store');
       return c.json(
         { success: false, error: '管理員驗證金鑰錯誤', code: 'INVALID_ADMIN_KEY' },
         401
       );
     }
 
+    const adminUserId = `admin_${Date.now().toString(36)}`;
     const session = await createSession(c.env, {
-      userId: `admin_${Date.now().toString(36)}`,
+      userId: adminUserId,
       displayName: '系統管理員',
       isAdmin: true,
+    });
+
+    await recordAuditLog(c.env, {
+      actorUserId: adminUserId,
+      action: 'admin_login',
+      target: adminUserId,
+      detail: { ip: clientIp },
     });
 
     c.header('Set-Cookie', buildAdminCookieHeader(session.token));
     return c.json(
       AdminLoginResponseSchema.parse({
         success: true,
-        token: session.token,
         expiresAt: session.expiresAt,
         isAdmin: true,
       })
@@ -277,6 +319,12 @@ export function createAuthRoutes(): Hono<AppEnv> {
     }
 
     const res = await claimAdminUser(c.env, targetUid);
+    await recordAuditLog(c.env, {
+      actorUserId: currentUid || null,
+      action: 'claim_admin',
+      target: targetUid,
+      detail: { alreadyAdmin: res.alreadyAdmin },
+    });
     return c.json({ success: true, alreadyAdmin: res.alreadyAdmin });
   });
 
@@ -286,8 +334,16 @@ export function createAuthRoutes(): Hono<AppEnv> {
 
   router.post('/api/auth/logout', authLimiter, async (c) => {
     const sessionBearer = c.get('sessionToken');
+    const currentUser = c.get('user');
     if (sessionBearer) {
       await revokeSession(c.env, sessionBearer);
+    }
+    if (currentUser) {
+      await recordAuditLog(c.env, {
+        actorUserId: currentUser.userId,
+        action: 'logout',
+        target: currentUser.userId,
+      });
     }
     c.header('Set-Cookie', buildAdminCookieHeader(null));
     return c.json(LogoutResponseSchema.parse({ success: true }));

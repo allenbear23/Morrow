@@ -13,6 +13,7 @@ import {
   getSessionRecord,
   getSettings,
   isActiveGroupMember,
+  isUserAdmin,
   recordUser,
   touchUserLastSeen,
 } from './db/repositories.ts';
@@ -237,9 +238,18 @@ export async function verifySession(
       return null;
     }
 
-    const isEnvAdmin =
-      Number(row.is_env_admin ?? 0) === 1 || getEnvAdminUserIds(env).includes(row.user_id);
-    const isAdmin = Number(row.is_admin) === 1 || isEnvAdmin;
+    const isEnvAdmin = getEnvAdminUserIds(env).includes(row.user_id);
+
+    // Admin status is resolved live on every request. Never trust the
+    // sessions.is_admin or users.is_env_admin snapshots for normal users.
+    let isAdmin: boolean;
+    if (row.user_id.startsWith('admin_')) {
+      // Admin-key sessions have no users/admin_users row; the session row is
+      // the only record of their privileged status.
+      isAdmin = Number(row.is_admin) === 1;
+    } else {
+      isAdmin = isEnvAdmin || (await isUserAdmin(env, row.user_id, true));
+    }
 
     // Non-admin sessions stay valid only while the LINE user is an active
     // member of the configured class group. Without a configured group no
@@ -276,26 +286,52 @@ export async function revokeSession(env: WorkerEnv, token: string): Promise<void
   await deleteSessionRecord(env, token);
 }
 
-export function extractBearerOrCookieToken(c: Context<AppEnv>): string | null {
+function extractBearerToken(c: Context<AppEnv>): string | null {
   const authHeader = c.req.header('authorization') ?? '';
   if (authHeader.startsWith('Bearer ')) {
     const token = authHeader.slice(7).trim();
     if (token) return token;
   }
+  return null;
+}
 
+function extractCookieToken(c: Context<AppEnv>): string | null {
   const rawCookie = c.req.header('cookie') ?? '';
-  if (rawCookie) {
-    const match = rawCookie.match(new RegExp(`(?:^|;\\s*)${ADMIN_SESSION_COOKIE}=([^;]+)`));
-    if (match?.[1]) {
-      try {
-        return decodeURIComponent(match[1].trim());
-      } catch {
-        return match[1].trim();
-      }
+  if (!rawCookie) return null;
+  const match = rawCookie.match(new RegExp(`(?:^|;\\s*)${ADMIN_SESSION_COOKIE}=([^;]+)`));
+  if (!match?.[1]) return null;
+  try {
+    return decodeURIComponent(match[1].trim());
+  } catch {
+    return match[1].trim();
+  }
+}
+
+export function extractBearerOrCookieToken(c: Context<AppEnv>): string | null {
+  return extractBearerToken(c) ?? extractCookieToken(c);
+}
+
+/**
+ * Cookie-authenticated mutations must be same-origin. Reject explicit
+ * cross-site Origins and, when no Origin is sent, cross-site fetch metadata.
+ */
+function isCrossSiteCookieMutation(c: Context<AppEnv>): boolean {
+  const method = c.req.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
+
+  const origin = c.req.header('origin');
+  if (origin !== undefined && origin.trim() !== '') {
+    let requestOrigin: string;
+    try {
+      requestOrigin = new URL(c.req.url).origin;
+    } catch {
+      return true;
     }
+    return origin.trim() !== requestOrigin;
   }
 
-  return null;
+  const fetchSite = (c.req.header('sec-fetch-site') ?? '').trim().toLowerCase();
+  return fetchSite === 'cross-site';
 }
 
 export function buildAdminCookieHeader(token: string | null): string {
@@ -310,12 +346,26 @@ export const authenticateMiddleware: MiddlewareHandler<AppEnv> = async (c, next)
   c.set('user', null);
   c.set('sessionToken', null);
 
-  const bearerValue = extractBearerOrCookieToken(c);
-  if (bearerValue) {
-    const verified = await verifySession(c.env, bearerValue);
+  const bearerToken = extractBearerToken(c);
+  const cookieToken = bearerToken ? null : extractCookieToken(c);
+  const sessionToken = bearerToken ?? cookieToken;
+
+  if (sessionToken) {
+    const verified = await verifySession(c.env, sessionToken);
     if (verified) {
+      if (!bearerToken && cookieToken && isCrossSiteCookieMutation(c)) {
+        c.header('Cache-Control', 'no-store');
+        return c.json(
+          {
+            success: false,
+            error: '跨站請求已被拒絕',
+            code: 'CSRF_ORIGIN_MISMATCH',
+          },
+          403
+        );
+      }
       c.set('user', verified.user);
-      c.set('sessionToken', bearerValue);
+      c.set('sessionToken', sessionToken);
     }
   }
 
@@ -340,6 +390,7 @@ export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
 export const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
   const user = c.get('user');
   if (!user) {
+    c.header('Cache-Control', 'no-store');
     return c.json(
       {
         success: false,
@@ -350,6 +401,7 @@ export const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
     );
   }
   if (!user.isAdmin) {
+    c.header('Cache-Control', 'no-store');
     return c.json(
       {
         success: false,
@@ -368,9 +420,9 @@ export const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
 
 const CSP_HEADER = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' https://static.line-scdn.net https://challenges.cloudflare.com https://access.line.me https://liff.line.me",
+  "script-src 'self' https://static.line-scdn.net https://challenges.cloudflare.com https://access.line.me https://liff.line.me",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https:",
+  "img-src 'self' data: blob: https://static.line-scdn.net https://profile.line-scdn.net",
   "font-src 'self' data:",
   "connect-src 'self' https://api.line.me https://access.line.me https://liff.line.me https://static.line-scdn.net",
   "object-src 'none'",

@@ -161,6 +161,12 @@ describe('worker edge cache', () => {
   let fakeCache;
 
   async function createAdminToken() {
+    // Live admin check in verifySession requires an admin_users row.
+    db.tables.admin_users.set('U_EDGE_ADMIN', {
+      user_id: 'U_EDGE_ADMIN',
+      user_name: 'Edge Admin',
+      created_at: new Date().toISOString(),
+    });
     const session = await createSession(env, {
       userId: 'U_EDGE_ADMIN',
       displayName: 'Edge Admin',

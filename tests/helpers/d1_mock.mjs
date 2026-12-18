@@ -31,12 +31,15 @@ export class InMemoryD1Database {
       contributions: [],
       line_push_logs: [],
       pending_tasks: new Map(),
+      audit_logs: [],
+      webhook_events: new Map(),
     };
     this.autoInc = {
       schedules: 1,
       seat_reminders: 1,
       contributions: 1,
       line_push_logs: 1,
+      audit_logs: 1,
     };
   }
 
@@ -635,7 +638,7 @@ export class InMemoryD1Database {
       return this._ok([], 1);
     }
 
-    if (/^SELECT id, tasks_json, raw_text, expires_at, created_at FROM pending_tasks WHERE id = \?$/i.test(sql)) {
+    if (/^SELECT id, tasks_json, raw_text, expires_at, created_at, created_by_user_id FROM pending_tasks WHERE id = \?$/i.test(sql)) {
       this.reads += 1;
       const row = this.tables.pending_tasks.get(String(params[0]));
       return this._ok(row ? [{ ...row }] : []);
@@ -658,6 +661,48 @@ export class InMemoryD1Database {
         }
       }
       return this._ok([], changes);
+    }
+
+    // --- WEBHOOK EVENTS (persisted replay protection) ---
+    if (/^INSERT OR IGNORE INTO webhook_events/i.test(sql)) {
+      this.writes += 1;
+      const eventId = String(params[0]);
+      if (this.tables.webhook_events.has(eventId)) {
+        return this._ok([], 0);
+      }
+      this.tables.webhook_events.set(eventId, {
+        event_id: eventId,
+        received_at: Number(params[1]),
+      });
+      return this._ok([], 1);
+    }
+
+    if (/^DELETE FROM webhook_events WHERE received_at < \?$/i.test(sql)) {
+      this.writes += 1;
+      const cutoff = Number(params[0]);
+      let changes = 0;
+      for (const [eventId, row] of this.tables.webhook_events.entries()) {
+        if (row.received_at < cutoff) {
+          this.tables.webhook_events.delete(eventId);
+          changes += 1;
+        }
+      }
+      return this._ok([], changes);
+    }
+
+    // --- AUDIT LOGS ---
+    if (/^INSERT INTO audit_logs/i.test(sql)) {
+      this.writes += 1;
+      const id = this.autoInc.audit_logs++;
+      this.tables.audit_logs.push({
+        id,
+        actor_user_id: params[0] ?? null,
+        action: String(params[1] ?? ''),
+        target: params[2] ?? null,
+        detail: params[3] ?? null,
+        created_at: nowIso,
+      });
+      return this._ok([], 1, id);
     }
 
     // --- SEAT REMINDERS ---
