@@ -24,8 +24,8 @@
 | `worker/src/` | Cloudflare Workers 後端（Hono 路由、D1 資料存取與快取、Web Crypto 驗簽、LINE Flex 卡片、Gemini AI 解析、座號提醒、Cron 排程） |
 | `web/` | Next.js 靜態匯出前端（輸出至 `web/out`，由 Workers Static Assets `ASSETS` 託管） |
 | `shared/` | 前後端共用的單一資料來源：課表／假日／段考（`school.ts`）、Taipei 時區日期工具（`dates.ts`）、API Zod 合約（`contracts.ts`） |
-| `migrations/` | Cloudflare D1 資料庫結構遷移檔（`0001_initial.sql`） |
-| `scripts/` | 供應鏈白名單檢查（`check-deps.mjs`）、Worker 打包體積檢查（`check-bundle.mjs`）、Supabase 匯入轉換工具（`migrate-from-supabase.mjs`） |
+| `migrations/` | Cloudflare D1 資料庫結構遷移檔（`0001_initial.sql`、`0002_line_group_members.sql`、`0003_audit_logs.sql`、`0004_webhook_events.sql`） |
+| `scripts/` | 供應鏈白名單檢查（`check-deps.mjs`）、Worker 打包體積檢查（`check-bundle.mjs`）、靜態頁 CSP hash 產生器（`generate-static-csp-hashes.mjs`）、Supabase 匯入轉換工具（`migrate-from-supabase.mjs`） |
 | `tests/` | Node 22 內建 `node:test` 自動化測試（零第三方測試套件依賴） |
 | `server/secondaryBot.js` | 既有副帳號 LINE 機器人程式（保留不動）：由外部 Node 程序執行，Worker 不直接載入 |
 | `server/bridge-server.js` | 副帳號外部橋接服務（Node 內建模組，Bearer Token 保護）：包裝 `secondaryBot.js` 供 Worker 以 HTTP 呼叫，不引入 Worker 依賴 |
@@ -179,6 +179,7 @@ npm run check:bundle             # 驗證 Worker 打包體積 <= 1.5 MiB gzip
 3. **確定性安裝與漏洞掃描**：CI 一律執行 `npm ci --ignore-scripts` 與 `npm audit --audit-level=high`。
 4. **GitHub Actions 最小權限與雜湊鎖定**：CI 工作流程外部 Action 皆鎖定 40 碼完整 Commit SHA，並限制 `permissions: contents: read`。
 5. **機敏金鑰嚴格隔離**：`LINE_CHANNEL_ACCESS_TOKEN`、`LINE_CHANNEL_SECRET`、`LINE_LIFF_ID`、`GEMINI_API_KEY`、`ADMIN_KEY`、`SESSION_SECRET`、`CLOUDFLARE_TURNSTILE_SECRET_KEY`、`SECONDARY_BOT_TOKEN` 僅能從 Worker 環境變數／Secrets 讀取，D1 `settings` 資料表與 `/api/settings` 明確拒絕讀取與寫入這些鍵值；管理員登入改用 `Authorization: Bearer` 標頭與 `HttpOnly` Cookie，移除舊版會外洩憑證的 `?admin_token=` 網址參數。
+6. **同源部署**：前端靜態檔與 Worker API 必須同源提供（同一 Worker 或同源反向代理）；會話 Cookie 為 `HttpOnly; Secure; SameSite=Lax`，且 Worker 阻擋跨來源的 Cookie 寫入請求，`NEXT_PUBLIC_API_BASE` 僅能用於同源路徑前綴，不可指向另一個來源。
 
 ---
 
@@ -188,11 +189,15 @@ npm run check:bundle             # 驗證 Worker 打包體積 <= 1.5 MiB gzip
 
 - **Worker 不執行 LINE 輪詢或掃碼**：`server/secondaryBot.js` 完整保留不動；Worker 不引入 `@evex-dev/linejs`，只透過 HTTP 呼叫外部橋接服務。
 - **橋接服務（`server/bridge-server.js`）**：以 Node.js 內建模組包裝 `secondaryBot.js`，提供 `GET /health`、`GET /status`、`POST /login-qr`、`GET /qr-status`、`GET /groups`、`POST /logout`、`POST /trigger`、`POST /send`、`POST /unsend`，全部要求 `Authorization: Bearer <token>`。
-- **啟動方式**：於可執行 `server/`（已安裝 `@evex-dev/linejs`、`qrcode`）的外部主機設定 `SECONDARY_BOT_BRIDGE_TOKEN`（必填，未設定拒絕啟動），選填 `PORT`（預設 8790）、`HOST`（預設 `0.0.0.0`），執行 `npm --prefix server run start:bridge`；正式環境請置於 HTTPS 反向代理後方。
+  - **濫用防護**：每個 handler 實例內建固定窗口限流（全域 300 次/分、單一 IP 120 次/分；僅於連線來源為本機迴環時信任 `cf-connecting-ip`，其餘以 socket 來源 IP 判斷）、單一 IP 未授權嘗試 20 次/分後回傳 `429 RATE_LIMITED`（附 `Retry-After`）、並行請求上限 32（超過回傳 `503 BUSY`）；請求主體上限 64KB、回應/請求逾時與 headers timeout 已收緊，日誌僅記錄方法與路徑且權杖會遮蔽。
+  - **停用開關**：若橋接主機本地設定（`server/config.js` 的 `secondary_bot_enabled`）明確為 `'0'`，狀態變更端點（`/login-qr`、`/logout`、`/trigger`、`/send`、`/unsend`）回傳 `403 SECONDARY_BOT_DISABLED`；設定缺漏時視為啟用，但讀取失敗時 fail-closed（回傳 403 停用）。
+- **啟動方式**：於可執行 `server/`（已安裝 `@evex-dev/linejs`、`qrcode`）的外部主機設定 `SECONDARY_BOT_BRIDGE_TOKEN`（必填，未設定拒絕啟動），選填 `PORT`（預設 8790；正式隧道對應本機 8989）、`HOST`（預設 `127.0.0.1`，僅監聽本機；僅在明確需要時以環境變數覆寫），執行 `npm --prefix server run start:bridge`；正式環境請置於 HTTPS 隧道／反向代理後方（例如 Cloudflare Tunnel）。
 - **Worker 設定**：
   - Secret `SECONDARY_BOT_TOKEN`（`npx wrangler secret put SECONDARY_BOT_TOKEN`）必須與橋接服務的 `SECONDARY_BOT_BRIDGE_TOKEN` 相同，永不寫入 D1 或回傳前端。
-  - 橋接網址可由環境變數 `SECONDARY_BOT_URL` 或管理後台「副帳號設定」儲存（D1 `secondary_bot_url`，後台優先）；D1 `secondary_bot_enabled` 控制啟用、`secondary_bot_target` 可指定推播群組（留空跟隨主推播群組）。
-  - 管理員 API：`GET /api/secondary-bot/status`、`PATCH /api/secondary-bot/settings`，以及代理端點 `GET login-qr`、`GET poll-status`、`GET groups`、`POST logout`、`POST trigger`、`POST send`、`POST unsend`（皆須管理員權限）。
+  - **橋接網址限制**：僅接受不含帳密的公開 `https://` 網址；拒絕 `http://`、`localhost`、`127.*`、`10.*`、`172.16-31.*`、`192.168.*`、`169.254.*`、`::1`、`fc/fd/fe80:*`、單一標籤主機名稱（如 `metadata`、`instance-data`、`kubernetes`）、`.local`、`.internal`、`.svc`、`.localdomain`、`0.0.0.0` 等本機／內網／link-local 位址。Worker 呼叫橋接服務時不跟隨重導向（`redirect: 'error'`）、不帶 ambient cookie，並將回應主體限制在 256 KiB。
+  - **環境變數優先與鎖定**：橋接網址以環境變數 `SECONDARY_BOT_URL` 優先於 D1 `secondary_bot_url`。只要 `SECONDARY_BOT_URL` 非空（正式環境於 `wrangler.toml [vars]` 設定），即鎖定後台修改：`PATCH /api/secondary-bot/settings` 若帶 `bridgeUrl`（即使同時帶其他欄位）一律回傳 `400 BRIDGE_URL_ENV_LOCKED` 且不寫入任何欄位。
+  - D1 `secondary_bot_enabled` 控制啟用、`secondary_bot_target` 可指定推播群組（留空跟隨主推播群組）；`secondary_bot_url` 僅在未設定 `SECONDARY_BOT_URL` 時可由後台設定。
+  - 管理員 API：`GET /api/secondary-bot/status`、`PATCH /api/secondary-bot/settings`，以及代理端點 `POST login-qr`（可用 `?force=1`）、`GET poll-status`、`GET groups`、`POST logout`、`POST trigger`、`POST send`、`POST unsend`（皆須管理員權限；`/api/secondary-bot/*` 回應一律 `Cache-Control: no-store`；設定變更、發起掃碼登入與登出會寫入 `audit_logs`，僅記錄欄位名稱與非敏感狀態）。
 - **每日推播整合**：啟用且橋接就緒時，Cron 每日提醒會先透過副帳號發送課表指令，失敗時自動退回官方 LINE 推播；管理後台手動「立即推播」固定走官方帳號。
 - **管理後台**：`/admin` 的「副帳號」分區提供狀態檢視、掃碼登入 QR Code、橋接設定、測試發課表指令、測試 @標記與登出。
 

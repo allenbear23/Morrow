@@ -161,6 +161,12 @@ describe('worker edge cache', () => {
   let fakeCache;
 
   async function createAdminToken() {
+    // Live admin check in verifySession requires an admin_users row.
+    db.tables.admin_users.set('U_EDGE_ADMIN', {
+      user_id: 'U_EDGE_ADMIN',
+      user_name: 'Edge Admin',
+      created_at: new Date().toISOString(),
+    });
     const session = await createSession(env, {
       userId: 'U_EDGE_ADMIN',
       displayName: 'Edge Admin',
@@ -578,7 +584,7 @@ describe('worker edge cache', () => {
     const exec = createExecutionContext();
     const url = 'https://morrow.test/api/todos';
 
-    let res = await app.fetch(new Request(url), env, exec);
+    let res = await app.fetch(new Request(url, { headers: authHeaders(token) }), env, exec);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get(EDGE_CACHE_STATUS_HEADER), 'MISS');
     assert.equal(res.headers.get('Cache-Control'), 'no-store');
@@ -590,12 +596,15 @@ describe('worker edge cache', () => {
     assert.equal(cached.headers.get(EDGE_CACHE_STORED_AT_HEADER), String(TEST_START_MS));
     assert.equal(cached.headers.get('Cache-Control'), 'public, max-age=320, s-maxage=320');
 
-    // Fresh HIT ignores query params and performs zero D1 reads.
+    // Fresh HIT ignores query params and never reads the todos table from D1.
     db.resetCounters();
-    res = await app.fetch(new Request(`${url}?ignored=1&utm_source=test`), env, exec);
+    res = await app.fetch(new Request(`${url}?ignored=1&utm_source=test`, { headers: authHeaders(token) }), env, exec);
     assert.equal(res.headers.get(EDGE_CACHE_STATUS_HEADER), 'HIT');
     assert.deepEqual(await res.json(), { success: true, data: {} });
-    assert.equal(db.reads, 0);
+    assert.ok(
+      !db.readSql.some((sql) => /\bFROM\s+todos\b/i.test(sql)),
+      'cache HIT must only perform session auth reads, not load todos'
+    );
 
     const saveRes = await app.fetch(
       new Request(url, {
@@ -609,7 +618,7 @@ describe('worker edge cache', () => {
     assert.equal(saveRes.status, 200);
     assert.equal(fakeCache.stored(todosCacheKey()), null);
 
-    res = await app.fetch(new Request(url), env, exec);
+    res = await app.fetch(new Request(url, { headers: authHeaders(token) }), env, exec);
     assert.equal(res.headers.get(EDGE_CACHE_STATUS_HEADER), 'MISS');
     let json = await res.json();
     assert.equal(json.data['w1_1-1'][0].text, '[考試] 快取失效測試');
@@ -639,14 +648,14 @@ describe('worker edge cache', () => {
     );
 
     const staleExec = createExecutionContext();
-    res = await app.fetch(new Request(url), env, staleExec);
+    res = await app.fetch(new Request(url, { headers: authHeaders(token) }), env, staleExec);
     assert.equal(res.headers.get(EDGE_CACHE_STATUS_HEADER), 'STALE');
     json = await res.json();
     assert.equal(json.data['w1_1-1'][0].text, '[考試] 快取失效測試');
     assert.equal(staleExec.pendingCount, 1);
     await staleExec.flush();
 
-    res = await app.fetch(new Request(url), env, staleExec);
+    res = await app.fetch(new Request(url, { headers: authHeaders(token) }), env, staleExec);
     assert.equal(res.headers.get(EDGE_CACHE_STATUS_HEADER), 'HIT');
     json = await res.json();
     assert.equal(json.data['w1_1-1'][0].text, '[考試] 背景更新');
@@ -658,12 +667,19 @@ describe('worker edge cache', () => {
     const brokenEnv = {
       ...env,
       DB: {
-        prepare() {
-          throw new Error('D1 unavailable');
+        prepare(sql) {
+          if (/FROM\s+todos\b/i.test(sql)) throw new Error('D1 unavailable');
+          return db.prepare(sql);
         },
+        batch: (statements) => db.batch(statements),
+        exec: (sql) => db.exec(sql),
       },
     };
-    res = await app.fetch(new Request(url), brokenEnv, exec);
+    res = await app.fetch(
+      new Request(url, { headers: authHeaders(token) }),
+      brokenEnv,
+      exec
+    );
     assert.equal(res.status, 200);
     assert.equal(res.headers.get(EDGE_CACHE_STATUS_HEADER), 'STALE');
     json = await res.json();
@@ -683,7 +699,7 @@ describe('worker edge cache', () => {
     );
     assert.equal(saveRes.status, 200);
 
-    let res = await app.fetch(new Request(url), env);
+    let res = await app.fetch(new Request(url, { headers: authHeaders(token) }), env);
     assert.equal(res.headers.get(EDGE_CACHE_STATUS_HEADER), 'MISS');
     assert.equal((await res.json()).data['w1_1-1'][0].text, '[考試] 無執行環境');
 
@@ -709,16 +725,16 @@ describe('worker edge cache', () => {
       })
     );
 
-    res = await app.fetch(new Request(url), env);
+    res = await app.fetch(new Request(url, { headers: authHeaders(token) }), env);
     assert.equal(res.headers.get(EDGE_CACHE_STATUS_HEADER), 'STALE');
     assert.equal((await res.json()).data['w1_1-1'][0].text, '[考試] 無執行環境');
 
-    res = await app.fetch(new Request(url), env);
+    res = await app.fetch(new Request(url, { headers: authHeaders(token) }), env);
     assert.equal(res.headers.get(EDGE_CACHE_STATUS_HEADER), 'HIT');
     assert.equal((await res.json()).data['w1_1-1'][0].text, '[考試] 同步刷新');
 
     delete globalThis.caches;
-    res = await app.fetch(new Request(url), env);
+    res = await app.fetch(new Request(url, { headers: authHeaders(token) }), env);
     assert.equal(res.headers.get(EDGE_CACHE_STATUS_HEADER), 'BYPASS');
     assert.equal(res.headers.get('Cache-Control'), 'no-store');
     assert.equal((await res.json()).data['w1_1-1'][0].text, '[考試] 同步刷新');
@@ -729,7 +745,7 @@ describe('worker edge cache', () => {
     const exec = createExecutionContext();
     const baseUrl = 'https://morrow.test/api/duties/today';
 
-    let res = await app.fetch(new Request(baseUrl), env, exec);
+    let res = await app.fetch(new Request(baseUrl, { headers: authHeaders(token) }), env, exec);
     assert.equal(res.headers.get(EDGE_CACHE_STATUS_HEADER), 'MISS');
     let json = await res.json();
     assert.equal(json.dateKey, '2026-09-01');
@@ -738,11 +754,14 @@ describe('worker edge cache', () => {
 
     // Tracking query params do not fragment the cache key.
     db.resetCounters();
-    res = await app.fetch(new Request(`${baseUrl}?utm_source=line&foo=bar`), env, exec);
+    res = await app.fetch(new Request(`${baseUrl}?utm_source=line&foo=bar`, { headers: authHeaders(token) }), env, exec);
     assert.equal(res.headers.get(EDGE_CACHE_STATUS_HEADER), 'HIT');
     json = await res.json();
     assert.equal(json.dateKey, '2026-09-01');
-    assert.equal(db.reads, 0);
+    assert.ok(
+      !db.readSql.some((sql) => /\bFROM\s+(?:seat_reminders|settings)\b/i.test(sql)),
+      'cache HIT must only perform session auth reads, not load duties'
+    );
 
     // Creating a reminder invalidates today's cached duties.
     const createRes = await app.fetch(
@@ -772,7 +791,7 @@ describe('worker edge cache', () => {
     assert.equal(created.title, '值日生');
     assert.equal(fakeCache.stored(dutiesTodayCacheKey('2026-09-01')), null);
 
-    res = await app.fetch(new Request(baseUrl), env, exec);
+    res = await app.fetch(new Request(baseUrl, { headers: authHeaders(token) }), env, exec);
     assert.equal(res.headers.get(EDGE_CACHE_STATUS_HEADER), 'MISS');
     json = await res.json();
     assert.equal(json.data.length, 1);
@@ -780,7 +799,7 @@ describe('worker edge cache', () => {
     assert.equal(json.data[0].assignedList[0].seatNumber, 2);
 
     // Explicit ?date= uses its own cache key.
-    res = await app.fetch(new Request(`${baseUrl}?date=2026-09-02`), env, exec);
+    res = await app.fetch(new Request(`${baseUrl}?date=2026-09-02`, { headers: authHeaders(token) }), env, exec);
     assert.equal(res.headers.get(EDGE_CACHE_STATUS_HEADER), 'MISS');
     json = await res.json();
     assert.equal(json.dateKey, '2026-09-02');
@@ -800,7 +819,7 @@ describe('worker edge cache', () => {
     assert.equal(fakeCache.stored(dutiesTodayCacheKey('2026-09-01')), null);
     assert.equal(fakeCache.stored(dutiesTodayCacheKey('2026-09-02')), null);
 
-    res = await app.fetch(new Request(`${baseUrl}?date=2026-09-02`), env, exec);
+    res = await app.fetch(new Request(`${baseUrl}?date=2026-09-02`, { headers: authHeaders(token) }), env, exec);
     assert.equal(res.headers.get(EDGE_CACHE_STATUS_HEADER), 'MISS');
     json = await res.json();
     assert.equal(json.data[0].title, '新值日生');
@@ -818,7 +837,7 @@ describe('worker edge cache', () => {
     assert.equal(userRes.status, 200);
     assert.equal(fakeCache.stored(dutiesTodayCacheKey('2026-09-02')), null);
 
-    res = await app.fetch(new Request(`${baseUrl}?date=2026-09-02`), env, exec);
+    res = await app.fetch(new Request(`${baseUrl}?date=2026-09-02`, { headers: authHeaders(token) }), env, exec);
     assert.equal(res.headers.get(EDGE_CACHE_STATUS_HEADER), 'MISS');
     json = await res.json();
     assert.equal(json.data[0].assignedList[0].label, '2 號 (小明)');
@@ -826,13 +845,18 @@ describe('worker edge cache', () => {
   });
 
   it('rejects invalid duty dates before touching the cache and rotates the default key at Taipei midnight', async () => {
+    const token = await createAdminToken();
     const exec = createExecutionContext();
     const baseUrl = 'https://morrow.test/api/duties/today';
 
     mock.timers.tick(Date.UTC(2026, 8, 1, 15, 59, 50) - Date.now()); // 23:59:50 Asia/Taipei
 
     const matchCallsBefore = fakeCache.matchCalls;
-    let res = await app.fetch(new Request(`${baseUrl}?date=not-a-date`), env, exec);
+    let res = await app.fetch(
+      new Request(`${baseUrl}?date=not-a-date`, { headers: authHeaders(token) }),
+      env,
+      exec
+    );
     assert.equal(res.status, 400);
     let json = await res.json();
     assert.equal(json.code, 'VALIDATION_ERROR');
@@ -840,14 +864,14 @@ describe('worker edge cache', () => {
     assert.equal(res.headers.get(EDGE_CACHE_STATUS_HEADER), null);
     assert.equal(fakeCache.matchCalls, matchCallsBefore);
 
-    res = await app.fetch(new Request(baseUrl), env, exec);
+    res = await app.fetch(new Request(baseUrl, { headers: authHeaders(token) }), env, exec);
     assert.equal(res.headers.get(EDGE_CACHE_STATUS_HEADER), 'MISS');
     json = await res.json();
     assert.equal(json.dateKey, '2026-09-01');
     const sep1Key = dutiesTodayCacheKey('2026-09-01');
 
     mock.timers.tick(15_000); // 00:00:05 Asia/Taipei on 2026-09-02
-    res = await app.fetch(new Request(baseUrl), env, exec);
+    res = await app.fetch(new Request(baseUrl, { headers: authHeaders(token) }), env, exec);
     assert.equal(res.headers.get(EDGE_CACHE_STATUS_HEADER), 'MISS');
     json = await res.json();
     assert.equal(json.dateKey, '2026-09-02');

@@ -2,6 +2,7 @@ node_modules/
 server/*.sqlite
 server/*.sqlite-shm
 server/*.sqlite-wal
+server/.secondary-bot-settings.json
 .env
 .env.*
 !.env.example
@@ -13,3 +14,4 @@ npm-debug.log*
 web/out/
 web/.next/
 dist/
+video/

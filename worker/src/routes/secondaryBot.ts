@@ -20,6 +20,7 @@ import {
 } from '../../../shared/contracts.ts';
 import { recordLinePushLog, setSettingsBatch } from '../db/repositories.ts';
 import { createRateLimiter, requireAdmin, type AppEnv } from '../security.ts';
+import { recordAuditLog } from '../services/auditLog.ts';
 import {
   bridgeGetGroups,
   bridgeGetStatus,
@@ -49,7 +50,7 @@ function readyFailure(config: SecondaryBotConfig): BridgeFailure | null {
     return {
       ok: false,
       code: 'SECONDARY_BOT_NOT_CONFIGURED',
-      error: '副帳號橋接網址格式不正確，請設定以 http:// 或 https:// 開頭的網址。',
+      error: '副帳號橋接網址格式不正確，請設定不含帳密的公開 https:// 網址（不可指向本機或內網）。',
       reason: 'config',
     };
   }
@@ -97,10 +98,12 @@ async function logSecondaryPush(
 export function createSecondaryBotRoutes(): Hono<AppEnv> {
   const router = new Hono<AppEnv>();
 
-  router.use('/api/secondary-bot/*', async (c, next) => {
+  const noStore = async (c: Context<AppEnv>, next: () => Promise<void>) => {
     c.header('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     await next();
-  });
+  };
+  router.use('/api/secondary-bot', noStore);
+  router.use('/api/secondary-bot/*', noStore);
 
   const writeLimiter = createRateLimiter({
     windowMs: 60_000,
@@ -156,6 +159,7 @@ export function createSecondaryBotRoutes(): Hono<AppEnv> {
       enabled: config.enabled,
       targetGroupId: config.targetGroupId,
       bridgeUrlConfigured: Boolean(config.bridgeUrl),
+      bridgeUrlEnvLocked: config.bridgeUrlEnvLocked,
       tokenConfigured: config.tokenConfigured,
     };
 
@@ -181,7 +185,7 @@ export function createSecondaryBotRoutes(): Hono<AppEnv> {
         loginStatus: null,
         deviceProfile: null,
         lastError: '副帳號橋接網址格式不正確',
-        message: '副帳號橋接網址格式不正確，請設定以 http:// 或 https:// 開頭的網址。',
+        message: '副帳號橋接網址格式不正確，請設定不含帳密的公開 https:// 網址（不可指向本機或內網）。',
       };
     } else if (!config.bridgeUrl || !config.tokenConfigured) {
       const missing: string[] = [];
@@ -254,22 +258,47 @@ export function createSecondaryBotRoutes(): Hono<AppEnv> {
     const parsed = await parseJsonBody(c, SecondaryBotSettingsPatchSchema);
     if (!parsed.ok) return parsed.response;
 
+    if (parsed.data.bridgeUrl !== undefined) {
+      const config = await resolveSecondaryBotConfig(c.env);
+      if (config.bridgeUrlEnvLocked) {
+        return c.json(
+          {
+            success: false,
+            error: '橋接網址由環境變數 SECONDARY_BOT_URL 鎖定，無法由後台修改',
+            code: 'BRIDGE_URL_ENV_LOCKED',
+          },
+          400
+        );
+      }
+    }
+
     const updates: Array<readonly [string, string]> = [];
+    const changedFields: string[] = [];
     if (parsed.data.enabled !== undefined) {
       updates.push(['secondary_bot_enabled', parsed.data.enabled ? '1' : '0']);
+      changedFields.push('enabled');
     }
     if (parsed.data.targetGroupId !== undefined) {
       updates.push(['secondary_bot_target', parsed.data.targetGroupId ?? '']);
+      changedFields.push('targetGroupId');
     }
     if (parsed.data.bridgeUrl !== undefined) {
       updates.push(['secondary_bot_url', parsed.data.bridgeUrl ?? '']);
+      changedFields.push('bridgeUrl');
     }
     await setSettingsBatch(c.env, updates);
+
+    await recordAuditLog(c.env, {
+      actorUserId: c.get('user')?.userId ?? null,
+      action: 'secondary_bot_settings',
+      target: 'secondary_bot',
+      detail: { fields: changedFields },
+    });
 
     return c.json(SecondaryBotSettingsPatchResponseSchema.parse({ success: true }));
   });
 
-  router.get('/api/secondary-bot/login-qr', qrLimiter, requireAdmin, async (c) => {
+  router.post('/api/secondary-bot/login-qr', qrLimiter, requireAdmin, async (c) => {
     const config = await resolveSecondaryBotConfig(c.env);
     const failure = readyFailure(config);
     if (failure) return failureResponse(c, failure);
@@ -277,6 +306,14 @@ export function createSecondaryBotRoutes(): Hono<AppEnv> {
     const force = c.req.query('force') === '1' || c.req.query('force') === 'true';
     const result = await bridgeStartQrLogin(config, force);
     if (!result.ok) return failureResponse(c, result);
+
+    await recordAuditLog(c.env, {
+      actorUserId: c.get('user')?.userId ?? null,
+      action: 'secondary_bot_login_qr',
+      target: 'secondary_bot',
+      detail: { force, status: result.data.status },
+    });
+
     return c.json(SecondaryBotQrResponseSchema.parse({ success: true, data: result.data }));
   });
 
@@ -307,6 +344,14 @@ export function createSecondaryBotRoutes(): Hono<AppEnv> {
 
     const result = await bridgeLogout(config);
     if (!result.ok) return failureResponse(c, result);
+
+    await recordAuditLog(c.env, {
+      actorUserId: c.get('user')?.userId ?? null,
+      action: 'secondary_bot_logout',
+      target: 'secondary_bot',
+      detail: { success: result.data.success },
+    });
+
     return c.json(
       SecondaryBotLogoutResponseSchema.parse({
         success: true,
@@ -357,6 +402,13 @@ export function createSecondaryBotRoutes(): Hono<AppEnv> {
       targetId: result.data.target,
       messageType: 'secondary_trigger',
       status: 'success',
+    });
+
+    await recordAuditLog(c.env, {
+      actorUserId: c.get('user')?.userId ?? null,
+      action: 'secondary_bot_trigger',
+      target: result.data.target ?? target ?? 'auto',
+      detail: { skipped: false },
     });
 
     return c.json(
@@ -413,6 +465,17 @@ export function createSecondaryBotRoutes(): Hono<AppEnv> {
       status: 'success',
     });
 
+    await recordAuditLog(c.env, {
+      actorUserId: c.get('user')?.userId ?? null,
+      action: 'secondary_bot_send',
+      target: result.data.chatId ?? target,
+      // Never log message content: only its length and the unsend timer.
+      detail: {
+        messageLength: body.message?.length ?? 0,
+        unsendAfterMs: body.unsendAfterMs ?? 0,
+      },
+    });
+
     const unsendNote =
       body.unsendAfterMs && body.unsendAfterMs > 0
         ? ` (${body.unsendAfterMs / 1000} 秒後自動收回)`
@@ -453,6 +516,13 @@ export function createSecondaryBotRoutes(): Hono<AppEnv> {
         502
       );
     }
+
+    await recordAuditLog(c.env, {
+      actorUserId: c.get('user')?.userId ?? null,
+      action: 'secondary_bot_unsend',
+      target: parsed.data.messageId,
+      detail: { unsent: true },
+    });
 
     return c.json(
       SecondaryBotUnsendResponseSchema.parse({

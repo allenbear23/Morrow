@@ -3,8 +3,8 @@
 import type { DutyEntry, GetTodosResponse, TodayDutiesResponse } from '@shared/contracts';
 import type { Period, SchoolDay } from '@shared/school';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, ApiError, KEYS, readLocal, writeLocal } from './api';
-import { cachedAdmin, cachedUser, exchangeLiffSession, isInLine, refreshSession, startLogin, type User } from './auth';
+import { api, ApiError, hasSessionHint, KEYS, readLocal, writeLocal } from './api';
+import { clearSession, exchangeLiffSession, isInLine, refreshSession, startLogin, type User } from './auth';
 import { sanitizeStore, type Item, type ItemStore } from './items';
 
 export type Slot = { week: number; day: SchoolDay; period: Period };
@@ -69,15 +69,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const hadData = useRef(false);
   const autoLoginPrompted = useRef(false);
   const wasOnline = useRef(true);
+  const authEpoch = useRef(0);
 
-  const setUser = useCallback((u: User | null, admin?: boolean) => {
-    setUserState(u);
-    setIsAdmin(admin ?? Boolean(u?.isAdmin));
+  const clearPrivateData = useCallback(() => {
+    authEpoch.current += 1;
+    setItems({});
+    setDuties(null);
+    setItemsState('ready');
+    setItemsError('');
+    hadData.current = false;
+    writeLocal(KEYS.items, null);
   }, []);
 
+  const setUser = useCallback((u: User | null, admin?: boolean) => {
+    authEpoch.current += 1;
+    setUserState(u);
+    setIsAdmin(admin ?? Boolean(u?.isAdmin));
+    if (!u) clearPrivateData();
+  }, [clearPrivateData]);
+
   const reloadItems = useCallback(async () => {
+    if (!hasSessionHint()) {
+      clearPrivateData();
+      return;
+    }
+    const epoch = authEpoch.current;
     try {
-      const reply = await api<GetTodosResponse>('/api/todos', { auth: false });
+      const reply = await api<GetTodosResponse>('/api/todos');
+      if (epoch !== authEpoch.current) return;
       const store = sanitizeStore(reply.data);
       setItems(store);
       writeLocal(KEYS.items, JSON.stringify(store));
@@ -85,26 +104,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setItemsState('ready');
       setItemsError('');
     } catch (e) {
+      if (epoch !== authEpoch.current) return;
       const offline = (e as ApiError).status === 0;
       setItemsState(offline ? 'offline' : 'error');
       setItemsError((e as Error).message);
     }
-  }, []);
+  }, [clearPrivateData]);
 
   const changeItems = useCallback(
     async (change: (s: ItemStore) => ItemStore) => {
+      if (!hasSessionHint()) return false;
+      const epoch = authEpoch.current;
       try {
-        const latest = sanitizeStore((await api<GetTodosResponse>('/api/todos', { auth: false })).data);
+        const latest = sanitizeStore((await api<GetTodosResponse>('/api/todos')).data);
+        if (epoch !== authEpoch.current) return false;
         const next = change(structuredClone(latest));
         setItems(next);
         await api('/api/todos', { method: 'POST', body: { todos: next } });
+        if (epoch !== authEpoch.current) return false;
         writeLocal(KEYS.items, JSON.stringify(next));
         setItemsError('');
         void reloadItems();
         return true;
       } catch (e) {
-        setItemsError((e as Error).message);
-        await reloadItems();
+        if (epoch === authEpoch.current) {
+          setItemsError((e as Error).message);
+          await reloadItems();
+        }
         return false;
       }
     },
@@ -130,28 +156,36 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const cached = cachedItems();
-    if (Object.keys(cached).length > 0) {
-      setItems(cached);
-      hadData.current = true;
-    }
-    const u = cachedUser();
-    if (u) setUser(u, cachedAdmin());
-    void reloadItems();
-    void api<TodayDutiesResponse>('/api/duties/today', { auth: false })
-      .then((r) => setDuties(r.data))
-      .catch(() => setDuties([]));
+    const onUnauthorized = () => {
+      clearSession();
+      setUserState(null);
+      setIsAdmin(false);
+      clearPrivateData();
+    };
+    window.addEventListener('morrow:unauthorized', onUnauthorized);
+    return () => window.removeEventListener('morrow:unauthorized', onUnauthorized);
+  }, [clearPrivateData]);
 
+  useEffect(() => {
+    let cancelled = false;
     void (async () => {
       try {
         const params = new URLSearchParams(window.location.search);
         const returningFromLine = params.has('code') || params.has('liff.state');
         let session = await refreshSession();
+        let loginReason = '';
         if (!session && (returningFromLine || isInLine())) {
-          session = await exchangeLiffSession().catch(() => null);
+          try {
+            session = await exchangeLiffSession();
+          } catch (e) {
+            loginReason = (e as Error).message;
+          }
         }
+        if (cancelled) return;
         if (session) {
           setUser(session.user, session.isAdmin);
+          // A successful sign-in replaces any stale sign-in prompt or error sheet.
+          setSheet((current) => (current?.kind === 'login' ? null : current));
           const pending = readLocal(KEYS.pendingSlot);
           if (pending) {
             writeLocal(KEYS.pendingSlot, null);
@@ -161,12 +195,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
               // Ignore invalid pending slot state.
             }
           }
-        } else if (!cachedUser()) {
+        } else {
           setUser(null, false);
+          if (loginReason && !/^\/admin(?:\/|$)/.test(window.location.pathname)) {
+            setSheet({ kind: 'login', auto: true, reason: loginReason });
+          }
         }
         if (returningFromLine) window.history.replaceState(null, '', window.location.pathname);
       } finally {
-        setSessionReady(true);
+        if (!cancelled) setSessionReady(true);
       }
     })();
 
@@ -175,19 +212,51 @@ export function AppProvider({ children }: { children: ReactNode }) {
     window.addEventListener('online', update);
     window.addEventListener('offline', update);
     const onVisible = () => {
-      if (document.visibilityState === 'visible') void reloadItems();
+      if (document.visibilityState === 'visible' && hasSessionHint()) void reloadItems();
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
+      cancelled = true;
       window.removeEventListener('online', update);
       window.removeEventListener('offline', update);
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [reloadItems, setUser]);
 
+  // Private class data is loaded only after the server has confirmed the session.
   useEffect(() => {
-    // The mount effect above already loads items once; only refetch when connectivity comes back.
-    if (online && !wasOnline.current) void reloadItems();
+    if (!sessionReady) return;
+    if (!user) {
+      clearPrivateData();
+      return;
+    }
+    if (!hadData.current) {
+      const cached = cachedItems();
+      if (Object.keys(cached).length > 0) {
+        setItems(cached);
+        hadData.current = true;
+      }
+    }
+    void reloadItems();
+
+    let cancelled = false;
+    const epoch = authEpoch.current;
+    api<TodayDutiesResponse>('/api/duties/today')
+      .then((r) => {
+        if (!cancelled && epoch === authEpoch.current) setDuties(r.data);
+      })
+      .catch((e) => {
+        if (cancelled || epoch !== authEpoch.current) return;
+        if ((e as ApiError).status !== 401) setDuties([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionReady, user, reloadItems, clearPrivateData]);
+
+  useEffect(() => {
+    // Re-fetch when connectivity comes back for an active session.
+    if (online && !wasOnline.current && hasSessionHint()) void reloadItems();
     wasOnline.current = online;
   }, [online, reloadItems]);
 
@@ -202,7 +271,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       current ?? {
         kind: 'login',
         auto: true,
-        reason: '登入後就能新增事項、勾選完成、使用 Mo 助理，也會替班級累積貢獻點數。',
+        reason: '登入後才能查看班級課表、事項與值日提醒，也能新增事項、使用 Mo 助理，並替班級累積貢獻點數。',
       }
     );
   }, [sessionReady, user]);

@@ -101,10 +101,11 @@ export function createAiRoutes(): Hono<AppEnv> {
     try {
       normalizeAttachments(parsed.data.attachments);
     } catch (err) {
+      console.error('[ai-attachments]', err);
       return c.json(
         {
           success: false,
-          error: err instanceof Error ? err.message : '附件格式錯誤',
+          error: '附件格式或大小不符，請確認後重新上傳',
           code: 'INVALID_ATTACHMENT',
         },
         400
@@ -119,12 +120,13 @@ export function createAiRoutes(): Hono<AppEnv> {
       );
       return c.json(result);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'AI 解析失敗';
+      console.error('[ai-parse]', err);
+      const msg = err instanceof Error ? err.message : '';
       const missingKeyErr = msg.includes('GEMINI_API_' + 'KEY');
       return c.json(
         {
           success: false,
-          error: msg,
+          error: 'AI 解析服務暫時無法使用，請稍後再試',
           code: missingKeyErr ? 'MISSING_GEMINI_CONFIG' : 'AI_PARSE_FAILED',
         },
         400
@@ -136,13 +138,15 @@ export function createAiRoutes(): Hono<AppEnv> {
   router.post('/api/ai/parse-tasks', aiTaskLimiter, requireAuth, handleAiParse);
   router.post('/api/parse-task', aiTaskLimiter, requireAuth, handleAiParse);
 
-  router.get('/api/pending-task/:id', pendingTaskLimiter, async (c) => {
+  router.get('/api/pending-task/:id', requireAuth, pendingTaskLimiter, async (c) => {
+    c.header('Cache-Control', 'no-store');
     const taskId = c.req.param('id').trim();
     if (!taskId) {
       return c.json({ success: false, error: '缺少 taskId', code: 'VALIDATION_ERROR' }, 400);
     }
     const entry = await getPendingTask(c.env, taskId);
-    if (!entry) {
+    const user = c.get('user')!;
+    if (!entry || (entry.createdByUserId !== user.userId && !user.isAdmin)) {
       return c.json(
         { success: false, error: '此事項已過期或已處理完畢', code: 'NOT_FOUND' },
         404
@@ -151,12 +155,14 @@ export function createAiRoutes(): Hono<AppEnv> {
     return c.json(GetPendingTaskResponseSchema.parse({ success: true, data: entry }));
   });
 
-  router.post('/api/confirm-pending-task', pendingTaskLimiter, async (c) => {
+  router.post('/api/confirm-pending-task', requireAuth, pendingTaskLimiter, async (c) => {
+    c.header('Cache-Control', 'no-store');
     const parsed = await parseJsonBody(c, ConfirmPendingTaskRequestSchema);
     if (!parsed.ok) return parsed.response;
 
+    const sessionUser = c.get('user')!;
     const entry = await getPendingTask(c.env, parsed.data.taskId);
-    if (!entry) {
+    if (!entry || (entry.createdByUserId !== sessionUser.userId && !sessionUser.isAdmin)) {
       return c.json(
         { success: false, error: '此事項已過期或已由其他成員處理完畢', code: 'NOT_FOUND' },
         404
@@ -168,35 +174,18 @@ export function createAiRoutes(): Hono<AppEnv> {
         ? parsed.data.selectedTasks
         : entry.tasks;
 
-    const sessionUser = c.get('user');
-    let finalName = '同學';
-    let finalPic = '';
-    let finalUid = '';
-    let finalSeat: number | null = null;
+    // Identity comes only from the verified session; ignore any client-supplied author.
+    const finalName = sessionUser.displayName.slice(0, 30).trim() || '同學';
+    const finalPic = sessionUser.pictureUrl;
+    const finalUid = sessionUser.userId;
+    const finalSeat = sessionUser.seatNumber;
 
-    if (sessionUser?.userId) {
-      finalName = sessionUser.displayName.slice(0, 30).trim() || '同學';
-      finalPic = sessionUser.pictureUrl;
-      finalUid = sessionUser.userId;
-      finalSeat = sessionUser.seatNumber;
-    } else if (parsed.data.author) {
-      finalName =
-        (parsed.data.author.displayName ?? parsed.data.author.name ?? '同學')
-          .slice(0, 30)
-          .trim() || '同學';
-      finalPic = parsed.data.author.pictureUrl ?? '';
-      finalUid = parsed.data.author.userId ?? '';
-      finalSeat = parsed.data.author.seatNumber ?? null;
-    }
-
-    if (finalUid) {
-      await recordUser(c.env, {
-        userId: finalUid,
-        displayName: finalName,
-        pictureUrl: finalPic,
-        seatNumber: finalSeat,
-      });
-    }
+    await recordUser(c.env, {
+      userId: finalUid,
+      displayName: finalName,
+      pictureUrl: finalPic,
+      seatNumber: finalSeat,
+    });
 
     const count = await appendTasksToTodos(c.env, tasksToCommit, {
       userId: finalUid,
@@ -206,7 +195,6 @@ export function createAiRoutes(): Hono<AppEnv> {
       seatNumber: finalSeat,
     });
     await invalidateTodosCache();
-
     await deletePendingTask(c.env, parsed.data.taskId);
 
     return c.json(
@@ -220,9 +208,19 @@ export function createAiRoutes(): Hono<AppEnv> {
     );
   });
 
-  router.post('/api/cancel-pending-task', pendingTaskLimiter, async (c) => {
+  router.post('/api/cancel-pending-task', requireAuth, pendingTaskLimiter, async (c) => {
+    c.header('Cache-Control', 'no-store');
     const parsed = await parseJsonBody(c, CancelPendingTaskRequestSchema);
     if (!parsed.ok) return parsed.response;
+
+    const sessionUser = c.get('user')!;
+    const entry = await getPendingTask(c.env, parsed.data.taskId);
+    if (!entry || (entry.createdByUserId !== sessionUser.userId && !sessionUser.isAdmin)) {
+      return c.json(
+        { success: false, error: '此事項已過期或已處理完畢', code: 'NOT_FOUND' },
+        404
+      );
+    }
 
     await deletePendingTask(c.env, parsed.data.taskId);
     return c.json({ success: true, message: '已取消' });

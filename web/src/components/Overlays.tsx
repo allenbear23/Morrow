@@ -28,9 +28,9 @@ export function Sheets() {
     return (
       <Sheet title={sheet.auto ? '用 LINE 登入 Morrow' : '先登入 LINE'} onClose={() => app.openSheet(null)}>
         <p className="sheet-sub">{sheet.reason}</p>
-        <p className="hint">{'課表不用登入就能看。新增、勾完成和刪除會記下是誰做的，所以要先用 LINE 登入。'}</p>
+        <p className="hint">{'班級課表、事項與值日資料只開放給班級 LINE 群組成員；非群組成員無法登入或查看資料。'}</p>
         <div className="button-row">
-          <SheetDismissButton>{'先看看'}</SheetDismissButton>
+          <SheetDismissButton>{'稍後再說'}</SheetDismissButton>
           <button type="button" className="button primary" onClick={app.login}>
             {'用 LINE 登入'}
           </button>
@@ -92,7 +92,8 @@ export function UndoBar() {
 
 /** One line under the title when offline or items failed to load. */
 export function StatusLine() {
-  const { itemsState, itemsError, reloadItems, online } = useApp();
+  const { itemsState, itemsError, reloadItems, online, user, sessionReady } = useApp();
+  if (!sessionReady || !user) return null;
   if (!online) {
     return (
       <p className="status-line">

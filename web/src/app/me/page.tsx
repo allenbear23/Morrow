@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { InlineError } from '../../components/Controls';
 import { Icon, type AnyIconName } from '../../components/Icon';
 import { Leaderboard } from '../../components/Leaderboard';
@@ -11,6 +11,7 @@ import { Sheet } from '../../components/Sheet';
 import { isInLine, loadLiff, loginWithAdminKey, logout, publicConfig, saveSeat, shareInLine, type User } from '../../lib/auth';
 import { useApp } from '../../lib/store';
 import { useTheme, type ThemePreference } from '../../lib/theme';
+import { loadTurnstileSdk, turnstileSdkFailureMessage } from '../../lib/turnstile';
 
 const SEAT_MIN = 1;
 const SEAT_MAX = 99;
@@ -80,7 +81,21 @@ export default function MePage() {
           </div>
         </section>
 
-        <Leaderboard me={app.user?.userId} />
+        {app.user ? (
+          <Leaderboard me={app.user.userId} />
+        ) : app.sessionReady ? (
+          <section className="section" aria-labelledby="board-title">
+            <h2 id="board-title" className="section-title">
+              {'班級貢獻排行榜'}
+            </h2>
+            <div className="signin-gate glass">
+              <p className="hint">{'登入後才能查看班級貢獻排行榜。'}</p>
+              <button type="button" className="button primary" onClick={app.login}>
+                {'用 LINE 登入'}
+              </button>
+            </div>
+          </section>
+        ) : null}
 
         <section className="section" aria-label="更多功能">
           <ul className="rows glass">
@@ -262,16 +277,23 @@ function AdminKeySheet({ onClose, onSuccess }: { onClose: () => void; onSuccess:
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const turnstile = useAdminTurnstile(true);
 
   const submit = async () => {
+    if (!key.trim() || busy) return;
+    if (turnstile.siteKey && !turnstile.token) {
+      setError('請先完成人機驗證。');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
-      const adminUser = await loginWithAdminKey(key, name.trim() || '管理員');
+      const adminUser = await loginWithAdminKey(key, name.trim() || '管理員', turnstile.token || undefined);
       onSuccess(adminUser);
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);
+      turnstile.reset();
     }
   };
 
@@ -305,11 +327,139 @@ function AdminKeySheet({ onClose, onSuccess }: { onClose: () => void; onSuccess:
             maxLength={30}
           />
         </label>
-        <button type="submit" className="button primary wide" disabled={!key.trim() || busy}>
+        {turnstile.siteKey && <div ref={turnstile.widgetRef} className="turnstile" />}
+        {turnstile.hint && <InlineError message={turnstile.hint} onRetry={turnstile.retry} />}
+        <button
+          type="submit"
+          className="button primary wide"
+          disabled={!key.trim() || busy || (Boolean(turnstile.siteKey) && !turnstile.token)}
+        >
           {busy ? '登入中…' : '登入'}
         </button>
         {error && <InlineError message={error} />}
       </form>
     </Sheet>
   );
+}
+
+/** Renders Cloudflare Turnstile explicitly when a site key is configured; dev builds without one skip it. */
+function useAdminTurnstile(active: boolean) {
+  const [siteKey, setSiteKey] = useState<string | null>(null);
+  const [token, setToken] = useState('');
+  const [hint, setHint] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const [configAttempt, setConfigAttempt] = useState(0);
+  const widgetRef = useRef<HTMLDivElement>(null);
+  const widgetId = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!active) return;
+    let cancelled = false;
+    void publicConfig()
+      .then((config) => {
+        if (!cancelled) setSiteKey(config.turnstileSiteKey.trim());
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSiteKey('');
+          setHint('無法取得人機驗證設定，請點此重試。');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, configAttempt]);
+
+  useEffect(() => {
+    if (!active || !siteKey) return;
+    const container = widgetRef.current;
+    if (!container) return;
+    let cancelled = false;
+    setToken('');
+    setHint('');
+    void (async () => {
+      try {
+        const sdk = await loadTurnstileSdk();
+        if (cancelled || !widgetRef.current) return;
+        const id = sdk.render(container, {
+          sitekey: siteKey,
+          language: 'zh-tw',
+          callback: (value) => {
+            if (cancelled) return;
+            setToken(value);
+            setHint('');
+          },
+          'expired-callback': () => {
+            if (cancelled) return;
+            setToken('');
+            setHint('人機驗證已逾時，請重新驗證。');
+          },
+          'error-callback': () => {
+            if (cancelled) return;
+            setToken('');
+            setHint('人機驗證發生錯誤，請重新驗證。');
+          },
+          'timeout-callback': () => {
+            if (cancelled) return;
+            setToken('');
+            setHint('人機驗證逾時，請重新驗證。');
+          },
+          'unsupported-callback': () => {
+            if (cancelled) return;
+            setToken('');
+            setHint('此瀏覽器不支援人機驗證，請更換瀏覽器後重試。');
+          },
+        });
+        if (cancelled) {
+          try {
+            sdk.remove(id);
+          } catch {
+            // Widget was already detached.
+          }
+          return;
+        }
+        widgetId.current = id;
+      } catch (err) {
+        if (cancelled) return;
+        setToken('');
+        setHint(turnstileSdkFailureMessage(err));
+      }
+    })();
+    return () => {
+      cancelled = true;
+      const id = widgetId.current;
+      widgetId.current = null;
+      setToken('');
+      if (id && window.turnstile) {
+        try {
+          window.turnstile.remove(id);
+        } catch {
+          // Ignore cleanup errors for an already-removed widget.
+        }
+      }
+      container.textContent = '';
+    };
+  }, [active, siteKey, attempt]);
+
+  const reset = useCallback(() => {
+    setToken('');
+    const id = widgetId.current;
+    if (id && window.turnstile) {
+      try {
+        window.turnstile.reset(id);
+        return;
+      } catch {
+        // Fall through to a fresh render.
+      }
+    }
+    setAttempt((n) => n + 1);
+  }, []);
+
+  const retry = useCallback(() => {
+    setHint('');
+    setConfigAttempt((n) => n + 1);
+    setAttempt((n) => n + 1);
+  }, []);
+
+  return { siteKey, widgetRef, token, hint, reset, retry };
 }

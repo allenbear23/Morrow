@@ -5,7 +5,7 @@ import type {
   SessionUser,
   UserProfileUpdateResponse,
 } from '@shared/contracts';
-import { api, getToken, KEYS, readLocal, writeLocal } from './api';
+import { api, hasSessionHint, KEYS, readLocal, writeLocal } from './api';
 
 export type User = SessionUser;
 
@@ -111,7 +111,7 @@ export function isInLine(): boolean {
 }
 
 export function cachedUser(): User | null {
-  if (readLocal(KEYS.loggedOut) === '1' || !getToken()) return null;
+  if (!hasSessionHint()) return null;
   try {
     return JSON.parse(readLocal(KEYS.user) ?? 'null') as User | null;
   } catch {
@@ -120,11 +120,12 @@ export function cachedUser(): User | null {
 }
 
 export function cachedAdmin(): boolean {
-  return readLocal(KEYS.admin) === 'true' && !!getToken();
+  return readLocal(KEYS.admin) === 'true' && hasSessionHint();
 }
 
-function storeSession(token: string, user: User): void {
-  writeLocal(KEYS.token, token);
+function storeSession(user: User): void {
+  // The session itself is an HttpOnly cookie; never persist a bearer token in JS-readable storage.
+  writeLocal(KEYS.token, null);
   writeLocal(KEYS.user, JSON.stringify(user));
   writeLocal(KEYS.admin, user.isAdmin ? 'true' : null);
   writeLocal(KEYS.loggedOut, null);
@@ -133,17 +134,16 @@ function storeSession(token: string, user: User): void {
 
 /** Confirms a stored sign-in with the server when a session endpoint is available; clears only on 401. */
 export async function refreshSession(): Promise<{ user: User; isAdmin: boolean } | null> {
-  const token = getToken();
-  if (!token || readLocal(KEYS.loggedOut) === '1') return null;
+  if (readLocal(KEYS.loggedOut) === '1') return null;
   try {
-    const reply = await api<Partial<AuthSessionResponse> & { data?: User; isAdmin?: boolean }>('/api/auth/session', {
+    const reply = await api<AuthSessionResponse & { data?: User; isAdmin?: boolean }>('/api/auth/session', {
       method: 'GET',
     });
     const user = reply.user ?? reply.data;
     if (!user) return null;
     const isAdmin = Boolean(user.isAdmin ?? reply.isAdmin);
     const normalized: User = { ...user, isAdmin };
-    storeSession(reply.token ?? token, normalized);
+    storeSession(normalized);
     return { user: normalized, isAdmin };
   } catch (e) {
     const status = (e as { status?: number }).status;
@@ -152,7 +152,7 @@ export async function refreshSession(): Promise<{ user: User; isAdmin: boolean }
   }
 }
 
-/** Exchanges an active LIFF LINE login into a Morrow Bearer session. */
+/** Exchanges an active LIFF LINE login into a Morrow session cookie. */
 export async function exchangeLiffSession(): Promise<{ user: User; isAdmin: boolean } | null> {
   if (readLocal(KEYS.loggedOut) === '1') return null;
   const liff = await loadLiff();
@@ -166,7 +166,7 @@ export async function exchangeLiffSession(): Promise<{ user: User; isAdmin: bool
     auth: false,
     body: { idToken, accessToken },
   });
-  storeSession(reply.token, reply.user);
+  storeSession(reply.user);
   return { user: reply.user, isAdmin: reply.user.isAdmin };
 }
 
@@ -195,6 +195,8 @@ export function clearSession(): void {
   writeLocal(KEYS.token, null);
   writeLocal(KEYS.user, null);
   writeLocal(KEYS.admin, null);
+  // Derived class data must never outlive the session that was allowed to read it.
+  writeLocal(KEYS.items, null);
 }
 
 export async function logout(): Promise<void> {
@@ -209,11 +211,11 @@ export async function logout(): Promise<void> {
   writeLocal(KEYS.loggedOut, '1');
 }
 
-export async function loginWithAdminKey(adminKey: string, name: string): Promise<User> {
-  const reply = await api<AdminLoginResponse>('/api/auth/login-admin', {
+export async function loginWithAdminKey(adminKey: string, name: string, turnstileToken?: string): Promise<User> {
+  await api<AdminLoginResponse>('/api/auth/login-admin', {
     method: 'POST',
     auth: false,
-    body: { adminKey: adminKey.trim() },
+    body: { adminKey: adminKey.trim(), turnstileToken },
   });
   const adminUser: User = {
     userId: 'admin',
@@ -223,7 +225,7 @@ export async function loginWithAdminKey(adminKey: string, name: string): Promise
     isAdmin: true,
     isEnvAdmin: true,
   };
-  storeSession(reply.token, adminUser);
+  storeSession(adminUser);
   return adminUser;
 }
 
@@ -233,7 +235,7 @@ export async function saveSeat(user: User, seat: number | null): Promise<User> {
     method: 'POST',
     body: { seatNumber: seat },
   });
-  storeSession(getToken(), reply.user);
+  storeSession(reply.user);
   return reply.user;
 }
 

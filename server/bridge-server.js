@@ -8,7 +8,10 @@
  * 環境變數：
  * - SECONDARY_BOT_BRIDGE_TOKEN（必填）：呼叫端必須帶 Authorization: Bearer <token>，未設定則拒絕啟動。
  * - PORT（選填，預設 8790）
- * - HOST（選填，預設 0.0.0.0）
+ * - HOST（選填，預設 127.0.0.1；僅監聽本機，請透過 HTTPS 反向代理／通道對外提供服務）
+ *
+ * 內建濫用防護（每個 handler 實例獨立計數）：全域與單一 IP 每分鐘請求上限、
+ * 單一 IP 未授權嘗試上限、並行請求上限，以及本地設定 secondary_bot_enabled='0' 時的寫入停用開關。
  *
  * 注意：所有請求日誌僅記錄方法與路徑，不記錄標頭或請求內容，錯誤訊息會先遮蔽權杖。
  */
@@ -18,10 +21,18 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 
 const DEFAULT_PORT = 8790;
-const DEFAULT_HOST = '0.0.0.0';
+const DEFAULT_HOST = '127.0.0.1';
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_ERROR_LENGTH = 400;
 const DEFAULT_SEND_MESSAGE = '【副帳號測試發送】這是一則由副帳號發送的測試訊息。';
+
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const GLOBAL_RATE_LIMIT_MAX = 300;
+const CLIENT_RATE_LIMIT_MAX = 120;
+const UNAUTHORIZED_RATE_LIMIT_MAX = 20;
+const MAX_IN_FLIGHT_REQUESTS = 32;
+const MAX_TRACKED_CLIENT_BUCKETS = 2048;
+const STATE_CHANGING_PATHS = new Set(['/login-qr', '/logout', '/trigger', '/send', '/unsend']);
 
 function sendJson(res, statusCode, payload, extraHeaders = {}) {
   const body = JSON.stringify(payload);
@@ -40,6 +51,65 @@ function safeTokenEqual(provided, expected) {
   const a = crypto.createHash('sha256').update(String(provided ?? ''), 'utf8').digest();
   const b = crypto.createHash('sha256').update(String(expected ?? ''), 'utf8').digest();
   return crypto.timingSafeEqual(a, b);
+}
+
+/** Per-handler fixed-window limiter with opportunistic pruning (no external deps). */
+function createWindowLimiter(windowMs, max, maxBuckets = MAX_TRACKED_CLIENT_BUCKETS) {
+  const buckets = new Map();
+  let lastPruneAt = 0;
+
+  function prune(now) {
+    if (now - lastPruneAt < windowMs && buckets.size <= maxBuckets) return;
+    lastPruneAt = now;
+    for (const [key, bucket] of buckets) {
+      if (now - bucket.start >= windowMs) buckets.delete(key);
+    }
+    while (buckets.size > maxBuckets) {
+      const oldest = buckets.keys().next().value;
+      if (oldest === undefined) break;
+      buckets.delete(oldest);
+    }
+  }
+
+  return {
+    allow(key, now = Date.now()) {
+      prune(now);
+      let bucket = buckets.get(key);
+      if (!bucket || now - bucket.start >= windowMs) {
+        bucket = { start: now, count: 0 };
+        buckets.set(key, bucket);
+      }
+      if (bucket.count >= max) {
+        return {
+          allowed: false,
+          retryAfterSec: Math.max(1, Math.ceil((bucket.start + windowMs - now) / 1000)),
+        };
+      }
+      bucket.count += 1;
+      return { allowed: true, retryAfterSec: 0 };
+    },
+  };
+}
+
+const LOOPBACK_REMOTE_ADDRESSES = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+const MAX_CLIENT_IP_LENGTH = 128;
+
+function getClientIp(req) {
+  const headers = (req && req.headers) || {};
+  const remote = req && req.socket && typeof req.socket.remoteAddress === 'string'
+    ? req.socket.remoteAddress
+    : '';
+  // Only trust the Cloudflare-injected client IP header when the peer is the
+  // local tunnel (loopback). Otherwise a direct caller could spoof it and
+  // bypass per-IP rate limits.
+  if (LOOPBACK_REMOTE_ADDRESSES.has(remote)) {
+    const cfHeader = headers['cf-connecting-ip'];
+    const cfValue = Array.isArray(cfHeader) ? cfHeader[0] : cfHeader;
+    if (typeof cfValue === 'string' && cfValue.trim()) {
+      return cfValue.trim().slice(0, MAX_CLIENT_IP_LENGTH);
+    }
+  }
+  return remote.slice(0, MAX_CLIENT_IP_LENGTH) || 'unknown';
 }
 
 function isAuthorized(req, token) {
@@ -439,7 +509,7 @@ function buildRoutes() {
 
 /**
  * 建立橋接服務的 HTTP 處理函式（不綁定埠號，方便測試注入 mock bot）。
- * @param {{ token: string, bot?: object, logger?: { log?: Function, error?: Function } }} options
+ * @param {{ token: string, bot?: object, logger?: { log?: Function, error?: Function }, getSetting?: Function }} options
  */
 function createBridgeHandler(options = {}) {
   const token = typeof options.token === 'string' ? options.token.trim() : '';
@@ -450,12 +520,59 @@ function createBridgeHandler(options = {}) {
   const logger = options.logger || console;
   const routes = buildRoutes();
 
+  // Abuse-protection state is per handler instance so tests never share counters.
+  const globalLimiter = createWindowLimiter(RATE_LIMIT_WINDOW_MS, GLOBAL_RATE_LIMIT_MAX, 4);
+  const clientLimiter = createWindowLimiter(RATE_LIMIT_WINDOW_MS, CLIENT_RATE_LIMIT_MAX);
+  const unauthorizedLimiter = createWindowLimiter(
+    RATE_LIMIT_WINDOW_MS,
+    UNAUTHORIZED_RATE_LIMIT_MAX
+  );
+  let inFlight = 0;
+
+  const readLocalSetting =
+    typeof options.getSetting === 'function'
+      ? options.getSetting
+      : async (key) => {
+          const config = require('./config');
+          if (!config || typeof config.getSetting !== 'function') return null;
+          return config.getSetting(key);
+        };
+
+  async function isSecondaryBotDisabled() {
+    try {
+      const value = await readLocalSetting('secondary_bot_enabled');
+      return value !== null && value !== undefined && String(value) === '0';
+    } catch (err) {
+      // Fail closed: if the local setting cannot be read, block state-changing
+      // routes rather than risk acting while the bot may be disabled.
+      const detail = sanitizeMessage(err, token);
+      log(`設定讀取失敗，已停用副帳號寫入操作 (${detail})`);
+      try {
+        if (logger && typeof logger.error === 'function') {
+          logger.error(`[secondary-bridge] 設定讀取失敗，已停用副帳號寫入操作 (${detail})`);
+        }
+      } catch {
+        /* ignore logging failures */
+      }
+      return true;
+    }
+  }
+
   const log = (line) => {
     try {
       if (logger && typeof logger.log === 'function') logger.log(`[secondary-bridge] ${line}`);
     } catch {
       /* ignore logging failures */
     }
+  };
+
+  const sendRateLimited = (res, retryAfterSec) => {
+    sendJson(
+      res,
+      429,
+      { success: false, error: '請求過於頻繁，請稍後再試', code: 'RATE_LIMITED' },
+      { 'Retry-After': String(retryAfterSec) }
+    );
   };
 
   return async function bridgeHandler(req, res) {
@@ -469,7 +586,29 @@ function createBridgeHandler(options = {}) {
       return;
     }
 
+    const now = Date.now();
+    const clientIp = getClientIp(req);
+
+    const globalCheck = globalLimiter.allow('__global__', now);
+    if (!globalCheck.allowed) {
+      sendRateLimited(res, globalCheck.retryAfterSec);
+      log(`${method} ${pathname} -> 429`);
+      return;
+    }
+    const clientCheck = clientLimiter.allow(clientIp, now);
+    if (!clientCheck.allowed) {
+      sendRateLimited(res, clientCheck.retryAfterSec);
+      log(`${method} ${pathname} -> 429`);
+      return;
+    }
+
     if (!isAuthorized(req, token)) {
+      const attempt = unauthorizedLimiter.allow(clientIp, now);
+      if (!attempt.allowed) {
+        sendRateLimited(res, attempt.retryAfterSec);
+        log(`${method} ${pathname} -> 429 (unauthorized limit)`);
+        return;
+      }
       sendJson(
         res,
         401,
@@ -480,43 +619,70 @@ function createBridgeHandler(options = {}) {
       return;
     }
 
-    const route = routes[pathname];
-    if (!route) {
-      sendJson(res, 404, { success: false, error: '找不到請求的端點', code: 'NOT_FOUND' });
-      log(`${method} ${pathname} -> 404`);
-      return;
-    }
-    if (!Object.prototype.hasOwnProperty.call(route, method)) {
-      const allow = Object.keys(route).join(', ');
+    if (inFlight >= MAX_IN_FLIGHT_REQUESTS) {
       sendJson(
         res,
-        405,
-        { success: false, error: '不支援的 HTTP 方法', code: 'METHOD_NOT_ALLOWED' },
-        { Allow: allow }
+        503,
+        { success: false, error: '橋接服務忙碌中，請稍後再試', code: 'BUSY' }
       );
-      log(`${method} ${pathname} -> 405`);
+      log(`${method} ${pathname} -> 503`);
       return;
     }
 
+    inFlight += 1;
     try {
-      const outcome = await route[method]({ req, bot, token });
-      sendJson(res, outcome.status || 200, outcome.payload, outcome.headers || {});
-      log(`${method} ${pathname} -> ${outcome.status || 200}`);
-    } catch (err) {
-      const message = sanitizeMessage(err, token);
-      log(`${method} ${pathname} -> 500 (${message})`);
-      if (!res.headersSent) {
-        sendJson(res, 500, { success: false, error: message, code: 'BRIDGE_ERROR' });
-      } else if (!res.writableEnded) {
-        res.end();
+      const route = routes[pathname];
+      if (!route) {
+        sendJson(res, 404, { success: false, error: '找不到請求的端點', code: 'NOT_FOUND' });
+        log(`${method} ${pathname} -> 404`);
+        return;
       }
+      if (!Object.prototype.hasOwnProperty.call(route, method)) {
+        const allow = Object.keys(route).join(', ');
+        sendJson(
+          res,
+          405,
+          { success: false, error: '不支援的 HTTP 方法', code: 'METHOD_NOT_ALLOWED' },
+          { Allow: allow }
+        );
+        log(`${method} ${pathname} -> 405`);
+        return;
+      }
+
+      if (method === 'POST' && STATE_CHANGING_PATHS.has(pathname)) {
+        if (await isSecondaryBotDisabled()) {
+          sendJson(
+            res,
+            403,
+            { success: false, error: '副帳號功能已停用', code: 'SECONDARY_BOT_DISABLED' }
+          );
+          log(`${method} ${pathname} -> 403`);
+          return;
+        }
+      }
+
+      try {
+        const outcome = await route[method]({ req, bot, token });
+        sendJson(res, outcome.status || 200, outcome.payload, outcome.headers || {});
+        log(`${method} ${pathname} -> ${outcome.status || 200}`);
+      } catch (err) {
+        const message = sanitizeMessage(err, token);
+        log(`${method} ${pathname} -> 500 (${message})`);
+        if (!res.headersSent) {
+          sendJson(res, 500, { success: false, error: message, code: 'BRIDGE_ERROR' });
+        } else if (!res.writableEnded) {
+          res.end();
+        }
+      }
+    } finally {
+      inFlight -= 1;
     }
   };
 }
 
 function createBridgeServer(options = {}) {
   const handler = createBridgeHandler(options);
-  return http.createServer((req, res) => {
+  const server = http.createServer((req, res) => {
     void handler(req, res).catch(() => {
       if (!res.headersSent) {
         sendJson(res, 500, { success: false, error: '橋接服務內部錯誤', code: 'BRIDGE_ERROR' });
@@ -525,6 +691,10 @@ function createBridgeServer(options = {}) {
       }
     });
   });
+  server.requestTimeout = 15_000;
+  server.headersTimeout = 10_000;
+  server.keepAliveTimeout = 5_000;
+  return server;
 }
 
 function resolveBridgeConfig(env = process.env) {
@@ -571,6 +741,7 @@ if (require.main === module) {
 module.exports = {
   createBridgeHandler,
   createBridgeServer,
+  getClientIp,
   resolveBridgeConfig,
   startBridgeServer,
   sanitizeMessage,

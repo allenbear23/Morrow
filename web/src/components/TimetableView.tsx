@@ -83,7 +83,8 @@ export function TimetableView() {
   };
 
   const openAdd = () => {
-    if (week === null) return;
+    if (!week) return;
+    if (app.needLogin('新增事項要先用 LINE 登入。')) return;
     const isDesktop = typeof window !== 'undefined' && window.matchMedia('(min-width: 900px)').matches;
     if (isDesktop) {
       setInspector({ kind: 'pick', week });
@@ -98,6 +99,8 @@ export function TimetableView() {
   const countdown = todayKey && !currentExam ? nextExamCountdown(todayKey) : null;
 
   const current = now ? clampWeek(homeWeek(now)) : null;
+  const authPending = !app.sessionReady;
+  const signedOut = app.sessionReady && !app.user;
   const ready = now && week !== null && !(app.itemsState === 'loading' && Object.keys(app.items).length === 0);
   const activeSlot = inspector?.kind === 'slot' ? inspector.slot : null;
   const pickFallbackSlot: Slot | null =
@@ -136,6 +139,20 @@ export function TimetableView() {
       <div className="page-body">
         <StatusLine />
 
+        {signedOut ? (
+          <section className="signin-gate glass" aria-labelledby="signin-gate-title">
+            <span className="signin-gate-icon" aria-hidden="true">
+              <Icon name="shield" />
+            </span>
+            <h2 id="signin-gate-title" className="section-title">{'登入後查看班級課表'}</h2>
+            <p className="hint">{'班級課表、事項與值日提醒只開放給班級 LINE 群組成員。請先用 LINE 登入。'}</p>
+            <button type="button" className="button primary" onClick={app.login}>
+              {'用 LINE 登入'}
+            </button>
+          </section>
+        ) : authPending ? (
+          <WeekSkeleton />
+        ) : (
         <div className="timetable-layout">
           <div className="timetable-main">
             {now && todayKey && (
@@ -285,6 +302,7 @@ export function TimetableView() {
             )}
           </aside>
         </div>
+        )}
       </div>
     </main>
   );

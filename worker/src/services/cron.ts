@@ -83,8 +83,6 @@ export async function runScheduledCron(
   // 2. Active seat reminders matching current 15-minute window
   let seatRemindersDispatched = 0;
   const reminders = await getAllSeatReminders(env, taipei.dateKey);
-  const lineCredential = readEnvString(env, 'LINE_CHANNEL_ACCESS_TOKEN');
-  const groupId = settings.line_group_id || '';
 
   for (const reminder of reminders) {
     if (!reminder.is_active) continue;
@@ -100,9 +98,9 @@ export async function runScheduledCron(
       continue;
     }
 
-    if (!lineCredential || !groupId) continue;
-
     try {
+      // executeSeatReminder persists the assignment before LINE delivery, so a
+      // push failure still advances the rota and blocks duplicate same-day runs.
       await executeSeatReminder(env, reminder.id, {
         sendLine: true,
         dryRun: false,
@@ -111,7 +109,7 @@ export async function runScheduledCron(
       });
       seatRemindersDispatched += 1;
     } catch {
-      // Do not advance state on failed LINE push
+      // Picking or persistence failed; keep state untouched for a later attempt.
     }
   }
   if (seatRemindersDispatched > 0) {

@@ -34,6 +34,14 @@ function getSqliteDb() {
       );
     `);
     sqliteDb = db;
+    try {
+      // WAL/SHM sidecar files may exist from earlier runs; keep them private too.
+      for (const file of [DB_PATH, `${DB_PATH}-wal`, `${DB_PATH}-shm`]) {
+        if (fs.existsSync(file)) fs.chmodSync(file, 0o600);
+      }
+    } catch {
+      /* best-effort: keep going if chmod is unsupported (e.g. Windows/FS restrictions) */
+    }
     return db;
   } catch (err) {
     sqliteUnavailable = true;
@@ -52,7 +60,14 @@ function readFallback() {
 }
 
 function writeFallback(data) {
-  fs.writeFileSync(FALLBACK_PATH, JSON.stringify(data, null, 2));
+  fs.writeFileSync(FALLBACK_PATH, JSON.stringify(data, null, 2), { mode: 0o600 });
+  try {
+    // The `mode` option only applies when the file is created; tighten an
+    // existing file's permissions as well.
+    fs.chmodSync(FALLBACK_PATH, 0o600);
+  } catch {
+    /* best-effort: keep going if chmod is unsupported */
+  }
 }
 
 async function getSetting(key) {

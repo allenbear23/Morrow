@@ -1,4 +1,4 @@
-import { describe, it, beforeEach } from 'node:test';
+import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createSeatReminder,
@@ -25,6 +25,7 @@ function makeEnv(db) {
 describe('worker seat reminders (4 modes + holiday skip)', () => {
   let db;
   let env;
+  const origFetch = globalThis.fetch;
 
   beforeEach(() => {
     clearIsolateCache();
@@ -32,7 +33,11 @@ describe('worker seat reminders (4 modes + holiday skip)', () => {
     env = makeEnv(db);
   });
 
-  it('mode: order rotates sequentially, skips excluded seats, wraps around, and does not advance on LINE push failure', async () => {
+  afterEach(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  it('mode: order rotates sequentially, skips excluded seats, wraps around, and advances even when LINE push fails', async () => {
     const created = await createSeatReminder(env, {
       title: '每日值日生',
       content: '擦黑板',
@@ -75,17 +80,78 @@ describe('worker seat reminders (4 modes + holiday skip)', () => {
     const afterExclude = await getSeatReminderById(env, created.id);
     assert.equal(afterExclude?.next_seat, 4);
 
-    // Failed LINE push must not advance state
-    await assert.rejects(
-      () => executeSeatReminder(env, created.id, { sendLine: true, dryRun: false }),
-      new RegExp('未設定完整的 LINE Token')
-    );
+    // Failed LINE push still advances the rotation (e.g. monthly quota 429) and logs the failure
+    env.LINE_CHANNEL_ACCESS_TOKEN = 'unit-test-line-access-fixture';
+    db.tables.settings.set('line_group_id', 'C_TEST_GROUP');
+    clearIsolateCache();
+    globalThis.fetch = async (url) => {
+      assert.ok(String(url).includes('/v2/bot/message/push'));
+      return new Response(
+        JSON.stringify({ message: 'You have reached your monthly limit.' }),
+        { status: 429 }
+      );
+    };
+    const failedPushRun = await executeSeatReminder(env, created.id, {
+      sendLine: true,
+      dryRun: false,
+      targetDateKey: '2026-09-04',
+    });
+    assert.deepEqual(failedPushRun.pickedSeats, [4, 5]);
+    assert.equal(failedPushRun.pushSent, false);
+    assert.match(failedPushRun.pushError ?? '', /429/);
+
     const afterFail = await getSeatReminderById(env, created.id);
-    assert.equal(afterFail?.next_seat, 4);
+    assert.equal(afterFail?.current_state.last_assigned_date, '2026-09-04');
+    assert.deepEqual(afterFail?.current_state.last_assigned, [4, 5]);
+    assert.equal(afterFail?.next_seat, 6);
+    const lastLog = db.tables.line_push_logs.at(-1);
+    assert.equal(lastLog?.status, 'failed');
+    assert.match(String(lastLog?.error_message ?? ''), /429/);
+
+    // Editing the reminder with the current next seat preserves today's progress
+    const edited = await updateSeatReminder(env, created.id, {
+      title: '每日值日生（改）',
+      current_state: { next_seat: afterFail?.next_seat },
+    });
+    assert.equal(edited?.title, '每日值日生（改）');
+    assert.deepEqual(edited?.current_state.last_assigned, [4, 5]);
+    assert.equal(edited?.current_state.last_assigned_date, '2026-09-04');
+    assert.equal(edited?.next_seat, 6);
 
     // Manual next-seat override
     const overridden = await setSeatReminderNextSeat(env, created.id, 5);
     assert.equal(overridden?.next_seat, 5);
+  });
+
+  it('advances order rotation and records failure when LINE config is missing', async () => {
+    const created = await createSeatReminder(env, {
+      title: '值日生',
+      content: '',
+      mode: 'order',
+      count_per_time: 1,
+      seat_min: 1,
+      seat_max: 5,
+      exclude_seats: '',
+      schedule_time: '07:30',
+      schedule_days: '1,2,3,4,5',
+      send_format: 'text',
+      is_active: true,
+    });
+
+    const run = await executeSeatReminder(env, created.id, {
+      sendLine: true,
+      dryRun: false,
+      targetDateKey: '2026-09-01',
+    });
+    assert.deepEqual(run.pickedSeats, [1]);
+    assert.equal(run.pushSent, false);
+    assert.match(run.pushError ?? '', /未設定完整的 LINE Token/);
+
+    const after = await getSeatReminderById(env, created.id);
+    assert.equal(after?.current_state.last_assigned_date, '2026-09-01');
+    assert.deepEqual(after?.current_state.last_assigned, [1]);
+    assert.equal(after?.next_seat, 2);
+    assert.equal(db.tables.line_push_logs.at(-1)?.status, 'failed');
   });
 
   it('mode: random picks unique seats in pool and honors next_seat', async () => {

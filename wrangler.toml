@@ -29,7 +29,8 @@ TRUST_CLOUDFLARE = "1"
 WEATHER_ENABLED = "1"
 WEATHER_LOCATION = "臺北市"
 # 副帳號功能由管理後台（D1 settings.secondary_bot_enabled）控制，不再以環境變數覆寫。
-# 選填：SECONDARY_BOT_URL = "https://your-secondary-bridge.example.com"
+# 正式環境以 [vars] 鎖定橋接服務公開 https:// 網址：設定後管理後台不可修改（PATCH 回傳 BRIDGE_URL_ENV_LOCKED）。
+SECONDARY_BOT_URL = "https://morrow-bridge.twlive.dpdns.org"
 # 必填 Secret（請用 `npx wrangler secret put SECONDARY_BOT_TOKEN` 設定，切勿寫在此處）：
 # SECONDARY_BOT_TOKEN
 CLOUDFLARE_TURNSTILE_SITE_KEY = "0x4AAAAAAG0oHQ7Vrnu9Yy2u"

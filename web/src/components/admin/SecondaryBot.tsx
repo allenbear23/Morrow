@@ -48,6 +48,7 @@ export function SecondaryBotTab() {
   const [status, setStatus] = useState<BotStatus | null>(null);
   const [form, setForm] = useState<SettingsForm | null>(null);
   const [hasBridgeToken, setHasBridgeToken] = useState(false);
+  const [loadedBridgeUrl, setLoadedBridgeUrl] = useState('');
   const [bridgeGroups, setBridgeGroups] = useState<SecondaryBotGroup[]>([]);
   const [officialGroups, setOfficialGroups] = useState<ListGroupsResponse['data']>([]);
   const [error, setError] = useState('');
@@ -83,6 +84,7 @@ export function SecondaryBotTab() {
         targetGroupId: r.data.secondary_bot_target,
         bridgeUrl: r.data.secondary_bot_url,
       });
+      setLoadedBridgeUrl(r.data.secondary_bot_url ?? '');
       setHasBridgeToken(r.data.has_secondary_bot_token);
     } catch (e) {
       setSaveNote({ ok: false, text: `讀不到副帳號設定：${(e as Error).message}` });
@@ -106,12 +108,18 @@ export function SecondaryBotTab() {
     setSaving(true);
     setSaveNote(null);
     try {
+      const bridgeUrl = form.bridgeUrl.trim();
       const payload: SecondaryBotSettingsPatch = {
         enabled: form.enabled,
         targetGroupId: form.targetGroupId.trim() ? form.targetGroupId.trim() : null,
-        bridgeUrl: form.bridgeUrl.trim() ? form.bridgeUrl.trim() : null,
       };
+      // The bridge URL may be locked by the Worker env var SECONDARY_BOT_URL;
+      // omit it when unchanged so unrelated settings still save.
+      if (bridgeUrl !== loadedBridgeUrl.trim()) {
+        payload.bridgeUrl = bridgeUrl ? bridgeUrl : null;
+      }
       await api('/api/secondary-bot/settings', { method: 'PATCH', body: payload });
+      setLoadedBridgeUrl(bridgeUrl);
       setSaveNote({ ok: true, text: '副帳號設定已儲存。' });
       await loadStatus();
     } catch (e) {
@@ -216,7 +224,13 @@ export function SecondaryBotTab() {
             </div>
             <div className="reserved-kv">
               <span>{'橋接網址'}</span>
-              <span>{status.bridgeUrlConfigured ? '已設定' : '尚未設定'}</span>
+              <span>
+                {status.bridgeUrlConfigured
+                  ? status.bridgeUrlEnvLocked
+                    ? '已設定（環境變數鎖定）'
+                    : '已設定'
+                  : '尚未設定'}
+              </span>
             </div>
             <div className="reserved-kv">
               <span>{'橋接權杖'}</span>
@@ -324,10 +338,13 @@ export function SecondaryBotTab() {
                 inputMode="url"
                 placeholder="https://your-secondary-bridge.example.com"
                 value={form.bridgeUrl}
+                disabled={status?.bridgeUrlEnvLocked === true}
                 onChange={(e) => setForm({ ...form, bridgeUrl: e.target.value })}
               />
               <span className="hint">
-                {'留空時改用環境變數 SECONDARY_BOT_URL。網址需以 http:// 或 https:// 開頭。'}
+                {status?.bridgeUrlEnvLocked === true
+                  ? '已由環境變數 SECONDARY_BOT_URL 鎖定，無法在後台修改。'
+                  : '留空時改用環境變數 SECONDARY_BOT_URL。網址需為不含帳密的公開 https:// 位址。'}
               </span>
             </label>
 
@@ -376,7 +393,9 @@ function QrSheet({ onClose }: { onClose: () => void }) {
   const request = useCallback(async (force = false) => {
     setQr({ status: 'initializing', url: null, qrDataUrl: null, pin: null, error: null, user: null, deviceProfile: null });
     try {
-      const r = await api<SecondaryBotQrResponse>(`/api/secondary-bot/login-qr${force ? '?force=1' : ''}`);
+      const r = await api<SecondaryBotQrResponse>(`/api/secondary-bot/login-qr${force ? '?force=1' : ''}`, {
+        method: 'POST',
+      });
       setQr(r.data);
     } catch (e) {
       setQr({ status: 'error', url: null, qrDataUrl: null, pin: null, error: (e as Error).message, user: null, deviceProfile: null });

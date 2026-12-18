@@ -659,30 +659,45 @@ export async function appendTasksToTodos(
   return committedItems.length;
 }
 
+export interface DeleteTasksAccess {
+  /** LINE userId of the member who requested deletion. */
+  requesterUserId?: string;
+  /** Only verified admins may delete other members' items. */
+  isAdmin?: boolean;
+}
+
 export async function deleteTasksFromTodos(
   env: WorkerEnv,
   parsedResult: AiParseResponse,
-  currentTodos: TodoStore
+  currentTodos: TodoStore,
+  access: DeleteTasksAccess = {}
 ): Promise<{
   deletedCount: number;
   deletedItems: Array<TodoItem & { day_name: string; period_name: string; subject: string }>;
   error?: string;
 }> {
+  const requesterUserId = (access.requesterUserId ?? '').trim();
+  const isAdmin = access.isAdmin === true;
+  // Fail closed: without the admin flag, only items authored by the requester
+  // may be deleted. Legacy/authorless items are admin-only.
+  const canDelete = (item: TodoItem): boolean =>
+    isAdmin || (requesterUserId !== '' && item.author?.userId === requesterUserId);
+
   const matchedIds = parsedResult.matched_ids ?? [];
   const criteria = parsedResult.delete_criteria;
   const targets = new Set<TodoItem>();
-  const targetTexts = new Set<string>();
 
   for (const id of matchedIds) {
     const lastUnderscore = id.lastIndexOf('_');
-    if (lastUnderscore === -1) continue;
+    if (lastUnderscore <= 0) continue;
     const key = id.slice(0, lastUnderscore);
-    const idx = parseInt(id.slice(lastUnderscore + 1), 10);
-    const item = currentTodos[key]?.[idx];
-    if (item) {
-      targets.add(item);
-      targetTexts.add(item.text);
-    }
+    const indexPart = id.slice(lastUnderscore + 1);
+    if (!/^\d+$/.test(indexPart)) continue;
+    if (!Object.hasOwn(currentTodos, key)) continue;
+    const slot = currentTodos[key];
+    if (!Array.isArray(slot)) continue;
+    const item = slot[Number(indexPart)];
+    if (item && canDelete(item)) targets.add(item);
   }
 
   const hasSpecificFilter = Boolean(
@@ -695,6 +710,7 @@ export async function deleteTasksFromTodos(
   if (targets.size === 0 && criteria && hasSpecificFilter) {
     const kwList = criteria.keywords.filter((k) => k.trim().length > 0);
     for (const [key, items] of Object.entries(currentTodos)) {
+      if (!Array.isArray(items)) continue;
       const m = key.match(/^w(\d+)_(\d+)-(\d+)$/);
       if (!m?.[1] || !m[2] || !m[3]) continue;
       const kWeek = parseInt(m[1], 10);
@@ -716,6 +732,7 @@ export async function deleteTasksFromTodos(
       if (!slotMatches) continue;
 
       for (const it of items) {
+        if (!canDelete(it)) continue;
         let score = 0;
         if (kwList.some((kw) => it.text.includes(kw))) score += 2;
         if (criteria.subject && it.text.includes(criteria.subject)) score += 2;
@@ -734,7 +751,6 @@ export async function deleteTasksFromTodos(
         }
         if (score > 0) {
           targets.add(it);
-          targetTexts.add(it.text);
         }
       }
     }
@@ -756,11 +772,19 @@ export async function deleteTasksFromTodos(
   const deletedItemsList: Array<
     TodoItem & { day_name: string; period_name: string; subject: string }
   > = [];
+  const deletedTargets: TodoItem[] = [];
+  let deletedCount = 0;
 
   for (const [key, items] of Object.entries(currentTodos)) {
+    if (!Array.isArray(items)) continue;
     const remaining: TodoItem[] = [];
+    let changed = false;
     for (const it of items) {
-      if (targets.has(it) || targetTexts.has(it.text)) {
+      // Match exact item references only (never text equality across authors/slots).
+      if (targets.has(it) && canDelete(it)) {
+        changed = true;
+        deletedCount += 1;
+        deletedTargets.push(it);
         if (!deletedItemsList.some((d) => d.text === it.text)) {
           const m = key.match(/^w(\d+)_(\d+)-(\d+)$/);
           let dayName = '';
@@ -786,6 +810,7 @@ export async function deleteTasksFromTodos(
         remaining.push(it);
       }
     }
+    if (!changed) continue;
     if (remaining.length > 0) {
       currentTodos[key] = remaining;
     } else {
@@ -793,11 +818,15 @@ export async function deleteTasksFromTodos(
     }
   }
 
-  await revokeContributions(env, Array.from(targets)).catch(() => undefined);
+  if (deletedCount === 0) {
+    return { deletedCount: 0, deletedItems: [] };
+  }
+
+  await revokeContributions(env, deletedTargets).catch(() => undefined);
   await saveAllTodos(env, currentTodos);
 
   return {
-    deletedCount: deletedItemsList.length,
+    deletedCount,
     deletedItems: deletedItemsList,
   };
 }

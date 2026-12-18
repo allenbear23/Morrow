@@ -10,9 +10,12 @@ import {
   getSettings,
   getUser,
   isUserAdmin,
+  markLineGroupMemberLeft,
   recordLinePushLog,
+  revokeStudentSessionsForUser,
   setSetting,
   upsertLineGroup,
+  upsertLineGroupMember,
 } from '../db/repositories.ts';
 import {
   createRateLimiter,
@@ -50,11 +53,17 @@ const BOT_MENTION = new RegExp('[@＠]Mo(?![A-Za-z])', 'i');
 const BOT_MENTION_ALL = new RegExp('[@＠]Mo(?![A-Za-z])', 'gi');
 const SCHEDULE_COMMANDS = new Set(['課表', '明日課表', '明天課表']);
 
-// Per-isolate replay guard & group AI cooldown
+const MAX_WEBHOOK_BODY_BYTES = 1_048_576; // 1 MiB
+const WEBHOOK_EVENT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const WEBHOOK_EVENT_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
+
+// Per-isolate replay guard, group AI cooldown & cleanup throttle
 const processedReplyTokens = new Set<string>();
 const groupCooldowns = new Map<string, number>();
+let lastWebhookEventCleanupAt = 0;
 
 interface LineWebhookEvent {
+  webhookEventId?: string;
   type?: string;
   replyToken?: string;
   source?: {
@@ -69,6 +78,12 @@ interface LineWebhookEvent {
   };
   postback?: {
     data?: string;
+  };
+  joined?: {
+    members?: Array<{ userId?: string }>;
+  };
+  left?: {
+    members?: Array<{ userId?: string }>;
   };
 }
 
@@ -99,8 +114,33 @@ async function processWebhookEvents(
   const lineCred = readEnvString(env, 'LINE_CHANNEL_ACCESS_TOKEN');
   const siteUrl =
     settings.site_url || readEnvString(env, 'SITE_URL') || 'https://morrow.example.com';
+  let configuredGroupId = (settings.line_group_id ?? '').trim();
+
+  const nowMs = Date.now();
+  let sawReplayProtectedEvent = false;
 
   for (const evt of events) {
+    const webhookEventId =
+      typeof evt.webhookEventId === 'string' ? evt.webhookEventId.trim() : '';
+    if (webhookEventId) {
+      sawReplayProtectedEvent = true;
+      // Persisted replay protection: skip events already accepted before.
+      // Semantics are at-most-once per webhookEventId: the row is recorded when
+      // the event is accepted, so a retry after a mid-processing crash is skipped.
+      // If the replay table is unavailable (e.g. migration not applied), fail open so
+      // a database problem does not drop valid webhook events.
+      try {
+        const inserted = await env.DB.prepare(
+          'INSERT OR IGNORE INTO webhook_events (event_id, received_at) VALUES (?, ?)'
+        )
+          .bind(webhookEventId, nowMs)
+          .run();
+        if (Number(inserted.meta?.changes ?? 0) === 0) continue;
+      } catch (err) {
+        console.error('[webhook] replay store unavailable', err);
+      }
+    }
+
     if (evt.replyToken) {
       if (processedReplyTokens.has(evt.replyToken)) continue;
       processedReplyTokens.add(evt.replyToken);
@@ -131,10 +171,42 @@ async function processWebhookEvents(
     }
 
     if (evt.type === 'leave' && groupId) {
-      if (settings.line_group_id === groupId) {
+      if (configuredGroupId === groupId) {
+        configuredGroupId = '';
         await setSetting(env, 'line_group_id', '').catch(() => undefined);
       }
       continue;
+    }
+
+    // Track membership of the configured class group from signed webhooks.
+    // Only this group is recorded; unrelated groups the bot may be in are ignored.
+    if (groupId && configuredGroupId && groupId === configuredGroupId) {
+      if (evt.type === 'memberJoined') {
+        for (const member of evt.joined?.members ?? []) {
+          const uid = member.userId?.trim();
+          if (uid) {
+            await upsertLineGroupMember(env, groupId, uid).catch(() => undefined);
+          }
+        }
+        continue;
+      }
+
+      if (evt.type === 'memberLeft') {
+        for (const member of evt.left?.members ?? []) {
+          const uid = member.userId?.trim();
+          if (!uid) continue;
+          await markLineGroupMemberLeft(env, groupId, uid).catch(() => undefined);
+          await revokeStudentSessionsForUser(env, uid).catch(() => undefined);
+        }
+        continue;
+      }
+
+      if (evt.type !== 'join' && evt.type !== 'leave') {
+        const uid = source.userId?.trim();
+        if (uid) {
+          await upsertLineGroupMember(env, groupId, uid).catch(() => undefined);
+        }
+      }
     }
 
     if (evt.type === 'message' && evt.replyToken && lineCred) {
@@ -319,10 +391,16 @@ async function processWebhookEvents(
             text: parsedResult.answer,
           }).catch(() => undefined);
         } else if (parsedResult.action === 'delete') {
+          const requesterUserId = (source.userId ?? '').trim();
+          // Only verified admins may delete other members' items; fail closed on errors.
+          const requesterIsAdmin = requesterUserId
+            ? await isUserAdmin(env, requesterUserId, true).catch(() => false)
+            : false;
           const { deletedCount, deletedItems, error: delError } = await deleteTasksFromTodos(
             env,
             parsedResult,
-            allTodos
+            allTodos,
+            { requesterUserId, isAdmin: requesterIsAdmin }
           );
           if (!delError && deletedCount > 0) {
             await invalidateTodosCache();
@@ -405,7 +483,7 @@ async function processWebhookEvents(
           continue;
         }
         const entry = await getPendingTask(env, taskId);
-        if (!entry) {
+        if (!entry || !entry.createdByUserId || entry.createdByUserId !== source.userId) {
           if (evt.replyToken) {
             await sendLineReplyMessage(lineCred, evt.replyToken, {
               type: 'text',
@@ -435,6 +513,16 @@ async function processWebhookEvents(
           ).catch(() => undefined);
         }
       } else if (action === 'dismiss_ai_task') {
+        const entry = await getPendingTask(env, taskId);
+        if (!entry || !entry.createdByUserId || entry.createdByUserId !== source.userId) {
+          if (evt.replyToken) {
+            await sendLineReplyMessage(lineCred, evt.replyToken, {
+              type: 'text',
+              text: '此確認卡片已過期或已處理完畢。',
+            }).catch(() => undefined);
+          }
+          continue;
+        }
         await deletePendingTask(env, taskId);
         if (evt.replyToken) {
           await sendLineReplyMessage(lineCred, evt.replyToken, {
@@ -445,6 +533,69 @@ async function processWebhookEvents(
       }
     }
   }
+
+  if (
+    sawReplayProtectedEvent &&
+    nowMs - lastWebhookEventCleanupAt > WEBHOOK_EVENT_CLEANUP_INTERVAL_MS
+  ) {
+    lastWebhookEventCleanupAt = nowMs;
+    await env.DB.prepare('DELETE FROM webhook_events WHERE received_at < ?')
+      .bind(nowMs - WEBHOOK_EVENT_RETENTION_MS)
+      .run()
+      .catch(() => undefined);
+  }
+}
+
+const webhookBodyDecoder = new TextDecoder();
+
+async function readLimitedWebhookRawBody(
+  request: Request,
+  maxBytes: number
+): Promise<{ ok: true; text: string } | { ok: false; tooLarge: boolean }> {
+  const contentLengthHeader = request.headers.get('content-length');
+  if (contentLengthHeader !== null) {
+    const contentLength = Number(contentLengthHeader);
+    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+      return { ok: false, tooLarge: true };
+    }
+  }
+
+  if (!request.body) return { ok: true, text: '' };
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try {
+          await reader.cancel();
+        } catch {
+          // Stream may already be closed.
+        }
+        return { ok: false, tooLarge: true };
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // Ignore lock release failures on closed streams.
+    }
+  }
+
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, text: webhookBodyDecoder.decode(merged) };
 }
 
 export function createWebhookRoutes(): Hono<AppEnv> {
@@ -465,10 +616,26 @@ export function createWebhookRoutes(): Hono<AppEnv> {
       );
     }
 
-    const rawBody = await c.req.text();
+    let bodyResult: { ok: true; text: string } | { ok: false; tooLarge: boolean };
+    try {
+      bodyResult = await readLimitedWebhookRawBody(c.req.raw, MAX_WEBHOOK_BODY_BYTES);
+    } catch {
+      return c.json(
+        { success: false, error: '無法讀取請求內容', code: 'INVALID_BODY' },
+        400
+      );
+    }
+    if (!bodyResult.ok) {
+      return c.json(
+        { success: false, error: '請求內容過大', code: 'PAYLOAD_TOO_LARGE' },
+        413
+      );
+    }
+    const rawBody = bodyResult.text;
     const signature = c.req.header('x-line-signature');
     const valid = await verifyLineWebhookSignature(rawBody, channelVerifier, signature);
     if (!valid) {
+      c.header('Cache-Control', 'no-store');
       return c.json(
         { success: false, error: 'Invalid signature', code: 'INVALID_SIGNATURE' },
         401

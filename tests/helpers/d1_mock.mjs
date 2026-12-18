@@ -5,6 +5,7 @@ export class InMemoryD1Database {
   constructor() {
     this.reads = 0;
     this.writes = 0;
+    this.readSql = [];
     this.tables = {
       schedules: [],
       settings: new Map([
@@ -22,6 +23,7 @@ export class InMemoryD1Database {
       ]),
       todos: new Map([['all', '{}']]),
       line_groups: new Map(),
+      line_group_members: new Map(),
       admin_users: new Map(),
       sessions: new Map(),
       users: new Map(),
@@ -29,18 +31,22 @@ export class InMemoryD1Database {
       contributions: [],
       line_push_logs: [],
       pending_tasks: new Map(),
+      audit_logs: [],
+      webhook_events: new Map(),
     };
     this.autoInc = {
       schedules: 1,
       seat_reminders: 1,
       contributions: 1,
       line_push_logs: 1,
+      audit_logs: 1,
     };
   }
 
   resetCounters() {
     this.reads = 0;
     this.writes = 0;
+    this.readSql = [];
   }
 
   prepare(sql) {
@@ -99,6 +105,7 @@ export class InMemoryD1Database {
 
   async _execute(rawSql, params) {
     const sql = rawSql.replace(/\s+/g, ' ').trim();
+    if (/^SELECT\b/i.test(sql)) this.readSql.push(sql);
     const nowIso = new Date().toISOString();
 
     if (/^SELECT 1 AS ok$/i.test(sql)) {
@@ -410,6 +417,19 @@ export class InMemoryD1Database {
       return this._ok([], changes);
     }
 
+    if (/^DELETE FROM sessions WHERE user_id = \? AND is_admin = 0$/i.test(sql)) {
+      this.writes += 1;
+      const uid = String(params[0]);
+      let changes = 0;
+      for (const [tok, s] of this.tables.sessions.entries()) {
+        if (s.user_id === uid && Number(s.is_admin) !== 1) {
+          this.tables.sessions.delete(tok);
+          changes += 1;
+        }
+      }
+      return this._ok([], changes);
+    }
+
     if (/^DELETE FROM sessions WHERE expires_at < \?$/i.test(sql)) {
       this.writes += 1;
       const cutoff = Number(params[0]);
@@ -529,6 +549,45 @@ export class InMemoryD1Database {
       return this._ok(rows.map((r) => ({ ...r })));
     }
 
+    // --- LINE GROUP MEMBERS ---
+    if (/^INSERT INTO line_group_members/i.test(sql)) {
+      this.writes += 1;
+      const gid = String(params[0]);
+      const uid = String(params[1]);
+      const key = `${gid}\u0000${uid}`;
+      const prev = this.tables.line_group_members.get(key);
+      this.tables.line_group_members.set(key, {
+        group_id: gid,
+        user_id: uid,
+        display_name: params[2] ?? prev?.display_name ?? null,
+        picture_url: params[3] ?? prev?.picture_url ?? null,
+        is_active: 1,
+        first_seen_at: prev?.first_seen_at ?? nowIso,
+        last_seen_at: nowIso,
+      });
+      return this._ok([], 1);
+    }
+
+    if (/^UPDATE line_group_members SET is_active = 0/i.test(sql)) {
+      this.writes += 1;
+      const gid = String(params[0]);
+      const uid = String(params[1]);
+      const key = `${gid}\u0000${uid}`;
+      const prev = this.tables.line_group_members.get(key);
+      if (!prev) return this._ok([], 0);
+      prev.is_active = 0;
+      prev.last_seen_at = nowIso;
+      return this._ok([], 1);
+    }
+
+    if (/^SELECT 1 AS found FROM line_group_members WHERE group_id = \? AND user_id = \? AND is_active = 1$/i.test(sql)) {
+      this.reads += 1;
+      const gid = String(params[0]);
+      const uid = String(params[1]);
+      const row = this.tables.line_group_members.get(`${gid}\u0000${uid}`);
+      return this._ok(row && Number(row.is_active) === 1 ? [{ found: 1 }] : []);
+    }
+
     // --- LINE PUSH LOGS ---
     if (/^INSERT INTO line_push_logs/i.test(sql)) {
       this.writes += 1;
@@ -579,7 +638,7 @@ export class InMemoryD1Database {
       return this._ok([], 1);
     }
 
-    if (/^SELECT id, tasks_json, raw_text, expires_at, created_at FROM pending_tasks WHERE id = \?$/i.test(sql)) {
+    if (/^SELECT id, tasks_json, raw_text, expires_at, created_at, created_by_user_id FROM pending_tasks WHERE id = \?$/i.test(sql)) {
       this.reads += 1;
       const row = this.tables.pending_tasks.get(String(params[0]));
       return this._ok(row ? [{ ...row }] : []);
@@ -602,6 +661,48 @@ export class InMemoryD1Database {
         }
       }
       return this._ok([], changes);
+    }
+
+    // --- WEBHOOK EVENTS (persisted replay protection) ---
+    if (/^INSERT OR IGNORE INTO webhook_events/i.test(sql)) {
+      this.writes += 1;
+      const eventId = String(params[0]);
+      if (this.tables.webhook_events.has(eventId)) {
+        return this._ok([], 0);
+      }
+      this.tables.webhook_events.set(eventId, {
+        event_id: eventId,
+        received_at: Number(params[1]),
+      });
+      return this._ok([], 1);
+    }
+
+    if (/^DELETE FROM webhook_events WHERE received_at < \?$/i.test(sql)) {
+      this.writes += 1;
+      const cutoff = Number(params[0]);
+      let changes = 0;
+      for (const [eventId, row] of this.tables.webhook_events.entries()) {
+        if (row.received_at < cutoff) {
+          this.tables.webhook_events.delete(eventId);
+          changes += 1;
+        }
+      }
+      return this._ok([], changes);
+    }
+
+    // --- AUDIT LOGS ---
+    if (/^INSERT INTO audit_logs/i.test(sql)) {
+      this.writes += 1;
+      const id = this.autoInc.audit_logs++;
+      this.tables.audit_logs.push({
+        id,
+        actor_user_id: params[0] ?? null,
+        action: String(params[1] ?? ''),
+        target: params[2] ?? null,
+        detail: params[3] ?? null,
+        created_at: nowIso,
+      });
+      return this._ok([], 1, id);
     }
 
     // --- SEAT REMINDERS ---

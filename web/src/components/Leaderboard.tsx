@@ -17,7 +17,7 @@ export function Leaderboard({ me }: { me?: string }) {
 
   const load = useCallback((period: 'week' | 'all') => {
     setError('');
-    api<LeaderboardResponse>(`/api/leaderboard?period=${period}`, { auth: false })
+    api<LeaderboardResponse>(`/api/leaderboard?period=${period}`)
       .then((r) => setBoards((prev) => ({ ...prev, [period]: r })))
       .catch((e: Error) => setError(e.message));
   }, []);

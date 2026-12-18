@@ -17,11 +17,12 @@ export function createContributionRoutes(): Hono<AppEnv> {
     message: '資料變更操作過於頻繁，請稍後再試',
   });
 
-  router.get('/api/leaderboard', async (c) => {
+  router.get('/api/leaderboard', requireAuth, async (c) => {
     const rawPeriod = c.req.query('period');
     const period: 'week' | 'all' = rawPeriod === 'week' ? 'week' : 'all';
     const data = await queryLeaderboard(c.env, period);
 
+    c.header('Cache-Control', 'no-store');
     return c.json(
       LeaderboardResponseSchema.parse({
         success: true,
@@ -38,6 +39,7 @@ export function createContributionRoutes(): Hono<AppEnv> {
   });
 
   router.post('/api/contributions/revoke', writeLimiter, requireAuth, async (c) => {
+    c.header('Cache-Control', 'no-store');
     const parsed = await parseJsonBody(c, RevokeContributionRequestSchema);
     if (!parsed.ok) return parsed.response;
 

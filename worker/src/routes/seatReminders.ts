@@ -45,6 +45,7 @@ export function createSeatReminderRoutes(): Hono<AppEnv> {
   });
 
   router.get('/api/seat-reminders', requireAdmin, async (c) => {
+    c.header('Cache-Control', 'no-store');
     const items = await getAllSeatReminders(c.env);
     return c.json({ success: true, data: items });
   });
@@ -160,10 +161,11 @@ export function createSeatReminderRoutes(): Hono<AppEnv> {
       await invalidateDutiesTodayCache();
       return c.json({ success: true, data: updated, message: '客製化座號提醒已更新！' });
     } catch (err) {
+      console.error('[seat-reminders]', err);
       return c.json(
         {
           success: false,
-          error: err instanceof Error ? err.message : '更新座號提醒失敗',
+          error: '更新座號提醒失敗，請確認輸入內容是否正確',
           code: 'VALIDATION_ERROR',
         },
         400
@@ -221,10 +223,11 @@ export function createSeatReminderRoutes(): Hono<AppEnv> {
         message: `已將「${updated.title}」下次起始座號設定為 ${seat} 號！`,
       });
     } catch (err) {
+      console.error('[seat-reminders]', err);
       return c.json(
         {
           success: false,
-          error: err instanceof Error ? err.message : '設定起始座號失敗',
+          error: '設定起始座號失敗，請確認座號是否正確',
           code: 'VALIDATION_ERROR',
         },
         400
@@ -258,18 +261,30 @@ export function createSeatReminderRoutes(): Hono<AppEnv> {
         manualSeats,
       });
       await invalidateDutiesTodayCache();
+      const assignedText = result.assignedList.map((a) => a.label).join('、');
+      if (sendLine && !result.pushSent) {
+        // Keep upstream LINE/fetch details out of the client response; log them instead.
+        console.error('[seat-reminders] push failed', result.pushError);
+        return c.json({
+          success: true,
+          // Never return raw upstream LINE/fetch error text to the browser.
+          data: { ...result, pushError: null },
+          message: `已排定號碼（${assignedText}），但 LINE 推播失敗，請稍後再試（輪值進度已更新）`,
+        });
+      }
       return c.json({
         success: true,
         data: result,
         message: sendLine
-          ? `已排定號碼（${result.assignedList.map((a) => a.label).join('、')}）並成功推播至 LINE 群組！`
-          : `已排定號碼：${result.assignedList.map((a) => a.label).join('、')}`,
+          ? `已排定號碼（${assignedText}）並成功推播至 LINE 群組！`
+          : `已排定號碼：${assignedText}`,
       });
     } catch (err) {
+      console.error('[seat-reminders]', err);
       return c.json(
         {
           success: false,
-          error: err instanceof Error ? err.message : '觸發座號提醒失敗',
+          error: '觸發座號提醒失敗，請稍後再試',
           code: 'TRIGGER_FAILED',
         },
         400

@@ -29,11 +29,17 @@ jobs:
       - name: Install web dependencies (scripts disabled)
         run: npm --prefix web ci --ignore-scripts
 
+      - name: Install server dependencies (scripts disabled)
+        run: npm --prefix server ci --ignore-scripts
+
       - name: Audit root dependencies
         run: npm audit --audit-level=high
 
       - name: Audit web dependencies
         run: npm --prefix web audit --audit-level=high
+
+      - name: Audit server dependencies
+        run: npm --prefix server audit --audit-level=high
 
       - name: Typecheck shared and worker
         run: npm run typecheck

@@ -111,6 +111,9 @@ export function SettingsTab() {
                   </option>
                 ))}
               </select>
+              <span className="hint">
+                {'LINE 登入只允許此群組的成員；未選擇群組時，所有非管理員的 LINE 登入都會被拒絕。群組成員需先在群組內傳過訊息，或通過 LINE 成員驗證。'}
+              </span>
             </label>
 
             <div className="field-pair">

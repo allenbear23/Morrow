@@ -26,6 +26,12 @@ const ALLOWLIST = {
       '@types/react-dom',
     ]),
   },
+  server: {
+    packageJson: resolve(REPO_ROOT, 'server/package.json'),
+    npmrc: resolve(REPO_ROOT, 'server/.npmrc'),
+    dependencies: new Set(['@evex-dev/linejs', 'qrcode']),
+    devDependencies: new Set(),
+  },
 };
 
 const EXACT_SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
@@ -81,4 +87,4 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-console.log('Dependency & supply-chain check PASS: root (2 prod, 4 dev) and web (3 prod, 4 dev) pinned with ignore-scripts=true.');
+console.log('Dependency & supply-chain check PASS: root (2 prod, 4 dev), web (3 prod, 4 dev), and server (2 prod, 0 dev) pinned with ignore-scripts=true.');

@@ -1,13 +1,7 @@
-// Calls to Morrow's Worker API. Uses same-origin by default so session cookies and Bearer auth both work.
-
+// Calls to Morrow's Worker API. Auth lives in an HttpOnly session cookie so JS never handles bearer tokens.
+// Session cookies are SameSite=Lax and the Worker rejects cross-origin cookie mutations, so
+// NEXT_PUBLIC_API_BASE (when set) must be same-origin (e.g. a path prefix on the Worker origin).
 export const API_BASE = (process.env.NEXT_PUBLIC_API_BASE ?? '').replace(/\/+$/, '');
-
-declare global {
-  interface Window {
-    /** Responses started by the inline head script in layout.tsx; each is consumed once by api(). */
-    __morrowPrefetch?: Record<string, Promise<Response | null>>;
-  }
-}
 
 // Storage keys preserved for seamless sign-in continuity across upgrades.
 export const KEYS = {
@@ -19,8 +13,6 @@ export const KEYS = {
   items: 'ckhs_class_schedule_todos_v2',
   pendingSlot: 'morrow_pending_slot',
 } as const;
-
-const TOKEN_PATTERN = /^[A-Za-z0-9_\-.]+$/;
 
 export function readLocal(key: string): string | null {
   try {
@@ -43,9 +35,9 @@ export function writeLocal(key: string, value: string | null): void {
   }
 }
 
-export function getToken(): string {
-  const t = (readLocal(KEYS.token) ?? '').trim();
-  return TOKEN_PATTERN.test(t) ? t : '';
+/** Best-effort client hint that a session may exist; the HttpOnly cookie is the real authority. */
+export function hasSessionHint(): boolean {
+  return readLocal(KEYS.loggedOut) !== '1' && readLocal(KEYS.user) !== null;
 }
 
 export class ApiError extends Error {
@@ -56,41 +48,32 @@ export class ApiError extends Error {
 
 type Options = { method?: string; body?: unknown; auth?: boolean; signal?: AbortSignal };
 
-function takePrefetched(url: string): Promise<Response | null> | null {
-  if (typeof window === 'undefined') return null;
-  const prefetched = window.__morrowPrefetch;
-  if (!prefetched || !Object.prototype.hasOwnProperty.call(prefetched, url)) return null;
-  const pending = prefetched[url];
-  delete prefetched[url];
-  return pending ?? null;
-}
-
 export async function api<T = unknown>(
   path: string,
   { method = 'GET', body, auth = true, signal }: Options = {}
 ): Promise<T> {
   const headers: Record<string, string> = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const token = auth ? getToken() : '';
-  if (token) headers.Authorization = `Bearer ${token}`;
 
   const url = API_BASE + path;
-  // The head script prefetches public GETs with the same URL, credentials and cache mode.
-  const prefetched = method === 'GET' && body === undefined && !auth && !signal ? takePrefetched(url) : null;
 
   let res: Response;
   try {
-    const early = prefetched ? await prefetched.catch(() => null) : null;
-    res = early ?? await fetch(url, {
+    res = await fetch(url, {
       method,
       headers,
       signal,
       cache: 'no-store',
-      credentials: 'same-origin',
+      credentials: API_BASE ? 'include' : 'same-origin',
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
     throw new ApiError('連不上伺服器，請檢查網路。', 0, 'OFFLINE');
+  }
+
+  // A rejected cookie session means private class data must be dropped everywhere.
+  if (res.status === 401 && auth && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('morrow:unauthorized'));
   }
 
   const json = (await res.json().catch(() => null)) as { success?: boolean; error?: string; code?: string } | null;
