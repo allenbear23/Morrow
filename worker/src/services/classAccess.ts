@@ -1,13 +1,16 @@
 // Class-only access policy: a valid LINE account is not enough; the account
-// must belong to the configured class LINE group. Membership is verified from
-// webhook-observed group activity first (fast, no LINE API dependency), then
-// from the LINE Messaging API group member profile endpoint for members who
-// have not yet triggered a group webhook.
+// must belong to the configured class LINE group. At sign-in, membership is
+// checked against the LINE Messaging API group member profile endpoint; if
+// that lookup is unavailable, a webhook-observed active membership is accepted.
+// Per-request enforcement in verifySession then trusts the recorded membership,
+// which signed webhooks keep current (memberJoined / memberLeft).
 
 import { readEnvString, type WorkerEnv } from '../env.ts';
 import {
   getSettings,
   isActiveGroupMember,
+  markLineGroupMemberLeft,
+  revokeStudentSessionsForUser,
   upsertLineGroupMember,
 } from '../db/repositories.ts';
 import { checkGroupMembership } from './line.ts';
@@ -51,14 +54,9 @@ export async function verifyClassAccess(
     };
   }
 
-  // Once observed in the configured group (join event, message, postback…),
-  // membership is authoritative until a memberLeft event removes it.
-  if (await isActiveGroupMember(env, groupId, uid)) {
-    return { allowed: true };
-  }
-
   const token = readEnvString(env, 'LINE_CHANNEL_ACCESS_TOKEN');
   const status = await checkGroupMembership(token, groupId, uid);
+
   if (status === 'member') {
     await upsertLineGroupMember(env, groupId, uid, {
       displayName: user.displayName ?? null,
@@ -68,6 +66,10 @@ export async function verifyClassAccess(
   }
 
   if (status === 'not_member') {
+    // A definitive "not in the group" answer also invalidates any earlier
+    // webhook-observed membership and that user's existing student sessions.
+    await markLineGroupMemberLeft(env, groupId, uid).catch(() => undefined);
+    await revokeStudentSessionsForUser(env, uid).catch(() => undefined);
     return {
       allowed: false,
       status: 403,
@@ -75,6 +77,12 @@ export async function verifyClassAccess(
       error:
         '僅限班級 LINE 群組成員登入。請先加入班級群組，並在群組中傳一則訊息後再回來登入。',
     };
+  }
+
+  // LINE API unavailable: accept only a membership already observed via a
+  // signed webhook for the configured group; otherwise fail closed.
+  if (await isActiveGroupMember(env, groupId, uid)) {
+    return { allowed: true };
   }
 
   return {

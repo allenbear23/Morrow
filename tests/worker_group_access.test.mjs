@@ -183,14 +183,23 @@ describe('LINE class-group access control', () => {
     assert.equal(sessionsFor(db, 'U_UNVERIFIED').length, 1);
   });
 
-  it('lets a webhook-observed member in even when the LINE profile endpoint returns 404', async () => {
+  it('denies a webhook-observed member when the LINE API reports they are not in the group', async () => {
     enableClassGroup();
     await upsertLineGroupMember(env, CLASS_GROUP, 'U_KNOWN', { displayName: 'Known' });
+    const existing = await createSession(env, {
+      userId: 'U_KNOWN',
+      displayName: 'Known',
+      isAdmin: false,
+    });
     const calls = mockLine({ userId: 'U_KNOWN', groupStatus: 404 });
 
     const res = await login('access-known');
-    assert.equal(res.status, 200);
-    assert.equal(calls.some((c) => c.href.includes('/member/U_KNOWN')), false);
+    assert.equal(res.status, 403);
+    const json = await res.json();
+    assert.equal(json.code, 'GROUP_MEMBERSHIP_REQUIRED');
+    assert.equal(calls.some((c) => c.href.includes('/member/U_KNOWN')), true);
+    assert.equal(await isActiveGroupMember(env, CLASS_GROUP, 'U_KNOWN'), false);
+    assert.equal(db.tables.sessions.has(existing.token), false);
   });
 
   it('exempts LINE admins from group membership and denies everyone when no group is configured', async () => {
@@ -255,6 +264,14 @@ describe('LINE class-group access control', () => {
       env
     );
     assert.equal(refresh.status, 401);
+
+    // A configured member is admitted again, but clearing the class group
+    // setting fails closed for every non-admin session.
+    await upsertLineGroupMember(env, CLASS_GROUP, 'U_SESSION_1');
+    assert.equal((await fetchTodos(student.token)).status, 200);
+    db.tables.settings.set('line_group_id', '');
+    invalidateSettingsCache();
+    assert.equal((await fetchTodos(student.token)).status, 401);
 
     assert.equal((await fetchTodos(admin.token)).status, 200);
   });

@@ -242,12 +242,12 @@ export async function verifySession(
     const isAdmin = Number(row.is_admin) === 1 || isEnvAdmin;
 
     // Non-admin sessions stay valid only while the LINE user is an active
-    // member of the configured class group. A missing group setting leaves
-    // established sessions alone, but new LINE logins are still denied.
+    // member of the configured class group. Without a configured group no
+    // membership can be established, so fail closed as well.
     if (!isAdmin) {
       const settings = await getSettings(env);
       const groupId = (settings.line_group_id ?? '').trim();
-      if (groupId && !(await isActiveGroupMember(env, groupId, row.user_id))) {
+      if (!groupId || !(await isActiveGroupMember(env, groupId, row.user_id))) {
         return null;
       }
     }

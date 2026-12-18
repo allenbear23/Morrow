@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { createApp } from '../worker/src/index.ts';
 import { createSession, verifyLineWebhookSignature } from '../worker/src/security.ts';
-import { getSetting, getSettings, invalidateSettingsCache } from '../worker/src/db/repositories.ts';
+import {
+  getSetting,
+  getSettings,
+  invalidateSettingsCache,
+  upsertLineGroupMember,
+} from '../worker/src/db/repositories.ts';
 import { parseTasksWithGemini } from '../worker/src/services/aiParser.ts';
 import { clearIsolateCache } from '../worker/src/db/cache.ts';
 import { InMemoryD1Database } from './helpers/d1_mock.mjs';
@@ -32,14 +37,24 @@ describe('worker security & access control', () => {
   let db;
   let env;
   let app;
+  const CLASS_GROUP = 'C_TEST_GROUP';
 
   beforeEach(() => {
     clearIsolateCache();
     invalidateSettingsCache();
     db = new InMemoryD1Database();
     env = makeEnv(db);
+    // Class data is restricted to members of the configured LINE group.
+    db.tables.settings.set('line_group_id', CLASS_GROUP);
+    invalidateSettingsCache();
     app = createApp();
   });
+
+  async function createClassStudent(options) {
+    const session = await createSession(env, { ...options, isAdmin: false });
+    await upsertLineGroupMember(env, CLASS_GROUP, options.userId);
+    return session;
+  }
 
   it('enforces env-only secrets: ignores DB copies and rejects secret writes via /api/settings', async () => {
     const secretKeys = [
@@ -142,10 +157,9 @@ describe('worker security & access control', () => {
   });
 
   it('enforces 401 for unauthenticated and 403 for non-admin users across admin endpoints, and ignores ?admin_token=', async () => {
-    const student = await createSession(env, {
+    const student = await createClassStudent({
       userId: 'U_STUDENT_001',
       displayName: 'Student',
-      isAdmin: false,
     });
     const admin = await createSession(env, {
       userId: 'U_ADMIN_001',
@@ -224,10 +238,9 @@ describe('worker security & access control', () => {
   });
 
   it('rejects malformed inputs with Zod validation and fails closed on Turnstile when configured', async () => {
-    const student = await createSession(env, {
+    const student = await createClassStudent({
       userId: 'U_STUDENT_002',
       displayName: 'Student 2',
-      isAdmin: false,
     });
     const admin = await createSession(env, {
       userId: 'U_ADMIN_002',

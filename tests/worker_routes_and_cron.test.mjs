@@ -7,6 +7,7 @@ import {
   invalidateSettingsCache,
   recordUser,
   touchUserLastSeen,
+  upsertLineGroupMember,
 } from '../worker/src/db/repositories.ts';
 import { clearIsolateCache } from '../worker/src/db/cache.ts';
 import { runScheduledCron } from '../worker/src/services/cron.ts';
@@ -40,14 +41,24 @@ describe('worker routes, contributions, caching, assets & cron', () => {
   let env;
   let app;
   const origFetch = globalThis.fetch;
+  const CLASS_GROUP = 'C_TEST_GROUP';
 
   beforeEach(() => {
     clearIsolateCache();
     invalidateSettingsCache();
     db = new InMemoryD1Database();
     env = makeEnv(db);
+    // Class data is restricted to members of the configured LINE group.
+    db.tables.settings.set('line_group_id', CLASS_GROUP);
+    invalidateSettingsCache();
     app = createApp();
   });
+
+  async function createClassStudent(options) {
+    const session = await createSession(env, { ...options, isAdmin: false });
+    await upsertLineGroupMember(env, CLASS_GROUP, options.userId);
+    return session;
+  }
 
   afterEach(() => {
     globalThis.fetch = origFetch;
@@ -89,17 +100,15 @@ describe('worker routes, contributions, caching, assets & cron', () => {
   });
 
   it('saves todos with anti-spoofing, awards points, builds leaderboard, and enforces revoke IDOR guard', async () => {
-    const alice = await createSession(env, {
+    const alice = await createClassStudent({
       userId: 'U_ALICE_001',
       displayName: 'Alice',
       seatNumber: 12,
-      isAdmin: false,
     });
-    const bob = await createSession(env, {
+    const bob = await createClassStudent({
       userId: 'U_BOB_002',
       displayName: 'Bob',
       seatNumber: 15,
-      isAdmin: false,
     });
 
     const saveRes = await app.fetch(
@@ -198,11 +207,10 @@ describe('worker routes, contributions, caching, assets & cron', () => {
   });
 
   it('handles pending-task confirm and cancel atomically', async () => {
-    const student = await createSession(env, {
+    const student = await createClassStudent({
       userId: 'U_CAROL_003',
       displayName: 'Carol',
       seatNumber: 8,
-      isAdmin: false,
     });
 
     await createPendingTask(env, {
@@ -291,11 +299,10 @@ describe('worker routes, contributions, caching, assets & cron', () => {
   });
 
   it('requires login for all classmate data endpoints and ignores spoofed author on confirm', async () => {
-    const student = await createSession(env, {
+    const student = await createClassStudent({
       userId: 'U_DANA_004',
       displayName: 'Dana',
       seatNumber: 9,
-      isAdmin: false,
     });
 
     await createPendingTask(env, {
