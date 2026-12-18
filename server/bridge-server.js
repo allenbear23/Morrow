@@ -710,8 +710,37 @@ function resolveBridgeConfig(env = process.env) {
   return { token, port, host };
 }
 
+/**
+ * `server/secondaryBot.js` passes a Node `http(s).Agent` as the `dispatcher` fetch
+ * option. Node's built-in fetch (undici) only accepts undici dispatchers, so every
+ * outbound request failed with `TypeError: agent.dispatch is not a function`
+ * (surfacing as "fetch failed"). Wrap fetch once at bridge startup to drop
+ * non-undici dispatchers; undici's built-in keep-alive pool takes over.
+ */
+function installFetchDispatcherCompat(target = globalThis) {
+  if (!target || typeof target.fetch !== 'function') return false;
+  if (target.fetch.__morrowBridgeCompat === true) return false;
+  const nativeFetch = target.fetch;
+  const wrapped = function fetchWithoutInvalidDispatcher(input, init) {
+    if (
+      init &&
+      typeof init === 'object' &&
+      init.dispatcher != null &&
+      typeof init.dispatcher.dispatch !== 'function'
+    ) {
+      const { dispatcher: _ignored, ...rest } = init;
+      return nativeFetch.call(this, input, rest);
+    }
+    return nativeFetch.call(this, input, init);
+  };
+  wrapped.__morrowBridgeCompat = true;
+  target.fetch = wrapped;
+  return true;
+}
+
 function startBridgeServer(env = process.env) {
   const config = resolveBridgeConfig(env);
+  installFetchDispatcherCompat();
   const bot = require('./secondaryBot');
   const server = createBridgeServer({ token: config.token, bot });
   return new Promise((resolve, reject) => {
@@ -743,6 +772,7 @@ module.exports = {
   createBridgeServer,
   getClientIp,
   resolveBridgeConfig,
+  installFetchDispatcherCompat,
   startBridgeServer,
   sanitizeMessage,
   MAX_BODY_BYTES,

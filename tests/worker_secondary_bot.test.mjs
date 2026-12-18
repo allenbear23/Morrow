@@ -857,6 +857,37 @@ describe('server/bridge-server.js', () => {
     execFileSync(process.execPath, ['--check', target], { stdio: 'pipe' });
   });
 
+  it('strips non-undici dispatchers so secondaryBot fetches stop failing with fetch failed', async () => {
+    const { installFetchDispatcherCompat } = bridgeServerModule;
+    assert.equal(typeof installFetchDispatcherCompat, 'function');
+    const seen = [];
+    const fakeTarget = {
+      fetch(input, init) {
+        seen.push({ input, init });
+        return Promise.resolve({ ok: true, status: 200 });
+      },
+    };
+    assert.equal(installFetchDispatcherCompat(fakeTarget), true);
+    assert.equal(installFetchDispatcherCompat(fakeTarget), false, 'idempotent');
+
+    // Node http(s).Agent passed as `dispatcher` (no .dispatch method) is dropped.
+    const headers = { 'x-line-application': 'DESKTOPMAC' };
+    await fakeTarget.fetch('https://line.me/R/', {
+      method: 'GET',
+      headers,
+      dispatcher: { keepAlive: true },
+    });
+    assert.equal(seen.length, 1);
+    assert.equal('dispatcher' in seen[0].init, false);
+    assert.equal(seen[0].init.headers, headers);
+    assert.equal(seen[0].init.method, 'GET');
+
+    // Real undici dispatchers (with .dispatch) are preserved.
+    const dispatcher = { dispatch() {} };
+    await fakeTarget.fetch('https://line.me/R/', { dispatcher });
+    assert.equal(seen[1].init.dispatcher, dispatcher);
+  });
+
   it('requires a bridge token, enforces bearer auth, and shapes mention payloads', async () => {
     assert.throws(() => createBridgeServer({ token: '' }));
 
