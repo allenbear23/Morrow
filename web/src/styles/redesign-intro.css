@@ -1,0 +1,727 @@
+/* Morrow redesign intro: one-time, Apple-HIG-style opening scene.
+   Loaded after chrome-motion.css. Owned by the intro visual layer; the React
+   component, boot script and timing live in RedesignIntro.tsx,
+   redesign-intro-boot.js and lib/redesignIntro.ts.
+
+   Phase contract (data-phase on .redesign-intro, gated by html[data-intro]):
+     armed   - boot/pre-paint: overlay opaque, items at starting poses, no transitions
+     playing - spring entrance via CSS transitions (interruptible from any value)
+     leaving - iOS-drawer curtain lift (520ms); items dissolve in place (200ms)
+
+   Only transform/opacity animate for the choreography. Background-color/color
+   transitions are limited to the skip button. */
+
+/* ---------- Root, gating & scoped tokens ---------- */
+
+.redesign-intro {
+  /* Exit timing mirrors lib/redesignIntro.ts (normalExitMs 520 / reducedExitMs 140). */
+  --intro-exit-duration: 520ms;
+  --intro-reduced-exit-duration: 140ms;
+
+  /* Composition */
+  --intro-mark-size: 104px;
+  --intro-tile-radius: 30px;
+  --intro-face-size: 72px;
+
+  /* Field atmosphere (light defaults; dark overrides below). */
+  --intro-sheen: radial-gradient(72% 46% at 50% 34%, rgb(255 255 255 / 48%), transparent 72%);
+  --intro-vignette: radial-gradient(124% 94% at 50% 42%, transparent 50%, rgb(92 58 36 / 9%) 100%);
+  --intro-grain-color: rgb(74 52 36 / 55%);
+  --intro-grain-opacity: 0.045;
+
+  /* Halo behind the mark; both layers inherit theme adaptation from field tokens. */
+  --intro-halo:
+    radial-gradient(circle at 50% 46%, color-mix(in srgb, var(--field-clay) 92%, transparent) 0%, transparent 60%),
+    radial-gradient(circle at 50% 66%, color-mix(in srgb, var(--field-oat) 46%, transparent) 0%, transparent 64%);
+
+  /* Squircle tile: soft ceramic white with a warm layered shadow. */
+  --intro-tile-bg: linear-gradient(165deg, #ffffff 0%, #fcf8f3 56%, #f4ece2 100%);
+  --intro-tile-sheen: linear-gradient(180deg, rgb(255 255 255 / 72%) 0%, rgb(255 255 255 / 0%) 48%);
+  --intro-tile-rim: rgb(92 58 36 / 8%);
+  --intro-tile-highlight: rgb(255 255 255 / 92%);
+  --intro-tile-shadow:
+    0 0 0 1px rgb(92 58 36 / 7%),
+    0 2px 5px rgb(92 58 36 / 7%),
+    0 12px 24px -8px rgb(122 72 42 / 22%),
+    0 28px 48px -20px rgb(122 72 42 / 22%);
+
+  /* Footer */
+  --intro-eyebrow-color: color-mix(in srgb, var(--text-tertiary) 35%, var(--text-secondary));
+  --intro-hint-color: color-mix(in srgb, var(--text-tertiary) 40%, var(--text-secondary));
+  --intro-skip-bg: var(--bg-raised);
+  --intro-skip-bg-hover: color-mix(in srgb, var(--bg-raised), var(--text-primary) 6%);
+  --intro-skip-bg-active: color-mix(in srgb, var(--bg-raised), var(--text-primary) 11%);
+  --intro-skip-shadow:
+    inset 0 0 0 1px var(--border-tertiary),
+    inset 0 1px 0 rgb(255 255 255 / 76%),
+    0 1px 2px rgb(60 40 25 / 6%),
+    0 6px 16px -6px rgb(60 40 25 / 14%);
+
+  /* Hidden by default so the scene never flashes without JS. */
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr auto;
+  padding:
+    env(safe-area-inset-top)
+    max(24px, env(safe-area-inset-right))
+    0
+    max(24px, env(safe-area-inset-left));
+  overflow: hidden;
+  overscroll-behavior: contain;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  isolation: isolate;
+  transform: translate3d(0, 0, 0);
+  background-color: var(--field-base);
+  background-image:
+    var(--intro-vignette),
+    var(--intro-sheen),
+    radial-gradient(120% 76% at 100% 0%, var(--field-clay), transparent 62%),
+    radial-gradient(92% 62% at 0% 36%, var(--field-blue), transparent 66%),
+    radial-gradient(114% 68% at 64% 100%, var(--field-oat), transparent 72%);
+  background-repeat: no-repeat;
+}
+
+html[data-intro="armed"] .redesign-intro,
+html[data-intro="playing"] .redesign-intro,
+html[data-intro="leaving"] .redesign-intro {
+  display: grid;
+}
+
+/* Programmatic focus lands on the dialog root; only the skip button shows a ring. */
+.redesign-intro:focus,
+.redesign-intro:focus-visible {
+  outline: none;
+}
+
+.redesign-intro[hidden] {
+  display: none !important;
+}
+
+/* Dark-theme refinements. Colour field tokens adapt by themselves; the tile,
+   sheen, grain and shadows need a little more restraint on dark glass. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .redesign-intro {
+    --intro-sheen: radial-gradient(72% 46% at 50% 34%, rgb(255 238 222 / 6%), transparent 72%);
+    --intro-vignette: radial-gradient(124% 94% at 50% 42%, transparent 44%, rgb(0 0 0 / 40%) 100%);
+    --intro-grain-color: rgb(255 240 225 / 40%);
+    --intro-grain-opacity: 0.04;
+    --intro-tile-bg: linear-gradient(165deg, #2d2a26 0%, #201e1c 56%, #181614 100%);
+    --intro-tile-sheen: linear-gradient(180deg, rgb(255 255 255 / 10%) 0%, rgb(255 255 255 / 0%) 48%);
+    --intro-tile-rim: rgb(255 255 255 / 8%);
+    --intro-tile-highlight: rgb(255 255 255 / 14%);
+    --intro-tile-shadow:
+      0 0 0 1px rgb(0 0 0 / 55%),
+      0 2px 5px rgb(0 0 0 / 40%),
+      0 12px 26px -8px rgb(0 0 0 / 55%),
+      0 30px 52px -20px rgb(0 0 0 / 60%);
+    --intro-skip-shadow:
+      inset 0 0 0 1px var(--border-tertiary),
+      inset 0 1px 0 rgb(255 255 255 / 8%),
+      0 2px 6px rgb(0 0 0 / 35%),
+      0 8px 20px -8px rgb(0 0 0 / 45%);
+  }
+}
+
+:root[data-theme="dark"] .redesign-intro {
+  --intro-sheen: radial-gradient(72% 46% at 50% 34%, rgb(255 238 222 / 6%), transparent 72%);
+  --intro-vignette: radial-gradient(124% 94% at 50% 42%, transparent 44%, rgb(0 0 0 / 40%) 100%);
+  --intro-grain-color: rgb(255 240 225 / 40%);
+  --intro-grain-opacity: 0.04;
+  --intro-tile-bg: linear-gradient(165deg, #2d2a26 0%, #201e1c 56%, #181614 100%);
+  --intro-tile-sheen: linear-gradient(180deg, rgb(255 255 255 / 10%) 0%, rgb(255 255 255 / 0%) 48%);
+  --intro-tile-rim: rgb(255 255 255 / 8%);
+  --intro-tile-highlight: rgb(255 255 255 / 14%);
+  --intro-tile-shadow:
+    0 0 0 1px rgb(0 0 0 / 55%),
+    0 2px 5px rgb(0 0 0 / 40%),
+    0 12px 26px -8px rgb(0 0 0 / 55%),
+    0 30px 52px -20px rgb(0 0 0 / 60%);
+  --intro-skip-shadow:
+    inset 0 0 0 1px var(--border-tertiary),
+    inset 0 1px 0 rgb(255 255 255 / 8%),
+    0 2px 6px rgb(0 0 0 / 35%),
+    0 8px 20px -8px rgb(0 0 0 / 45%);
+}
+
+/* ---------- Warm field, orbs & grain ---------- */
+
+.redesign-intro-field {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* Paper tooth: two offset dot layers, static and very quiet. */
+.redesign-intro-field::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: var(--intro-grain-opacity);
+  background-image:
+    radial-gradient(circle at 50% 50%, var(--intro-grain-color) 0.5px, transparent 0.8px),
+    radial-gradient(circle at 50% 50%, var(--intro-grain-color) 0.4px, transparent 0.7px);
+  background-size: 4px 4px, 7px 7px;
+  background-position: 0 0, 2px 3px;
+}
+
+.redesign-intro-orb {
+  position: absolute;
+  display: block;
+  border-radius: var(--radius-full);
+  pointer-events: none;
+}
+
+.redesign-intro-orb-clay {
+  top: -16vmax;
+  right: -18vmax;
+  width: clamp(300px, 56vmax, 720px);
+  aspect-ratio: 1;
+  background: radial-gradient(circle at 44% 44%, var(--field-clay) 0%, transparent 66%);
+  animation: redesign-intro-drift-clay 13s ease-in-out infinite alternate;
+}
+
+.redesign-intro-orb-blue {
+  top: 28%;
+  left: -20vmax;
+  width: clamp(260px, 48vmax, 620px);
+  aspect-ratio: 1;
+  background: radial-gradient(circle at 54% 48%, var(--field-blue) 0%, transparent 66%);
+  animation: redesign-intro-drift-blue 11s ease-in-out infinite alternate;
+}
+
+.redesign-intro-orb-oat {
+  bottom: -26vmax;
+  left: 16%;
+  width: clamp(340px, 76vmax, 980px);
+  height: clamp(250px, 46vmax, 580px);
+  background: radial-gradient(ellipse at 50% 50%, var(--field-oat) 0%, transparent 70%);
+  animation: redesign-intro-drift-oat 14s ease-in-out infinite alternate;
+}
+
+/* Drift is transform-only and sits far below the content's attention. */
+@keyframes redesign-intro-drift-clay {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-22px, 16px, 0); }
+}
+@keyframes redesign-intro-drift-blue {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(18px, -14px, 0); }
+}
+@keyframes redesign-intro-drift-oat {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-14px, -12px, 0); }
+}
+
+/* ---------- Centered content column ---------- */
+
+.redesign-intro-content {
+  position: relative;
+  z-index: 1;
+  align-self: center;
+  justify-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 640px;
+  min-width: 0;
+  padding: clamp(24px, 5vh, 56px) 0 clamp(12px, 2.4vh, 24px);
+  text-align: center;
+}
+
+/* ---------- Mark: halo + squircle tile + MoFace ---------- */
+
+.redesign-intro-mark {
+  position: relative;
+  z-index: 0;
+  display: grid;
+  place-items: center;
+  width: var(--intro-mark-size);
+  height: var(--intro-mark-size);
+  margin-bottom: clamp(22px, 3.4vh, 30px);
+  transform-origin: 50% 62%;
+}
+
+.redesign-intro-halo {
+  position: absolute;
+  inset: calc(var(--intro-mark-size) * -0.46);
+  border-radius: var(--radius-full);
+  background: var(--intro-halo);
+  opacity: 0;
+  transform: scale(0.72);
+  transform-origin: 50% 50%;
+  transition: none;
+  pointer-events: none;
+}
+
+.redesign-intro-tile {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: var(--intro-mark-size);
+  height: var(--intro-mark-size);
+  border-radius: var(--intro-tile-radius);
+  background-color: var(--bg-raised);
+  background-image: var(--intro-tile-sheen), var(--intro-tile-bg);
+  box-shadow:
+    var(--intro-tile-shadow),
+    inset 0 0 0 1px var(--intro-tile-rim),
+    inset 0 1px 0 var(--intro-tile-highlight);
+  overflow: hidden;
+}
+
+/* Size only: display switching between .mo-face-light / .mo-face-dark stays
+   owned by app.css so exactly one drawing is visible per theme. */
+.redesign-intro-tile .mo-face,
+.redesign-intro-tile .mo-face img {
+  width: var(--intro-face-size);
+  height: var(--intro-face-size);
+}
+
+.redesign-intro-tile .mo-face {
+  line-height: 0;
+}
+
+.redesign-intro-tile .mo-face img {
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
+/* ---------- Eyebrow ---------- */
+
+.redesign-intro-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 0 clamp(12px, 1.8vh, 16px);
+  padding-left: 0.14em; /* optically re-center tracked CJK text */
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--intro-eyebrow-color);
+}
+
+.redesign-intro-eyebrow-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--clay);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--clay) 16%, transparent);
+}
+
+/* ---------- Title ---------- */
+
+.redesign-intro-title {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: clamp(2.2rem, 8.2vw, 3.9rem);
+  font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: -0.035em;
+  color: var(--text-primary);
+  text-wrap: balance;
+}
+
+.redesign-intro-line {
+  display: block;
+}
+
+.redesign-intro-wordmark {
+  color: var(--clay-text);
+  letter-spacing: -0.042em;
+  transform-origin: 50% 70%;
+}
+
+/* ---------- Description ---------- */
+
+.redesign-intro-desc {
+  max-width: 27em;
+  margin: clamp(16px, 2.4vh, 20px) auto 0;
+  font-size: clamp(0.95rem, 2.6vw, 1.0625rem);
+  line-height: 1.7;
+  font-weight: 400;
+  letter-spacing: 0.005em;
+  color: var(--text-secondary);
+  /* Break CJK copy at punctuation, never inside words like 每一處 or 班級. */
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+/* ---------- Accent rule ---------- */
+
+.redesign-intro-rule {
+  display: block;
+  width: 44px;
+  height: 3px;
+  margin-top: 8px;
+  border-radius: var(--radius-full);
+  background: linear-gradient(90deg, var(--button-clay-bg), var(--clay));
+  transform-origin: 50% 50%;
+}
+
+/* ---------- Footer: hint + skip ---------- */
+
+.redesign-intro-foot {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 8px 0 calc(20px + env(safe-area-inset-bottom));
+  text-align: center;
+}
+
+.redesign-intro-hint {
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--intro-hint-color);
+}
+
+.redesign-intro-skip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-target);
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--radius-full);
+  -webkit-appearance: none;
+  appearance: none;
+  background-color: var(--intro-skip-bg);
+  box-shadow: var(--intro-skip-shadow);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform var(--spring-press-duration) var(--spring-press),
+    background-color var(--duration-hover) var(--ease-out-quart),
+    color var(--duration-hover) var(--ease-out-quart);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .redesign-intro-skip:hover {
+    background-color: var(--intro-skip-bg-hover);
+    color: var(--text-primary);
+  }
+}
+
+.redesign-intro-skip:active {
+  transform: scale(0.97);
+  background-color: var(--intro-skip-bg-active);
+}
+
+.redesign-intro-skip:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+/* ---------- Armed (pre-entrance) poses ---------- */
+
+.redesign-intro [data-intro-item] {
+  opacity: 0;
+  transition: none;
+}
+
+.redesign-intro-mark { transform: translate3d(0, 16px, 0) scale(0.89); }
+.redesign-intro-eyebrow { transform: translate3d(0, 10px, 0); }
+.redesign-intro-line[data-intro-item="line-1"] { transform: translate3d(0, 16px, 0); }
+.redesign-intro-wordmark { transform: translate3d(0, 20px, 0) scale(0.96); }
+.redesign-intro-desc { transform: translate3d(0, 12px, 0); }
+.redesign-intro-rule { opacity: 0; transform: scaleX(0.2); }
+.redesign-intro-foot { transform: translate3d(0, 10px, 0); }
+
+.redesign-intro[data-phase="armed"] [data-intro-item],
+.redesign-intro[data-phase="armed"] .redesign-intro-halo {
+  transition: none;
+}
+
+/* ---------- Playing (spring entrance) ---------- */
+
+/* Transitions live in the after-change (playing) style so an interrupt at any
+   moment departs from the current on-screen value rather than jumping. */
+.redesign-intro[data-phase="playing"] [data-intro-item] {
+  opacity: 1;
+  transition-property: opacity, transform;
+  transition-duration: var(--intro-duration, var(--spring-snappy-duration));
+  transition-timing-function: var(--intro-ease, var(--spring-snappy));
+  transition-delay: var(--intro-delay, 0ms);
+}
+
+.redesign-intro[data-phase="playing"] .redesign-intro-mark {
+  transform: translate3d(0, 0, 0) scale(1);
+  --intro-duration: var(--spring-smooth-duration);
+  --intro-ease: var(--spring-smooth);
+  --intro-delay: 0ms;
+}
+
+.redesign-intro[data-phase="playing"] .redesign-intro-eyebrow {
+  transform: translate3d(0, 0, 0);
+  --intro-delay: 120ms;
+}
+
+.redesign-intro[data-phase="playing"] [data-intro-item="line-1"] {
+  transform: translate3d(0, 0, 0);
+  --intro-delay: 180ms;
+}
+
+.redesign-intro[data-phase="playing"] .redesign-intro-wordmark {
+  transform: translate3d(0, 0, 0) scale(1);
+  --intro-duration: var(--spring-smooth-duration);
+  --intro-ease: var(--spring-smooth);
+  --intro-delay: 250ms;
+}
+
+.redesign-intro[data-phase="playing"] .redesign-intro-desc {
+  transform: translate3d(0, 0, 0);
+  --intro-delay: 380ms;
+}
+
+.redesign-intro[data-phase="playing"] .redesign-intro-rule {
+  transform: scaleX(1);
+  --intro-duration: var(--spring-smooth-duration);
+  --intro-ease: var(--spring-smooth);
+  --intro-delay: 520ms;
+}
+
+.redesign-intro[data-phase="playing"] .redesign-intro-foot {
+  transform: translate3d(0, 0, 0);
+  --intro-delay: 720ms;
+}
+
+/* Halo settles a beat after the mark starts; it keeps a transition while
+   leaving so a mid-flight dismiss never snaps its scale/opacity. */
+.redesign-intro[data-phase="playing"] .redesign-intro-halo {
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity var(--spring-smooth-duration) var(--spring-smooth) 60ms,
+    transform var(--spring-smooth-duration) var(--spring-smooth) 60ms;
+}
+
+/* ---------- Leaving (iOS drawer curtain) ---------- */
+
+.redesign-intro[data-phase="leaving"] {
+  pointer-events: none;
+  transform: translate3d(0, -100%, 0);
+  transition: transform var(--intro-exit-duration) var(--chrome-ease-drawer);
+  will-change: transform;
+}
+
+.redesign-intro[data-phase="leaving"] .redesign-intro-halo {
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity var(--spring-smooth-duration) var(--spring-smooth),
+    transform var(--spring-smooth-duration) var(--spring-smooth);
+}
+
+/* Content dissolves quickly in place so the app underneath is revealed clean;
+   the app is interactive the whole time (root is pointer-events: none). */
+.redesign-intro[data-phase="leaving"] [data-intro-item] {
+  opacity: 0;
+  transform: translate3d(0, -10px, 0) scale(0.985);
+  transition-property: opacity, transform;
+  transition-duration: 200ms;
+  transition-timing-function: var(--ease-out-quart);
+  transition-delay: 0ms;
+}
+
+/* ---------- Short viewports (landscape phones, split view) ---------- */
+
+@media (max-height: 560px) {
+  .redesign-intro {
+    --intro-mark-size: 72px;
+    --intro-tile-radius: 22px;
+    --intro-face-size: 48px;
+  }
+
+  .redesign-intro-content {
+    padding: 12px 0 8px;
+  }
+
+  .redesign-intro-mark {
+    margin-bottom: 14px;
+  }
+
+  .redesign-intro-eyebrow {
+    margin-bottom: 8px;
+  }
+
+  .redesign-intro-title {
+    font-size: clamp(1.6rem, min(7vw, 9vh), 2.6rem);
+    line-height: 1.05;
+  }
+
+  .redesign-intro-desc {
+    max-width: 32em;
+    margin-top: 10px;
+    font-size: 0.875rem;
+    line-height: 1.55;
+  }
+
+  .redesign-intro-rule {
+    margin-top: 6px;
+  }
+
+  .redesign-intro-foot {
+    gap: 6px;
+    padding: 4px 0 calc(10px + env(safe-area-inset-bottom));
+  }
+}
+
+/* Landscape phones and very short windows (<= 420px tall): keep the whole
+   scene inside the viewport, including notched safe areas. The decorative
+   hint yields to the skip button so nothing gets clipped at 320px height. */
+@media (max-height: 420px) {
+  .redesign-intro {
+    --intro-mark-size: 60px;
+    --intro-tile-radius: 19px;
+    --intro-face-size: 40px;
+  }
+
+  .redesign-intro-content {
+    padding: 8px 0 6px;
+  }
+
+  .redesign-intro-mark {
+    margin-bottom: 10px;
+  }
+
+  .redesign-intro-eyebrow {
+    margin-bottom: 6px;
+  }
+
+  .redesign-intro-desc {
+    margin-top: 8px;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+  }
+
+  .redesign-intro-rule {
+    margin-top: 5px;
+  }
+
+  .redesign-intro-hint {
+    display: none;
+  }
+
+  .redesign-intro-foot {
+    gap: 0;
+    padding: 2px 0 calc(8px + env(safe-area-inset-bottom));
+  }
+}
+
+/* Windows High Contrast / forced colors: the pill's box-shadow disappears,
+   so restore an explicit boundary for the skip button. */
+@media (forced-colors: active) {
+  .redesign-intro-skip {
+    border: 1px solid ButtonText;
+  }
+}
+
+/* ---------- Reduced motion ----------
+   Wins over app.css's global kill switch via higher specificity + !important.
+   Mirrors JS reducedExitMs (140ms): opacity-only fade in/out, no transforms,
+   no stagger, no orb drift. */
+
+@media (prefers-reduced-motion: reduce) {
+  .redesign-intro[data-phase] {
+    transform: none !important;
+  }
+
+  /* Orbs hold still. */
+  .redesign-intro .redesign-intro-orb {
+    animation: none !important;
+    transform: none !important;
+  }
+
+  /* No translate/scale/rotation on any intro element. */
+  .redesign-intro [data-intro-item],
+  .redesign-intro .redesign-intro-halo,
+  .redesign-intro .redesign-intro-rule {
+    transform: none !important;
+  }
+
+  .redesign-intro[data-phase="armed"] {
+    opacity: 1 !important;
+    transition: none !important;
+  }
+
+  .redesign-intro[data-phase="playing"] {
+    opacity: 1 !important;
+    transition: none !important;
+  }
+
+  .redesign-intro[data-phase="armed"] [data-intro-item] {
+    opacity: 0 !important;
+    transition: none !important;
+  }
+
+  /* Visible content fades in place (<= 140ms linear, zero stagger). */
+  .redesign-intro[data-phase="playing"] [data-intro-item] {
+    opacity: 1 !important;
+    transition: opacity 140ms linear !important;
+  }
+
+  /* Halo rides along with the mark's opacity fade. */
+  .redesign-intro .redesign-intro-halo {
+    opacity: 1 !important;
+    transition: none !important;
+  }
+
+  /* Leaving: the whole overlay fades 140ms linear in place (no slide). */
+  .redesign-intro[data-phase="leaving"] {
+    opacity: 0 !important;
+    transform: none !important;
+    transition: opacity var(--intro-reduced-exit-duration, 140ms) linear !important;
+    will-change: auto !important;
+    pointer-events: none;
+  }
+
+  .redesign-intro[data-phase="leaving"] [data-intro-item] {
+    opacity: 1 !important;
+    transform: none !important;
+    /* Keep the fade going if the exit starts during the 140ms fade-in, so an
+       early skip never pops items to full opacity before the root fades out. */
+    transition: opacity 140ms linear !important;
+  }
+
+  /* Skip button keeps colour feedback only, no press scale. */
+  .redesign-intro .redesign-intro-skip:active {
+    transform: none !important;
+  }
+}

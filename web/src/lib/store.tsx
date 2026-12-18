@@ -6,6 +6,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api, ApiError, hasSessionHint, KEYS, readLocal, writeLocal } from './api';
 import { clearSession, exchangeLiffSession, isInLine, refreshSession, startLogin, type User } from './auth';
 import { sanitizeStore, type Item, type ItemStore } from './items';
+import { isIntroBlocking, REDESIGN_INTRO_EVENT } from './redesignIntro';
 
 export type Slot = { week: number; day: SchoolDay; period: Period };
 export type SheetState =
@@ -66,6 +67,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [sheet, setSheet] = useState<SheetState>(null);
   const [undo, setUndo] = useState<Undo>(null);
   const [online, setOnline] = useState(true);
+  // Bumped when the one-time redesign intro finishes so deferred prompts re-run.
+  const [introGate, setIntroGate] = useState(0);
   const hadData = useRef(false);
   const autoLoginPrompted = useRef(false);
   const wasOnline = useRef(true);
@@ -168,6 +171,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
+    // Deferred prompts register here and are removed on effect cleanup; each
+    // listener is also `{ once: true }` and fires when the intro emits finished.
+    let introListenerCleanups: Array<() => void> = [];
+    const runAfterIntro = (callback: () => void) => {
+      const onFinished = () => {
+        if (!cancelled) callback();
+      };
+      window.addEventListener(REDESIGN_INTRO_EVENT, onFinished, { once: true });
+      introListenerCleanups.push(() => window.removeEventListener(REDESIGN_INTRO_EVENT, onFinished));
+    };
     void (async () => {
       try {
         const params = new URLSearchParams(window.location.search);
@@ -188,17 +201,37 @@ export function AppProvider({ children }: { children: ReactNode }) {
           setSheet((current) => (current?.kind === 'login' ? null : current));
           const pending = readLocal(KEYS.pendingSlot);
           if (pending) {
-            writeLocal(KEYS.pendingSlot, null);
             try {
-              setSheet({ kind: 'slot', slot: JSON.parse(pending) as Slot });
+              const slot = JSON.parse(pending) as Slot;
+              const openPendingSlot = () => {
+                writeLocal(KEYS.pendingSlot, null);
+                // Never replace a sheet the user opened while the exit played.
+                setSheet((current) => current ?? { kind: 'slot', slot });
+              };
+              if (typeof document !== 'undefined' && isIntroBlocking(document.documentElement.dataset.intro)) {
+                // The intro overlay sits above native top-layer dialogs; open
+                // the pending slot sheet only after the intro finishes.
+                runAfterIntro(openPendingSlot);
+              } else {
+                openPendingSlot();
+              }
             } catch {
               // Ignore invalid pending slot state.
+              writeLocal(KEYS.pendingSlot, null);
             }
           }
         } else {
           setUser(null, false);
           if (loginReason && !/^\/admin(?:\/|$)/.test(window.location.pathname)) {
-            setSheet({ kind: 'login', auto: true, reason: loginReason });
+            if (typeof document !== 'undefined' && isIntroBlocking(document.documentElement.dataset.intro)) {
+              // The intro overlay sits above native top-layer dialogs; wait for
+              // it to finish before surfacing the failed LINE sign-in reason.
+              runAfterIntro(() =>
+                setSheet((current) => current ?? { kind: 'login', auto: true, reason: loginReason })
+              );
+            } else {
+              setSheet({ kind: 'login', auto: true, reason: loginReason });
+            }
           }
         }
         if (returningFromLine) window.history.replaceState(null, '', window.location.pathname);
@@ -217,6 +250,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       cancelled = true;
+      for (const remove of introListenerCleanups) remove();
+      introListenerCleanups = [];
       window.removeEventListener('online', update);
       window.removeEventListener('offline', update);
       document.removeEventListener('visibilitychange', onVisible);
@@ -261,12 +296,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [online, reloadItems]);
 
   // Ask visitors to sign in once the session check settles and no one is signed in.
-  // Skip /admin, which already has its own admin-key login card.
+  // Skip /admin, which already has its own admin-key login card. While the
+  // one-time redesign intro owns the screen, wait for it to finish so a native
+  // top-layer dialog never opens on top of it.
   useEffect(() => {
     if (!sessionReady || autoLoginPrompted.current) return;
+    if (user) {
+      autoLoginPrompted.current = true;
+      return;
+    }
+    if (typeof window !== 'undefined' && /^\/admin(?:\/|$)/.test(window.location.pathname)) {
+      autoLoginPrompted.current = true;
+      return;
+    }
+    if (typeof document !== 'undefined' && isIntroBlocking(document.documentElement.dataset.intro)) {
+      const onIntroFinished = () => setIntroGate((count) => count + 1);
+      window.addEventListener(REDESIGN_INTRO_EVENT, onIntroFinished);
+      return () => window.removeEventListener(REDESIGN_INTRO_EVENT, onIntroFinished);
+    }
     autoLoginPrompted.current = true;
-    if (user) return;
-    if (typeof window !== 'undefined' && /^\/admin(?:\/|$)/.test(window.location.pathname)) return;
     setSheet((current) =>
       current ?? {
         kind: 'login',
@@ -274,7 +322,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         reason: '登入後才能查看班級課表、事項與值日提醒，也能新增事項、使用 Mo 助理，並替班級累積貢獻點數。',
       }
     );
-  }, [sessionReady, user]);
+  }, [sessionReady, user, introGate]);
 
   const value = useMemo<Ctx>(
     () => ({

@@ -521,6 +521,11 @@ export function WeekGrid({ week, now, items, selected, enterDirection = 0, motio
   };
 
   const onLostPointerCapture = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Touch pointerdown lands on a cell button and the browser gives that
+    // button implicit pointer capture. Moving capture to the viewport fires
+    // `lostpointercapture` on the button, and it bubbles here; only the
+    // viewport itself losing capture means the gesture is over.
+    if (e.target !== e.currentTarget) return;
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     releasePointer(drag, e.pointerId);

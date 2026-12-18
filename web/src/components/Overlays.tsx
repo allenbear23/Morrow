@@ -50,11 +50,25 @@ export function Sheets() {
   return <SlotSheet key={`${week}-${day}-${period}`} slot={sheet.slot} picking={false} mode={sheet.mode} />;
 }
 
-/** "Deleted, undo" bar; stays until used, closed, or replaced. */
+/** How long the undo bar stays before it starts leaving. */
+const UNDO_DISMISS_MS = 6000;
+/** Length of the CSS exit; the bar unmounts once it has played. */
+const UNDO_EXIT_MS = 200;
+
+/** "Deleted, undo" bar; auto-dismisses after a pause unless the user is on it. */
 export function UndoBar() {
   const { undo, setUndo } = useApp();
   const [busy, setBusy] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const barRef = useRef<HTMLDivElement>(null);
+  const dismissTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const exitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const remaining = useRef(UNDO_DISMISS_MS);
+  const deadline = useRef(0);
+  const hovered = useRef(false);
+  const focusWithin = useRef(false);
+  const busyRef = useRef(false);
+  const leavingRef = useRef(false);
   const shown = undo !== null;
 
   // A manual popover puts the undo bar in the top layer, above an open slot
@@ -70,15 +84,119 @@ export function UndoBar() {
     }
   }, [shown, undo]);
 
+  const clearDismissTimer = () => {
+    if (dismissTimer.current !== null) {
+      clearTimeout(dismissTimer.current);
+      dismissTimer.current = null;
+    }
+  };
+
+  /** (Re)arm the auto-dismiss timer unless the bar is hovered, focused or busy. */
+  const armDismiss = () => {
+    clearDismissTimer();
+    if (!undo || busyRef.current || leavingRef.current) return;
+    if (hovered.current || focusWithin.current) return;
+    deadline.current = Date.now() + remaining.current;
+    dismissTimer.current = setTimeout(() => {
+      dismissTimer.current = null;
+      if (busyRef.current) return;
+      leavingRef.current = true;
+      setLeaving(true);
+      exitTimer.current = setTimeout(() => {
+        exitTimer.current = null;
+        setUndo(null);
+      }, UNDO_EXIT_MS);
+    }, remaining.current);
+  };
+
+  /** Keep the time already spent, so hovering/focus/busy only pauses the countdown. */
+  const pauseDismiss = () => {
+    if (dismissTimer.current === null) return;
+    clearTimeout(dismissTimer.current);
+    dismissTimer.current = null;
+    remaining.current = Math.max(0, deadline.current - Date.now());
+  };
+
+  /** Cancel an exit already in flight so restoring can never race the unmount. */
+  const cancelExit = () => {
+    if (exitTimer.current !== null) {
+      clearTimeout(exitTimer.current);
+      exitTimer.current = null;
+    }
+    if (leavingRef.current) {
+      leavingRef.current = false;
+      setLeaving(false);
+    }
+  };
+
+  // A new undo replaces the old one: drop any exit in flight and restart the
+  // full delay. Unmounting clears both timers.
+  useEffect(() => {
+    clearDismissTimer();
+    cancelExit();
+    remaining.current = UNDO_DISMISS_MS;
+    // A fresh toast may appear under a pointer/focus left over from the old
+    // one; start un-paused so a new toast can never stay stuck on screen.
+    hovered.current = false;
+    focusWithin.current = false;
+    armDismiss();
+    return () => {
+      clearDismissTimer();
+      if (exitTimer.current !== null) {
+        clearTimeout(exitTimer.current);
+        exitTimer.current = null;
+      }
+    };
+  }, [undo]);
+
+  // Restoring must never race the auto-dismiss; hold the countdown while busy.
+  useEffect(() => {
+    busyRef.current = busy;
+    if (busy) {
+      pauseDismiss();
+      cancelExit();
+    } else {
+      armDismiss();
+    }
+  }, [busy]);
+
   if (!undo) return null;
+
   const restore = async () => {
+    pauseDismiss();
     setBusy(true);
-    await undo.restore();
-    setBusy(false);
-    setUndo(null);
+    try {
+      await undo.restore();
+    } finally {
+      setBusy(false);
+      setUndo(null);
+    }
   };
   return (
-    <div ref={barRef} className="toast glass" role="status" popover="manual">
+    <div
+      ref={barRef}
+      className={`toast glass${leaving ? ' is-leaving' : ''}`}
+      role="status"
+      popover="manual"
+      onPointerEnter={() => {
+        hovered.current = true;
+        pauseDismiss();
+      }}
+      onPointerLeave={() => {
+        hovered.current = false;
+        armDismiss();
+      }}
+      onFocus={() => {
+        focusWithin.current = true;
+        pauseDismiss();
+      }}
+      onBlur={(event) => {
+        const next = event.relatedTarget;
+        if (next instanceof Node && event.currentTarget.contains(next)) return;
+        focusWithin.current = false;
+        armDismiss();
+      }}
+    >
       <span className="toast-text">{undo.label}</span>
       <button type="button" className="link-button" onClick={() => void restore()} disabled={busy}>
         {'復原'}

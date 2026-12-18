@@ -1,0 +1,298 @@
+/* Contribution celebration: one-shot "points earned" burst above every sheet.
+   Loaded after chrome-motion.css. The layer is a manual popover so it can join
+   the top layer like the undo toast; only transform and opacity animate. */
+
+.contribution-celebration {
+  /* Reset the popover UA box so the layer fills the viewport and only centres
+     the card. `pointer-events: none` keeps the sheet underneath usable. */
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  z-index: 40;
+  color: var(--text-primary);
+}
+
+/* A manual popover stays hidden until showPopover() succeeds. */
+.contribution-celebration[popover]:not(:popover-open) {
+  display: none;
+}
+
+/* ---------- Card ---------- */
+
+.contribution-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  max-width: min(340px, calc(100vw - 32px));
+  padding: 14px 16px 14px 14px;
+  border-radius: var(--radius-xl);
+  color: var(--text-primary);
+  will-change: transform, opacity;
+  animation: contribution-card-add 2000ms var(--ease-out-quart) both;
+}
+
+.contribution-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.contribution-title {
+  font-size: 18px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.contribution-subtitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: var(--label-size);
+  line-height: 1.3;
+}
+
+.contribution-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--clay) 16%, transparent);
+  color: var(--clay-text);
+  font-size: var(--label-size);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.contribution-celebration[data-kind='remove'] .contribution-badge {
+  background: var(--fill-hover);
+  color: var(--text-secondary);
+}
+
+/* ---------- Mo stage ---------- */
+
+.contribution-mo {
+  position: relative;
+  flex: none;
+  width: 72px;
+  height: 72px;
+  display: grid;
+  place-items: center;
+}
+
+.contribution-mo-drift {
+  display: grid;
+  place-items: center;
+  will-change: transform, opacity;
+}
+
+.contribution-halo {
+  position: absolute;
+  inset: -6px;
+  border-radius: var(--radius-full);
+  border: 2px solid color-mix(in srgb, var(--clay) 48%, transparent);
+  opacity: 0;
+}
+
+.contribution-spark {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--clay) 82%, var(--text-primary));
+  opacity: 0;
+  transform: translate(0, 0) scale(0.4);
+}
+
+/* ---------- Add: spring pop, float, halo and sparks ---------- */
+
+.contribution-celebration[data-kind='add'] .contribution-mo {
+  animation: contribution-mo-float 2000ms var(--ease-out-quart) both;
+}
+
+.contribution-celebration[data-kind='add'] .contribution-mo-drift {
+  animation: contribution-mo-pop 640ms var(--spring-snappy) both;
+}
+
+.contribution-celebration[data-kind='add'] .contribution-halo {
+  animation: contribution-halo 1200ms var(--ease-out-quart) 100ms both;
+}
+
+.contribution-celebration[data-kind='add'] .contribution-spark {
+  animation: contribution-spark 900ms var(--ease-out-quart) both;
+}
+
+.contribution-celebration[data-kind='add'] .contribution-spark.s1 {
+  --spark-x: -34px;
+  --spark-y: -28px;
+  animation-delay: 150ms;
+}
+.contribution-celebration[data-kind='add'] .contribution-spark.s2 {
+  --spark-x: 30px;
+  --spark-y: -30px;
+  animation-delay: 210ms;
+}
+.contribution-celebration[data-kind='add'] .contribution-spark.s3 {
+  --spark-x: -38px;
+  --spark-y: 12px;
+  animation-delay: 260ms;
+}
+.contribution-celebration[data-kind='add'] .contribution-spark.s4 {
+  --spark-x: 36px;
+  --spark-y: 14px;
+  animation-delay: 190ms;
+}
+.contribution-celebration[data-kind='add'] .contribution-spark.s5 {
+  --spark-x: 2px;
+  --spark-y: -40px;
+  animation-delay: 240ms;
+}
+
+@keyframes contribution-card-add {
+  0% { opacity: 0; transform: translateY(14px) scale(0.9); }
+  9% { opacity: 1; transform: translateY(0) scale(1.02); }
+  16% { opacity: 1; transform: translateY(0) scale(1); }
+  76% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(-10px) scale(0.96); }
+}
+
+@keyframes contribution-mo-pop {
+  0% { opacity: 0; transform: scale(0.5) rotate(-8deg); }
+  55% { opacity: 1; transform: scale(1.08) rotate(3deg); }
+  78% { transform: scale(0.98) rotate(-1deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0deg); }
+}
+
+@keyframes contribution-mo-float {
+  0% { transform: translateY(0); }
+  40% { transform: translateY(-3px); }
+  100% { transform: translateY(-2px); }
+}
+
+@keyframes contribution-halo {
+  0% { opacity: 0; transform: scale(0.55); }
+  25% { opacity: 0.9; }
+  100% { opacity: 0; transform: scale(1.35); }
+}
+
+@keyframes contribution-spark {
+  0% { opacity: 0; transform: translate(0, 0) scale(0.4); }
+  25% { opacity: 1; }
+  60% { opacity: 0.85; }
+  100% { opacity: 0; transform: translate(var(--spark-x), var(--spark-y)) scale(0.2); }
+}
+
+/* ---------- Remove: calm dip, tiny dust puff, card settles ---------- */
+
+.contribution-celebration[data-kind='remove'] .contribution-card {
+  animation-name: contribution-card-remove;
+}
+
+.contribution-celebration[data-kind='remove'] .contribution-mo-drift {
+  animation: contribution-mo-dip 700ms var(--spring-press) both;
+}
+
+.contribution-celebration[data-kind='remove'] .contribution-halo {
+  display: none;
+}
+
+.contribution-celebration[data-kind='remove'] .contribution-spark {
+  width: 5px;
+  height: 5px;
+  margin: -2.5px 0 0 -2.5px;
+  background: var(--text-quaternary);
+  animation: contribution-dust 760ms var(--ease-out-quart) 80ms both;
+}
+
+.contribution-celebration[data-kind='remove'] .contribution-spark.s1 {
+  --spark-x: -22px;
+  --spark-y: 18px;
+}
+.contribution-celebration[data-kind='remove'] .contribution-spark.s2 {
+  --spark-x: -12px;
+  --spark-y: 26px;
+}
+.contribution-celebration[data-kind='remove'] .contribution-spark.s3 {
+  --spark-x: 6px;
+  --spark-y: 24px;
+}
+.contribution-celebration[data-kind='remove'] .contribution-spark.s4 {
+  --spark-x: 18px;
+  --spark-y: 18px;
+}
+.contribution-celebration[data-kind='remove'] .contribution-spark.s5 {
+  --spark-x: 26px;
+  --spark-y: 8px;
+}
+
+@keyframes contribution-card-remove {
+  0% { opacity: 0; transform: translateY(6px) scale(0.97); }
+  12% { opacity: 1; transform: translateY(0) scale(1); }
+  78% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(4px) scale(0.98); }
+}
+
+@keyframes contribution-mo-dip {
+  0% { opacity: 0; transform: translateY(-6px) scale(0.94) rotate(-2deg); }
+  45% { opacity: 1; transform: translateY(3px) scale(0.97) rotate(1.5deg); }
+  100% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
+}
+
+@keyframes contribution-dust {
+  0% { opacity: 0; transform: translate(0, 0) scale(0.4); }
+  30% { opacity: 0.7; }
+  100% { opacity: 0; transform: translate(var(--spark-x), var(--spark-y)) scale(0.7); }
+}
+
+/* ---------- Reduced motion ---------- */
+
+/* The card stays still and readable, fades in for 140ms and is removed by the
+   component's 2100ms timer. Sparks, halo and Mo poses hold their rest state. */
+@keyframes contribution-card-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .contribution-celebration .contribution-card {
+    animation: contribution-card-fade 140ms linear both !important;
+    transform: none !important;
+  }
+  .contribution-celebration .contribution-mo,
+  .contribution-celebration .contribution-mo-drift,
+  .contribution-celebration .contribution-halo,
+  .contribution-celebration .contribution-spark {
+    animation: none !important;
+    transform: none !important;
+    opacity: 0;
+  }
+  .contribution-celebration .contribution-mo-drift {
+    opacity: 1;
+  }
+}

@@ -2,9 +2,19 @@
 
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
+import { celebrateContribution } from '../lib/celebration';
 import { dateOf, fullKey } from '../lib/dates';
-import { categoryOf, cleanText, guessCategory, storedText, type Category, type Item } from '../lib/items';
-import { ALL_PERIODS, DAY_SHORT, DAYS, OTHER_PERIOD, PERIOD_RANGE, subjectFor, type Period } from '../lib/school';
+import { CATEGORY_LABEL, categoryOf, cleanText, guessCategory, storedText, type Category, type Item } from '../lib/items';
+import {
+  ALL_PERIODS,
+  DAY_SHORT,
+  DAYS,
+  OTHER_PERIOD,
+  PERIOD_RANGE,
+  pointsForCategory,
+  subjectFor,
+  type Period,
+} from '../lib/school';
 import { useApp, type Slot } from '../lib/store';
 import { CategoryPicker, InlineError } from './Controls';
 import { Icon } from './Icon';
@@ -161,9 +171,11 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
     const go = async () => {
       const ok = await run('刪除', (items) => items.filter((it) => !sameItem(it, item)), go);
       if (!ok) return;
+      const points = item.author?.userId ? pointsForCategory(categoryOf(item)) : 0;
       if (item.author?.userId) {
         void api('/api/contributions/revoke', { method: 'POST', body: { items: [item] } }).catch(() => null);
       }
+      celebrateContribution({ kind: 'remove', points, ...(points > 0 ? { label: CATEGORY_LABEL[categoryOf(item)] } : {}) });
       app.setUndo({
         label: `已刪除「${cleanText(item.text)}」`,
         restore: async () => {
@@ -325,6 +337,7 @@ function AddForm({
     if (ok) {
       setDraft('');
       setCategory(null);
+      celebrateContribution({ kind: 'add', points: pointsForCategory(chosen), label: CATEGORY_LABEL[chosen] });
     } else {
       setError(`沒有加入：${app.itemsError || '請再試一次。'}`);
     }

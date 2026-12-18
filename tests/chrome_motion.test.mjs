@@ -40,6 +40,7 @@ const sheetSource = read('web/src/components/Sheet.tsx');
 const tabBarSource = read('web/src/components/TabBar.tsx');
 const layoutSource = read('web/src/app/layout.tsx');
 const chromeCss = read('web/src/styles/chrome-motion.css');
+const overlaysSource = read('web/src/components/Overlays.tsx');
 
 /** Extract a brace-delimited block starting at `selector` (handles nested braces). */
 function cssBlock(source, selector) {
@@ -497,6 +498,30 @@ describe('toast and shared CSS guardrails', () => {
     assert.match(chromeCss, /\.toast\s*\{\s*animation:\s*toast-in-chrome 280ms var\(--spring-press\) both;\s*\}/);
   });
 
+  it('fades the undo toast out on opacity and translate only', () => {
+    const frames = cssBlock(chromeCss, '@keyframes toast-out-chrome');
+    assert.match(frames, /from\s*\{\s*opacity:\s*1;\s*translate:\s*0 0;\s*\}/);
+    assert.match(frames, /to\s*\{\s*opacity:\s*0;\s*translate:\s*0 6px;\s*\}/);
+    assert.doesNotMatch(frames, /transform:/);
+    const props = [...frames.matchAll(/(?:^|[;{\s])([a-z-]+)\s*:/g)].map((match) => match[1]).sort();
+    assert.deepEqual([...new Set(props)], ['opacity', 'translate']);
+    assert.match(
+      chromeCss,
+      /\.toast\.is-leaving\s*\{\s*animation:\s*toast-out-chrome 200ms var\(--ease-out-quart\) both;\s*\}/
+    );
+  });
+
+  it('keeps the exiting toast to an opacity-only fade under reduced motion', () => {
+    const reduced = cssBlock(chromeCss, '@media (prefers-reduced-motion: reduce)');
+    assert.match(reduced, /\.toast\.is-leaving\s*\{\s*animation:\s*toast-chrome-fade-out 140ms linear both !important;\s*\}/);
+    const out = cssBlock(chromeCss, '@keyframes toast-chrome-fade-out');
+    assert.match(out, /from\s*\{\s*opacity:\s*1;\s*\}/);
+    assert.match(out, /to\s*\{\s*opacity:\s*0;\s*\}/);
+    assert.doesNotMatch(out, /transform|translate/);
+    // The enter fade stays in place alongside the exit override.
+    assert.match(reduced, /\.toast\s*\{\s*animation:\s*toast-chrome-fade 140ms linear both !important;\s*\}/);
+  });
+
   it('never uses transition: all and loads after app.css', () => {
     assert.doesNotMatch(chromeCss, /transition:\s*all\b/);
     const appAt = layoutSource.indexOf("import '../styles/app.css';");
@@ -525,5 +550,66 @@ describe('toast and shared CSS guardrails', () => {
     assert.match(reduced, /\.tab\.is-pressed[\s\S]*?transform:\s*none !important;/);
     assert.match(reduced, /\.tab\.is-popping \.icon\s*\{\s*animation:\s*none !important;/);
     assert.match(reduced, /\.tab\.is-pressed\s*\{\s*background:\s*var\(--fill-hover\);\s*\}/);
+  });
+});
+
+describe('undo toast auto-dismiss', () => {
+  it('dismisses after a 6000ms timer, fades out for 200ms, then clears undo', () => {
+    assert.match(overlaysSource, /const UNDO_DISMISS_MS = 6000;/);
+    assert.match(overlaysSource, /const UNDO_EXIT_MS = 200;/);
+    const arm = cssBlock(overlaysSource, 'const armDismiss = () => {');
+    assert.match(arm, /dismissTimer\.current = setTimeout\(\(\) => \{/);
+    assert.match(arm, /leavingRef\.current = true;/);
+    assert.match(arm, /setLeaving\(true\);/);
+    assert.match(arm, /exitTimer\.current = setTimeout\(\(\) => \{/);
+    assert.match(arm, /setUndo\(null\);/);
+    assert.match(arm, /\}, UNDO_EXIT_MS\);/);
+    assert.match(arm, /\}, remaining\.current\);/);
+  });
+
+  it('clears both timers on undo change and on unmount', () => {
+    const effect = cssBlock(overlaysSource, '// A new undo replaces the old one');
+    assert.match(effect, /^\s*clearDismissTimer\(\);\s*cancelExit\(\);/);
+    assert.match(effect, /remaining\.current = UNDO_DISMISS_MS;/);
+    assert.match(effect, /hovered\.current = false;\s*focusWithin\.current = false;/);
+    assert.match(effect, /armDismiss\(\);/);
+    assert.match(
+      overlaysSource,
+      /\/\/ A new undo replaces the old one[\s\S]*?\n  \}, \[undo\]\);/
+    );
+    assert.match(
+      effect,
+      /return \(\) => \{\s*clearDismissTimer\(\);\s*if \(exitTimer\.current !== null\) \{\s*clearTimeout\(exitTimer\.current\);\s*exitTimer\.current = null;\s*\}\s*\};/
+    );
+    assert.match(overlaysSource, /const clearDismissTimer = \(\) => \{\s*if \(dismissTimer\.current !== null\) \{\s*clearTimeout\(dismissTimer\.current\);/);
+    assert.match(overlaysSource, /const cancelExit = \(\) => \{\s*if \(exitTimer\.current !== null\) \{\s*clearTimeout\(exitTimer\.current\);/);
+  });
+
+  it('pauses while hovered or focused and resumes on leave or blur', () => {
+    assert.match(overlaysSource, /onPointerEnter=\{\(\) => \{\s*hovered\.current = true;\s*pauseDismiss\(\);\s*\}\}/);
+    assert.match(overlaysSource, /onPointerLeave=\{\(\) => \{\s*hovered\.current = false;\s*armDismiss\(\);\s*\}\}/);
+    assert.match(overlaysSource, /onFocus=\{\(\) => \{\s*focusWithin\.current = true;\s*pauseDismiss\(\);\s*\}\}/);
+    assert.match(overlaysSource, /onBlur=\{\(event\) => \{[\s\S]*?focusWithin\.current = false;\s*armDismiss\(\);\s*\}\}/);
+    const arm = cssBlock(overlaysSource, 'const armDismiss = () => {');
+    assert.match(arm, /if \(hovered\.current \|\| focusWithin\.current\) return;/);
+    assert.match(overlaysSource, /remaining\.current = Math\.max\(0, deadline\.current - Date\.now\(\)\);/);
+  });
+
+  it('never dismisses while restore is in progress', () => {
+    const arm = cssBlock(overlaysSource, 'const armDismiss = () => {');
+    assert.match(arm, /if \(!undo \|\| busyRef\.current \|\| leavingRef\.current\) return;/);
+    assert.match(arm, /if \(busyRef\.current\) return;\s*leavingRef\.current = true;/);
+    assert.match(overlaysSource, /useEffect\(\(\) => \{\s*busyRef\.current = busy;\s*if \(busy\) \{\s*pauseDismiss\(\);\s*cancelExit\(\);/);
+    assert.match(overlaysSource, /onClick=\{\(\) => void restore\(\)\} disabled=\{busy\}/);
+    assert.match(overlaysSource, /await undo\.restore\(\);/);
+    assert.match(overlaysSource, /onClick=\{\(\) => setUndo\(null\)\} aria-label="關閉"/);
+  });
+
+  it('toggles the is-leaving class, keeps the popover status semantics and uses no transition: all', () => {
+    assert.match(overlaysSource, /className=\{`toast glass\$\{leaving \? ' is-leaving' : ''\}`\}/);
+    assert.match(overlaysSource, /role="status"/);
+    assert.match(overlaysSource, /popover="manual"/);
+    assert.match(overlaysSource, /bar\.showPopover\(\);/);
+    assert.doesNotMatch(chromeCss, /transition:\s*all\b/);
   });
 });

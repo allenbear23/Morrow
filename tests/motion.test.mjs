@@ -526,6 +526,21 @@ describe('component motion wiring (source regression)', () => {
     assert.ok(centerLabelAt > prevAt && centerLabelAt < nextAt, 'current label sits between the arrows');
   });
 
+  it('always keeps the today-duty card visible with an empty state', () => {
+    assert.ok(
+      !timetableSource.includes('app.duties === null || app.duties.length > 0'),
+      'the duty card must not disappear when today has no scheduled seats'
+    );
+    const cardStart = timetableSource.indexOf('<section className="highlight-card is-duty glass"');
+    const cardEnd = timetableSource.indexOf('</section>', cardStart);
+    assert.ok(cardStart >= 0 && cardEnd > cardStart);
+    const card = timetableSource.slice(cardStart, cardEnd);
+    assert.match(card, /app\.duties === null \? \(/);
+    assert.match(card, /app\.duties\.length === 0 \? \(/);
+    assert.match(card, /今天沒有排定的座號值日。/);
+    assert.match(card, /app\.duties\.map\(/);
+  });
+
   it('renders a three-slot keyed track with inert offscreen pages', () => {
     assert.match(weekGridSource, /enterDirection\?: -1 \| 0 \| 1;/);
     assert.match(weekGridSource, /motionToken\?: number;/);
@@ -580,6 +595,11 @@ describe('component motion wiring (source regression)', () => {
     // Intent lock + capture happen once, after ~9px of horizontal travel.
     assert.match(weekGridSource, /resolveGestureIntent\(dx, dy\)/);
     assert.match(weekGridSource, /setPointerCapture\(e\.pointerId\)/);
+    assert.match(
+      weekGridSource,
+      /if \(e\.target !== e\.currentTarget\) return;/,
+      'a descendant losing implicit touch capture must not cancel the drag'
+    );
     assert.match(weekGridSource, /viewportRef\.current\?\.classList\.add\('is-dragging'\)/);
     assert.match(weekGridSource, /resistOffset\(raw, widthRef\.current, drag\.hasPrev, drag\.hasNext\)/);
     assert.match(weekGridSource, /track\.style\.transform = `translate3d\(\$\{-width \+ visual\}px, 0, 0\)`/);

@@ -259,6 +259,17 @@
   to { opacity: 1; translate: 0 0; }
 }
 
+/* Auto-dismiss exit: a short fade with a 6px settle, again on `translate` so
+   the centering transform keeps working. */
+.toast.is-leaving {
+  animation: toast-out-chrome 200ms var(--ease-out-quart) both;
+}
+
+@keyframes toast-out-chrome {
+  from { opacity: 1; translate: 0 0; }
+  to { opacity: 0; translate: 0 6px; }
+}
+
 /* ---------- Reduced motion ---------- */
 
 @keyframes route-chrome-fade {
@@ -269,6 +280,11 @@
 @keyframes toast-chrome-fade {
   from { opacity: 0; }
   to { opacity: 1; }
+}
+
+@keyframes toast-chrome-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -292,6 +308,9 @@
   /* The toast's small rise becomes a plain fade. */
   .toast {
     animation: toast-chrome-fade 140ms linear both !important;
+  }
+  .toast.is-leaving {
+    animation: toast-chrome-fade-out 140ms linear both !important;
   }
 
   /* Subtle non-motion press/selection feedback with transforms removed. */

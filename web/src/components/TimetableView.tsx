@@ -184,26 +184,26 @@ export function TimetableView() {
                   </section>
                 )}
 
-                {(app.duties === null || app.duties.length > 0) && (
-                  <section className="highlight-card is-duty glass" aria-label="今日值日">
-                    <span className="highlight-card-icon" aria-hidden="true">
-                      <Icon name="bell" />
-                    </span>
-                    <div className="highlight-card-body">
-                      <p className="highlight-card-title">{'今日值日提醒'}</p>
-                      {app.duties === null ? (
-                        <p className="highlight-card-sub">{'載入中…'}</p>
-                      ) : (
-                        app.duties.map((d) => (
-                          <p key={d.reminderId} className="highlight-card-sub">
-                            <strong>{d.title}</strong>
-                            {`（${d.scheduleTime}）：${dutySummary(d)}`}
-                          </p>
-                        ))
-                      )}
-                    </div>
-                  </section>
-                )}
+                <section className="highlight-card is-duty glass" aria-label="今日值日">
+                  <span className="highlight-card-icon" aria-hidden="true">
+                    <Icon name="bell" />
+                  </span>
+                  <div className="highlight-card-body">
+                    <p className="highlight-card-title">{'今日值日提醒'}</p>
+                    {app.duties === null ? (
+                      <p className="highlight-card-sub">{'載入中…'}</p>
+                    ) : app.duties.length === 0 ? (
+                      <p className="highlight-card-sub">{'今天沒有排定的座號值日。'}</p>
+                    ) : (
+                      app.duties.map((d) => (
+                        <p key={d.reminderId} className="highlight-card-sub">
+                          <strong>{d.title}</strong>
+                          {`（${d.scheduleTime}）：${dutySummary(d)}`}
+                        </p>
+                      ))
+                    )}
+                  </div>
+                </section>
               </div>
             )}
 
