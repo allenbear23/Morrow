@@ -94,7 +94,7 @@ function createWindowLimiter(windowMs, max, maxBuckets = MAX_TRACKED_CLIENT_BUCK
 const LOOPBACK_REMOTE_ADDRESSES = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const MAX_CLIENT_IP_LENGTH = 128;
 
-function getClientIp(req) {
+function getClientIp(req, trustProxy = process.env.TRUST_PROXY === '1') {
   const headers = (req && req.headers) || {};
   const remote = req && req.socket && typeof req.socket.remoteAddress === 'string'
     ? req.socket.remoteAddress
@@ -107,6 +107,23 @@ function getClientIp(req) {
     const cfValue = Array.isArray(cfHeader) ? cfHeader[0] : cfHeader;
     if (typeof cfValue === 'string' && cfValue.trim()) {
       return cfValue.trim().slice(0, MAX_CLIENT_IP_LENGTH);
+    }
+  }
+  // Managed platforms (e.g. Render) terminate TLS at their proxy and append the
+  // real client IP as the last X-Forwarded-For entry. Only trust it when the
+  // deployment explicitly opts in with TRUST_PROXY=1.
+  if (trustProxy) {
+    const xffHeader = headers['x-forwarded-for'];
+    const xffValue = Array.isArray(xffHeader) ? xffHeader.join(',') : xffHeader;
+    if (typeof xffValue === 'string' && xffValue.trim()) {
+      const parts = xffValue.split(',').map((part) => part.trim()).filter(Boolean);
+      const last = parts[parts.length - 1];
+      if (last) return last.slice(0, MAX_CLIENT_IP_LENGTH);
+    }
+    const realHeader = headers['x-real-ip'];
+    const realValue = Array.isArray(realHeader) ? realHeader[0] : realHeader;
+    if (typeof realValue === 'string' && realValue.trim()) {
+      return realValue.trim().slice(0, MAX_CLIENT_IP_LENGTH);
     }
   }
   return remote.slice(0, MAX_CLIENT_IP_LENGTH) || 'unknown';
@@ -602,7 +619,11 @@ function createBridgeHandler(options = {}) {
       return;
     }
 
-    if (!isAuthorized(req, token)) {
+    // GET /health is intentionally public so managed platforms (Render) can
+    // probe liveness without the bridge token. It only reports ok/service/time.
+    const isPublicHealth = method === 'GET' && pathname === '/health';
+
+    if (!isPublicHealth && !isAuthorized(req, token)) {
       const attempt = unauthorizedLimiter.allow(clientIp, now);
       if (!attempt.allowed) {
         sendRateLimited(res, attempt.retryAfterSec);

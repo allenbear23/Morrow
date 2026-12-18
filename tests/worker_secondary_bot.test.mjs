@@ -888,6 +888,41 @@ describe('server/bridge-server.js', () => {
     assert.equal(seen[1].init.dispatcher, dispatcher);
   });
 
+  it('derives the client IP from Cloudflare or opted-in proxy headers only', () => {
+    const { getClientIp } = bridgeServerModule;
+    const makeReq = (remoteAddress, headers) => ({ socket: { remoteAddress }, headers });
+
+    assert.equal(
+      getClientIp(makeReq('127.0.0.1', { 'cf-connecting-ip': '203.0.113.5' })),
+      '203.0.113.5'
+    );
+    // Direct callers cannot spoof the Cloudflare header or proxy headers by default.
+    assert.equal(
+      getClientIp(makeReq('10.0.0.2', { 'cf-connecting-ip': '203.0.113.5' }), false),
+      '10.0.0.2'
+    );
+    assert.equal(
+      getClientIp(
+        makeReq('10.0.0.2', { 'x-forwarded-for': '198.51.100.9, 203.0.113.7' }),
+        false
+      ),
+      '10.0.0.2'
+    );
+    // Behind Render (TRUST_PROXY=1) the last X-Forwarded-For entry is the proxy-observed client.
+    assert.equal(
+      getClientIp(
+        makeReq('10.0.0.2', { 'x-forwarded-for': '198.51.100.9, 203.0.113.7' }),
+        true
+      ),
+      '203.0.113.7'
+    );
+    assert.equal(
+      getClientIp(makeReq('10.0.0.2', { 'x-real-ip': '203.0.113.8' }), true),
+      '203.0.113.8'
+    );
+    assert.equal(getClientIp(makeReq('10.0.0.2', {}), true), '10.0.0.2');
+  });
+
   it('requires a bridge token, enforces bearer auth, and shapes mention payloads', async () => {
     assert.throws(() => createBridgeServer({ token: '' }));
 
@@ -964,6 +999,11 @@ describe('server/bridge-server.js', () => {
       const anon = await fetch(`${base}/status`);
       assert.equal(anon.status, 401);
       assert.equal((await anon.json()).success, false);
+
+      // Health probes stay public (Render health checks carry no bridge token).
+      const anonHealth = await fetch(`${base}/health`);
+      assert.equal(anonHealth.status, 200);
+      assert.equal((await anonHealth.json()).data.ok, true);
 
       const wrong = await fetch(`${base}/status`, {
         headers: { Authorization: 'Bearer wrong-token' },
