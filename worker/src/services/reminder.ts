@@ -1,7 +1,18 @@
 // Tomorrow schedule reminder builder & dispatcher shared by admin routes, webhook, and cron.
 
 import { readEnvString, type WorkerEnv } from '../env.ts';
-import { getAllTodos, getSetting, getSettings, setSetting } from '../db/repositories.ts';
+import {
+  getAllTodos,
+  getSetting,
+  getSettings,
+  recordLinePushLog,
+  setSetting,
+} from '../db/repositories.ts';
+import {
+  bridgeTrigger,
+  resolveSecondaryBotConfig,
+  sanitizeBridgeText,
+} from './secondaryBotBridge.ts';
 import { getWeatherForecast, type DetailedWeatherForecast } from './weather.ts';
 import { getScheduledDutiesForDate } from './seatReminders.ts';
 import {
@@ -167,6 +178,8 @@ export async function sendDailyReminder(
     readonly targetDate?: string | undefined;
     readonly targetGroupId?: string | undefined;
     readonly forceSend?: boolean;
+    /** Skip the secondary bot bridge and always push from the official LINE account. */
+    readonly forceOfficialPush?: boolean;
   } = {}
 ): Promise<
   | { skipped: true; reason: string; date: string }
@@ -191,6 +204,33 @@ export async function sendDailyReminder(
     const dow = dayOfWeekOfKey(targetDateKey);
     const reason = dow === 0 || dow === 6 ? 'weekend' : 'holiday';
     return { skipped: true, reason, date: targetDateKey };
+  }
+
+  // Preferred path: ask the secondary account bridge to send the query command so the
+  // main bot replies with the schedule. Falls back to the official LINE push on any failure.
+  if (!options.forceOfficialPush) {
+    const secondary = await resolveSecondaryBotConfig(env).catch(() => null);
+    if (secondary && secondary.enabled && secondary.ready) {
+      const target = options.targetGroupId?.trim() || secondary.targetGroupId || '';
+      const result = await bridgeTrigger(secondary, { target: target || undefined, force: true });
+      if (result.ok && !result.data.skipped) {
+        await setSetting(env, 'last_daily_schedule_date', todayKey);
+        return {
+          skipped: false,
+          targetDate: targetDateKey,
+          targetGroupId: result.data.target || target,
+          message: '明日課表與提醒已透過副帳號觸發推播',
+        };
+      }
+      await recordLinePushLog(env, {
+        targetId: target || null,
+        messageType: 'secondary_daily_reminder',
+        status: 'failed',
+        errorMessage: result.ok
+          ? `skipped:${result.data.reason ?? 'unknown'}`
+          : sanitizeBridgeText(result.error, secondary.token),
+      }).catch(() => undefined);
+    }
   }
 
   const lineCredential = readEnvString(env, 'LINE_CHANNEL_ACCESS_TOKEN');

@@ -11,7 +11,6 @@ export const KEYS = {
   loggedOut: 'ckhs_logged_out',
   items: 'ckhs_class_schedule_todos_v2',
   pendingSlot: 'morrow_pending_slot',
-  timetableView: 'morrow_timetable_view',
 } as const;
 
 const TOKEN_PATTERN = /^[A-Za-z0-9_\-.]+$/;

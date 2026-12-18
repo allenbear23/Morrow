@@ -1,0 +1,268 @@
+'use client';
+
+import Link from 'next/link';
+import { useEffect, useState } from 'react';
+import { Attention } from './Attention';
+import { Icon } from './Icon';
+import { StatusLine } from './Overlays';
+import { PageHead } from './PageHead';
+import { WeekSkeleton } from './Skeleton';
+import { SlotBody, slotTitle } from './SlotSheet';
+import { WeekGrid } from './WeekGrid';
+import {
+  clampWeek,
+  displayDateTitle,
+  getTaipeiNowParts,
+  homeWeek,
+  nextSchoolDay,
+  schoolDayOf,
+  weekOf,
+  weekRangeLabel,
+} from '../lib/dates';
+import { OTHER_PERIOD, TOTAL_WEEKS, examOn, nextExamCountdown, type Day, type Period } from '../lib/school';
+import { useApp, type Duty, type Slot } from '../lib/store';
+import { useNow } from '../lib/useNow';
+
+type InspectorState = { kind: 'slot'; slot: Slot } | { kind: 'pick'; week: number } | null;
+
+function dutySummary(d: Duty): string {
+  if (d.summaryText) return d.summaryText;
+  if (d.assignedList.length > 0) {
+    return d.assignedList
+      .map((a) => a.label || (a.displayName ? `${a.seatNumber} 號 ${a.displayName}` : `${a.seatNumber} 號`))
+      .join('、');
+  }
+  return '尚未排定';
+}
+
+export function TimetableView() {
+  const app = useApp();
+  const now = useNow();
+  const [week, setWeek] = useState<number | null>(null);
+  const [inspector, setInspector] = useState<InspectorState>(null);
+
+  useEffect(() => {
+    if (!now || week !== null) return;
+    const initialWeek = clampWeek(homeWeek(now));
+    const initialDay = schoolDayOf(nextSchoolDay(now)) ?? 1;
+    setWeek(initialWeek);
+    setInspector({ kind: 'slot', slot: { week: initialWeek, day: initialDay, period: 1 } });
+  }, [now, week]);
+
+  const openSlotAt = (w: number, d: Day, period: Period) => {
+    const slot: Slot = { week: w, day: d, period };
+    const isDesktop = typeof window !== 'undefined' && window.matchMedia('(min-width: 900px)').matches;
+    if (isDesktop) {
+      setInspector({ kind: 'slot', slot });
+    } else {
+      app.openSheet({ kind: 'slot', slot });
+    }
+  };
+
+  const openSlot = (d: Day, period: Period) => {
+    if (week === null) return;
+    openSlotAt(week, d, period);
+  };
+
+  const openAdd = () => {
+    if (week === null) return;
+    const isDesktop = typeof window !== 'undefined' && window.matchMedia('(min-width: 900px)').matches;
+    if (isDesktop) {
+      setInspector({ kind: 'pick', week });
+    } else {
+      app.openSheet({ kind: 'pick', week });
+    }
+  };
+
+  const taipei = now ? getTaipeiNowParts(now) : null;
+  const todayKey = taipei?.dateKey ?? null;
+  const currentExam = todayKey ? examOn(todayKey) : null;
+  const countdown = todayKey && !currentExam ? nextExamCountdown(todayKey) : null;
+
+  const current = now ? clampWeek(homeWeek(now)) : null;
+  const ready = now && week !== null && !(app.itemsState === 'loading' && Object.keys(app.items).length === 0);
+  const activeSlot = inspector?.kind === 'slot' ? inspector.slot : null;
+  const pickFallbackSlot: Slot | null =
+    week !== null
+      ? {
+          week,
+          day: now && weekOf(nextSchoolDay(now)) === week ? (schoolDayOf(nextSchoolDay(now)) ?? 1) : 1,
+          period: OTHER_PERIOD,
+        }
+      : null;
+
+  const backTargetLabel = weekOf(now ?? new Date()) === current ? '回到本週' : '回到下週';
+  const headSub = week !== null
+    ? `${todayKey ? `${displayDateTitle(todayKey)}・` : ''}第 ${week} 週・${weekRangeLabel(week)}`
+    : todayKey
+      ? displayDateTitle(todayKey)
+      : ' ';
+
+  return (
+    <main>
+      <PageHead
+        title="課表"
+        sub={headSub}
+        actions={
+          <>
+            <Link href="/mo/" className="pill-link glass" aria-label="開啟 Mo 助理">
+              <Icon name="chat" />
+              <span>{'問 Mo'}</span>
+            </Link>
+            <button type="button" className="icon-button glass" aria-label="新增事項" onClick={openAdd}>
+              <Icon name="plus" />
+            </button>
+          </>
+        }
+      />
+      <div className="page-body">
+        <StatusLine />
+
+        <div className="timetable-layout">
+          <div className="timetable-main">
+            {now && todayKey && (
+              <div className="timetable-focus">
+                {(currentExam || countdown) && (
+                  <section className={`highlight-card glass${currentExam ? ' is-exam' : ''}`} aria-label="段考倒數">
+                    <span className="highlight-card-icon" aria-hidden="true">
+                      <Icon name="clock" />
+                    </span>
+                    <div className="highlight-card-body">
+                      <p className="highlight-card-title">
+                        {currentExam ? `進行中：${currentExam.name}` : countdown!.exam.name}
+                      </p>
+                      <p className="highlight-card-sub">
+                        {currentExam
+                          ? `${currentExam.start} – ${currentExam.end}`
+                          : `${countdown!.exam.start} – ${countdown!.exam.end}`}
+                      </p>
+                    </div>
+                    {countdown && (
+                      <span className="countdown-num">
+                        {countdown.days === 0
+                          ? '今天'
+                          : countdown.days === 1
+                            ? '明天'
+                            : `${countdown.days} 天`}
+                      </span>
+                    )}
+                  </section>
+                )}
+
+                <section className="highlight-card is-duty glass" aria-label="今日值日">
+                  <span className="highlight-card-icon" aria-hidden="true">
+                    <Icon name="bell" />
+                  </span>
+                  <div className="highlight-card-body">
+                    <p className="highlight-card-title">{'今日值日提醒'}</p>
+                    {app.duties === null ? (
+                      <p className="highlight-card-sub">{'載入中…'}</p>
+                    ) : app.duties.length === 0 ? (
+                      <p className="highlight-card-sub">{'今天沒有排定的座號值日。'}</p>
+                    ) : (
+                      app.duties.map((d) => (
+                        <p key={d.reminderId} className="highlight-card-sub">
+                          <strong>{d.title}</strong>
+                          {`（${d.scheduleTime}）：${dutySummary(d)}`}
+                        </p>
+                      ))
+                    )}
+                  </div>
+                </section>
+              </div>
+            )}
+
+            <div className="week-nav">
+              <button
+                type="button"
+                className="icon-button glass"
+                aria-label="上一週"
+                disabled={week === null || week <= 1}
+                onClick={() => setWeek((w) => clampWeek((w ?? 1) - 1))}
+              >
+                <Icon name="chevronLeft" />
+              </button>
+              <span className="week-label">
+                {week === null ? '\u00A0' : week === current ? '本週' : `第 ${week} 週`}
+              </span>
+              <button
+                type="button"
+                className="icon-button glass"
+                aria-label="下一週"
+                disabled={week === null || week >= TOTAL_WEEKS}
+                onClick={() => setWeek((w) => clampWeek((w ?? 1) + 1))}
+              >
+                <Icon name="chevronRight" />
+              </button>
+            </div>
+
+            {week !== null && current !== null && week !== current && (
+              <button type="button" className="link-button back-to-week" onClick={() => setWeek(current)}>
+                {backTargetLabel}
+              </button>
+            )}
+
+            {!ready || week === null || !now ? (
+              <WeekSkeleton />
+            ) : (
+              <WeekGrid
+                week={week}
+                now={now}
+                items={app.items}
+                selected={activeSlot && activeSlot.week === week ? { day: activeSlot.day, period: activeSlot.period } : null}
+                onOpen={openSlot}
+                onSwipeWeek={(delta) => setWeek((w) => clampWeek((w ?? current ?? 1) + delta))}
+              />
+            )}
+
+            {ready && now && (
+              <Attention now={now} items={app.items} onOpen={openSlotAt} />
+            )}
+          </div>
+
+          <aside className="inspector-desktop glass" aria-label="節次事項檢視">
+            {inspector?.kind === 'pick' && pickFallbackSlot ? (
+              <>
+                <header className="sheet-head">
+                  <h2>{'新增事項'}</h2>
+                  <button
+                    type="button"
+                    className="icon-button small"
+                    aria-label="關閉新增"
+                    onClick={() => setInspector(null)}
+                  >
+                    <Icon name="close" />
+                  </button>
+                </header>
+                <div className="inspector-scroll">
+                  <SlotBody slot={pickFallbackSlot} picking />
+                </div>
+              </>
+            ) : activeSlot ? (
+              <>
+                <header className="sheet-head">
+                  <h2>{slotTitle(activeSlot)}</h2>
+                  <button type="button" className="button small-button" onClick={openAdd}>
+                    <Icon name="plus" />
+                    <span>{'新增'}</span>
+                  </button>
+                </header>
+                <div className="inspector-scroll">
+                  <SlotBody slot={activeSlot} picking={false} />
+                </div>
+              </>
+            ) : (
+              <div className="slot-body">
+                <p className="sheet-sub">{'點選左側課表的任一節次，即可在這裡檢視或編輯事項。'}</p>
+                <button type="button" className="button primary wide" onClick={openAdd}>
+                  <Icon name="plus" />
+                  <span>{'新增事項'}</span>
+                </button>
+              </div>
+            )}
+          </aside>
+        </div>
+      </div>
+    </main>
+  );
+}

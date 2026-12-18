@@ -5,6 +5,9 @@
   "type": "commonjs",
   "description": "Standalone external LINE secondary bot bridge for Morrow (run outside Cloudflare Workers)",
   "main": "secondaryBot.js",
+  "scripts": {
+    "start:bridge": "node bridge-server.js"
+  },
   "dependencies": {
     "@evex-dev/linejs": "3.6.4",
     "qrcode": "1.5.4"

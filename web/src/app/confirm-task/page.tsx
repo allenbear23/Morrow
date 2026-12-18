@@ -123,7 +123,7 @@ export default function ConfirmTaskPage() {
                 {'前往 Mo 助理'}
               </Link>
               <Link href="/" className="button">
-                {'回到今天'}
+                {'回到課表'}
               </Link>
             </div>
           </div>
@@ -135,10 +135,7 @@ export default function ConfirmTaskPage() {
             </div>
             <div className="button-row">
               <Link href="/" className="button primary">
-                {'查看今天課表'}
-              </Link>
-              <Link href="/timetable/" className="button">
-                {'查看整週課表'}
+                {'查看課表'}
               </Link>
             </div>
           </div>
@@ -147,7 +144,7 @@ export default function ConfirmTaskPage() {
             <p className="sheet-sub">{'已取消這次的待確認任務，沒有更動課表。'}</p>
             <div className="button-row">
               <Link href="/" className="button primary">
-                {'回到今天'}
+                {'回到課表'}
               </Link>
               <Link href="/mo/" className="button">
                 {'開啟 Mo 助理'}
@@ -162,7 +159,7 @@ export default function ConfirmTaskPage() {
                 {'前往 Mo 助理'}
               </Link>
               <Link href="/" className="button">
-                {'回到今天'}
+                {'回到課表'}
               </Link>
             </div>
           </div>

@@ -275,7 +275,7 @@ describe('worker routes, contributions, caching, assets & cron', () => {
     assert.equal(afterCancelGet.status, 404);
   });
 
-  it('returns clean reserved secondary-bot status reading non-secret D1 flag', async () => {
+  it('returns secondary-bot status reading non-secret D1 flag without leaking secrets', async () => {
     db.tables.settings.set('secondary_bot_enabled', '1');
     const admin = await createSession(env, {
       userId: 'admin_sec_1',
@@ -292,11 +292,11 @@ describe('worker routes, contributions, caching, assets & cron', () => {
     assert.equal(res.status, 200);
     const json = await res.json();
     SecondaryBotStatusResponseSchema.parse(json);
-    assert.equal(json.data.reserved, true);
-    assert.equal(json.data.reservedForOwner, true);
-    assert.equal(json.data.online, false);
-    assert.equal(json.data.status, 'reserved');
     assert.equal(json.data.enabled, true);
+    assert.equal(json.data.connected, false);
+    assert.equal(json.data.status, 'not_configured');
+    assert.equal(json.data.bridgeUrlConfigured, false);
+    assert.equal(json.data.tokenConfigured, false);
   });
 
   it('throttles users.last_seen writes to at most once per hour', async () => {

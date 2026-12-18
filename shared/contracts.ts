@@ -635,27 +635,234 @@ export const SendReminderResponseSchema = z.object({
 export type SendReminderResponse = z.infer<typeof SendReminderResponseSchema>;
 
 // ---------------------------------------------------------------------------
-// Secondary Bot (Reserved boundary for repo owner Allen)
+// Secondary Bot (External LINE account bridge, admin-only)
 // ---------------------------------------------------------------------------
 
-export const SecondaryBotStatusResponseSchema = z.object({
-  success: z.literal(true),
-  data: z.object({
-    reserved: z.literal(true),
-    managedBy: z.literal('external'),
-    status: z.enum(['reserved', 'connected', 'disconnected', 'disabled']),
-    enabled: z.boolean(),
-    targetGroupId: z.string().nullable(),
-    bridgeUrlConfigured: z.boolean(),
-    tokenConfigured: z.boolean(),
-    message: z.string(),
-  }),
-});
+function isHttpUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    if (!parsed.hostname) return false;
+    if (parsed.username || parsed.password) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export const SecondaryBotStatusValueSchema = z.enum([
+  'connected',
+  'disconnected',
+  'disabled',
+  'not_configured',
+]);
+export type SecondaryBotStatusValue = z.infer<typeof SecondaryBotStatusValueSchema>;
+
+export const SecondaryBotUserSchema = z
+  .object({
+    displayName: z.string(),
+    mid: z.string().nullable(),
+  })
+  .strict();
+export type SecondaryBotUser = z.infer<typeof SecondaryBotUserSchema>;
+
+export const SecondaryBotStatusResponseSchema = z
+  .object({
+    success: z.literal(true),
+    data: z
+      .object({
+        enabled: z.boolean(),
+        status: SecondaryBotStatusValueSchema,
+        connected: z.boolean(),
+        targetGroupId: z.string().nullable(),
+        bridgeUrlConfigured: z.boolean(),
+        tokenConfigured: z.boolean(),
+        user: SecondaryBotUserSchema.nullable(),
+        loginStatus: z.string().nullable(),
+        deviceProfile: z.string().nullable(),
+        lastError: z.string().nullable(),
+        message: z.string(),
+      })
+      .strict(),
+  })
+  .strict();
 export type SecondaryBotStatusResponse = z.infer<typeof SecondaryBotStatusResponseSchema>;
 
-export const SecondaryBotSettingsPatchSchema = z.object({
-  enabled: z.boolean().optional(),
-  targetGroupId: z.string().trim().max(128).nullable().optional(),
-  bridgeUrl: z.string().trim().max(256).nullable().optional(),
-});
+export const SecondaryBotBridgeUrlSchema = z
+  .string()
+  .trim()
+  .max(256)
+  .refine(
+    (value) => value === '' || isHttpUrl(value),
+    '橋接網址必須為 http:// 或 https:// 開頭的有效網址'
+  );
+
+export const SecondaryBotSettingsPatchSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    targetGroupId: z.string().trim().max(128).nullable().optional(),
+    bridgeUrl: SecondaryBotBridgeUrlSchema.nullable().optional(),
+  })
+  .strict();
 export type SecondaryBotSettingsPatch = z.infer<typeof SecondaryBotSettingsPatchSchema>;
+
+export const SecondaryBotSettingsPatchResponseSchema = z
+  .object({
+    success: z.literal(true),
+  })
+  .strict();
+export type SecondaryBotSettingsPatchResponse = z.infer<
+  typeof SecondaryBotSettingsPatchResponseSchema
+>;
+
+export const SecondaryBotQrStatusSchema = z.enum([
+  'idle',
+  'initializing',
+  'waiting_scan',
+  'waiting_pin',
+  'logged_in',
+  'error',
+]);
+export type SecondaryBotQrStatus = z.infer<typeof SecondaryBotQrStatusSchema>;
+
+export const SecondaryBotQrStateSchema = z
+  .object({
+    status: SecondaryBotQrStatusSchema,
+    url: z.string().nullable(),
+    qrDataUrl: z.string().nullable(),
+    pin: z.string().nullable(),
+    error: z.string().nullable(),
+    user: SecondaryBotUserSchema.nullable(),
+    deviceProfile: z.string().nullable(),
+  })
+  .strict();
+export type SecondaryBotQrState = z.infer<typeof SecondaryBotQrStateSchema>;
+
+export const SecondaryBotQrResponseSchema = z
+  .object({
+    success: z.literal(true),
+    data: SecondaryBotQrStateSchema,
+  })
+  .strict();
+export type SecondaryBotQrResponse = z.infer<typeof SecondaryBotQrResponseSchema>;
+
+export const SecondaryBotGroupSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string().min(1),
+  })
+  .strict();
+export type SecondaryBotGroup = z.infer<typeof SecondaryBotGroupSchema>;
+
+export const SecondaryBotGroupsResponseSchema = z
+  .object({
+    success: z.literal(true),
+    data: z.array(SecondaryBotGroupSchema),
+  })
+  .strict();
+export type SecondaryBotGroupsResponse = z.infer<typeof SecondaryBotGroupsResponseSchema>;
+
+export const SecondaryBotLogoutResponseSchema = z
+  .object({
+    success: z.literal(true),
+    data: z
+      .object({
+        success: z.boolean(),
+      })
+      .strict(),
+    message: z.string(),
+  })
+  .strict();
+export type SecondaryBotLogoutResponse = z.infer<typeof SecondaryBotLogoutResponseSchema>;
+
+export const SecondaryBotTriggerRequestSchema = z
+  .object({
+    target: z.string().trim().min(1).max(128).optional(),
+    force: z.boolean().optional(),
+  })
+  .strict();
+export type SecondaryBotTriggerRequest = z.infer<typeof SecondaryBotTriggerRequestSchema>;
+
+export const SecondaryBotTriggerResponseSchema = z
+  .object({
+    success: z.literal(true),
+    data: z
+      .object({
+        target: z.string().min(1),
+        messageId: z.string().nullable(),
+        chatName: z.string().nullable(),
+        unsendAfterMs: z.number().nullable(),
+      })
+      .strict(),
+    message: z.string(),
+  })
+  .strict();
+export type SecondaryBotTriggerResponse = z.infer<typeof SecondaryBotTriggerResponseSchema>;
+
+export const SecondaryBotSendMentionSchema = z
+  .object({
+    start: z.number().int().min(0),
+    end: z.number().int().min(0),
+    all: z.boolean().optional(),
+    mid: z.string().trim().max(128).optional(),
+    name: z.string().trim().max(100).optional(),
+  })
+  .strict()
+  .refine((m) => m.end > m.start, 'mention 的 end 必須大於 start');
+export type SecondaryBotSendMention = z.infer<typeof SecondaryBotSendMentionSchema>;
+
+export const SecondaryBotSendRequestSchema = z
+  .object({
+    target: z.string().trim().min(1).max(128).optional(),
+    message: z.string().max(2000).optional(),
+    mentionType: z.enum(['all', 'user', 'member']).optional(),
+    mention: z.enum(['all', 'user', 'member']).optional(),
+    mentionMid: z
+      .string()
+      .trim()
+      .max(128)
+      .regex(/^[Uu][0-9A-Za-z_-]+$/, 'mentionMid 必須為 U 開頭的 LINE User ID')
+      .optional(),
+    mentionName: z.string().trim().max(100).optional(),
+    unsendAfterMs: z.number().int().min(0).max(60000).optional(),
+    mentions: z.array(SecondaryBotSendMentionSchema).max(20).optional(),
+  })
+  .strict();
+export type SecondaryBotSendRequest = z.infer<typeof SecondaryBotSendRequestSchema>;
+
+export const SecondaryBotSendResponseSchema = z
+  .object({
+    success: z.literal(true),
+    data: z
+      .object({
+        messageId: z.string().nullable(),
+        chatId: z.string().nullable(),
+        chatName: z.string().nullable(),
+        message: z.string().nullable(),
+        deduplicated: z.boolean(),
+      })
+      .strict(),
+    message: z.string(),
+  })
+  .strict();
+export type SecondaryBotSendResponse = z.infer<typeof SecondaryBotSendResponseSchema>;
+
+export const SecondaryBotUnsendRequestSchema = z
+  .object({
+    messageId: z.string().trim().min(1).max(128),
+  })
+  .strict();
+export type SecondaryBotUnsendRequest = z.infer<typeof SecondaryBotUnsendRequestSchema>;
+
+export const SecondaryBotUnsendResponseSchema = z
+  .object({
+    success: z.literal(true),
+    data: z
+      .object({
+        unsent: z.boolean(),
+      })
+      .strict(),
+    message: z.string(),
+  })
+  .strict();
+export type SecondaryBotUnsendResponse = z.infer<typeof SecondaryBotUnsendResponseSchema>;

@@ -6,12 +6,11 @@
 
 ## 功能與介面
 
-- **四主分頁導覽（支援手機底部 TabBar 與電腦左側 Sidebar）**：
-  - **今天（`/`）**：今日／下一上課日單日時間軸、明日要注意清單（可展開）、今日值日橫幅與段考倒數。
-  - **課表（`/timetable`）**：第 1–20 週週次切換、整週／單日檢視切換、假日與段考標示，點選節次可開啟抽屜（電腦版為右側檢視欄）新增／編輯／刪除課堂事項（含 5 秒復原提示）。
+- **三分頁導覽（支援手機底部 TabBar 與電腦左側 Sidebar）**：
+  - **課表首頁（`/`）**：本週（週一至週五）週課表格，整合今日焦點——段考倒數、今日值日、可展開的「明天要注意」清單；支援左右滑動或箭頭切換第 1–21 週、假日與段考標示，點選節次可新增／編輯／完成／刪除課堂事項（含 5 秒復原提示）。`/timetable` 為相容別名。
   - **Mo 助理（`/mo`）**：獨立 AI 貼上解析工作區，支援貼上文字、圖片或 PDF 經 Gemini 解析並預覽核對後登記（與 LINE 卡片跳轉頁 `/confirm-task` 共用核對元件）。
   - **我的（`/me`）**：LINE LIFF 登入與座號設定（1–99）、外觀深淺模式切換（跟隨系統／淺色／深色）、可展開班級貢獻排行榜（考試 +3、作業／帶東西 +2、其他 +1）、使用教學（`/guide`，舊路徑 `/tutorial` 自動 301 轉址）、隱私權政策（`/privacy`）、服務條款（`/terms`）與管理員登入。
-- **管理後台（`/admin`）**：分為「推播與課表（含明日 Flex 卡片預覽與 LINE 額度）」、「值日提醒（支援依序、隨機、循環抽籤、固定分組 4 種模式及 AI 規則建立）」、「成員管理」、「副帳號（預留外接狀態區）」四個分區。
+- **管理後台（`/admin`）**：分為「推播與課表（含明日 Flex 卡片預覽與 LINE 額度）」、「值日提醒（支援依序、隨機、循環抽籤、固定分組 4 種模式及 AI 規則建立）」、「成員管理」、「副帳號（掃碼登入、橋接設定、測試發課表與 @標記）」四個分區。
 - **LINE 機器人（Mo）**：於班級群組支援 `@Mo 課表`、`/課表`、自然語言問答與新增／刪除待辦確認卡片，並內建 Prompt Injection 防護。
 - **每日定時推播與值日輪替**：由 Cloudflare Cron Triggers 統一排程（Asia/Taipei 週一至週五每 15 分鐘檢查一次），週末與國定假日不推播且零資料庫寫入。
 - **自託管字體與跨瀏覽器深淺模式**：內建本地 `.woff2` 字體（Google Sans 與 Noto Sans TC），不連線外部 CDN；使用跨瀏覽器 CSS 語義變數與渲染前初始化腳本消除閃白。
@@ -28,7 +27,8 @@
 | `migrations/` | Cloudflare D1 資料庫結構遷移檔（`0001_initial.sql`） |
 | `scripts/` | 供應鏈白名單檢查（`check-deps.mjs`）、Worker 打包體積檢查（`check-bundle.mjs`）、Supabase 匯入轉換工具（`migrate-from-supabase.mjs`） |
 | `tests/` | Node 22 內建 `node:test` 自動化測試（零第三方測試套件依賴） |
-| `server/secondaryBot.js` | **保留原檔不動**：交由倉庫擁有者（Allen）自行維護與外部對接的副帳號機器人程式 |
+| `server/secondaryBot.js` | 既有副帳號 LINE 機器人程式（保留不動）：由外部 Node 程序執行，Worker 不直接載入 |
+| `server/bridge-server.js` | 副帳號外部橋接服務（Node 內建模組，Bearer Token 保護）：包裝 `secondaryBot.js` 供 Worker 以 HTTP 呼叫，不引入 Worker 依賴 |
 | `wrangler.toml` | Cloudflare Workers、Static Assets、D1 與統一 Cron Trigger 設定檔 |
 | `.github/workflows/ci.yml` | GitHub Actions CI（供應鏈檢查、`npm audit`、嚴格 TypeScript 檢查、`node:test`、`next build`、`wrangler deploy --dry-run` 體積檢查） |
 
@@ -178,17 +178,23 @@ npm run check:bundle             # 驗證 Worker 打包體積 <= 1.5 MiB gzip
    - 測試全面使用 Node.js 22 內建 `node:test`。
 3. **確定性安裝與漏洞掃描**：CI 一律執行 `npm ci --ignore-scripts` 與 `npm audit --audit-level=high`。
 4. **GitHub Actions 最小權限與雜湊鎖定**：CI 工作流程外部 Action 皆鎖定 40 碼完整 Commit SHA，並限制 `permissions: contents: read`。
-5. **機敏金鑰嚴格隔離**：`LINE_CHANNEL_ACCESS_TOKEN`、`LINE_CHANNEL_SECRET`、`LINE_LIFF_ID`、`GEMINI_API_KEY`、`ADMIN_KEY`、`SESSION_SECRET`、`CLOUDFLARE_TURNSTILE_SECRET_KEY` 僅能從 Worker 環境變數／Secrets 讀取，D1 `settings` 資料表與 `/api/settings` 明確拒絕讀取與寫入這些鍵值；管理員登入改用 `Authorization: Bearer` 標頭與 `HttpOnly` Cookie，移除舊版會外洩憑證的 `?admin_token=` 網址參數。
+5. **機敏金鑰嚴格隔離**：`LINE_CHANNEL_ACCESS_TOKEN`、`LINE_CHANNEL_SECRET`、`LINE_LIFF_ID`、`GEMINI_API_KEY`、`ADMIN_KEY`、`SESSION_SECRET`、`CLOUDFLARE_TURNSTILE_SECRET_KEY`、`SECONDARY_BOT_TOKEN` 僅能從 Worker 環境變數／Secrets 讀取，D1 `settings` 資料表與 `/api/settings` 明確拒絕讀取與寫入這些鍵值；管理員登入改用 `Authorization: Bearer` 標頭與 `HttpOnly` Cookie，移除舊版會外洩憑證的 `?admin_token=` 網址參數。
 
 ---
 
-## 副帳號預留邊界（給倉庫擁有者）
+## 副帳號模組（外部橋接服務）
 
-為尊重既有副帳號分工並維持 Worker 輕量與安全，本重設計刻意保留明確的對接邊界：
+副帳號功能採「Worker ＋ 外部 Node 橋接服務」分工，維持 Worker 輕量與安全：
 
-- **原始程式完整保留**：`server/secondaryBot.js` 完全未改動，Worker 也不引入 `@evex-dev/linejs` 或任何副帳號輪詢邏輯。
-- **D1 設定欄位預留**：`migrations/0001_initial.sql` 的 `settings` 資料表保留 `secondary_bot_enabled`、`secondary_bot_target`、`secondary_bot_url`、`secondary_bot_token`、`secondary_bot_storage` 鍵值。
-- **Worker API 預留端點**：`worker/src/routes/secondaryBot.ts` 提供管理員專用的 `GET /api/secondary-bot/status` 與 `PATCH /api/secondary-bot/settings`（其餘 `/api/secondary-bot/*` 回傳 `501 SECONDARY_BOT_RESERVED`），並對應 `/admin` 中的「副帳號」狀態面板，方便 Allen 後續自行對接外部副帳號橋接服務。
+- **Worker 不執行 LINE 輪詢或掃碼**：`server/secondaryBot.js` 完整保留不動；Worker 不引入 `@evex-dev/linejs`，只透過 HTTP 呼叫外部橋接服務。
+- **橋接服務（`server/bridge-server.js`）**：以 Node.js 內建模組包裝 `secondaryBot.js`，提供 `GET /health`、`GET /status`、`POST /login-qr`、`GET /qr-status`、`GET /groups`、`POST /logout`、`POST /trigger`、`POST /send`、`POST /unsend`，全部要求 `Authorization: Bearer <token>`。
+- **啟動方式**：於可執行 `server/`（已安裝 `@evex-dev/linejs`、`qrcode`）的外部主機設定 `SECONDARY_BOT_BRIDGE_TOKEN`（必填，未設定拒絕啟動），選填 `PORT`（預設 8790）、`HOST`（預設 `0.0.0.0`），執行 `npm --prefix server run start:bridge`；正式環境請置於 HTTPS 反向代理後方。
+- **Worker 設定**：
+  - Secret `SECONDARY_BOT_TOKEN`（`npx wrangler secret put SECONDARY_BOT_TOKEN`）必須與橋接服務的 `SECONDARY_BOT_BRIDGE_TOKEN` 相同，永不寫入 D1 或回傳前端。
+  - 橋接網址可由環境變數 `SECONDARY_BOT_URL` 或管理後台「副帳號設定」儲存（D1 `secondary_bot_url`，後台優先）；D1 `secondary_bot_enabled` 控制啟用、`secondary_bot_target` 可指定推播群組（留空跟隨主推播群組）。
+  - 管理員 API：`GET /api/secondary-bot/status`、`PATCH /api/secondary-bot/settings`，以及代理端點 `GET login-qr`、`GET poll-status`、`GET groups`、`POST logout`、`POST trigger`、`POST send`、`POST unsend`（皆須管理員權限）。
+- **每日推播整合**：啟用且橋接就緒時，Cron 每日提醒會先透過副帳號發送課表指令，失敗時自動退回官方 LINE 推播；管理後台手動「立即推播」固定走官方帳號。
+- **管理後台**：`/admin` 的「副帳號」分區提供狀態檢視、掃碼登入 QR Code、橋接設定、測試發課表指令、測試 @標記與登出。
 
 ---
 
