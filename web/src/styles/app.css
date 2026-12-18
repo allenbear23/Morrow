@@ -40,7 +40,7 @@
   --grip-width: 36px;
   --grip-height: 4px;
   --sheet-max-height: 88dvh;
-  --past-opacity: 0.42;
+  --past-opacity: 0.6;
   --chip-height: 22px;
   --avatar-size: 56px;
 
@@ -130,15 +130,10 @@ body {
 
 .app-main { min-width: 0; }
 
-/* App Router template wrapper: short fade/rise on navigation, no fill mode
-   so no transform/containing block lingers after the settle. */
+/* App Router template wrapper. Motion (navigation-only enter, see
+   template.tsx + chrome-motion.css) is transform/opacity only. */
 .route-stage {
   min-width: 0;
-  animation: route-enter var(--spring-press-duration) var(--ease-out-quart);
-}
-@keyframes route-enter {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
 }
 
 .sidebar { display: none; }
@@ -169,6 +164,15 @@ body {
   text-wrap: balance;
 }
 .page-head .page-sub { margin: 4px 0 0; color: var(--text-secondary); font-size: var(--subtitle-size); }
+/* Phone: keep the full subtitle/date line under the title instead of
+   squeezing it beside the actions and orphaning the date. */
+@media (max-width: 599px) {
+  .page-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+  .page-head-text { display: contents; }
+  .page-head h1 { grid-area: 1 / 1; }
+  .page-actions { grid-area: 1 / 2; }
+  .page-head .page-sub { grid-area: 2 / 1 / 3 / 3; }
+}
 
 .page-body { padding: 0 var(--page-margin); display: grid; gap: 20px; }
 
@@ -217,7 +221,7 @@ body {
 }
 .tab[aria-current="page"] {
   background: var(--glass-selected);
-  color: var(--clay-interactive);
+  color: var(--clay-text);
   font-weight: 600;
   box-shadow: var(--pill-shadow);
 }
@@ -318,6 +322,11 @@ code, pre.mono { font-family: var(--font-mono); }
 }
 .mark-dot { width: var(--mark-dot); height: var(--mark-dot); border-radius: var(--radius-full); background: currentColor; flex: none; }
 .mark.strong { color: var(--gray-000); background: var(--cat); }
+/* Bright category fills in dark mode need dark ink, not white. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .mark.strong { color: var(--gray-950); }
+}
+:root[data-theme="dark"] .mark.strong { color: var(--gray-950); }
 .mark-more { color: var(--text-secondary); font-weight: 600; }
 .mark.strong .mark-more { color: inherit; }
 
@@ -361,13 +370,25 @@ code, pre.mono { font-family: var(--font-mono); }
   transition: transform var(--spring-press-duration) var(--spring-press), background var(--duration-hover) var(--ease-out-quart);
 }
 .icon-button:active:not(:disabled) { background: var(--fill-selected); transform: scale(0.96); }
-.icon-button.small { width: 32px; height: 32px; }
+.icon-button.small { width: 32px; height: 32px; position: relative; }
+/* Keep the 32px visual while extending the touch target to 44px. */
+.icon-button.small::before { content: ""; position: absolute; inset: -6px; border-radius: var(--radius-full); }
+
+@media (hover: hover) and (pointer: fine) {
+  .button:not(.primary):not(.danger-fill):not(.danger):hover,
+  .icon-button:hover,
+  .pill-link:hover,
+  .row:hover {
+    background: var(--fill-hover);
+  }
+  .button.primary:hover { background: color-mix(in srgb, var(--button-clay-bg) 90%, black); }
+}
 
 .link-button {
   border: 0;
   background: none;
   padding: 8px 4px;
-  color: var(--clay-interactive);
+  color: var(--clay-text);
   font-size: var(--subtitle-size);
   font-weight: 600;
   min-height: var(--touch-target);
@@ -514,7 +535,7 @@ select.input { appearance: none; padding-right: 32px; }
   height: 36px;
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--clay-interactive) 14%, transparent);
-  color: var(--clay-interactive);
+  color: var(--clay-text);
   display: grid;
   place-items: center;
   flex: none;
@@ -535,7 +556,7 @@ select.input { appearance: none; padding-right: 32px; }
   line-height: 1.1;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  color: var(--clay-interactive);
+  color: var(--clay-text);
   white-space: nowrap;
 }
 
@@ -578,8 +599,6 @@ select.input { appearance: none; padding-right: 32px; }
     background: var(--bg-raised);
   }
 }
-.week-stage { position: relative; z-index: 1; min-width: 0; }
-.week-stage.is-switching { will-change: transform, opacity; }
 .week-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .week-table th, .week-table td { padding: 0; text-align: center; vertical-align: middle; }
 .week-table thead th { height: var(--week-head-height); font-weight: 400; }
@@ -597,10 +616,10 @@ select.input { appearance: none; padding-right: 32px; }
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-.week-flag { display: block; font-size: var(--label-size); line-height: 1; color: var(--clay-interactive); font-weight: 700; }
+.week-flag { display: block; font-size: var(--label-size); line-height: 1; color: var(--clay-text); font-weight: 700; }
 .week-flag.quiet { color: var(--text-tertiary); font-weight: 500; }
 th.is-today .week-date { background: var(--text-primary); color: var(--bg-raised); }
-th.is-tomorrow .week-day { color: var(--clay-interactive); font-weight: 700; }
+th.is-tomorrow .week-day { color: var(--clay-text); font-weight: 700; }
 td.is-tomorrow { background: var(--tomorrow-tint); }
 .is-past { opacity: var(--past-opacity); }
 .is-holiday .week-subject { color: var(--text-tertiary); }
@@ -618,7 +637,9 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   gap: 2px;
   transition: background var(--duration-hover) var(--ease-out-quart);
 }
-.week-cell:hover { background: var(--fill-hover); }
+@media (hover: hover) and (pointer: fine) {
+  .week-cell:hover { background: var(--fill-hover); }
+}
 .week-cell:active, .week-cell.is-selected { background: var(--fill-selected); }
 .week-cell.is-selected { box-shadow: inset 0 0 0 2px var(--clay-interactive); border-radius: var(--radius-sm); }
 .week-subject { font-size: var(--subtitle-size); font-weight: 500; letter-spacing: -0.01em; white-space: nowrap; }
@@ -645,10 +666,12 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   border-radius: var(--radius-full);
   background: var(--glass-selected);
   box-shadow: inset 0 0 0 1px var(--glass-edge);
-  color: var(--clay-interactive);
+  color: var(--clay-text);
   transition: transform var(--spring-press-duration) var(--spring-press), background var(--duration-hover) var(--ease-out-quart);
 }
-.week-return:hover { background: color-mix(in srgb, var(--clay-interactive) 12%, var(--glass-selected)); }
+@media (hover: hover) and (pointer: fine) {
+  .week-return:hover { background: color-mix(in srgb, var(--clay-interactive) 12%, var(--glass-selected)); }
+}
 .week-return:active:not(:disabled) {
   background: color-mix(in srgb, var(--clay-interactive) 18%, var(--glass-selected));
   transform: scale(0.96);
@@ -669,24 +692,12 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   color: var(--text-primary);
   overflow: hidden;
 }
+/* Sheet motion lives in chrome-motion.css (drawer on mobile, scale/fade dialog on desktop). */
 .sheet::backdrop { background: var(--backdrop); }
-.sheet[open] { animation: sheet-in var(--spring-smooth-duration) var(--spring-smooth) both; }
-.sheet.is-closing {
-  animation: sheet-out var(--duration-exit) var(--ease-out-quart) both;
-  pointer-events: none;
-}
-.sheet[open]::backdrop { animation: fade-in var(--duration-hover) var(--ease-out-quart) both; }
-.sheet.is-closing::backdrop { animation: fade-out var(--duration-exit) var(--ease-out-quart) both; }
-@keyframes sheet-in { from { transform: translateY(18px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
-@keyframes sheet-out { from { transform: translateY(0); opacity: 1; } to { transform: translateY(18px); opacity: 0; } }
-@keyframes sheet-in-desktop { from { transform: scale(0.98); opacity: 0; } to { transform: scale(1); opacity: 1; } }
-@keyframes sheet-out-desktop { from { transform: scale(1); opacity: 1; } to { transform: scale(0.98); opacity: 0; } }
-@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes fade-out { from { opacity: 1; } to { opacity: 0; } }
 .sheet-inner { display: flex; flex-direction: column; max-height: var(--sheet-max-height); padding: 8px var(--page-margin) calc(24px + env(safe-area-inset-bottom)); }
 .sheet-grip { width: var(--grip-width); height: var(--grip-height); border-radius: var(--radius-full); background: var(--border-primary); margin: 0 auto 8px; flex: none; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; }
-.sheet-head h2 { margin: 0; font-size: var(--body-size); font-weight: 600; }
+.sheet-head h2 { margin: 0; font-size: var(--body-size); font-weight: 600; line-height: 1.3; text-wrap: balance; }
 .sheet-body { display: grid; gap: 16px; overflow-y: auto; overscroll-behavior: contain; padding: 8px 0 4px; }
 .sheet-sub { margin: 0; font-size: var(--subtitle-size); color: var(--text-secondary); }
 .sheet-actions { display: flex; gap: 8px; padding-top: 12px; flex: none; }
@@ -768,6 +779,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
 /* Undo bar. */
 .toast {
   position: fixed;
+  inset: auto;
   left: 50%;
   bottom: calc(var(--tabbar-bottom) + var(--tabbar-height) + 12px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
@@ -775,13 +787,17 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   display: flex;
   align-items: center;
   gap: 8px;
+  margin: 0;
   padding: 4px 4px 4px 16px;
+  border: 0;
   border-radius: var(--radius-full);
+  color: var(--text-primary);
+  overflow: visible;
   z-index: 30;
   font-size: var(--subtitle-size);
-  animation: toast-in var(--spring-smooth-duration) var(--spring-smooth) both;
 }
-@keyframes toast-in { from { opacity: 0; translate: 0 8px; } to { opacity: 1; translate: 0 0; } }
+/* Popover (top-layer) toast stays hidden until showPopover() succeeds. */
+.toast[popover]:not(:popover-open) { display: none; }
 .toast-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- Me tab ---------- */
@@ -797,7 +813,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   display: grid;
   place-items: center;
   background: var(--glass-selected);
-  color: var(--clay-interactive);
+  color: var(--clay-text);
   font-size: var(--title-size);
   font-weight: 600;
 }
@@ -810,7 +826,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   font-weight: 600;
   padding: 2px 8px;
   border-radius: var(--radius-full);
-  color: var(--clay-interactive);
+  color: var(--clay-text);
   background: color-mix(in srgb, var(--clay-interactive) 12%, transparent);
   white-space: nowrap;
 }
@@ -818,8 +834,8 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
 
 .board-row { min-height: var(--touch-target); }
 .board-rank { width: 28px; flex: none; text-align: center; font-weight: 600; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
-.board-rank.top { color: var(--clay-interactive); }
-.board-row.is-me .row-title { color: var(--clay-interactive); }
+.board-rank.top { color: var(--clay-text); }
+.board-row.is-me .row-title { color: var(--clay-text); }
 .board-row .row-end strong { color: var(--text-primary); font-variant-numeric: tabular-nums; }
 
 .row > .icon:first-child { color: var(--text-secondary); }
@@ -893,7 +909,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   display: grid;
   gap: 4px;
 }
-.flex-card-kicker { font-size: var(--label-size); font-weight: 700; color: var(--clay-interactive); }
+.flex-card-kicker { font-size: var(--label-size); font-weight: 700; color: var(--clay-text); }
 .flex-card-title { margin: 0; font-size: 18px; font-weight: 700; }
 .flex-card-body { padding: 12px 16px; display: grid; gap: 10px; }
 .flex-card-row { display: grid; gap: 3px; padding: 6px 0; border-bottom: 1px solid var(--border-tertiary); }
@@ -1040,10 +1056,12 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
     font-weight: 500;
     transition: background var(--duration-hover) var(--ease-out-quart), color var(--duration-hover) var(--ease-out-quart);
   }
-  .sidebar-link:hover { background: var(--fill-hover); color: var(--text-primary); }
+  @media (hover: hover) and (pointer: fine) {
+    .sidebar-link:hover { background: var(--fill-hover); color: var(--text-primary); }
+  }
   .sidebar-link[aria-current="page"] {
     background: var(--glass-selected);
-    color: var(--clay-interactive);
+    color: var(--clay-text);
     font-weight: 600;
     box-shadow: var(--pill-shadow);
   }
@@ -1065,7 +1083,9 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
     color: inherit;
     transition: background var(--duration-hover) var(--ease-out-quart);
   }
-  .sidebar-user:hover { background: var(--fill-hover); }
+  @media (hover: hover) and (pointer: fine) {
+    .sidebar-user:hover { background: var(--fill-hover); }
+  }
   .sidebar-avatar {
     width: 32px;
     height: 32px;
@@ -1074,7 +1094,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
     display: grid;
     place-items: center;
     background: var(--glass-selected);
-    color: var(--clay-interactive);
+    color: var(--clay-text);
     font-size: var(--subtitle-size);
     font-weight: 600;
     flex: none;
@@ -1137,10 +1157,12 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
     text-align: left;
     transition: background var(--duration-hover) var(--ease-out-quart), color var(--duration-hover) var(--ease-out-quart), box-shadow var(--duration-hover) var(--ease-out-quart);
   }
-  .admin-rail-btn:hover { background: var(--fill-hover); color: var(--text-primary); }
+  @media (hover: hover) and (pointer: fine) {
+    .admin-rail-btn:hover { background: var(--fill-hover); color: var(--text-primary); }
+  }
   .admin-rail-btn[aria-selected="true"] {
     background: var(--glass-selected);
-    color: var(--clay-interactive);
+    color: var(--clay-text);
     font-weight: 600;
     box-shadow: var(--pill-shadow);
   }
@@ -1153,9 +1175,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
     border-radius: var(--radius-2xl);
     max-height: 82dvh;
   }
-  /* Desktop dialog cross-fades and scales subtly instead of sliding from the bottom. */
-  .sheet[open] { animation-name: sheet-in-desktop; }
-  .sheet.is-closing { animation-name: sheet-out-desktop; }
+  /* Desktop dialog motion lives in chrome-motion.css. */
   .sheet-grip { display: none; }
   .sheet-inner { padding: 20px; max-height: 82dvh; }
 
@@ -1178,23 +1198,10 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
     scroll-behavior: auto !important;
   }
 
-  /* HIG: replace slides/scales with a short opacity-only fade (or none).
-     Do not override transform globally: .tabbar and .toast use it for centering. */
-  .sheet[open],
-  .sheet[open]::backdrop {
-    animation: fade-in var(--duration-hover) var(--ease-out-quart) both !important;
-  }
-  .sheet.is-closing,
-  .sheet[open].is-closing,
-  .sheet.is-closing::backdrop {
-    animation: fade-out var(--duration-exit) var(--ease-out-quart) both !important;
-  }
-  .route-stage {
-    animation: fade-in var(--duration-hover) var(--ease-out-quart) both !important;
-  }
-  .toast {
-    animation: fade-in var(--duration-hover) var(--ease-out-quart) both !important;
-  }
+  /* Safety net for any animation not explicitly handled by the motion
+     stylesheets. HIG: replace slides/scales with a short opacity-only fade
+     (see chrome-motion.css) or none. Do not override transform globally:
+     .tabbar and .toast use it for centering. */
   .skeleton-line {
     animation: none !important;
   }

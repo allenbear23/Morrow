@@ -1,12 +1,22 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { nextSchoolDay, schoolDayOf, weekOf } from '../lib/dates';
 import { OTHER_PERIOD, type Day } from '../lib/school';
 import { useApp } from '../lib/store';
 import { Icon } from './Icon';
-import { Sheet } from './Sheet';
+import { Sheet, useSheetClose } from './Sheet';
 import { SlotSheet } from './SlotSheet';
+
+/** A button that closes the sheet with the same exit animation as the close icon. */
+function SheetDismissButton({ children }: { children: string }) {
+  const close = useSheetClose();
+  return (
+    <button type="button" className="button" onClick={close}>
+      {children}
+    </button>
+  );
+}
 
 /** The one sheet that can be open at a time, chosen by the app state. */
 export function Sheets() {
@@ -20,9 +30,7 @@ export function Sheets() {
         <p className="sheet-sub">{sheet.reason}</p>
         <p className="hint">{'課表不用登入就能看。新增、勾完成和刪除會記下是誰做的，所以要先用 LINE 登入。'}</p>
         <div className="button-row">
-          <button type="button" className="button" onClick={() => app.openSheet(null)}>
-            {'先看看'}
-          </button>
+          <SheetDismissButton>{'先看看'}</SheetDismissButton>
           <button type="button" className="button primary" onClick={app.login}>
             {'用 LINE 登入'}
           </button>
@@ -46,6 +54,22 @@ export function Sheets() {
 export function UndoBar() {
   const { undo, setUndo } = useApp();
   const [busy, setBusy] = useState(false);
+  const barRef = useRef<HTMLDivElement>(null);
+  const shown = undo !== null;
+
+  // A manual popover puts the undo bar in the top layer, above an open slot
+  // sheet (z-index cannot cross a modal dialog's top layer). Without popover
+  // support the class/z-index fallback keeps the old behaviour.
+  useEffect(() => {
+    const bar = barRef.current;
+    if (!shown || !bar || typeof bar.showPopover !== 'function') return;
+    try {
+      bar.showPopover();
+    } catch {
+      /* already showing or unsupported */
+    }
+  }, [shown, undo]);
+
   if (!undo) return null;
   const restore = async () => {
     setBusy(true);
@@ -54,7 +78,7 @@ export function UndoBar() {
     setUndo(null);
   };
   return (
-    <div className="toast glass" role="status">
+    <div ref={barRef} className="toast glass" role="status" popover="manual">
       <span className="toast-text">{undo.label}</span>
       <button type="button" className="link-button" onClick={() => void restore()} disabled={busy}>
         {'復原'}

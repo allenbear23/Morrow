@@ -9,19 +9,17 @@ import {
 } from '../scripts/motion-tokens.mjs';
 import {
   SHEET_EXIT_MS,
-  WEEK_ENTER_DISTANCE_PX,
-  WEEK_ENTER_OPACITY_FROM,
-  WEEK_ENTER_TIMING_FALLBACK,
-  parseCssTimeMs,
   prefersReducedMotion,
-  resolveWeekEnterTiming,
   sheetExitDelay,
-  weekEnterKeyframes,
 } from '../web/src/lib/motion.ts';
+import { SHEET_REDUCED_EXIT_MS, SHEET_REDUCED_FADE_OUT_MS } from '../web/src/lib/sheetMotion.ts';
 
 const REPO_ROOT = resolve(import.meta.dirname, '..');
 const foundationCss = readFileSync(resolve(REPO_ROOT, 'web/src/styles/foundation.css'), 'utf8');
 const appCss = readFileSync(resolve(REPO_ROOT, 'web/src/styles/app.css'), 'utf8');
+const chromeCss = readFileSync(resolve(REPO_ROOT, 'web/src/styles/chrome-motion.css'), 'utf8');
+const weekMotionCss = readFileSync(resolve(REPO_ROOT, 'web/src/styles/week-motion.css'), 'utf8');
+const motionSource = readFileSync(resolve(REPO_ROOT, 'web/src/lib/motion.ts'), 'utf8');
 const packageJson = JSON.parse(readFileSync(resolve(REPO_ROOT, 'package.json'), 'utf8'));
 const templateSource = readFileSync(resolve(REPO_ROOT, 'web/src/app/template.tsx'), 'utf8');
 
@@ -133,44 +131,103 @@ describe('motion CSS audit', () => {
   });
 
   it('only animates compositor-friendly properties in @keyframes', () => {
-    const keyframeNames = [...appCss.matchAll(/@keyframes\s+([\w-]+)/g)].map((match) => match[1]);
-    assert.ok(keyframeNames.length >= 7, 'expected sheet, route, toast, fade and pulse keyframes');
-    assert.ok(keyframeNames.includes('route-enter'), 'route transition keyframes exist');
-    assert.ok(!keyframeNames.includes('week-enter-next'), 'old CSS week slide keyframes removed');
-    assert.ok(!keyframeNames.includes('week-enter-prev'), 'old CSS week slide keyframes removed');
-    for (const name of keyframeNames) {
-      const body = cssBlock(appCss, `@keyframes ${name}`);
-      const properties = [...body.matchAll(/(?:^|[;{\s])([a-z-]+)\s*:/g)].map((match) => match[1]);
-      assert.ok(properties.length > 0, `${name} has declarations`);
-      for (const property of properties) {
-        assert.ok(
-          ['opacity', 'transform', 'translate'].includes(property),
-          `${name} must not animate ${property}`
-        );
+    const keyframeNamesFor = (css) => [...css.matchAll(/@keyframes\s+([\w-]+)/g)].map((match) => match[1]);
+    const appNames = keyframeNamesFor(appCss);
+    const chromeNames = keyframeNamesFor(chromeCss);
+
+    assert.deepEqual(appNames, ['pulse'], 'only the skeleton pulse keyframes remain in app.css');
+    for (const name of [
+      'route-chrome-in',
+      'route-chrome-fade',
+      'sheet-in-chrome',
+      'sheet-out-chrome',
+      'sheet-in-dialog-chrome',
+      'sheet-out-dialog-chrome',
+      'toast-in-chrome',
+      'toast-chrome-fade',
+    ]) {
+      assert.ok(chromeNames.includes(name), `chrome-motion.css defines ${name}`);
+    }
+    for (const removed of ['route-enter', 'sheet-in', 'sheet-out', 'sheet-in-desktop', 'sheet-out-desktop', 'toast-in', 'fade-in', 'fade-out', 'week-enter-next', 'week-enter-prev']) {
+      assert.ok(!appNames.includes(removed), `obsolete app.css keyframes removed: ${removed}`);
+      assert.ok(!chromeNames.includes(removed), `obsolete keyframes not redefined: ${removed}`);
+    }
+
+    for (const [css, label] of [[appCss, 'app.css'], [chromeCss, 'chrome-motion.css']]) {
+      for (const name of keyframeNamesFor(css)) {
+        const body = cssBlock(css, `@keyframes ${name}`);
+        const properties = [...body.matchAll(/(?:^|[;{\s])([a-z-]+)\s*:/g)].map((match) => match[1]);
+        assert.ok(properties.length > 0, `${name} has declarations`);
+        for (const property of properties) {
+          assert.ok(
+            ['opacity', 'transform', 'translate'].includes(property),
+            `${label} ${name} must not animate ${property}`
+          );
+        }
       }
     }
   });
 
-  it('wires sheet enter/exit to the spring and exit tokens', () => {
-    const open = cssBlock(appCss, '.sheet[open]');
-    assert.match(open, /animation:\s*sheet-in\s+var\(--spring-smooth-duration\)\s+var\(--spring-smooth\)\s+both/);
+  it('drops the old 18px sheet fade and leaves sheet motion to chrome-motion.css', () => {
+    assert.ok(!/@keyframes\s+(?:sheet-in|sheet-out|sheet-in-desktop|sheet-out-desktop)\b/.test(appCss), 'no legacy sheet keyframes in app.css');
+    assert.ok(!/animation(?:-name)?:\s*(?:sheet-in|sheet-out|sheet-in-desktop|sheet-out-desktop)\b/.test(appCss), 'no legacy sheet animation in app.css');
+    assert.ok(!/\.sheet\.is-closing\s*\{[^}]*pointer-events:\s*none/.test(appCss), 'closing sheet keeps swallowing taps');
+    assert.match(cssBlock(chromeCss, '.sheet {'), /--sheet-dismiss-duration:\s*200ms;/);
+    assert.match(cssBlock(chromeCss, '.sheet[open] {'), /animation:\s*sheet-in-chrome\s+var\(--chrome-sheet-present-duration\)\s+var\(--chrome-ease-drawer\)\s+both/);
+    assert.match(cssBlock(chromeCss, '.sheet.is-closing {'), /animation:\s*sheet-out-chrome\s+var\(--chrome-sheet-dismiss-duration\)\s+var\(--chrome-ease-drawer\)\s+both/);
+    const mobileIn = cssBlock(chromeCss, '@keyframes sheet-in-chrome');
+    assert.match(mobileIn, /from \{ transform: translateY\(100%\); \}/);
+    assert.match(mobileIn, /to \{ transform: translateY\(0\); \}/);
+    const mobileOut = cssBlock(chromeCss, '@keyframes sheet-out-chrome');
+    assert.match(mobileOut, /from \{ transform: translateY\(0\); \}/);
+    assert.match(mobileOut, /to \{ transform: translateY\(100%\); \}/);
 
-    const closing = cssBlock(appCss, '.sheet.is-closing');
-    assert.match(closing, /animation:\s*sheet-out\s+var\(--duration-exit\)\s+var\(--ease-out-quart\)\s+both/);
-    assert.match(closing, /pointer-events:\s*none/);
-
-    assert.match(cssBlock(appCss, '.sheet[open]::backdrop'), /animation:\s*fade-in/);
-    assert.match(cssBlock(appCss, '.sheet.is-closing::backdrop'), /animation:\s*fade-out/);
+    assert.match(chromeCss, /\.sheet\[open\]::backdrop\s*\{\s*animation:\s*sheet-backdrop-in/);
+    assert.match(chromeCss, /\.sheet\.is-closing::backdrop\s*\{\s*animation:\s*sheet-backdrop-out/);
   });
 
-  it('drives week switching from a persistent, compositor-only stage', () => {
+  it('builds the week pager on a three-slot track with no opacity fade', () => {
     assert.ok(!appCss.includes('week-enter-next'), 'obsolete class-based week slide removed');
     assert.ok(!appCss.includes('week-enter-prev'), 'obsolete class-based week slide removed');
-    const stage = cssBlock(appCss, '.week-stage {');
-    assert.match(stage, /position:\s*relative/);
-    assert.match(stage, /min-width:\s*0/);
-    assert.doesNotMatch(stage, /animation:/, 'week motion is driven by WAAPI, not CSS remounts');
-    assert.match(cssBlock(appCss, '.week-stage.is-switching'), /will-change:\s*transform,\s*opacity/);
+
+    assert.match(cssBlock(weekMotionCss, '.week {'), /touch-action:\s*pan-y pinch-zoom/);
+
+    const track = cssBlock(weekMotionCss, '.week-track {');
+    assert.match(track, /position:\s*relative/);
+    assert.match(track, /z-index:\s*1/, 'track paints above the static glass layer');
+    assert.match(track, /display:\s*flex/);
+    assert.match(track, /flex-wrap:\s*nowrap/);
+    assert.match(track, /width:\s*100%/);
+    assert.match(track, /transform:\s*translate3d\(-100%,\s*0,\s*0\)/, 'pre-measure rest shows centre slot');
+    assert.match(track, /will-change:\s*auto/);
+    assert.doesNotMatch(track, /opacity/, 'week paging is a pure slide, no opacity fade');
+    assert.doesNotMatch(track, /transition:/, 'no CSS transition fighting the rAF spring');
+
+    const page = cssBlock(weekMotionCss, '.week-track > .week-page {');
+    assert.match(page, /flex:\s*0 0 100%/);
+    assert.match(page, /width:\s*100%/);
+    assert.match(page, /min-width:\s*0/);
+
+    assert.match(weekMotionCss, /\.week-page\[aria-hidden='true'\]\s*\{\s*pointer-events:\s*none;/);
+
+    const active = cssBlock(weekMotionCss, '.week.is-dragging .week-track');
+    assert.match(active, /will-change:\s*transform/);
+    assert.doesNotMatch(active, /opacity/);
+    assert.match(weekMotionCss, /\.week\.is-dragging \{\s*-webkit-user-select:\s*none;\s*user-select:\s*none;/);
+
+    const reduced = cssBlock(weekMotionCss, '@media (prefers-reduced-motion: reduce)');
+    assert.match(reduced, /will-change:\s*auto/);
+    assert.match(reduced, /transition:\s*none/);
+    assert.match(reduced, /animation:\s*none/);
+
+    assert.ok(
+      !weekMotionCss.replace(/\/\*[\s\S]*?\*\//g, '').includes('opacity'),
+      'no opacity fade anywhere in the week pager'
+    );
+    assert.ok(
+      !/\.sheet|\.toast|\.skeleton|\.route-stage|\.button/.test(weekMotionCss),
+      'week-motion.css must not restyle sheet/toast/skeleton/route/button'
+    );
   });
 
   it('keeps the frosted week surface on a static layer beneath the animated table', () => {
@@ -190,21 +247,31 @@ describe('motion CSS audit', () => {
     assert.match(layer, /box-shadow:\s*inset 0 0 0 1px var\(--glass-edge\)/);
   });
 
-  it('animates App Router template changes with a short fade/rise and no exit delay', () => {
+  it('wires navigation-only route motion through template.tsx and chrome-motion.css', () => {
     const route = cssBlock(appCss, '.route-stage {');
-    assert.match(route, /animation:\s*route-enter\s+var\(--spring-press-duration\)\s+var\(--ease-out-quart\)/);
-    assert.doesNotMatch(route, /\bboth\b/, 'no fill mode: transform clears after the settle');
     assert.match(route, /min-width:\s*0/);
+    assert.ok(!route.includes('animation'), 'app.css no longer animates every route unconditionally');
+    assert.ok(!appCss.includes('@keyframes route-enter'));
 
     assert.match(templateSource, /^'use client';/);
     assert.match(templateSource, /import type \{ ReactNode \} from 'react';/);
     assert.match(templateSource, /export default function Template\(\{ children \}: \{ children: ReactNode \}\)/);
+    assert.match(templateSource, /let hasNavigated = false;/);
+    assert.match(templateSource, /const entering = useRef\(typeof window !== 'undefined' && hasNavigated\);/);
+    assert.match(templateSource, /useEffect\(\(\) => \{\s*hasNavigated = true;\s*\}, \[\]\);/);
+    assert.match(templateSource, /className=\{entering\.current \? 'route-transition route-enter' : 'route-transition'\}/);
     assert.match(templateSource, /<div className="route-stage">\{children\}<\/div>/);
-    assert.doesNotMatch(templateSource, /setTimeout|useRouter|preventDefault|animationend/);
+    assert.ok(!templateSource.includes('setTimeout'), 'route motion never blocks the swap');
 
-    const frames = cssBlock(appCss, '@keyframes route-enter');
-    assert.match(frames, /opacity:\s*0/);
-    assert.match(frames, /transform:\s*translateY\(6px\)/);
+    assert.match(cssBlock(chromeCss, '.route-transition'), /display:\s*contents/);
+    assert.match(cssBlock(chromeCss, '.route-stage {'), /animation:\s*none;/);
+    assert.match(
+      cssBlock(chromeCss, '.route-enter .route-stage {'),
+      /animation:\s*route-chrome-in\s+var\(--chrome-route-duration\)\s+var\(--chrome-ease-out\)\s+backwards/
+    );
+    const frames = cssBlock(chromeCss, '@keyframes route-chrome-in');
+    assert.match(frames, /opacity:\s*0\.82/);
+    assert.match(frames, /transform:\s*translateY\(3px\)/);
     assert.match(frames, /opacity:\s*1/);
     assert.match(frames, /transform:\s*translateY\(0\)/);
     assert.doesNotMatch(frames, /translateX|scale/, 'peer tabs cross-fade/rise instead of sliding sideways');
@@ -236,117 +303,83 @@ describe('motion CSS audit', () => {
   });
 
   it('keeps the toast and skeleton calm and transform-safe', () => {
-    assert.match(cssBlock(appCss, '.toast'), /animation:\s*toast-in\s+var\(--spring-smooth-duration\)\s+var\(--spring-smooth\)/);
-    const toastFrames = cssBlock(appCss, '@keyframes toast-in');
+    assert.match(
+      cssBlock(chromeCss, '.toast {'),
+      /animation:\s*toast-in-chrome\s+280ms\s+var\(--spring-press\)\s+both/
+    );
+    const toastFrames = cssBlock(chromeCss, '@keyframes toast-in-chrome');
     assert.match(toastFrames, /translate:\s*0 8px/);
+    assert.match(toastFrames, /translate:\s*0 0/);
     assert.ok(!/transform:/.test(toastFrames), 'toast centering transform must not be clobbered');
+    assert.ok(!appCss.includes('animation: toast-in'), 'old toast keyframe animation removed');
+    assert.match(appCss, /\.toast\[popover\]:not\(:popover-open\)\s*\{\s*display:\s*none;/);
+
+    // The undo bar is a manual popover so it rises above an open modal sheet.
+    const overlaysSource = readFileSync(resolve(REPO_ROOT, 'web/src/components/Overlays.tsx'), 'utf8');
+    assert.match(overlaysSource, /popover="manual"/);
+    assert.match(overlaysSource, /typeof bar\.showPopover !== 'function'/);
+    assert.match(overlaysSource, /bar\.showPopover\(\)/);
 
     assert.match(cssBlock(appCss, '.skeleton-line'), /animation:\s*pulse\s+var\(--duration-skeleton\)/);
     assert.match(cssBlock(appCss, '@keyframes pulse'), /opacity:\s*0\.55/);
   });
 
-  it('swaps the sheet animation on desktop instead of sliding', () => {
-    const desktop = cssBlock(appCss, '@media (min-width: 900px)');
-    assert.match(desktop, /\.sheet\[open\]\s*\{\s*animation-name:\s*sheet-in-desktop/);
-    assert.match(desktop, /\.sheet\.is-closing\s*\{\s*animation-name:\s*sheet-out-desktop/);
+  it('swaps the sheet animation for a scale/fade dialog on desktop instead of sliding', () => {
+    assert.ok(!appCss.includes('sheet-in-desktop'), 'old desktop sheet animation removed from app.css');
+    assert.match(
+      chromeCss,
+      /@media \(min-width: 900px\) \{\s*\.sheet\[open\] \{\s*animation:\s*sheet-in-dialog-chrome/
+    );
+    assert.match(
+      chromeCss,
+      /@media \(min-width: 900px\) \{\s*\.sheet\.is-closing \{\s*animation:\s*sheet-out-dialog-chrome/
+    );
+    const dialogIn = cssBlock(chromeCss, '@keyframes sheet-in-dialog-chrome');
+    assert.match(dialogIn, /opacity:\s*0/);
+    assert.match(dialogIn, /transform:\s*scale\(0\.96\)/);
   });
 
   it('replaces transform motion under reduced motion', () => {
     assert.ok(appCss.includes('@media (prefers-reduced-transparency: reduce)'));
     const reduced = cssBlock(appCss, '@media (prefers-reduced-motion: reduce)');
 
+    // app.css keeps the safety-net kill switch and removes transforms from press feedback.
+    assert.match(reduced, /\*,\s*\*::before,\s*\*::after\s*\{[^}]*animation-duration:\s*\.01ms\s*!important/);
+    assert.match(reduced, /transition-duration:\s*\.01ms\s*!important/);
+    assert.match(reduced, /\.skeleton-line\s*\{\s*animation:\s*none\s*!important/);
     for (const selector of [
-      '.sheet[open]',
-      '.sheet.is-closing',
-      '.route-stage',
-      '.toast',
-      '.skeleton-line',
       '.button:active:not(:disabled)',
       '.icon-button:active:not(:disabled)',
       '.week-return:active:not(:disabled)',
     ]) {
-      assert.ok(reduced.includes(selector), `reduced motion covers ${selector}`);
+      assert.ok(reduced.includes(selector), `reduced motion disables press transform for ${selector}`);
     }
+    assert.ok(!reduced.includes('.sheet[open]'), 'sheet reduced-motion fades live in chrome-motion.css');
+    assert.ok(!reduced.includes('.route-stage'), 'route reduced-motion fade lives in chrome-motion.css');
 
-    // Opacity-only fades replace slides; no transform-based movement remains.
-    assert.ok(!reduced.includes('translateX('), 'no horizontal slide under reduced motion');
-    assert.ok(!reduced.includes('scale('), 'no scale under reduced motion');
+    // chrome-motion.css swaps every slide/scale for an opacity-only fade <= 150ms.
+    const chromeReduced = cssBlock(chromeCss, '@media (prefers-reduced-motion: reduce)');
+    assert.match(chromeReduced, /\.route-stage\s*\{\s*animation:\s*none\s*!important;/);
     assert.match(
-      reduced,
-      /\.route-stage\s*\{\s*animation:\s*fade-in\s+var\(--duration-hover\)\s+var\(--ease-out-quart\)\s+both\s*!important/
+      chromeReduced,
+      /\.route-enter \.route-stage\s*\{\s*animation:\s*route-chrome-fade (\d+)ms linear backwards !important;/
     );
-    assert.match(reduced, /\.skeleton-line\s*\{\s*animation:\s*none\s*!important/);
-    assert.ok(!reduced.includes('week-enter-next'), 'obsolete week slide selectors removed');
-  });
-});
-
-describe('week transition helpers', () => {
-  it('maps next week to an entrance from the right and previous week from the left', () => {
-    assert.ok(WEEK_ENTER_DISTANCE_PX >= 16 && WEEK_ENTER_DISTANCE_PX <= 20);
-    assert.ok(WEEK_ENTER_OPACITY_FROM >= 0.7 && WEEK_ENTER_OPACITY_FROM < 1);
-
-    const next = weekEnterKeyframes(1);
-    assert.equal(next.length, 2);
-    assert.deepEqual(next[0], {
-      opacity: WEEK_ENTER_OPACITY_FROM,
-      transform: `translate3d(${WEEK_ENTER_DISTANCE_PX}px, 0, 0)`,
-    });
-    assert.deepEqual(next[1], { opacity: 1, transform: 'translate3d(0, 0, 0)' });
-
-    const prev = weekEnterKeyframes(-1);
-    assert.deepEqual(prev[0], {
-      opacity: WEEK_ENTER_OPACITY_FROM,
-      transform: `translate3d(-${WEEK_ENTER_DISTANCE_PX}px, 0, 0)`,
-    });
-    assert.deepEqual(prev[1], { opacity: 1, transform: 'translate3d(0, 0, 0)' });
-  });
-
-  it('drops every transform under reduced motion (opacity-only fade)', () => {
-    for (const direction of [1, -1]) {
-      const frames = weekEnterKeyframes(direction, true);
-      assert.deepEqual(frames, [{ opacity: 0 }, { opacity: 1 }]);
-      for (const frame of frames) {
-        assert.ok(!('transform' in frame), 'reduced motion must not slide');
-      }
-    }
-  });
-
-  it('parses CSS time tokens into milliseconds', () => {
-    assert.equal(parseCssTimeMs('0.35s'), 350);
-    assert.equal(parseCssTimeMs(' 200ms '), 200);
-    assert.equal(parseCssTimeMs('.2s'), 200);
-    assert.equal(parseCssTimeMs('0s'), null);
-    assert.equal(parseCssTimeMs('-1s'), null);
-    assert.equal(parseCssTimeMs('fast'), null);
-    assert.equal(parseCssTimeMs(''), null);
-  });
-
-  it('resolves spring and fade timings from CSS tokens with safe fallbacks', () => {
-    const tokens = {
-      '--spring-snappy': 'linear(0, 1)',
-      '--spring-snappy-duration': '0.35s',
-      '--duration-hover': '0.2s',
-      '--ease-out-quart': 'cubic-bezier(.165,.84,.44,1)',
-    };
-    assert.deepEqual(resolveWeekEnterTiming((name) => tokens[name] ?? ''), {
-      durationMs: 350,
-      easing: 'linear(0, 1)',
-      reducedDurationMs: 200,
-      reducedEasing: 'cubic-bezier(.165,.84,.44,1)',
-    });
-
-    const partial = resolveWeekEnterTiming((name) => (name === '--spring-snappy-duration' ? '0.28s' : ''));
-    assert.equal(partial.durationMs, 280);
-    assert.equal(partial.easing, WEEK_ENTER_TIMING_FALLBACK.easing);
-    assert.equal(partial.reducedDurationMs, WEEK_ENTER_TIMING_FALLBACK.reducedDurationMs);
-
-    assert.deepEqual(resolveWeekEnterTiming(() => ''), WEEK_ENTER_TIMING_FALLBACK);
-    assert.deepEqual(
-      resolveWeekEnterTiming(() => {
-        throw new Error('blocked');
-      }),
-      WEEK_ENTER_TIMING_FALLBACK
+    assert.match(
+      chromeReduced,
+      /\.sheet\[open\],\s*\.sheet\[open\]::backdrop\s*\{\s*animation:\s*sheet-backdrop-in (\d+)ms linear both !important;/
     );
+    assert.match(
+      chromeReduced,
+      /\.sheet\.is-closing,\s*\.sheet\[open\]\.is-closing,\s*\.sheet\.is-closing::backdrop\s*\{\s*animation:\s*sheet-backdrop-out (\d+)ms linear both !important;/
+    );
+    assert.match(
+      chromeReduced,
+      /\.toast\s*\{\s*animation:\s*toast-chrome-fade 140ms linear both !important;/
+    );
+    const durations = [...chromeReduced.matchAll(/(?:fade|backdrop-(?:in|out)|chrome-fade)\s+(\d+)ms/g)].map((m) => Number(m[1]));
+    assert.ok(durations.length >= 4);
+    for (const ms of durations) assert.ok(ms > 0 && ms <= 150, `reduced fade ${ms}ms <= 150ms`);
+    assert.ok(!appCss.includes('week-enter-next'), 'obsolete week slide selectors removed');
   });
 });
 
@@ -358,6 +391,8 @@ describe('motion helpers', () => {
 
   it('exports the sheet exit delay used by the CSS (0.2s + frame buffer)', () => {
     assert.equal(SHEET_EXIT_MS, 220);
+    assert.equal(SHEET_REDUCED_FADE_OUT_MS, 120);
+    assert.equal(SHEET_REDUCED_EXIT_MS, SHEET_REDUCED_FADE_OUT_MS + 20);
   });
 
   it('defaults to full motion when matchMedia is unavailable (SSR/Node)', () => {
@@ -365,7 +400,7 @@ describe('motion helpers', () => {
     assert.equal(sheetExitDelay(), SHEET_EXIT_MS);
   });
 
-  it('honours prefers-reduced-motion and closes without waiting', () => {
+  it('honours prefers-reduced-motion and waits only for the short fade', () => {
     globalThis.window = {
       matchMedia: (query) => {
         assert.equal(query, '(prefers-reduced-motion: reduce)');
@@ -373,7 +408,10 @@ describe('motion helpers', () => {
       },
     };
     assert.equal(prefersReducedMotion(), true);
-    assert.equal(sheetExitDelay(), 0);
+    // The reduced-motion close is an opacity cross-fade (120ms); unmounting at
+    // 0ms would skip it entirely, so the dialog stays for the fade + a frame.
+    assert.equal(sheetExitDelay(), SHEET_REDUCED_EXIT_MS);
+    assert.ok(sheetExitDelay() < SHEET_EXIT_MS);
   });
 
   it('falls back safely when matchMedia throws', () => {
@@ -399,7 +437,7 @@ describe('component motion wiring (source regression)', () => {
   const weekGridSource = readFileSync(resolve(REPO_ROOT, 'web/src/components/WeekGrid.tsx'), 'utf8');
 
   it('keeps the sheet mounted until its exit animation finishes', () => {
-    assert.match(sheetSource, /import\s*\{\s*sheetExitDelay\s*\}\s*from\s*['"]\.\.\/lib\/motion['"]/);
+    assert.match(sheetSource, /import\s*\{[^}]*\bsheetExitDelay\b[^}]*\}\s*from\s*['"]\.\.\/lib\/motion['"]/);
     assert.match(sheetSource, /closeRequested\s*=\s*useRef\(false\)/);
     assert.match(sheetSource, /closeTimer\s*=\s*useRef<ReturnType<typeof setTimeout> \| null>\(null\)/);
     assert.match(sheetSource, /if \(closeRequested\.current\) return;/);
@@ -414,7 +452,9 @@ describe('component motion wiring (source regression)', () => {
     assert.match(requestClose, /setTimeout\(\(\) => \{[\s\S]*?onClose\(\);[\s\S]*?\}, delay\)/);
 
     assert.match(sheetSource, /clearTimeout\(closeTimer\.current\)/);
-    assert.match(sheetSource, /className=\{`sheet glass\$\{closing \? ' is-closing' : ''\}`\}/);
+    assert.match(sheetSource, /const dragDismissing = closing && dragDismiss\.current;/);
+    assert.match(sheetSource, /closing && 'is-closing'/);
+    assert.match(sheetSource, /className=\{sheetClass\}/);
   });
 
   it('routes every close affordance through the guarded requestClose', () => {
@@ -447,6 +487,20 @@ describe('component motion wiring (source regression)', () => {
     assert.match(timetableSource, /onSwipeWeek=\{\(delta\) => \{ goToWeek\(\(week \?\? current \?\? 1\) \+ delta, delta\); \}\}/);
   });
 
+  it('only pre-selects the default inspector slot on desktop', () => {
+    const effect = timetableSource.slice(
+      timetableSource.indexOf('if (!now || week !== null) return;'),
+      timetableSource.indexOf('const goToWeek')
+    );
+    assert.match(effect, /const isDesktop = typeof window !== 'undefined' && window\.matchMedia\('\(min-width: 900px\)'\)\.matches;/);
+    assert.match(effect, /if \(isDesktop\) \{/);
+    assert.match(effect, /setInspector\(\{ kind: 'slot', slot: \{ week: initialWeek, day: initialDay, period: 1 \} \}\);/);
+    assert.ok(
+      effect.indexOf('if (isDesktop)') < effect.indexOf('setInspector('),
+      'mobile leaves the inspector null so no invisible cell is selected'
+    );
+  });
+
   it('keeps "back to current week" inside the toolbar slot without shifting layout', () => {
     assert.ok(!timetableSource.includes('back-to-week'), 'no standalone back-to-week link below the nav');
     assert.ok(!appCss.includes('.back-to-week'), 'no standalone back-to-week CSS');
@@ -472,7 +526,7 @@ describe('component motion wiring (source regression)', () => {
     assert.ok(centerLabelAt > prevAt && centerLabelAt < nextAt, 'current label sits between the arrows');
   });
 
-  it('keeps the week table DOM stable on one persistent stage wrapper', () => {
+  it('renders a three-slot keyed track with inert offscreen pages', () => {
     assert.match(weekGridSource, /enterDirection\?: -1 \| 0 \| 1;/);
     assert.match(weekGridSource, /motionToken\?: number;/);
     assert.match(weekGridSource, /enterDirection = 0/);
@@ -480,94 +534,132 @@ describe('component motion wiring (source regression)', () => {
     assert.ok(!weekGridSource.includes('motionKey'), 'no keyed remount prop');
     assert.ok(!weekGridSource.includes('week-enter-next'));
     assert.ok(!weekGridSource.includes('week-enter-prev'));
-    assert.match(weekGridSource, /const stageRef = useRef<HTMLDivElement \| null>\(null\);/);
+    assert.ok(!weekGridSource.includes('week-stage'), 'the persistent stage is replaced by the 3-slot track');
 
-    // The persistent stage wraps only the table; it is never keyed or conditionally remounted.
-    assert.match(weekGridSource, /<div ref=\{stageRef\} className="week-stage">\s*<table className="week-table">/);
+    assert.match(weekGridSource, /const trackRef = useRef<HTMLDivElement \| null>\(null\);/);
+    assert.match(weekGridSource, /const slots: readonly \(number \| null\)\[\] = \[prevWeek, week, nextWeek\];/);
+    assert.match(weekGridSource, /<div ref=\{trackRef\} className="week-track">/);
+    assert.match(weekGridSource, /key=\{pageWeek\}/, 'pages are keyed by week number');
     assert.equal((weekGridSource.match(/<table className="week-table">/g) ?? []).length, 1);
-    assert.doesNotMatch(weekGridSource, /<div[^>]*\bkey=/);
-
-    // The animated stage wraps only the table; the touch surface and its
-    // accessibility hints remain outside and unchanged.
-    assert.match(weekGridSource, /className="week glass"/);
-    assert.match(weekGridSource, /onTouchStart=\{onTouchStart\}/);
-    assert.match(weekGridSource, /onTouchEnd=\{onTouchEnd\}/);
-    assert.match(weekGridSource, /onTouchCancel=\{onTouchCancel\}/);
-    assert.match(weekGridSource, /<table className="week-table">/);
     assert.match(weekGridSource, /<caption className="visually-hidden">\{`第 \$\{week\} 週課表`\}<\/caption>/);
-    assert.match(weekGridSource, /swipeWeekDelta\(/);
     assert.match(weekGridSource, /aria-pressed=\{isSelected \|\| undefined\}/);
     assert.match(weekGridSource, /'左右滑動可切換上一週或下一週'/);
+
+    // Only the centre page is interactive; neighbours are hidden and inert.
+    assert.match(weekGridSource, /aria-hidden=\{active \? undefined : true\} inert=\{active \? undefined : true\}/);
+    assert.match(weekGridSource, /className="week-page is-empty"\s*aria-hidden="true"\s*inert/);
+    assert.match(weekGridSource, /selected=\{pageWeek === week \? selected : null\}/);
+    assert.match(weekGridSource, /active=\{pageWeek === week\}/);
+
+    // The outer glass surface stays the pointer viewport.
+    assert.match(weekGridSource, /className="week glass"/);
+    assert.match(weekGridSource, /onOpen=\{openSlot\}/);
   });
 
-  it('restarts the stage animation per change, cancels the previous run and leaves no stale motion', () => {
+  it('tracks the pointer 1:1 and settles with a small rAF spring', () => {
     assert.match(weekGridSource, /import\s*\{\s*useEffect,\s*useLayoutEffect,\s*useRef\s*\}\s*from\s*'react'/);
     assert.match(
       weekGridSource,
       /const useIsomorphicLayoutEffect = typeof window !== 'undefined' \? useLayoutEffect : useEffect;/
     );
-    assert.match(weekGridSource, /const activeAnimation = useRef<Animation \| null>\(null\);/);
-    assert.match(weekGridSource, /const lastToken = useRef\(motionToken\);/);
-    assert.match(weekGridSource, /\}, \[enterDirection, motionToken\]\);/);
+    assert.match(weekGridSource, /const viewportRef = useRef<HTMLDivElement \| null>\(null\);/);
+    assert.match(weekGridSource, /const offsetRef = useRef\(0\);/);
+    assert.match(weekGridSource, /const velocityRef = useRef\(0\);/);
+    assert.ok(!weekGridSource.includes('useState'), 'pointer frames never trigger a React render');
 
-    const effectStart = weekGridSource.indexOf('useIsomorphicLayoutEffect(() => {');
-    const effectEnd = weekGridSource.indexOf('}, [enterDirection, motionToken]);');
+    // Pointer wiring on the viewport only.
+    assert.match(weekGridSource, /onPointerDown=\{onPointerDown\}/);
+    assert.match(weekGridSource, /onPointerMove=\{onPointerMove\}/);
+    assert.match(weekGridSource, /onPointerUp=\{onPointerUp\}/);
+    assert.match(weekGridSource, /onPointerCancel=\{onPointerCancel\}/);
+    assert.equal(weekGridSource.match(/onPointerDown=/g)?.length, 1);
+    assert.match(weekGridSource, /touchAction:\s*'pan-y pinch-zoom'/);
+    assert.match(weekGridSource, /if \(!e\.isPrimary\) return;/);
+    assert.match(weekGridSource, /if \(pointerIdRef\.current !== null\) return;/);
+
+    // Intent lock + capture happen once, after ~9px of horizontal travel.
+    assert.match(weekGridSource, /resolveGestureIntent\(dx, dy\)/);
+    assert.match(weekGridSource, /setPointerCapture\(e\.pointerId\)/);
+    assert.match(weekGridSource, /viewportRef\.current\?\.classList\.add\('is-dragging'\)/);
+    assert.match(weekGridSource, /resistOffset\(raw, widthRef\.current, drag\.hasPrev, drag\.hasNext\)/);
+    assert.match(weekGridSource, /track\.style\.transform = `translate3d\(\$\{-width \+ visual\}px, 0, 0\)`/);
+
+    // Measurement gates every animation until the viewport has width.
+    assert.match(weekGridSource, /viewport\.getBoundingClientRect\(\)\.width/);
+    assert.match(weekGridSource, /new ResizeObserver\(measure\)/);
+    assert.match(weekGridSource, /observer\.observe\(viewport\)/);
+    assert.match(weekGridSource, /if \(!track \|\| width <= 0\) return;/);
+
+    // Release: velocity projection → decide → spring, commit once on settle.
+    assert.match(weekGridSource, /addVelocitySample\(drag\.samples, \{ x: e\.clientX, t: nowMs\(\) \}\)/);
+    assert.match(weekGridSource, /pointerVelocity\(drag\.samples\)/);
+    assert.match(weekGridSource, /decideRelease\(\{/);
+    assert.match(weekGridSource, /stepSpring\(/);
+    assert.match(
+      weekGridSource,
+      /velocityRef\.current = Number\.isFinite\(initialVelocity\) \? initialVelocity : 0;/,
+      'release velocity is handed to the spring'
+    );
+    assert.match(weekGridSource, /requestAnimationFrame\(tick\)/);
+    assert.match(weekGridSource, /cancelAnimationFrame\(rafRef\.current\)/);
+    assert.match(weekGridSource, /pendingSwipeRef\.current = \{ direction, week: drag\.startWeek \+ direction \};/);
+    assert.match(weekGridSource, /callback\(direction\);/);
+    assert.match(weekGridSource, /onSwipeRef\.current = onSwipeWeek;/);
+  });
+
+  it('recenters after a committed swipe and keeps rapid taps continuous', () => {
+    assert.match(weekGridSource, /const lastTokenRef = useRef\(motionToken\);/);
+    assert.match(weekGridSource, /const prevWeekRef = useRef\(week\);/);
+    assert.match(weekGridSource, /const pendingSwipeRef = useRef<PendingSwipe \| null>\(null\);/);
+    assert.match(weekGridSource, /\}, \[week, motionToken, enterDirection\]\);/);
+
+    const effectStart = weekGridSource.indexOf('// Recenter after a committed swipe');
+    const effectEnd = weekGridSource.indexOf('}, [week, motionToken, enterDirection]);');
     assert.ok(effectStart >= 0 && effectEnd > effectStart);
     const effect = weekGridSource.slice(effectStart, effectEnd);
 
-    const tokenGuardAt = effect.indexOf('if (motionToken === lastToken.current) return;');
-    const directionGuardAt = effect.indexOf('if (enterDirection !== 1 && enterDirection !== -1) return;');
-    const animateAt = effect.indexOf('stage.animate(keyframes,');
-    assert.ok(tokenGuardAt >= 0, 'unchanged token is a no-op');
-    assert.ok(directionGuardAt > tokenGuardAt, 'neutral direction never animates');
-    assert.ok(animateAt > directionGuardAt, 'guards run before the WAAPI call');
-    assert.match(effect, /lastToken\.current = motionToken;/);
-    assert.match(effect, /activeAnimation\.current = animation;/);
-    assert.match(effect, /animation\.onfinish = cleanup;/);
-    assert.match(effect, /animation\.oncancel = cleanup;/);
-    assert.match(effect, /stage\.classList\.add\('is-switching'\);/);
-    assert.match(effect, /stage\.classList\.remove\('is-switching'\);/);
-    assert.match(effect, /fill: 'none'/, 'no fill mode leaves no stale transform/opacity');
-
-    const cleanupAt = effect.indexOf('return () => {');
-    assert.ok(cleanupAt > animateAt, 'effect cleanup is registered');
-    const cleanupBlock = effect.slice(cleanupAt);
-    assert.match(cleanupBlock, /animation\.cancel\(\);/);
-    assert.match(cleanupBlock, /cleanup\(\);/);
-  });
-
-  it('uses the shared spring tokens and drops transforms for reduced motion', () => {
+    assert.match(effect, /const tokenChanged = motionToken !== lastTokenRef\.current;/);
+    assert.match(effect, /const weekChanged = week !== previousWeek;/);
+    assert.match(effect, /if \(!weekChanged && !tokenChanged\) return;/, 'initial mount is a no-op');
     assert.match(
-      weekGridSource,
-      /import\s*\{\s*prefersReducedMotion,\s*resolveWeekEnterTiming,\s*weekEnterKeyframes\s*\}\s*from\s*'\.\.\/lib\/motion'/
+      effect,
+      /if \(pending && weekChanged && week === pending\.week && week - previousWeek === pending\.direction\)/,
+      'a committed swipe recenters instead of replaying the slide'
     );
-    const effect = weekGridSource.slice(
-      weekGridSource.indexOf('useIsomorphicLayoutEffect(() => {'),
-      weekGridSource.indexOf('}, [enterDirection, motionToken]);')
-    );
-    assert.match(effect, /const reduced = prefersReducedMotion\(\);/);
-    assert.match(effect, /resolveWeekEnterTiming\(\(name\) => computed\?\.getPropertyValue\(name\) \?\? ''\)/);
-    assert.match(effect, /const keyframes = weekEnterKeyframes\(enterDirection, reduced\);/);
-    assert.match(effect, /const duration = reduced \? timing\.reducedDurationMs : timing\.durationMs;/);
-    assert.match(effect, /const easing = reduced \? timing\.reducedEasing : timing\.easing;/);
-    assert.match(effect, /stage\.animate\(keyframes, \{ duration, easing, fill: 'none' \}\)/);
-    assert.match(effect, /catch \{[\s\S]*?stage\.animate\(keyframes, \{ duration, easing: 'ease-out', fill: 'none' \}\)/, 'older WebKit easing fallback');
+    assert.match(effect, /pendingSwipeRef\.current = null;[\s\S]*?offsetRef\.current = 0;/, 'recenter to 0 before paint');
+    assert.match(effect, /resolveEnterStart\(previousOffset, previousWeek, week, enterDirection, widthRef\.current\)/);
+    assert.match(effect, /startSpring\(0, carryVelocity\);/);
+    assert.match(effect, /const carryVelocity = Math\.abs\(week - previousWeek\) === 1 \? previousVelocity : 0;/);
+    assert.match(effect, /Math\.abs\(week - previousWeek\) !== 1/, 'multi-week jumps never slide an unrelated page');
+    assert.match(effect, /centerPage\.animate\(/);
+    assert.ok(effect.indexOf('offsetRef.current = 0') < effect.indexOf('startSpring(0, carryVelocity)'));
   });
 
-  it('does not animate the initial week load', () => {
-    assert.ok(
-      timetableSource.includes('{ direction: 0, token: 0 }'),
-      'initial direction is neutral'
+  it('drops translation, drag tracking and springs under reduced motion', () => {
+    assert.match(weekGridSource, /import\s*\{\s*prefersReducedMotion\s*\}\s*from\s*'\.\.\/lib\/motion'/);
+    assert.ok(!weekGridSource.includes('weekEnterKeyframes'));
+    assert.ok(!weekGridSource.includes('resolveWeekEnterTiming'));
+    assert.ok(!weekGridSource.includes('stage.animate('), 'no WAAPI keyframe animation');
+
+    const down = weekGridSource.slice(
+      weekGridSource.indexOf('const onPointerDown'),
+      weekGridSource.indexOf('const onPointerMove')
     );
-    assert.ok(weekGridSource.includes('enterDirection = 0'), 'WeekGrid defaults to no direction');
-    assert.ok(weekGridSource.includes('const lastToken = useRef(motionToken);'), 'mounted token is adopted without animating');
+    assert.match(down, /if \(prefersReducedMotion\(\)\) return;/);
+
     const effect = weekGridSource.slice(
-      weekGridSource.indexOf('useIsomorphicLayoutEffect(() => {'),
-      weekGridSource.indexOf('}, [enterDirection, motionToken]);')
+      weekGridSource.indexOf('// Recenter after a committed swipe'),
+      weekGridSource.indexOf('}, [week, motionToken, enterDirection]);')
+    );
+    assert.match(effect, /if \(\(enterDirection !== 1 && enterDirection !== -1\) \|\| prefersReducedMotion\(\)\)/);
+    assert.match(effect, /offsetRef\.current = 0;[\s\S]*?applyTransform\(0\);/, 'week switch is instant');
+    assert.ok(
+      effect.indexOf('prefersReducedMotion()') < effect.indexOf('WEEK_JUMP_MS'),
+      'the jump fade is skipped before reduced motion can reach it'
     );
     assert.ok(
-      effect.indexOf('if (motionToken === lastToken.current) return;') < effect.indexOf('stage.animate('),
-      'initial/unchanged token returns before animating'
+      !weekGridSource.slice(weekGridSource.indexOf('const onPointerDown')).includes('opacity'),
+      'no opacity fade during a drag'
     );
   });
 });

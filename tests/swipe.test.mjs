@@ -55,41 +55,74 @@ describe('swipeWeekDelta', () => {
   });
 });
 
-describe('WeekGrid swipe wiring (source regression)', () => {
+describe('WeekGrid pager wiring (source regression)', () => {
   const source = readFileSync(
     resolve(REPO_ROOT, 'web/src/components/WeekGrid.tsx'),
     'utf8'
   );
 
-  it('imports and uses the shared swipe helper', () => {
-    assert.match(source, /import\s*\{[^}]*swipeWeekDelta[^}]*\}\s*from\s*['"]\.\.\/lib\/swipe['"]/);
-    assert.match(source, /swipeWeekDelta\(/);
-  });
-
-  it('declares the onSwipeWeek callback prop', () => {
-    assert.match(source, /onSwipeWeek\??\s*:\s*\(delta:\s*-1 \| 1\)\s*=>\s*void/);
-    assert.match(source, /onSwipeWeek\?\.\(delta\)/);
-  });
-
-  it('tracks touchstart/touchend on the outer week container only', () => {
+  it('drives the pager from pointer events on the viewport only', () => {
     assert.match(source, /className="week glass"/);
-    assert.match(source, /onTouchStart=\{onTouchStart\}/);
-    assert.match(source, /onTouchEnd=\{onTouchEnd\}/);
-    assert.match(source, /onTouchCancel=\{onTouchCancel\}/);
+    assert.match(source, /onPointerDown=\{onPointerDown\}/);
+    assert.match(source, /onPointerMove=\{onPointerMove\}/);
+    assert.match(source, /onPointerUp=\{onPointerUp\}/);
+    assert.match(source, /onPointerCancel=\{onPointerCancel\}/);
     assert.match(source, /touchAction:\s*'pan-y pinch-zoom'/);
-    // Ignore multi-touch gestures.
-    assert.match(source, /e\.touches\.length !== 1/);
-    // Only one set of handlers, on the outer container.
-    assert.equal(source.match(/onTouchStart=/g)?.length, 1);
-    assert.equal(source.match(/onTouchEnd=/g)?.length, 1);
+    // Only one set of handlers, on the outer viewport.
+    assert.equal(source.match(/onPointerDown=/g)?.length, 1);
+    assert.equal(source.match(/onPointerMove=/g)?.length, 1);
+    assert.equal(source.match(/onPointerUp=/g)?.length, 1);
+    // Touch-event wiring is gone; the pure swipe helper tests stay in place.
+    assert.ok(!source.includes('onTouchStart'));
   });
 
-  it('suppresses the synthetic click after a swipe but keeps normal taps', () => {
+  it('declares the onSwipeWeek callback prop and commits through it once', () => {
+    assert.match(source, /onSwipeWeek\??\s*:\s*\(delta:\s*-1 \| 1\)\s*=>\s*void/);
+    assert.match(source, /onSwipeRef\.current = onSwipeWeek;/);
+    assert.match(source, /callback\(direction\);/);
+  });
+
+  it('locks horizontal intent, captures the pointer and ignores extra pointers', () => {
+    assert.match(source, /if \(!e\.isPrimary\) return;/);
+    assert.match(source, /if \(pointerIdRef\.current !== null\) return;/);
+    assert.match(source, /resolveGestureIntent\(dx, dy\)/);
+    assert.match(source, /drag\.intent = 'horizontal'/);
+    assert.match(source, /drag\.intent = 'vertical'/);
+    assert.match(source, /setPointerCapture\(e\.pointerId\)/);
+    assert.match(source, /releasePointerCapture\(pointerId\)/);
+
+    const down = source.slice(source.indexOf('const onPointerDown'), source.indexOf('const onPointerMove'));
+    assert.match(down, /const startOffset = offsetRef\.current;/, 'interruption grabs the live offset');
+    assert.match(down, /const grabVelocity = velocityRef\.current;/, 'interruption grabs the live velocity');
+    assert.match(down, /cancelSpring\(\);/, 'a new grab cancels the running spring');
+  });
+
+  it('abandons a vertical scroll on pointercancel without changing week', () => {
+    const cancel = source.slice(
+      source.indexOf('const onPointerCancel'),
+      source.indexOf('const onLostPointerCapture')
+    );
+    assert.ok(cancel.length > 0);
+    assert.match(cancel, /releasePointer\(drag, e\.pointerId\)/);
+    assert.match(cancel, /startSpring\(0, 0\)/);
+    assert.doesNotMatch(cancel, /onSwipe/, 'cancel never commits a week change');
+    assert.doesNotMatch(cancel, /decideRelease/, 'cancel never runs release projection');
+  });
+
+  it('suppresses only the synthetic click after a drag and clears on the next pointerdown', () => {
     assert.match(source, /suppressClick\s*=\s*useRef\(false\)/);
     assert.match(source, /suppressClick\.current\s*=\s*true/);
     assert.match(source, /if \(suppressClick\.current\)/);
     assert.match(source, /suppressClick\.current\s*=\s*false/);
-    assert.match(source, /onClick=\{\(\) => openSlot\(c\.day, period\)\}/);
+    assert.match(source, /clearClickSuppression\(\)/);
+    assert.match(source, /onClick=\{\(\) => onOpen\(c\.day, period\)\}/);
+
+    const down = source.slice(source.indexOf('const onPointerDown'), source.indexOf('const onPointerMove'));
+    assert.ok(
+      down.indexOf('clearClickSuppression()') >= 0,
+      'a new gesture clears the previous swipe suppression so the next tap works'
+    );
+
     // Normal tap path still calls onOpen.
     assert.match(source, /onOpen\(day, period\)/);
   });

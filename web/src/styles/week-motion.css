@@ -1,0 +1,62 @@
+/* Week pager motion (owned by the week interaction workstream).
+   Loaded after app.css so its rules win at equal specificity.
+
+   The viewport `.week.glass` stays static; the frosted surface lives on its
+   ::before layer. Only `.week-track` translates, driven directly by rAF or the
+   pointer handlers (see WeekGrid.tsx + lib/weekPager.ts), never by a React
+   state update and never with an opacity fade. */
+
+.week {
+  touch-action: pan-y pinch-zoom;
+}
+
+.week-track {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+  /* Pre-measure fallback: -100% of the track (= one viewport) shows the centre
+     slot. Once measured, WeekGrid writes translate3d(-width + offset px, 0, 0). */
+  transform: translate3d(-100%, 0, 0);
+  will-change: auto;
+}
+
+.week-track > .week-page {
+  flex: 0 0 100%;
+  width: 100%;
+  min-width: 0;
+}
+
+.week-page.is-empty {
+  visibility: hidden;
+}
+
+.week-page[aria-hidden='true'] {
+  pointer-events: none;
+}
+
+/* Promote only while the finger or the spring is actually moving the track. */
+.week.is-dragging .week-track,
+.week.is-settling .week-track {
+  will-change: transform;
+}
+
+.week.is-dragging {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Reduced motion: the JS pager skips drag tracking and springs; the CSS floor
+   guarantees no transition or will-change promotion can slip through. */
+@media (prefers-reduced-motion: reduce) {
+  .week-track,
+  .week.is-dragging .week-track,
+  .week.is-settling .week-track {
+    transition: none;
+    animation: none;
+    will-change: auto;
+  }
+}
