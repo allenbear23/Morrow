@@ -39,6 +39,7 @@ export function TimetableView() {
   const app = useApp();
   const now = useNow();
   const [week, setWeek] = useState<number | null>(null);
+  const [weekMotion, setWeekMotion] = useState<{ direction: -1 | 0 | 1; token: number }>({ direction: 0, token: 0 });
   const [inspector, setInspector] = useState<InspectorState>(null);
 
   useEffect(() => {
@@ -48,6 +49,14 @@ export function TimetableView() {
     setWeek(initialWeek);
     setInspector({ kind: 'slot', slot: { week: initialWeek, day: initialDay, period: 1 } });
   }, [now, week]);
+
+  const goToWeek = (target: number, direction: -1 | 1) => {
+    if (week === null) return;
+    const next = clampWeek(target);
+    if (next === week) return;
+    setWeek(next);
+    setWeekMotion((motion) => ({ direction, token: motion.token + 1 }));
+  };
 
   const openSlotAt = (w: number, d: Day, period: Period) => {
     const slot: Slot = { week: w, day: d, period };
@@ -178,7 +187,7 @@ export function TimetableView() {
                 className="icon-button glass"
                 aria-label="上一週"
                 disabled={week === null || week <= 1}
-                onClick={() => setWeek((w) => clampWeek((w ?? 1) - 1))}
+                onClick={() => { if (week !== null) goToWeek(week - 1, -1); }}
               >
                 <Icon name="chevronLeft" />
               </button>
@@ -190,14 +199,18 @@ export function TimetableView() {
                 className="icon-button glass"
                 aria-label="下一週"
                 disabled={week === null || week >= TOTAL_WEEKS}
-                onClick={() => setWeek((w) => clampWeek((w ?? 1) + 1))}
+                onClick={() => { if (week !== null) goToWeek(week + 1, 1); }}
               >
                 <Icon name="chevronRight" />
               </button>
             </div>
 
             {week !== null && current !== null && week !== current && (
-              <button type="button" className="link-button back-to-week" onClick={() => setWeek(current)}>
+              <button
+                type="button"
+                className="link-button back-to-week"
+                onClick={() => { if (week !== null) goToWeek(current, current > week ? 1 : -1); }}
+              >
                 {backTargetLabel}
               </button>
             )}
@@ -210,8 +223,10 @@ export function TimetableView() {
                 now={now}
                 items={app.items}
                 selected={activeSlot && activeSlot.week === week ? { day: activeSlot.day, period: activeSlot.period } : null}
+                enterDirection={weekMotion.direction}
+                motionKey={weekMotion.token}
                 onOpen={openSlot}
-                onSwipeWeek={(delta) => setWeek((w) => clampWeek((w ?? current ?? 1) + delta))}
+                onSwipeWeek={(delta) => { goToWeek((week ?? current ?? 1) + delta, delta); }}
               />
             )}
 

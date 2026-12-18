@@ -167,13 +167,13 @@ body {
   height: 12px;
   border-radius: var(--radius-full);
   background: var(--glass-divider);
-  animation: pulse 1.6s var(--ease-in-out-quart) infinite alternate;
+  animation: pulse var(--duration-skeleton) var(--ease-in-out-quart) infinite alternate;
 }
 .skeleton-week { height: var(--week-grid-height); padding: 16px; display: grid; gap: 16px; align-content: start; }
 .skeleton-list { padding: 16px; display: grid; gap: 16px; }
 .skeleton-line.short { width: 40%; }
 .skeleton-line.mid { width: 70%; }
-@keyframes pulse { from { opacity: 1; } to { opacity: 0.4; } }
+@keyframes pulse { from { opacity: 1; } to { opacity: 0.55; } }
 
 /* Floating 4-tab mobile pill bar. */
 .tabbar {
@@ -326,7 +326,7 @@ code, pre.mono { font-family: var(--font-mono); }
   align-items: center;
   justify-content: center;
   gap: 8px;
-  transition: transform var(--duration-hover) var(--ease-out-quart), background var(--duration-hover) var(--ease-out-quart);
+  transition: transform var(--spring-press-duration) var(--spring-press), background var(--duration-hover) var(--ease-out-quart);
 }
 .button:active:not(:disabled) { transform: scale(0.975); }
 .button.primary { background: var(--button-clay-bg); color: var(--button-clay-fg); box-shadow: none; font-weight: 600; }
@@ -347,8 +347,9 @@ code, pre.mono { font-family: var(--font-mono); }
   text-decoration: none;
   display: grid;
   place-items: center;
+  transition: transform var(--spring-press-duration) var(--spring-press), background var(--duration-hover) var(--ease-out-quart);
 }
-.icon-button:active:not(:disabled) { background: var(--fill-selected); }
+.icon-button:active:not(:disabled) { background: var(--fill-selected); transform: scale(0.96); }
 .icon-button.small { width: 32px; height: 32px; }
 
 .link-button {
@@ -393,6 +394,7 @@ code, pre.mono { font-family: var(--font-mono); }
   text-align: left;
   text-decoration: none;
   color: inherit;
+  transition: background var(--duration-hover) var(--ease-out-quart), color var(--duration-hover) var(--ease-out-quart);
 }
 .row-main { display: grid; gap: 2px; min-width: 0; flex: 1; }
 .row-title { font-size: var(--subtitle-size); font-weight: 500; overflow-wrap: anywhere; }
@@ -452,6 +454,7 @@ code, pre.mono { font-family: var(--font-mono); }
   justify-content: center;
   gap: 4px;
   white-space: nowrap;
+  transition: background var(--duration-hover) var(--ease-out-quart), color var(--duration-hover) var(--ease-out-quart), box-shadow var(--duration-hover) var(--ease-out-quart);
 }
 .segmented > button .icon { width: 16px; height: 16px; }
 .segmented > [aria-selected="true"], .segmented > [aria-checked="true"] {
@@ -534,6 +537,11 @@ select.input { appearance: none; padding-right: 32px; }
 .inspector-desktop { display: none; }
 
 .week { border-radius: var(--radius-xl); overflow: hidden; }
+.week-stage { min-width: 0; }
+.week-stage.week-enter-next { animation: week-enter-next var(--spring-snappy-duration) var(--spring-snappy) both; }
+.week-stage.week-enter-prev { animation: week-enter-prev var(--spring-snappy-duration) var(--spring-snappy) both; }
+@keyframes week-enter-next { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes week-enter-prev { from { opacity: 0; transform: translateX(-18px); } to { opacity: 1; transform: translateX(0); } }
 .week-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .week-table th, .week-table td { padding: 0; text-align: center; vertical-align: middle; }
 .week-table thead th { height: var(--week-head-height); font-weight: 400; }
@@ -598,8 +606,19 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   overflow: hidden;
 }
 .sheet::backdrop { background: var(--backdrop); }
-.sheet[open] { animation: sheet-in var(--duration-slow) var(--ease-snap); }
-@keyframes sheet-in { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+.sheet[open] { animation: sheet-in var(--spring-smooth-duration) var(--spring-smooth) both; }
+.sheet.is-closing {
+  animation: sheet-out var(--duration-exit) var(--ease-out-quart) both;
+  pointer-events: none;
+}
+.sheet[open]::backdrop { animation: fade-in var(--duration-hover) var(--ease-out-quart) both; }
+.sheet.is-closing::backdrop { animation: fade-out var(--duration-exit) var(--ease-out-quart) both; }
+@keyframes sheet-in { from { transform: translateY(18px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+@keyframes sheet-out { from { transform: translateY(0); opacity: 1; } to { transform: translateY(18px); opacity: 0; } }
+@keyframes sheet-in-desktop { from { transform: scale(0.98); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes sheet-out-desktop { from { transform: scale(1); opacity: 1; } to { transform: scale(0.98); opacity: 0; } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes fade-out { from { opacity: 1; } to { opacity: 0; } }
 .sheet-inner { display: flex; flex-direction: column; max-height: var(--sheet-max-height); padding: 8px var(--page-margin) calc(24px + env(safe-area-inset-bottom)); }
 .sheet-grip { width: var(--grip-width); height: var(--grip-height); border-radius: var(--radius-full); background: var(--border-primary); margin: 0 auto 8px; flex: none; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; }
@@ -696,7 +715,9 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   border-radius: var(--radius-full);
   z-index: 30;
   font-size: var(--subtitle-size);
+  animation: toast-in var(--spring-smooth-duration) var(--spring-smooth) both;
 }
+@keyframes toast-in { from { opacity: 0; translate: 0 8px; } to { opacity: 1; translate: 0 0; } }
 .toast-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- Me tab ---------- */
@@ -978,6 +999,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
     border-radius: var(--radius-md);
     text-decoration: none;
     color: inherit;
+    transition: background var(--duration-hover) var(--ease-out-quart);
   }
   .sidebar-user:hover { background: var(--fill-hover); }
   .sidebar-avatar {
@@ -1049,6 +1071,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
     font-size: var(--subtitle-size);
     font-weight: 500;
     text-align: left;
+    transition: background var(--duration-hover) var(--ease-out-quart), color var(--duration-hover) var(--ease-out-quart), box-shadow var(--duration-hover) var(--ease-out-quart);
   }
   .admin-rail-btn:hover { background: var(--fill-hover); color: var(--text-primary); }
   .admin-rail-btn[aria-selected="true"] {
@@ -1066,6 +1089,9 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
     border-radius: var(--radius-2xl);
     max-height: 82dvh;
   }
+  /* Desktop dialog cross-fades and scales subtly instead of sliding from the bottom. */
+  .sheet[open] { animation-name: sheet-in-desktop; }
+  .sheet.is-closing { animation-name: sheet-out-desktop; }
   .sheet-grip { display: none; }
   .sheet-inner { padding: 20px; max-height: 82dvh; }
 
@@ -1087,5 +1113,31 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
     transition-duration: .01ms !important;
     scroll-behavior: auto !important;
   }
-  .button:active, .icon-button:active { transform: none; }
+
+  /* HIG: replace slides/scales with a short opacity-only fade (or none).
+     Do not override transform globally: .tabbar and .toast use it for centering. */
+  .sheet[open],
+  .sheet[open]::backdrop {
+    animation: fade-in var(--duration-hover) var(--ease-out-quart) both !important;
+  }
+  .sheet.is-closing,
+  .sheet[open].is-closing,
+  .sheet.is-closing::backdrop {
+    animation: fade-out var(--duration-exit) var(--ease-out-quart) both !important;
+  }
+  .week-stage { animation: none !important; }
+  .week-stage.week-enter-next,
+  .week-stage.week-enter-prev {
+    animation: fade-in var(--duration-hover) var(--ease-out-quart) both !important;
+  }
+  .toast {
+    animation: fade-in var(--duration-hover) var(--ease-out-quart) both !important;
+  }
+  .skeleton-line {
+    animation: none !important;
+  }
+  .button:active:not(:disabled),
+  .icon-button:active:not(:disabled) {
+    transform: none !important;
+  }
 }
