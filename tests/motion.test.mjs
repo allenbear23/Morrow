@@ -526,6 +526,21 @@ describe('component motion wiring (source regression)', () => {
     assert.ok(centerLabelAt > prevAt && centerLabelAt < nextAt, 'current label sits between the arrows');
   });
 
+  it('always keeps the today-duty card visible with an empty state', () => {
+    assert.ok(
+      !timetableSource.includes('app.duties === null || app.duties.length > 0'),
+      'the duty card must not disappear when today has no scheduled seats'
+    );
+    const cardStart = timetableSource.indexOf('<section className="highlight-card is-duty glass"');
+    const cardEnd = timetableSource.indexOf('</section>', cardStart);
+    assert.ok(cardStart >= 0 && cardEnd > cardStart);
+    const card = timetableSource.slice(cardStart, cardEnd);
+    assert.match(card, /app\.duties === null \? \(/);
+    assert.match(card, /app\.duties\.length === 0 \? \(/);
+    assert.match(card, /今天沒有排定的座號值日。/);
+    assert.match(card, /app\.duties\.map\(/);
+  });
+
   it('renders a three-slot keyed track with inert offscreen pages', () => {
     assert.match(weekGridSource, /enterDirection\?: -1 \| 0 \| 1;/);
     assert.match(weekGridSource, /motionToken\?: number;/);
