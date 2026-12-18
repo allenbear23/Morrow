@@ -7,6 +7,7 @@ import {
   UpdateSeatReminderRequestSchema,
 } from '../../../shared/contracts.ts';
 import { createRateLimiter, requireAdmin, type AppEnv } from '../security.ts';
+import { invalidateDutiesTodayCache } from '../services/edgeCache.ts';
 import {
   createSeatReminder,
   deleteSeatReminder,
@@ -63,6 +64,7 @@ export function createSeatReminderRoutes(): Hono<AppEnv> {
       anchor_week_start:
         typeof raw.anchor_week_start === 'string' ? raw.anchor_week_start : undefined,
     });
+    await invalidateDutiesTodayCache();
     return c.json({ success: true, data: created, message: '客製化座號提醒已成功建立！' });
   });
 
@@ -95,6 +97,9 @@ export function createSeatReminderRoutes(): Hono<AppEnv> {
       for (const r of applyParsed.data.reminders) {
         created.push(await createSeatReminder(c.env, r));
       }
+      if (created.length > 0) {
+        await invalidateDutiesTodayCache();
+      }
       const reminders = await getAllSeatReminders(c.env);
       return c.json({
         success: true,
@@ -110,6 +115,9 @@ export function createSeatReminderRoutes(): Hono<AppEnv> {
       const created = [];
       for (const r of planned) {
         created.push(await createSeatReminder(c.env, r));
+      }
+      if (created.length > 0) {
+        await invalidateDutiesTodayCache();
       }
       const reminders = await getAllSeatReminders(c.env);
       return c.json({
@@ -149,6 +157,7 @@ export function createSeatReminderRoutes(): Hono<AppEnv> {
       if (!updated) {
         return c.json({ success: false, error: '找不到指定的座號提醒項目', code: 'NOT_FOUND' }, 404);
       }
+      await invalidateDutiesTodayCache();
       return c.json({ success: true, data: updated, message: '客製化座號提醒已更新！' });
     } catch (err) {
       return c.json(
@@ -171,6 +180,7 @@ export function createSeatReminderRoutes(): Hono<AppEnv> {
     if (!deleted) {
       return c.json({ success: false, error: '找不到指定的座號提醒項目', code: 'NOT_FOUND' }, 404);
     }
+    await invalidateDutiesTodayCache();
     return c.json({ success: true, message: '座號提醒已刪除' });
   });
 
@@ -183,6 +193,7 @@ export function createSeatReminderRoutes(): Hono<AppEnv> {
     if (!updated) {
       return c.json({ success: false, error: '找不到指定的座號提醒項目', code: 'NOT_FOUND' }, 404);
     }
+    await invalidateDutiesTodayCache();
     return c.json({ success: true, data: updated, message: '已重設該提醒之進度紀錄' });
   });
 
@@ -203,6 +214,7 @@ export function createSeatReminderRoutes(): Hono<AppEnv> {
           404
         );
       }
+      await invalidateDutiesTodayCache();
       return c.json({
         success: true,
         data: updated,
@@ -245,6 +257,7 @@ export function createSeatReminderRoutes(): Hono<AppEnv> {
         dryRun: false,
         manualSeats,
       });
+      await invalidateDutiesTodayCache();
       return c.json({
         success: true,
         data: result,

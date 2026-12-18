@@ -26,7 +26,11 @@ import { useNow } from '../lib/useNow';
 type InspectorState = { kind: 'slot'; slot: Slot } | { kind: 'pick'; week: number } | null;
 
 function dutySummary(d: Duty): string {
-  if (d.summaryText) return d.summaryText;
+  // summaryText can carry the reminder title as a "標題：" prefix (e.g. "值日生：25 號");
+  // the row already prints the title in its own <strong>, so strip the duplicate.
+  const prefix = d.title ? `${d.title}：` : '';
+  const text = d.summaryText && prefix && d.summaryText.startsWith(prefix) ? d.summaryText.slice(prefix.length) : d.summaryText;
+  if (text) return text;
   if (d.assignedList.length > 0) {
     return d.assignedList
       .map((a) => a.label || (a.displayName ? `${a.seatNumber} 號 ${a.displayName}` : `${a.seatNumber} 號`))
@@ -39,15 +43,29 @@ export function TimetableView() {
   const app = useApp();
   const now = useNow();
   const [week, setWeek] = useState<number | null>(null);
+  const [weekMotion, setWeekMotion] = useState<{ direction: -1 | 0 | 1; token: number }>({ direction: 0, token: 0 });
   const [inspector, setInspector] = useState<InspectorState>(null);
 
   useEffect(() => {
     if (!now || week !== null) return;
     const initialWeek = clampWeek(homeWeek(now));
-    const initialDay = schoolDayOf(nextSchoolDay(now)) ?? 1;
     setWeek(initialWeek);
-    setInspector({ kind: 'slot', slot: { week: initialWeek, day: initialDay, period: 1 } });
+    // Only desktop shows the inline inspector; mobile opens a sheet, so it must
+    // not pre-select a cell that has no visible panel behind it.
+    const isDesktop = typeof window !== 'undefined' && window.matchMedia('(min-width: 900px)').matches;
+    if (isDesktop) {
+      const initialDay = schoolDayOf(nextSchoolDay(now)) ?? 1;
+      setInspector({ kind: 'slot', slot: { week: initialWeek, day: initialDay, period: 1 } });
+    }
   }, [now, week]);
+
+  const goToWeek = (target: number, direction: -1 | 1) => {
+    if (week === null) return;
+    const next = clampWeek(target);
+    if (next === week) return;
+    setWeek(next);
+    setWeekMotion((motion) => ({ direction, token: motion.token + 1 }));
+  };
 
   const openSlotAt = (w: number, d: Day, period: Period) => {
     const slot: Slot = { week: w, day: d, period };
@@ -149,26 +167,26 @@ export function TimetableView() {
                   </section>
                 )}
 
-                <section className="highlight-card is-duty glass" aria-label="今日值日">
-                  <span className="highlight-card-icon" aria-hidden="true">
-                    <Icon name="bell" />
-                  </span>
-                  <div className="highlight-card-body">
-                    <p className="highlight-card-title">{'今日值日提醒'}</p>
-                    {app.duties === null ? (
-                      <p className="highlight-card-sub">{'載入中…'}</p>
-                    ) : app.duties.length === 0 ? (
-                      <p className="highlight-card-sub">{'今天沒有排定的座號值日。'}</p>
-                    ) : (
-                      app.duties.map((d) => (
-                        <p key={d.reminderId} className="highlight-card-sub">
-                          <strong>{d.title}</strong>
-                          {`（${d.scheduleTime}）：${dutySummary(d)}`}
-                        </p>
-                      ))
-                    )}
-                  </div>
-                </section>
+                {(app.duties === null || app.duties.length > 0) && (
+                  <section className="highlight-card is-duty glass" aria-label="今日值日">
+                    <span className="highlight-card-icon" aria-hidden="true">
+                      <Icon name="bell" />
+                    </span>
+                    <div className="highlight-card-body">
+                      <p className="highlight-card-title">{'今日值日提醒'}</p>
+                      {app.duties === null ? (
+                        <p className="highlight-card-sub">{'載入中…'}</p>
+                      ) : (
+                        app.duties.map((d) => (
+                          <p key={d.reminderId} className="highlight-card-sub">
+                            <strong>{d.title}</strong>
+                            {`（${d.scheduleTime}）：${dutySummary(d)}`}
+                          </p>
+                        ))
+                      )}
+                    </div>
+                  </section>
+                )}
               </div>
             )}
 
@@ -178,29 +196,32 @@ export function TimetableView() {
                 className="icon-button glass"
                 aria-label="上一週"
                 disabled={week === null || week <= 1}
-                onClick={() => setWeek((w) => clampWeek((w ?? 1) - 1))}
+                onClick={() => { if (week !== null) goToWeek(week - 1, -1); }}
               >
                 <Icon name="chevronLeft" />
               </button>
-              <span className="week-label">
-                {week === null ? '\u00A0' : week === current ? '本週' : `第 ${week} 週`}
-              </span>
+              {week !== null && current !== null && week !== current ? (
+                <button
+                  type="button"
+                  className="week-return"
+                  aria-label={`${backTargetLabel}（第 ${current} 週）`}
+                  onClick={() => { if (week !== null && current !== null) goToWeek(current, current > week ? 1 : -1); }}
+                >
+                  {backTargetLabel}
+                </button>
+              ) : (
+                <span className="week-label">{week === null ? '\u00A0' : '本週'}</span>
+              )}
               <button
                 type="button"
                 className="icon-button glass"
                 aria-label="下一週"
                 disabled={week === null || week >= TOTAL_WEEKS}
-                onClick={() => setWeek((w) => clampWeek((w ?? 1) + 1))}
+                onClick={() => { if (week !== null) goToWeek(week + 1, 1); }}
               >
                 <Icon name="chevronRight" />
               </button>
             </div>
-
-            {week !== null && current !== null && week !== current && (
-              <button type="button" className="link-button back-to-week" onClick={() => setWeek(current)}>
-                {backTargetLabel}
-              </button>
-            )}
 
             {!ready || week === null || !now ? (
               <WeekSkeleton />
@@ -210,8 +231,10 @@ export function TimetableView() {
                 now={now}
                 items={app.items}
                 selected={activeSlot && activeSlot.week === week ? { day: activeSlot.day, period: activeSlot.period } : null}
+                enterDirection={weekMotion.direction}
+                motionToken={weekMotion.token}
                 onOpen={openSlot}
-                onSwipeWeek={(delta) => setWeek((w) => clampWeek((w ?? current ?? 1) + delta))}
+                onSwipeWeek={(delta) => { goToWeek((week ?? current ?? 1) + delta, delta); }}
               />
             )}
 

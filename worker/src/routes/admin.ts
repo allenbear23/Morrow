@@ -26,6 +26,10 @@ import {
   upsertLineGroup,
 } from '../db/repositories.ts';
 import { createRateLimiter, requireAdmin, type AppEnv } from '../security.ts';
+import {
+  invalidateDutiesTodayCache,
+  invalidatePublicConfigCache,
+} from '../services/edgeCache.ts';
 import { getGroupSummary, getLineQuotaInfo } from '../services/line.ts';
 import { buildTomorrowPreview, sendDailyReminder } from '../services/reminder.ts';
 import { parseJsonBody } from './validate.ts';
@@ -86,6 +90,8 @@ export function createAdminRoutes(): Hono<AppEnv> {
         400
       );
     }
+    // Display name / seat number changes are reflected in scheduled duty labels.
+    await invalidateDutiesTodayCache();
     const data = await listUsers(c.env);
     return c.json(ListUsersResponseSchema.parse({ success: true, data }));
   });
@@ -99,6 +105,7 @@ export function createAdminRoutes(): Hono<AppEnv> {
         400
       );
     }
+    await invalidateDutiesTodayCache();
     const data = await listUsers(c.env);
     return c.json(ListUsersResponseSchema.parse({ success: true, data }));
   });
@@ -238,6 +245,7 @@ export function createAdminRoutes(): Hono<AppEnv> {
     }
 
     await setSettingsBatch(c.env, batch);
+    await invalidatePublicConfigCache();
     return c.json({ success: true });
   });
 

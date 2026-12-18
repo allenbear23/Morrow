@@ -40,6 +40,7 @@ import {
   mightBeScheduleRelated,
   parseTasksWithGemini,
 } from '../services/aiParser.ts';
+import { invalidateTodosCache } from '../services/edgeCache.ts';
 import { buildTomorrowPreview } from '../services/reminder.ts';
 import { getScheduledDutiesForDate } from '../services/seatReminders.ts';
 import { addDaysToKey, dayOfWeekOfKey, getTaipeiNowParts } from '../../../shared/dates.ts';
@@ -323,6 +324,9 @@ async function processWebhookEvents(
             parsedResult,
             allTodos
           );
+          if (!delError && deletedCount > 0) {
+            await invalidateTodosCache();
+          }
           if (delError) {
             await sendLineReplyMessage(lineCred, evt.replyToken, {
               type: 'text',
@@ -361,6 +365,7 @@ async function processWebhookEvents(
             pictureUrl,
             seatNumber,
           });
+          await invalidateTodosCache();
 
           await sendLineReplyMessage(
             lineCred,
@@ -421,6 +426,7 @@ async function processWebhookEvents(
           pictureUrl: profile?.pictureUrl || '',
           seatNumber: null,
         });
+        await invalidateTodosCache();
         if (evt.replyToken) {
           await sendLineReplyMessage(
             lineCred,

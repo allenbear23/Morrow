@@ -68,6 +68,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [online, setOnline] = useState(true);
   const hadData = useRef(false);
   const autoLoginPrompted = useRef(false);
+  const wasOnline = useRef(true);
 
   const setUser = useCallback((u: User | null, admin?: boolean) => {
     setUserState(u);
@@ -185,7 +186,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [reloadItems, setUser]);
 
   useEffect(() => {
-    if (online) void reloadItems();
+    // The mount effect above already loads items once; only refetch when connectivity comes back.
+    if (online && !wasOnline.current) void reloadItems();
+    wasOnline.current = online;
   }, [online, reloadItems]);
 
   // Ask visitors to sign in once the session check settles and no one is signed in.

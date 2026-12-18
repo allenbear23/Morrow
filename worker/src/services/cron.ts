@@ -10,6 +10,7 @@ import {
   getSettings,
 } from '../db/repositories.ts';
 import { getAllSeatReminders, executeSeatReminder } from './seatReminders.ts';
+import { invalidateDutiesTodayCache } from './edgeCache.ts';
 import { sendDailyReminder } from './reminder.ts';
 import { getTaipeiNowParts, isHoliday, isWeekend } from '../../../shared/dates.ts';
 
@@ -112,6 +113,10 @@ export async function runScheduledCron(
     } catch {
       // Do not advance state on failed LINE push
     }
+  }
+  if (seatRemindersDispatched > 0) {
+    // Duty labels/schedules may have advanced; publish the new state to edge caches.
+    await invalidateDutiesTodayCache(taipei.dateKey);
   }
 
   // 3. Weekly retention cleanup (Friday 23:45 Asia/Taipei window)

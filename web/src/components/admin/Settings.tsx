@@ -321,11 +321,14 @@ function TomorrowPreview({ targetGroupId }: { targetGroupId?: string }) {
             {preview.duties.length > 0 && (
               <div className="flex-card-row">
                 <strong>{'值日提醒'}</strong>
-                {preview.duties.map((d) => (
-                  <span key={d.reminderId} className="hint">
-                    {`${d.title}：${d.summaryText}`}
-                  </span>
-                ))}
+                {preview.duties.map((d) => {
+                  const line = d.title && d.summaryText.startsWith(`${d.title}：`) ? d.summaryText : `${d.title}：${d.summaryText}`;
+                  return (
+                    <span key={d.reminderId} className="hint">
+                      {line}
+                    </span>
+                  );
+                })}
               </div>
             )}
             {preview.classes.length === 0 ? (

@@ -9,7 +9,7 @@
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
     "typecheck:web": "npm --prefix web run typecheck",
-    "test": "node --test tests/shared_school.test.mjs tests/shared_dates.test.mjs tests/shared_contracts.test.mjs tests/migrate_supabase.test.mjs tests/worker_security.test.mjs tests/worker_seat_reminders.test.mjs tests/worker_routes_and_cron.test.mjs tests/worker_secondary_bot.test.mjs tests/turnstile.test.mjs tests/swipe.test.mjs",
+    "test": "node --test tests/shared_school.test.mjs tests/shared_dates.test.mjs tests/shared_contracts.test.mjs tests/migrate_supabase.test.mjs tests/worker_security.test.mjs tests/worker_seat_reminders.test.mjs tests/worker_routes_and_cron.test.mjs tests/worker_secondary_bot.test.mjs tests/turnstile.test.mjs tests/swipe.test.mjs tests/week_pager.test.mjs tests/motion.test.mjs tests/chrome_motion.test.mjs tests/worker_edge_cache.test.mjs",
     "check:deps": "node scripts/check-deps.mjs",
     "check:bundle": "node scripts/check-bundle.mjs",
     "build:web": "npm --prefix web run build",
