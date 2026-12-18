@@ -11,6 +11,16 @@ import {
 import { formatDateKey, getTaipeiNowParts, isValidDateKey } from '../../../shared/dates.ts';
 import { getAllTodos, getUser, recordContributions, saveAllTodos } from '../db/repositories.ts';
 import { createRateLimiter, requireAuth, type AppEnv } from '../security.ts';
+import {
+  DUTIES_TODAY_EDGE_CACHE_POLICY,
+  TODOS_EDGE_CACHE_POLICY,
+  dutiesTodayCacheKey,
+  edgeJsonResponse,
+  invalidateTodosCache,
+  serveWithEdgeCache,
+  todosCacheKey,
+  trackDutiesCacheDateKey,
+} from '../services/edgeCache.ts';
 import { getScheduledDutiesForDate } from '../services/seatReminders.ts';
 import { parseJsonBody } from './validate.ts';
 
@@ -26,7 +36,6 @@ export function createTodoRoutes(): Hono<AppEnv> {
   });
 
   router.get('/api/duties/today', async (c) => {
-    c.header('Cache-Control', 'no-store');
     const rawDate = c.req.query('date');
     let dateKey = getTaipeiNowParts().dateKey;
     if (rawDate) {
@@ -36,6 +45,7 @@ export function createTodoRoutes(): Hono<AppEnv> {
         try {
           dateKey = formatDateKey(rawDate);
         } catch {
+          c.header('Cache-Control', 'no-store');
           return c.json(
             { success: false, error: '無效的日期格式 (預期 YYYY-MM-DD)', code: 'VALIDATION_ERROR' },
             400
@@ -44,19 +54,32 @@ export function createTodoRoutes(): Hono<AppEnv> {
       }
     }
 
-    const duties = await getScheduledDutiesForDate(c.env, dateKey);
-    return c.json(
-      TodayDutiesResponseSchema.parse({
-        success: true,
-        dateKey,
-        data: duties,
-      })
-    );
+    trackDutiesCacheDateKey(dateKey);
+    return serveWithEdgeCache(c, {
+      key: dutiesTodayCacheKey(dateKey),
+      policy: DUTIES_TODAY_EDGE_CACHE_POLICY,
+      origin: async () => {
+        const duties = await getScheduledDutiesForDate(c.env, dateKey);
+        return edgeJsonResponse(
+          TodayDutiesResponseSchema.parse({
+            success: true,
+            dateKey,
+            data: duties,
+          })
+        );
+      },
+    });
   });
 
   router.get('/api/todos', async (c) => {
-    const data = await getAllTodos(c.env);
-    return c.json(GetTodosResponseSchema.parse({ success: true, data }));
+    return serveWithEdgeCache(c, {
+      key: todosCacheKey(),
+      policy: TODOS_EDGE_CACHE_POLICY,
+      origin: async () => {
+        const data = await getAllTodos(c.env);
+        return edgeJsonResponse(GetTodosResponseSchema.parse({ success: true, data }));
+      },
+    });
   });
 
   router.post('/api/todos', writeLimiter, requireAuth, async (c) => {
@@ -136,6 +159,7 @@ export function createTodoRoutes(): Hono<AppEnv> {
     }
 
     const updatedAt = await saveAllTodos(c.env, sanitized);
+    await invalidateTodosCache();
     if (allItems.length > 0) {
       await recordContributions(c.env, allItems).catch(() => undefined);
     }

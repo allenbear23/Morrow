@@ -19,6 +19,7 @@ import {
   normalizeAttachments,
   parseTasksWithGemini,
 } from '../services/aiParser.ts';
+import { invalidateTodosCache } from '../services/edgeCache.ts';
 import { parseJsonBody } from './validate.ts';
 
 export function createAiRoutes(): Hono<AppEnv> {
@@ -204,6 +205,7 @@ export function createAiRoutes(): Hono<AppEnv> {
       pictureUrl: finalPic,
       seatNumber: finalSeat,
     });
+    await invalidateTodosCache();
 
     await deletePendingTask(c.env, parsed.data.taskId);
 

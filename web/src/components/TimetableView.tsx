@@ -191,9 +191,18 @@ export function TimetableView() {
               >
                 <Icon name="chevronLeft" />
               </button>
-              <span className="week-label">
-                {week === null ? '\u00A0' : week === current ? '本週' : `第 ${week} 週`}
-              </span>
+              {week !== null && current !== null && week !== current ? (
+                <button
+                  type="button"
+                  className="week-return"
+                  aria-label={`${backTargetLabel}（第 ${current} 週）`}
+                  onClick={() => { if (week !== null && current !== null) goToWeek(current, current > week ? 1 : -1); }}
+                >
+                  {backTargetLabel}
+                </button>
+              ) : (
+                <span className="week-label">{week === null ? '\u00A0' : '本週'}</span>
+              )}
               <button
                 type="button"
                 className="icon-button glass"
@@ -205,16 +214,6 @@ export function TimetableView() {
               </button>
             </div>
 
-            {week !== null && current !== null && week !== current && (
-              <button
-                type="button"
-                className="link-button back-to-week"
-                onClick={() => { if (week !== null) goToWeek(current, current > week ? 1 : -1); }}
-              >
-                {backTargetLabel}
-              </button>
-            )}
-
             {!ready || week === null || !now ? (
               <WeekSkeleton />
             ) : (
@@ -224,7 +223,7 @@ export function TimetableView() {
                 items={app.items}
                 selected={activeSlot && activeSlot.week === week ? { day: activeSlot.day, period: activeSlot.period } : null}
                 enterDirection={weekMotion.direction}
-                motionKey={weekMotion.token}
+                motionToken={weekMotion.token}
                 onOpen={openSlot}
                 onSwipeWeek={(delta) => { goToWeek((week ?? current ?? 1) + delta, delta); }}
               />

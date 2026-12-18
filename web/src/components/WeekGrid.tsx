@@ -1,8 +1,9 @@
 'use client';
 
-import { useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { dateKey, dateOf, fullKey, nextSchoolDay, startOfDay } from '../lib/dates';
 import { categoryOf, sortByImportance, type ItemStore } from '../lib/items';
+import { prefersReducedMotion, resolveWeekEnterTiming, weekEnterKeyframes } from '../lib/motion';
 import { DAY_SHORT, DAYS, examOn, HOLIDAYS, OTHER_PERIOD, PERIODS, subjectFor, type Day, type Period } from '../lib/school';
 import { swipeWeekDelta } from '../lib/swipe';
 import { Mark } from './Mark';
@@ -13,14 +14,18 @@ type Props = {
   items: ItemStore;
   selected?: { day: Day; period: Period } | null;
   enterDirection?: -1 | 0 | 1;
-  motionKey?: number;
+  motionToken?: number;
   onOpen: (day: Day, period: Period) => void;
   onSwipeWeek?: (delta: -1 | 1) => void;
 };
 
 const ROWS: readonly Period[] = [...PERIODS, OTHER_PERIOD];
 
-export function WeekGrid({ week, now, items, selected, enterDirection = 0, motionKey, onOpen, onSwipeWeek }: Props) {
+// Layout effect so the enter animation starts before the new week's first paint;
+// falls back to useEffect during SSR to avoid React's server warning.
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+export function WeekGrid({ week, now, items, selected, enterDirection = 0, motionToken = 0, onOpen, onSwipeWeek }: Props) {
   const today = dateKey(now);
   const tomorrow = dateKey(nextSchoolDay(now));
   const todayStart = startOfDay(now).getTime();
@@ -28,6 +33,53 @@ export function WeekGrid({ week, now, items, selected, enterDirection = 0, motio
   const touchStart = useRef<{ id: number; x: number; y: number } | null>(null);
   const suppressClick = useRef(false);
   const suppressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const activeAnimation = useRef<Animation | null>(null);
+  const lastToken = useRef(motionToken);
+
+  useIsomorphicLayoutEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    if (motionToken === lastToken.current) return;
+    lastToken.current = motionToken;
+    if (enterDirection !== 1 && enterDirection !== -1) return;
+    if (typeof stage.animate !== 'function') return;
+
+    const reduced = prefersReducedMotion();
+    const computed =
+      typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+        ? window.getComputedStyle(stage)
+        : null;
+    const timing = resolveWeekEnterTiming((name) => computed?.getPropertyValue(name) ?? '');
+    const keyframes = weekEnterKeyframes(enterDirection, reduced);
+    const duration = reduced ? timing.reducedDurationMs : timing.durationMs;
+    const easing = reduced ? timing.reducedEasing : timing.easing;
+
+    let animation: Animation;
+    try {
+      animation = stage.animate(keyframes, { duration, easing, fill: 'none' });
+    } catch {
+      // Older WebKit cannot parse the linear() spring token as a WAAPI easing.
+      animation = stage.animate(keyframes, { duration, easing: 'ease-out', fill: 'none' });
+    }
+    activeAnimation.current = animation;
+    stage.classList.add('is-switching');
+
+    const cleanup = () => {
+      if (activeAnimation.current !== animation) return;
+      activeAnimation.current = null;
+      stage.classList.remove('is-switching');
+    };
+    animation.onfinish = cleanup;
+    animation.oncancel = cleanup;
+
+    return () => {
+      animation.onfinish = null;
+      animation.oncancel = null;
+      animation.cancel();
+      cleanup();
+    };
+  }, [enterDirection, motionToken]);
 
   const onTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (e.touches.length !== 1) {
@@ -87,8 +139,6 @@ export function WeekGrid({ week, now, items, selected, enterDirection = 0, motio
     };
   });
 
-  const stageClass = `week-stage${enterDirection === 1 ? ' week-enter-next' : enterDirection === -1 ? ' week-enter-prev' : ''}`;
-
   return (
     <div
       className="week glass"
@@ -98,7 +148,7 @@ export function WeekGrid({ week, now, items, selected, enterDirection = 0, motio
       onTouchCancel={onTouchCancel}
     >
       <p className="visually-hidden">{'左右滑動可切換上一週或下一週'}</p>
-      <div key={motionKey} className={stageClass}>
+      <div ref={stageRef} className="week-stage">
         <table className="week-table">
           <caption className="visually-hidden">{`第 ${week} 週課表`}</caption>
           <thead>

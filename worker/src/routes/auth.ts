@@ -36,6 +36,13 @@ import {
   verifyLineIdToken,
   type VerifiedLineProfile,
 } from '../services/line.ts';
+import {
+  PUBLIC_CONFIG_EDGE_CACHE_POLICY,
+  edgeJsonResponse,
+  invalidateDutiesTodayCache,
+  publicConfigCacheKey,
+  serveWithEdgeCache,
+} from '../services/edgeCache.ts';
 import { parseJsonBody } from './validate.ts';
 
 export function createAuthRoutes(): Hono<AppEnv> {
@@ -60,20 +67,26 @@ export function createAuthRoutes(): Hono<AppEnv> {
   });
 
   router.get('/api/public-config', async (c) => {
-    const settings = await getSettings(c.env);
-    const payload = PublicConfigResponseSchema.parse({
-      success: true,
-      data: {
-        liffId: readEnvString(c.env, 'LINE_LIFF_ID'),
-        turnstileSiteKey: readEnvString(c.env, 'CLOUDFLARE_TURNSTILE_SITE_KEY'),
-        weatherEnabled: (settings.weather_enabled ?? '1') !== '0',
-        weatherLocation: settings.weather_location || '臺北市',
-        semesterStart: SEMESTER_START_KEY,
-        totalWeeks: TOTAL_WEEKS,
-        secondaryBotReserved: true,
+    return serveWithEdgeCache(c, {
+      key: publicConfigCacheKey(),
+      policy: PUBLIC_CONFIG_EDGE_CACHE_POLICY,
+      origin: async () => {
+        const settings = await getSettings(c.env);
+        const payload = PublicConfigResponseSchema.parse({
+          success: true,
+          data: {
+            liffId: readEnvString(c.env, 'LINE_LIFF_ID'),
+            turnstileSiteKey: readEnvString(c.env, 'CLOUDFLARE_TURNSTILE_SITE_KEY'),
+            weatherEnabled: (settings.weather_enabled ?? '1') !== '0',
+            weatherLocation: settings.weather_location || '臺北市',
+            semesterStart: SEMESTER_START_KEY,
+            totalWeeks: TOTAL_WEEKS,
+            secondaryBotReserved: true,
+          },
+        });
+        return edgeJsonResponse(payload);
       },
     });
-    return c.json(payload);
   });
 
   router.get('/api/auth/session', authLimiter, async (c) => {
@@ -289,6 +302,9 @@ export function createAuthRoutes(): Hono<AppEnv> {
         500
       );
     }
+
+    // Seat number changes can alter who is assigned to scheduled duties.
+    await invalidateDutiesTodayCache();
 
     const updatedUser = await getUser(c.env, sessionUser.userId);
     const payload = UserProfileUpdateResponseSchema.parse({

@@ -1,0 +1,40 @@
+# Cloudflare Workers Static Assets response headers (copied to web/out/_headers by the export).
+# Rules use disjoint paths so no asset ever matches two Cache-Control values.
+# HTML (/, /mo/, /admin/, ...) and .txt payloads keep the default
+# "public, max-age=0, must-revalidate" so new releases appear promptly.
+
+# Content-hashed Next.js build output (JS chunks, CSS, media).
+/_next/static/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# Self-hosted webfonts; matches the immutable header the Worker already sends for .woff2.
+/fonts/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# Mo assistant images and app icons only (the /mo/ page itself stays revalidated).
+/mo/Mo-App.svg
+  Cache-Control: public, max-age=604800
+/mo/Mo-Avatar.svg
+  Cache-Control: public, max-age=604800
+/mo/Mo-Dark.svg
+  Cache-Control: public, max-age=604800
+/mo/Mo-Light.svg
+  Cache-Control: public, max-age=604800
+/mo/Mo-Small-Dark.svg
+  Cache-Control: public, max-age=604800
+/mo/Mo-Small-Light.svg
+  Cache-Control: public, max-age=604800
+/mo/Mo-Tab.svg
+  Cache-Control: public, max-age=604800
+/mo/app-180.png
+  Cache-Control: public, max-age=604800
+/mo/app-192.png
+  Cache-Control: public, max-age=604800
+/mo/app-512.png
+  Cache-Control: public, max-age=604800
+/mo/tab-32.png
+  Cache-Control: public, max-age=604800
+
+# Service worker script: always revalidate so updates roll out promptly.
+/sw.js
+  Cache-Control: no-cache
