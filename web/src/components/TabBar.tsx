@@ -5,14 +5,13 @@ import { usePathname } from 'next/navigation';
 import { Icon, type AnyIconName } from './Icon';
 
 const TABS: { href: string; label: string; icon: AnyIconName }[] = [
-  { href: '/', label: '今天', icon: 'home' },
-  { href: '/timetable/', label: '課表', icon: 'calendar' },
+  { href: '/', label: '課表', icon: 'calendar' },
   { href: '/mo/', label: 'Mo 助理', icon: 'chat' },
   { href: '/me/', label: '我的', icon: 'user' },
 ];
 
 export function isTabCurrent(pathname: string, href: string): boolean {
-  if (href === '/') return pathname === '/';
+  if (href === '/') return pathname === '/' || pathname === '/timetable' || pathname === '/timetable/';
   return pathname === href || pathname === href.slice(0, -1);
 }
 

@@ -155,10 +155,10 @@ export function createAdminRoutes(): Hono<AppEnv> {
       site_url: raw.site_url ?? readEnvString(c.env, 'SITE_URL'),
       secondary_bot_enabled: (raw.secondary_bot_enabled ?? '0') === '1',
       secondary_bot_target: raw.secondary_bot_target ?? '',
-      secondary_bot_url: raw.secondary_bot_url ?? '',
+      secondary_bot_url: raw.secondary_bot_url || readEnvString(c.env, 'SECONDARY_BOT_URL'),
       has_line_token: Boolean(readEnvString(c.env, 'LINE_CHANNEL_ACCESS_TOKEN')),
       has_gemini_key: Boolean(readEnvString(c.env, 'GEMINI_API_KEY')),
-      has_secondary_bot_token: Boolean((raw.secondary_bot_token ?? '').trim()),
+      has_secondary_bot_token: Boolean(readEnvString(c.env, 'SECONDARY_BOT_TOKEN')),
     });
 
     return c.json({ success: true, data: payload });
@@ -317,6 +317,7 @@ export function createAdminRoutes(): Hono<AppEnv> {
         forceSend: true,
         targetDate,
         targetGroupId,
+        forceOfficialPush: true,
       });
       if (res.skipped) {
         return c.json({ success: false, error: '推播略過', code: 'SKIPPED' }, 400);

@@ -19,6 +19,7 @@ export interface WorkerEnv {
   readonly WEATHER_LOCATION?: string;
   readonly SECONDARY_BOT_ENABLED?: string;
   readonly SECONDARY_BOT_URL?: string;
+  readonly SECONDARY_BOT_TOKEN?: string;
   readonly TRUST_CLOUDFLARE?: string;
   readonly ENVIRONMENT?: string;
 }
@@ -34,6 +35,8 @@ export const ENV_ONLY_SETTING_KEYS: ReadonlySet<string> = new Set([
   'admin_key',
   'session_secret',
   'cloudflare_turnstile_secret_key',
+  'secondary_bot_token',
+  'secondary_bot_storage',
 ]);
 
 /**
@@ -48,6 +51,7 @@ export const ENV_ONLY_REQUEST_KEYS: ReadonlySet<string> = new Set([
   'ADMIN_KEY',
   'SESSION_SECRET',
   'CLOUDFLARE_TURNSTILE_SECRET_KEY',
+  'SECONDARY_BOT_TOKEN',
   'turnstile_secret_key',
   'TURNSTILE_SECRET_KEY',
 ]);
@@ -66,6 +70,7 @@ const ENV_SETTING_PAIRS: ReadonlyArray<readonly [string, keyof WorkerEnv]> = [
   ['weather_location', 'WEATHER_LOCATION'],
   ['secondary_bot_enabled', 'SECONDARY_BOT_ENABLED'],
   ['secondary_bot_url', 'SECONDARY_BOT_URL'],
+  ['secondary_bot_token', 'SECONDARY_BOT_TOKEN'],
 ];
 
 export const ENV_SETTING_MAP: Readonly<Record<string, keyof WorkerEnv>> = Object.fromEntries(

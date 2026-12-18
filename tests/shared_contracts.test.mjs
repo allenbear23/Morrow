@@ -9,7 +9,7 @@ import {
 } from '../shared/contracts.ts';
 
 describe('shared/contracts Zod schemas', () => {
-  it('validates health and reserved secondary bot payloads', () => {
+  it('validates health and secondary bot payloads', () => {
     const health = HealthResponseSchema.parse({
       success: true,
       status: 'ok',
@@ -22,17 +22,27 @@ describe('shared/contracts Zod schemas', () => {
     const secondary = SecondaryBotStatusResponseSchema.parse({
       success: true,
       data: {
-        reserved: true,
-        managedBy: 'external',
-        status: 'reserved',
         enabled: false,
+        status: 'disabled',
+        connected: false,
         targetGroupId: null,
         bridgeUrlConfigured: false,
         tokenConfigured: false,
-        message: '預留給副帳號外接整合',
+        user: null,
+        loginStatus: null,
+        deviceProfile: null,
+        lastError: null,
+        message: '副帳號功能尚未啟用',
       },
     });
-    assert.equal(secondary.data.reserved, true);
+    assert.equal(secondary.data.status, 'disabled');
+    assert.equal(secondary.data.connected, false);
+    assert.throws(() =>
+      SecondaryBotStatusResponseSchema.parse({
+        success: true,
+        data: { enabled: false, status: 'reserved' },
+      })
+    );
   });
 
   it('rejects invalid seat reminder bounds and empty AI parse requests', () => {

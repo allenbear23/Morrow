@@ -16,12 +16,17 @@ export function Sheets() {
 
   if (sheet.kind === 'login') {
     return (
-      <Sheet title="先登入 LINE" onClose={() => app.openSheet(null)}>
+      <Sheet title={sheet.auto ? '用 LINE 登入 Morrow' : '先登入 LINE'} onClose={() => app.openSheet(null)}>
         <p className="sheet-sub">{sheet.reason}</p>
         <p className="hint">{'課表不用登入就能看。新增、勾完成和刪除會記下是誰做的，所以要先用 LINE 登入。'}</p>
-        <button type="button" className="button primary wide" onClick={app.login}>
-          {'用 LINE 登入'}
-        </button>
+        <div className="button-row">
+          <button type="button" className="button" onClick={() => app.openSheet(null)}>
+            {'先看看'}
+          </button>
+          <button type="button" className="button primary" onClick={app.login}>
+            {'用 LINE 登入'}
+          </button>
+        </div>
       </Sheet>
     );
   }

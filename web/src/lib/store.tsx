@@ -11,7 +11,7 @@ export type Slot = { week: number; day: SchoolDay; period: Period };
 export type SheetState =
   | { kind: 'slot'; slot: Slot; mode?: 'manual' | 'mo' }
   | { kind: 'pick'; week: number; mode?: 'manual' | 'mo' }
-  | { kind: 'login'; reason: string }
+  | { kind: 'login'; reason: string; auto?: boolean }
   | null;
 export type LoadState = 'loading' | 'ready' | 'offline' | 'error';
 export type Duty = DutyEntry;
@@ -67,6 +67,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [undo, setUndo] = useState<Undo>(null);
   const [online, setOnline] = useState(true);
   const hadData = useRef(false);
+  const autoLoginPrompted = useRef(false);
 
   const setUser = useCallback((u: User | null, admin?: boolean) => {
     setUserState(u);
@@ -186,6 +187,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (online) void reloadItems();
   }, [online, reloadItems]);
+
+  // Ask visitors to sign in once the session check settles and no one is signed in.
+  // Skip /admin, which already has its own admin-key login card.
+  useEffect(() => {
+    if (!sessionReady || autoLoginPrompted.current) return;
+    autoLoginPrompted.current = true;
+    if (user) return;
+    if (typeof window !== 'undefined' && /^\/admin(?:\/|$)/.test(window.location.pathname)) return;
+    setSheet((current) =>
+      current ?? {
+        kind: 'login',
+        auto: true,
+        reason: '登入後就能新增事項、勾選完成、使用 Mo 助理，也會替班級累積貢獻點數。',
+      }
+    );
+  }, [sessionReady, user]);
 
   const value = useMemo<Ctx>(
     () => ({

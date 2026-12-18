@@ -45,19 +45,27 @@ type RawPublicConfigReply = {
 
 let configPromise: Promise<PublicConfigData> | null = null;
 export function publicConfig(): Promise<PublicConfigData> {
-  configPromise ??= api<RawPublicConfigReply>('/api/public-config', { auth: false }).then((r) => {
-    const d = r.data;
-    return {
-      liffId: d.liffId ?? d.line_liff_id ?? '',
-      turnstileSiteKey: d.turnstileSiteKey ?? d.turnstile_site_key ?? '',
-      weatherEnabled: d.weatherEnabled ?? true,
-      weatherLocation: d.weatherLocation ?? '臺北市',
-      semesterStart: d.semesterStart ?? '2026-08-31',
-      totalWeeks: d.totalWeeks ?? 21,
-      secondaryBotReserved: true,
-      appVersion: d.app_version ?? '2.0.0',
-    };
-  });
+  if (!configPromise) {
+    const pending = api<RawPublicConfigReply>('/api/public-config', { auth: false })
+      .then((r): PublicConfigData => {
+        const d = r.data;
+        return {
+          liffId: d.liffId ?? d.line_liff_id ?? '',
+          turnstileSiteKey: d.turnstileSiteKey ?? d.turnstile_site_key ?? '',
+          weatherEnabled: d.weatherEnabled ?? true,
+          weatherLocation: d.weatherLocation ?? '臺北市',
+          semesterStart: d.semesterStart ?? '2026-08-31',
+          totalWeeks: d.totalWeeks ?? 21,
+          secondaryBotReserved: true,
+          appVersion: d.app_version ?? '2.0.0',
+        };
+      })
+      .catch((error) => {
+        configPromise = null;
+        throw error;
+      });
+    configPromise = pending;
+  }
   return configPromise;
 }
 

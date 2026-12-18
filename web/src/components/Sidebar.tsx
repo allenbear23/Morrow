@@ -9,8 +9,7 @@ import { MoFace } from './MoFace';
 import { isTabCurrent } from './TabBar';
 
 const NAV_ITEMS: { href: string; label: string; icon: AnyIconName }[] = [
-  { href: '/', label: '今天', icon: 'home' },
-  { href: '/timetable/', label: '課表', icon: 'calendar' },
+  { href: '/', label: '課表', icon: 'calendar' },
   { href: '/mo/', label: 'Mo 助理', icon: 'chat' },
   { href: '/me/', label: '我的', icon: 'user' },
 ];

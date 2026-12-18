@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from '../lib/api';
 import { publicConfig } from '../lib/auth';
+import { loadTurnstileSdk, turnstileSdkFailureMessage } from '../lib/turnstile';
 import { fullKey, homeWeek, nextSchoolDay, schoolDayOf } from '../lib/dates';
 import { storedText, type Item } from '../lib/items';
 import { OTHER_PERIOD } from '../lib/school';
@@ -21,20 +22,6 @@ const MAX_CHARS = 500;
 const MAX_FILES = 3;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
-const TURNSTILE_SDK = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-
-type Turnstile = {
-  render(
-    el: HTMLElement,
-    o: { sitekey: string; callback: (t: string) => void; 'expired-callback': () => void; language?: string }
-  ): string;
-  reset(id: string): void;
-};
-declare global {
-  interface Window {
-    turnstile?: Turnstile;
-  }
-}
 
 type AttachmentItem = AiAttachment & { name: string; size: number };
 
@@ -61,6 +48,7 @@ function explain(e: unknown): string {
   const err = e as ApiError;
   if (err.status === 0) return '連不上伺服器，Mo 現在沒辦法整理。';
   if (err.status === 429) return 'Mo 這一分鐘整理太多次了，等一下再試，或改成自己輸入。';
+  if (err.code === 'TURNSTILE_FAILED') return '人機驗證沒通過，請在上面重新完成驗證再試一次。';
   if (err.code === 'MISSING_API_KEY') return 'Mo 的 AI 金鑰還沒設定好，請管理員檢查。';
   if (/quota|額度|429|RESOURCE_EXHAUSTED/i.test(err.message)) return 'Mo 今天的 AI 額度用完了，改成自己輸入就可以加入。';
   return `Mo 整理不了：${err.message}`;
@@ -92,6 +80,12 @@ export function MoPaste({
   const [fileError, setFileError] = useState('');
   const [dragging, setDragging] = useState(false);
   const [siteKey, setSiteKey] = useState('');
+  const [configStatus, setConfigStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [configError, setConfigError] = useState('');
+  const [configAttempt, setConfigAttempt] = useState(0);
+  const [widgetStatus, setWidgetStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [widgetError, setWidgetError] = useState('');
+  const [widgetAttempt, setWidgetAttempt] = useState(0);
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -103,37 +97,128 @@ export function MoPaste({
   const widget = useRef<HTMLDivElement>(null);
   const widgetId = useRef<string | null>(null);
 
+  const userId = app.user?.userId ?? '';
+  const widgetVisible = Boolean(userId && siteKey && !rows && added === 0);
+
   useEffect(() => {
-    if (!app.user || rows) return;
+    if (!userId) {
+      setSiteKey('');
+      setConfigStatus('idle');
+      setConfigError('');
+      return;
+    }
     let cancelled = false;
-    void (async () => {
-      const config = await publicConfig().catch(() => null);
-      if (!config || cancelled) return;
-      const key = config.turnstileSiteKey.trim();
-      setSiteKey(key);
-      if (!key) return;
-      if (!document.querySelector(`script[src="${TURNSTILE_SDK}"]`)) {
-        const s = document.createElement('script');
-        s.src = TURNSTILE_SDK;
-        s.async = true;
-        document.head.appendChild(s);
-      }
-      const start = Date.now();
-      while (!window.turnstile && Date.now() - start < 8000) {
-        await new Promise((r) => setTimeout(r, 150));
-      }
-      if (cancelled || !window.turnstile || !widget.current || widgetId.current) return;
-      widgetId.current = window.turnstile.render(widget.current, {
-        sitekey: key,
-        language: 'zh-tw',
-        callback: (t) => setToken(t),
-        'expired-callback': () => setToken(''),
+    setConfigStatus('loading');
+    setConfigError('');
+    void publicConfig()
+      .then((config) => {
+        if (cancelled) return;
+        setSiteKey(config.turnstileSiteKey.trim());
+        setConfigStatus('ready');
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setConfigStatus('error');
+        setConfigError('人機驗證設定載入失敗，請再試一次。');
       });
-    })();
     return () => {
       cancelled = true;
     };
-  }, [app.user, rows]);
+  }, [userId, configAttempt]);
+
+  useEffect(() => {
+    if (!widgetVisible || !siteKey) return;
+    const container = widget.current;
+    if (!container) return;
+    let cancelled = false;
+    let renderFailed = false;
+    setWidgetStatus('loading');
+    setWidgetError('');
+
+    void (async () => {
+      try {
+        const sdk = await loadTurnstileSdk();
+        if (cancelled || !widget.current) return;
+        const id = sdk.render(widget.current, {
+          sitekey: siteKey,
+          language: 'zh-tw',
+          callback: (t) => {
+            if (cancelled) return;
+            setToken(t);
+            setWidgetStatus('ready');
+            setWidgetError('');
+          },
+          'expired-callback': () => {
+            if (cancelled) return;
+            setToken('');
+            setWidgetStatus('ready');
+          },
+          'error-callback': (code) => {
+            if (cancelled) return;
+            renderFailed = true;
+            setToken('');
+            setWidgetStatus('error');
+            const suffix = code ? `（代碼 ${String(code).slice(0, 32)}）` : '';
+            setWidgetError(`人機驗證發生錯誤${suffix}，請重新驗證。`);
+          },
+          'timeout-callback': () => {
+            if (cancelled) return;
+            renderFailed = true;
+            setToken('');
+            setWidgetStatus('error');
+            setWidgetError('人機驗證逾時，請重新驗證。');
+          },
+          'unsupported-callback': () => {
+            if (cancelled) return;
+            renderFailed = true;
+            setToken('');
+            setWidgetStatus('error');
+            setWidgetError('此瀏覽器不支援人機驗證，請更換瀏覽器後重試。');
+          },
+        });
+        if (cancelled) {
+          try {
+            sdk.remove(id);
+          } catch {
+            // Widget was already detached or failed to initialize.
+          }
+          return;
+        }
+        widgetId.current = id;
+        if (!renderFailed) setWidgetStatus('ready');
+      } catch (error) {
+        if (cancelled) return;
+        setWidgetStatus('error');
+        setWidgetError(turnstileSdkFailureMessage(error));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      const id = widgetId.current;
+      widgetId.current = null;
+      setToken('');
+      setWidgetStatus('idle');
+      setWidgetError('');
+      if (id && window.turnstile) {
+        try {
+          window.turnstile.remove(id);
+        } catch {
+          // Ignore cleanup errors for an already-removed widget.
+        }
+      }
+      container.textContent = '';
+    };
+  }, [widgetVisible, siteKey, userId, widgetAttempt]);
+
+  const configPending = Boolean(userId && configStatus !== 'ready');
+  const configFailed = Boolean(userId && configStatus === 'error');
+  const widgetFailed = Boolean(userId && siteKey && widgetStatus === 'error');
+  const turnstileLoading = Boolean(
+    userId && (configStatus === 'loading' || (widgetVisible && (widgetStatus === 'idle' || widgetStatus === 'loading')))
+  );
+  const needTurnstile = Boolean(userId && siteKey && !token);
+  const verificationBlocked = configPending || widgetFailed || needTurnstile;
 
   async function addFiles(list: Iterable<File> | null) {
     setFileError('');
@@ -164,6 +249,14 @@ export function MoPaste({
 
   async function parse() {
     if (app.needLogin('使用 Mo 助理整理公告要先用 LINE 登入。', propSlot)) return;
+    if (configPending) {
+      setFailure('人機驗證還在載入，請稍等一下再試。');
+      return;
+    }
+    if (siteKey && !token) {
+      setFailure('請先完成上方的人機驗證。');
+      return;
+    }
     setBusy(true);
     setFailure('');
     setAnswer(null);
@@ -202,7 +295,14 @@ export function MoPaste({
     } finally {
       setBusy(false);
       setToken('');
-      if (widgetId.current && window.turnstile) window.turnstile.reset(widgetId.current);
+      const id = widgetId.current;
+      if (id && window.turnstile) {
+        try {
+          window.turnstile.reset(id);
+        } catch {
+          // Reset failure is harmless; the widget lifecycle effect will recover it.
+        }
+      }
     }
   }
 
@@ -248,7 +348,7 @@ export function MoPaste({
             {'再整理一則'}
           </button>
           {standalone && (
-            <Link href="/timetable/" className="button primary">
+            <Link href="/" className="button primary">
               {'去課表看看'}
             </Link>
           )}
@@ -275,7 +375,11 @@ export function MoPaste({
   }
 
   const tooLong = text.length > MAX_CHARS;
-  const needTurnstile = Boolean(app.user && siteKey && !token);
+  let blockedLabel = '請先完成上面的驗證';
+  if (configFailed) blockedLabel = '人機驗證設定載入失敗';
+  else if (configPending) blockedLabel = '正在載入人機驗證…';
+  else if (widgetFailed) blockedLabel = '人機驗證發生錯誤';
+  else if (turnstileLoading) blockedLabel = '人機驗證載入中…';
 
   return (
     <div className={standalone ? 'mo-workspace glass' : 'mo'}>
@@ -356,15 +460,40 @@ export function MoPaste({
       </div>
 
       {fileError && <p className="inline-error">{fileError}</p>}
-      {app.user && siteKey && <div ref={widget} className="turnstile" />}
+      {userId && turnstileLoading && (
+        <p className="hint" role="status">
+          {'正在載入人機驗證…'}
+        </p>
+      )}
+      {userId && siteKey && (
+        <div ref={widget} className="turnstile" />
+      )}
+      {configFailed && (
+        <div className="inline-error" role="alert">
+          <Icon name="warning" />
+          <span>{configError || '人機驗證設定載入失敗，請再試一次。'}</span>
+          <button type="button" className="link-button" onClick={() => setConfigAttempt((n) => n + 1)}>
+            {'重新載入'}
+          </button>
+        </div>
+      )}
+      {userId && siteKey && widgetFailed && (
+        <div className="inline-error" role="alert">
+          <Icon name="warning" />
+          <span>{widgetError || '人機驗證暫時無法使用，請重試。'}</span>
+          <button type="button" className="link-button" onClick={() => setWidgetAttempt((n) => n + 1)}>
+            {'重新驗證'}
+          </button>
+        </div>
+      )}
 
       <button
         type="button"
         className="button primary wide"
-        disabled={busy || tooLong || (!text.trim() && files.length === 0) || !app.online || needTurnstile}
+        disabled={busy || tooLong || (!text.trim() && files.length === 0) || !app.online || verificationBlocked}
         onClick={() => void parse()}
       >
-        {busy ? 'Mo 整理中…' : needTurnstile ? '請先完成上面的驗證' : '請 Mo 整理'}
+        {busy ? 'Mo 整理中…' : verificationBlocked ? blockedLabel : '請 Mo 整理'}
       </button>
 
       {answer && (

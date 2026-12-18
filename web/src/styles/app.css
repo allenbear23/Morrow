@@ -484,10 +484,9 @@ select.input { appearance: none; padding-right: 32px; }
 .toggle { display: flex; align-items: center; gap: 12px; min-height: var(--touch-target); font-size: var(--subtitle-size); }
 .toggle input { width: 20px; height: 20px; accent-color: var(--clay-interactive); }
 
-/* ---------- Today Focus Page (/) ---------- */
+/* ---------- Timetable home (/) focus cards ---------- */
 
-.today-grid { display: grid; gap: 20px; }
-.today-side { display: grid; gap: 16px; align-content: start; }
+.timetable-focus { display: grid; gap: 12px; }
 
 .highlight-card {
   border-radius: var(--radius-xl);
@@ -526,44 +525,9 @@ select.input { appearance: none; padding-right: 32px; }
   white-space: nowrap;
 }
 
-.timeline { list-style: none; margin: 0; padding: 4px 16px; border-radius: var(--radius-xl); }
-.timeline > li + li { border-top: 1px solid var(--glass-divider); }
-.timeline-btn {
-  width: 100%;
-  min-height: 60px;
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 12px 0;
-  border: 0;
-  background: none;
-  text-align: left;
-  color: inherit;
-}
-.timeline-btn.is-now {
-  background: var(--today-tint);
-  margin: 4px -12px;
-  padding: 12px;
-  width: calc(100% + 24px);
-  border-radius: var(--radius-lg);
-}
-.timeline-time {
-  width: 52px;
-  flex: none;
-  display: grid;
-  gap: 2px;
-  text-align: left;
-  font-variant-numeric: tabular-nums;
-}
-.timeline-period { font-size: var(--subtitle-size); font-weight: 600; color: var(--text-primary); }
-.timeline-clock { font-size: var(--label-size); color: var(--text-tertiary); }
-.timeline-main { flex: 1; min-width: 0; display: grid; gap: 6px; }
-.timeline-subject { font-size: var(--body-size); font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.timeline-items { display: grid; gap: 4px; }
 .timeline-item { display: flex; align-items: flex-start; gap: 6px; font-size: var(--subtitle-size); color: var(--text-secondary); overflow-wrap: anywhere; }
-.timeline-item.is-done > span:last-child { text-decoration: line-through; color: var(--text-tertiary); }
 
-/* ---------- Week grid & Timetable (/timetable) ---------- */
+/* ---------- Week grid & timetable home (/) ---------- */
 
 .timetable-layout { display: grid; gap: 20px; }
 .timetable-main { display: grid; gap: 16px; min-width: 0; align-content: start; }
@@ -615,52 +579,8 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
 .week-other .week-cell { height: var(--touch-target); }
 
 .week-nav { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; }
+.week-label { justify-self: center; font-size: var(--subtitle-size); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
 .back-to-week { justify-self: center; margin: -8px 0; }
-
-.days { border-radius: var(--radius-xl); }
-.days > button { flex-direction: column; gap: 0; min-height: 52px; border-radius: var(--radius-lg); }
-.days-name { font-size: var(--label-size); }
-.days-date { font-size: var(--subtitle-size); font-weight: 600; color: var(--text-primary); font-variant-numeric: tabular-nums; }
-.days > .is-today .days-date { color: var(--clay-interactive); }
-.day-view { display: grid; gap: 12px; }
-
-.periods { list-style: none; margin: 0; padding: 0 16px; border-radius: var(--radius-xl); touch-action: pan-y; }
-.periods > li + li { border-top: 1px solid var(--glass-divider); }
-.period {
-  width: 100%;
-  min-height: var(--week-row-height);
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 0;
-  border: 0;
-  background: none;
-  text-align: left;
-  color: inherit;
-}
-.period.is-selected {
-  background: var(--fill-selected);
-  margin: 0 -12px;
-  padding: 10px 12px;
-  width: calc(100% + 24px);
-  border-radius: var(--radius-md);
-}
-.period > .icon { color: var(--text-quaternary); }
-.period-num {
-  width: 44px;
-  flex: none;
-  align-self: flex-start;
-  display: grid;
-  font-size: var(--subtitle-size);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-}
-.period-time { font-size: var(--label-size); font-weight: 400; color: var(--text-tertiary); }
-.period-main { flex: 1; min-width: 0; display: grid; gap: 6px; }
-.period-subject { font-size: var(--body-size); font-weight: 500; }
-.period-item { display: flex; align-items: flex-start; gap: 8px; font-size: var(--subtitle-size); color: var(--text-secondary); overflow-wrap: anywhere; }
-.period-item.is-done > span:last-child { text-decoration: line-through; color: var(--text-tertiary); }
 
 /* ---------- Sheet & Slot Inspector ---------- */
 
@@ -939,6 +859,11 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   font-size: var(--subtitle-size);
 }
 .reserved-kv span:first-child { color: var(--text-secondary); }
+
+.qr { display: grid; justify-items: center; gap: 12px; text-align: center; }
+.qr img { border-radius: var(--radius-md); background: var(--gray-000); padding: 8px; }
+.qr-pin { margin: 0; font-size: var(--subtitle-size); }
+.qr-pin strong { font-size: var(--title-size); letter-spacing: 0.1em; }
 
 /* ---------- MoFace light/dark SVG switching ---------- */
 

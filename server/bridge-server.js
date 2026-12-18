@@ -1,0 +1,578 @@
+/**
+ * 副帳號外部橋接服務 (Morrow Secondary Bot Bridge)
+ *
+ * 以 Node.js 內建模組包裝 server/secondaryBot.js，提供受 Bearer Token 保護的 HTTP API，
+ * 讓 Cloudflare Worker 可以在不引入 @evex-dev/linejs、不執行 LINE 輪詢的前提下，
+ * 透過外部程序操作副帳號（狀態查詢、QR 登入、群組列表、觸發課表、測試發送、收回訊息）。
+ *
+ * 環境變數：
+ * - SECONDARY_BOT_BRIDGE_TOKEN（必填）：呼叫端必須帶 Authorization: Bearer <token>，未設定則拒絕啟動。
+ * - PORT（選填，預設 8790）
+ * - HOST（選填，預設 0.0.0.0）
+ *
+ * 注意：所有請求日誌僅記錄方法與路徑，不記錄標頭或請求內容，錯誤訊息會先遮蔽權杖。
+ */
+'use strict';
+
+const http = require('node:http');
+const crypto = require('node:crypto');
+
+const DEFAULT_PORT = 8790;
+const DEFAULT_HOST = '0.0.0.0';
+const MAX_BODY_BYTES = 64 * 1024;
+const MAX_ERROR_LENGTH = 400;
+const DEFAULT_SEND_MESSAGE = '【副帳號測試發送】這是一則由副帳號發送的測試訊息。';
+
+function sendJson(res, statusCode, payload, extraHeaders = {}) {
+  const body = JSON.stringify(payload);
+  const headers = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    ...extraHeaders,
+    'Content-Length': Buffer.byteLength(body),
+  };
+  res.writeHead(statusCode, headers);
+  res.end(body);
+}
+
+function safeTokenEqual(provided, expected) {
+  const a = crypto.createHash('sha256').update(String(provided ?? ''), 'utf8').digest();
+  const b = crypto.createHash('sha256').update(String(expected ?? ''), 'utf8').digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+function isAuthorized(req, token) {
+  const header = req.headers && req.headers.authorization;
+  if (typeof header !== 'string') return false;
+  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
+  if (!match || !match[1]) return false;
+  return safeTokenEqual(match[1].trim(), token);
+}
+
+/** 遮蔽權杖與常見敏感片段，並移除控制字元、限制長度。 */
+function sanitizeMessage(input, token) {
+  let text;
+  if (input instanceof Error) text = input.message || String(input);
+  else if (typeof input === 'string') text = input;
+  else if (input === null || input === undefined) text = '';
+  else text = String(input);
+
+  if (token) {
+    text = text.split(token).join('[redacted]');
+  }
+  text = text.replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]');
+  text = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (text.length > MAX_ERROR_LENGTH) {
+    text = `${text.slice(0, MAX_ERROR_LENGTH - 3)}...`;
+  }
+  return text || '未知錯誤';
+}
+
+function readRequestBody(req, limit = MAX_BODY_BYTES) {
+  return new Promise((resolve) => {
+    const declared = Number(req.headers && req.headers['content-length']);
+    if (Number.isFinite(declared) && declared > limit) {
+      req.resume();
+      resolve({
+        ok: false,
+        status: 413,
+        code: 'PAYLOAD_TOO_LARGE',
+        error: `請求內容超過 ${Math.floor(limit / 1024)}KB 限制`,
+      });
+      return;
+    }
+
+    const chunks = [];
+    let size = 0;
+    let settled = false;
+
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      req.off('data', onData);
+      req.off('end', onEnd);
+      req.off('error', onError);
+      resolve(result);
+    };
+    const onData = (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        req.resume();
+        finish({
+          ok: false,
+          status: 413,
+          code: 'PAYLOAD_TOO_LARGE',
+          error: `請求內容超過 ${Math.floor(limit / 1024)}KB 限制`,
+        });
+        return;
+      }
+      chunks.push(chunk);
+    };
+    const onEnd = () => {
+      finish({ ok: true, text: Buffer.concat(chunks).toString('utf8') });
+    };
+    const onError = () => {
+      finish({ ok: false, status: 400, code: 'INVALID_BODY', error: '無法讀取請求內容' });
+    };
+
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onError);
+  });
+}
+
+async function readJsonObject(req, { allowEmpty = true } = {}) {
+  const raw = await readRequestBody(req);
+  if (!raw.ok) {
+    return { ok: false, status: raw.status, payload: { success: false, error: raw.error, code: raw.code } };
+  }
+  const text = raw.text.trim();
+  if (!text) {
+    if (allowEmpty) return { ok: true, body: {} };
+    return {
+      ok: false,
+      status: 400,
+      payload: { success: false, error: '請求內容不可為空', code: 'INVALID_JSON' },
+    };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return {
+      ok: false,
+      status: 400,
+      payload: { success: false, error: '請求內容必須為有效的 JSON 格式', code: 'INVALID_JSON' },
+    };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return {
+      ok: false,
+      status: 400,
+      payload: { success: false, error: '請求內容必須為 JSON 物件', code: 'INVALID_JSON' },
+    };
+  }
+  return { ok: true, body: parsed };
+}
+
+function toBool(value, fallback = false) {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return value === 1;
+  if (typeof value === 'string') {
+    const v = value.trim().toLowerCase();
+    if (v === '1' || v === 'true' || v === 'yes') return true;
+    if (v === '0' || v === 'false' || v === 'no' || v === '') return false;
+  }
+  return Boolean(value);
+}
+
+function validationError(error) {
+  return { ok: false, status: 400, payload: { success: false, error, code: 'VALIDATION_ERROR' } };
+}
+
+function optionalStringField(value, fieldName, maxLength) {
+  if (value === undefined || value === null) return { ok: true, value: undefined };
+  if (typeof value !== 'string') return { ok: false, error: `${fieldName} 必須為字串` };
+  const trimmed = value.trim();
+  if (trimmed.length > maxLength) return { ok: false, error: `${fieldName} 長度不可超過 ${maxLength} 字元` };
+  return { ok: true, value: trimmed || undefined };
+}
+
+function normalizeUser(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const displayName = typeof raw.displayName === 'string' ? raw.displayName : '';
+  if (!displayName) return null;
+  return {
+    displayName,
+    mid: typeof raw.mid === 'string' && raw.mid ? raw.mid : null,
+  };
+}
+
+function normalizeQrState(raw, fallback = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const status = typeof src.status === 'string' && src.status ? src.status : 'idle';
+  const pinValue = src.pin === undefined || src.pin === null ? null : String(src.pin);
+  return {
+    status,
+    url: typeof src.url === 'string' && src.url ? src.url : null,
+    qrDataUrl: typeof src.qrDataUrl === 'string' && src.qrDataUrl ? src.qrDataUrl : null,
+    pin: pinValue,
+    error: typeof src.error === 'string' && src.error ? src.error : null,
+    user: normalizeUser(src.user) || normalizeUser(fallback.user),
+    deviceProfile:
+      typeof src.deviceProfile === 'string'
+        ? src.deviceProfile
+        : typeof fallback.deviceProfile === 'string'
+          ? fallback.deviceProfile
+          : null,
+  };
+}
+
+function normalizeMentions(rawMentions) {
+  const mentions = [];
+  for (const item of rawMentions) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { ok: false, error: 'mentions 格式錯誤' };
+    }
+    const start = Number(item.start);
+    const end = Number(item.end);
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < 0) {
+      return { ok: false, error: 'mentions 的 start/end 必須為非負整數' };
+    }
+    const entry = { start, end };
+    if (item.all === true) entry.all = true;
+    if (item.mid !== undefined && item.mid !== null) {
+      if (typeof item.mid !== 'string') return { ok: false, error: 'mentions 的 mid 必須為字串' };
+      const trimmedMid = item.mid.trim().toLowerCase();
+      if (trimmedMid.length > 128) return { ok: false, error: 'mentions 的 mid 過長' };
+      if (trimmedMid) entry.mid = trimmedMid;
+    }
+    if (item.name !== undefined && item.name !== null) {
+      if (typeof item.name !== 'string') return { ok: false, error: 'mentions 的 name 必須為字串' };
+      const trimmedName = item.name.trim();
+      if (trimmedName.length > 100) return { ok: false, error: 'mentions 的 name 過長' };
+      if (trimmedName) entry.name = trimmedName;
+    }
+    mentions.push(entry);
+  }
+  return { ok: true, mentions };
+}
+
+function ok(data) {
+  return { status: 200, payload: { success: true, data } };
+}
+
+function buildRoutes() {
+  return {
+    '/health': {
+      GET: async () => ({
+        status: 200,
+        payload: {
+          success: true,
+          data: { ok: true, service: 'morrow-secondary-bridge', timestamp: new Date().toISOString() },
+        },
+      }),
+    },
+
+    '/status': {
+      GET: async ({ bot }) => ok(await bot.checkSecondaryBotStatus()),
+    },
+
+    '/login-qr': {
+      POST: async ({ req, bot }) => {
+        const parsed = await readJsonObject(req);
+        if (!parsed.ok) return { status: parsed.status, payload: parsed.payload };
+        const force = toBool(parsed.body.force, false);
+        const data = await bot.startSecondaryBotQrLogin(force);
+        return ok(normalizeQrState(data));
+      },
+    },
+
+    '/qr-status': {
+      GET: async ({ bot }) => ok(normalizeQrState(await bot.getSecondaryBotQrStatus())),
+    },
+
+    '/groups': {
+      GET: async ({ bot }) => {
+        const rawGroups = await bot.getSecondaryBotJoinedGroups();
+        const list = Array.isArray(rawGroups)
+          ? rawGroups
+              .filter((g) => g && typeof g === 'object')
+              .map((g) => ({
+                id: typeof g.id === 'string' ? g.id : '',
+                name: typeof g.name === 'string' ? g.name : '',
+              }))
+              .filter((g) => g.id && g.name)
+          : [];
+        return ok(list);
+      },
+    },
+
+    '/logout': {
+      POST: async ({ bot }) => {
+        const result = await bot.logoutSecondaryBot();
+        return ok(result && typeof result === 'object' ? result : { success: true });
+      },
+    },
+
+    '/trigger': {
+      POST: async ({ req, bot }) => {
+        const parsed = await readJsonObject(req);
+        if (!parsed.ok) return { status: parsed.status, payload: parsed.payload };
+        const targetField = optionalStringField(parsed.body.target, 'target', 128);
+        if (!targetField.ok) return validationError(targetField.error);
+        const force =
+          parsed.body.force === undefined ? true : toBool(parsed.body.force, true);
+        const options = { force };
+        if (targetField.value) options.target = targetField.value;
+        const result = await bot.triggerScheduleViaSecondaryBot(options);
+        return ok(result);
+      },
+    },
+
+    '/send': {
+      POST: async ({ req, bot }) => {
+        const parsed = await readJsonObject(req);
+        if (!parsed.ok) return { status: parsed.status, payload: parsed.payload };
+        const body = parsed.body;
+
+        const targetField = optionalStringField(body.target, 'target', 128);
+        if (!targetField.ok) return validationError(targetField.error);
+        let target = targetField.value || '';
+
+        if (body.message !== undefined && body.message !== null && typeof body.message !== 'string') {
+          return validationError('message 必須為字串');
+        }
+        let message = typeof body.message === 'string' ? body.message : '';
+        if (message.length > 2000) return validationError('message 長度不可超過 2000 字元');
+
+        const mentionNameField = optionalStringField(body.mentionName, 'mentionName', 100);
+        if (!mentionNameField.ok) return validationError(mentionNameField.error);
+        let mentionName = mentionNameField.value || '';
+        const mentionMidField = optionalStringField(body.mentionMid, 'mentionMid', 128);
+        if (!mentionMidField.ok) return validationError(mentionMidField.error);
+        const mentionMid = (mentionMidField.value || '').toLowerCase();
+
+        let mentionType = '';
+        if (typeof body.mentionType === 'string') mentionType = body.mentionType.trim().toLowerCase();
+        else if (typeof body.mention === 'string') mentionType = body.mention.trim().toLowerCase();
+
+        let unsendAfterMs = 0;
+        if (body.unsendAfterMs !== undefined && body.unsendAfterMs !== null && body.unsendAfterMs !== '') {
+          const parsedMs = Number(body.unsendAfterMs);
+          if (!Number.isFinite(parsedMs) || parsedMs < 0 || parsedMs > 60_000) {
+            return validationError('unsendAfterMs 必須介於 0 到 60000 毫秒之間');
+          }
+          unsendAfterMs = Math.trunc(parsedMs);
+        }
+
+        let mentions = [];
+        if (body.mentions !== undefined && body.mentions !== null) {
+          if (!Array.isArray(body.mentions)) return validationError('mentions 必須為陣列');
+          if (body.mentions.length > 20) return validationError('mentions 最多 20 筆');
+          if (body.mentions.length > 0) {
+            const normalized = normalizeMentions(body.mentions);
+            if (!normalized.ok) return validationError(normalized.error);
+            mentions = normalized.mentions;
+          }
+        }
+
+        if (mentions.length === 0) {
+          if (mentionType === 'all') {
+            if (!message.includes('@All')) {
+              message = `@All ${message}`.trim();
+            }
+            const idx = message.indexOf('@All');
+            mentions.push({ start: idx, end: idx + 4, all: true });
+          } else if (
+            mentionType === 'user' ||
+            mentionType === 'member' ||
+            mentionMid ||
+            mentionName
+          ) {
+            const targetDisplayName = mentionName || '同學';
+            mentionName = targetDisplayName;
+            const tag = `@${targetDisplayName}`;
+            if (!message.includes(tag)) {
+              message = `${tag} ${message}`.trim();
+            }
+            const idx = message.indexOf(tag);
+            const mentionEntry = { start: idx, end: idx + tag.length, name: targetDisplayName };
+            if (mentionMid) mentionEntry.mid = mentionMid;
+            mentions.push(mentionEntry);
+          }
+        }
+
+        if (!message.trim()) {
+          message = DEFAULT_SEND_MESSAGE;
+        }
+
+        if (!target) {
+          target = await bot.resolveSecondaryBotTarget();
+        }
+        if (!target) {
+          return {
+            status: 400,
+            payload: {
+              success: false,
+              error: '請先於設定中選擇「推播目標群組」',
+              code: 'NO_TARGET',
+            },
+          };
+        }
+
+        const sendOptions = {};
+        if (mentions.length > 0) sendOptions.mentions = mentions;
+        if (mentionName) sendOptions.mentionName = mentionName;
+        if (unsendAfterMs > 0) sendOptions.unsendAfterMs = unsendAfterMs;
+
+        const result = await bot.sendViaSecondaryBot(target, message, sendOptions);
+        return ok(result);
+      },
+    },
+
+    '/unsend': {
+      POST: async ({ req, bot }) => {
+        const parsed = await readJsonObject(req);
+        if (!parsed.ok) return { status: parsed.status, payload: parsed.payload };
+        const rawId = parsed.body.messageId;
+        let messageId = '';
+        if (typeof rawId === 'string') messageId = rawId.trim();
+        else if (typeof rawId === 'number' && Number.isFinite(rawId)) messageId = String(rawId);
+        if (!messageId) {
+          return {
+            status: 400,
+            payload: { success: false, error: '請提供要收回的 messageId', code: 'VALIDATION_ERROR' },
+          };
+        }
+        if (messageId.length > 128) {
+          return validationError('messageId 長度不可超過 128 字元');
+        }
+        const unsent = await bot.unsendSecondaryBotMessage(messageId);
+        return ok({ unsent: Boolean(unsent) });
+      },
+    },
+  };
+}
+
+/**
+ * 建立橋接服務的 HTTP 處理函式（不綁定埠號，方便測試注入 mock bot）。
+ * @param {{ token: string, bot?: object, logger?: { log?: Function, error?: Function } }} options
+ */
+function createBridgeHandler(options = {}) {
+  const token = typeof options.token === 'string' ? options.token.trim() : '';
+  if (!token) {
+    throw new Error('缺少 SECONDARY_BOT_BRIDGE_TOKEN，拒絕啟動副帳號橋接服務');
+  }
+  const bot = options.bot || require('./secondaryBot');
+  const logger = options.logger || console;
+  const routes = buildRoutes();
+
+  const log = (line) => {
+    try {
+      if (logger && typeof logger.log === 'function') logger.log(`[secondary-bridge] ${line}`);
+    } catch {
+      /* ignore logging failures */
+    }
+  };
+
+  return async function bridgeHandler(req, res) {
+    const method = String(req.method || 'GET').toUpperCase();
+    let pathname = '/';
+    try {
+      const url = new URL(req.url || '/', 'http://secondary-bridge.local');
+      pathname = url.pathname.replace(/\/+$/, '') || '/';
+    } catch {
+      sendJson(res, 400, { success: false, error: '請求路徑格式錯誤', code: 'BAD_REQUEST' });
+      return;
+    }
+
+    if (!isAuthorized(req, token)) {
+      sendJson(
+        res,
+        401,
+        { success: false, error: '未授權：缺少或錯誤的橋接權杖', code: 'UNAUTHORIZED' },
+        { 'WWW-Authenticate': 'Bearer' }
+      );
+      log(`${method} ${pathname} -> 401`);
+      return;
+    }
+
+    const route = routes[pathname];
+    if (!route) {
+      sendJson(res, 404, { success: false, error: '找不到請求的端點', code: 'NOT_FOUND' });
+      log(`${method} ${pathname} -> 404`);
+      return;
+    }
+    if (!Object.prototype.hasOwnProperty.call(route, method)) {
+      const allow = Object.keys(route).join(', ');
+      sendJson(
+        res,
+        405,
+        { success: false, error: '不支援的 HTTP 方法', code: 'METHOD_NOT_ALLOWED' },
+        { Allow: allow }
+      );
+      log(`${method} ${pathname} -> 405`);
+      return;
+    }
+
+    try {
+      const outcome = await route[method]({ req, bot, token });
+      sendJson(res, outcome.status || 200, outcome.payload, outcome.headers || {});
+      log(`${method} ${pathname} -> ${outcome.status || 200}`);
+    } catch (err) {
+      const message = sanitizeMessage(err, token);
+      log(`${method} ${pathname} -> 500 (${message})`);
+      if (!res.headersSent) {
+        sendJson(res, 500, { success: false, error: message, code: 'BRIDGE_ERROR' });
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    }
+  };
+}
+
+function createBridgeServer(options = {}) {
+  const handler = createBridgeHandler(options);
+  return http.createServer((req, res) => {
+    void handler(req, res).catch(() => {
+      if (!res.headersSent) {
+        sendJson(res, 500, { success: false, error: '橋接服務內部錯誤', code: 'BRIDGE_ERROR' });
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    });
+  });
+}
+
+function resolveBridgeConfig(env = process.env) {
+  const token =
+    typeof env.SECONDARY_BOT_BRIDGE_TOKEN === 'string' ? env.SECONDARY_BOT_BRIDGE_TOKEN.trim() : '';
+  if (!token) {
+    throw new Error('缺少 SECONDARY_BOT_BRIDGE_TOKEN，拒絕啟動副帳號橋接服務');
+  }
+  const rawPort = Number(env.PORT);
+  const port = Number.isInteger(rawPort) && rawPort > 0 && rawPort < 65536 ? rawPort : DEFAULT_PORT;
+  const rawHost = typeof env.HOST === 'string' ? env.HOST.trim() : '';
+  const host = rawHost || DEFAULT_HOST;
+  return { token, port, host };
+}
+
+function startBridgeServer(env = process.env) {
+  const config = resolveBridgeConfig(env);
+  const bot = require('./secondaryBot');
+  const server = createBridgeServer({ token: config.token, bot });
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(config.port, config.host, () => {
+      console.log(`[secondary-bridge] 已啟動，監聽 http://${config.host}:${config.port}`);
+      resolve({ server, config });
+    });
+  });
+}
+
+if (require.main === module) {
+  let config;
+  try {
+    config = resolveBridgeConfig(process.env);
+  } catch (err) {
+    console.error(`[secondary-bridge] ${sanitizeMessage(err)}`);
+    process.exit(1);
+  }
+
+  void startBridgeServer(process.env).catch((err) => {
+    console.error(`[secondary-bridge] 啟動失敗：${sanitizeMessage(err, config.token)}`);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  createBridgeHandler,
+  createBridgeServer,
+  resolveBridgeConfig,
+  startBridgeServer,
+  sanitizeMessage,
+  MAX_BODY_BYTES,
+};
