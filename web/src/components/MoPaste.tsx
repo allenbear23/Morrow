@@ -6,10 +6,11 @@ import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from '../lib/api';
 import { publicConfig } from '../lib/auth';
+import { celebrateContribution } from '../lib/celebration';
 import { loadTurnstileSdk, turnstileSdkFailureMessage } from '../lib/turnstile';
 import { fullKey, homeWeek, nextSchoolDay, schoolDayOf } from '../lib/dates';
-import { storedText, type Item } from '../lib/items';
-import { OTHER_PERIOD } from '../lib/school';
+import { CATEGORY_LABEL, storedText, type Item } from '../lib/items';
+import { OTHER_PERIOD, pointsForCategory } from '../lib/school';
 import { useApp, type Slot } from '../lib/store';
 import { InlineError } from './Controls';
 import { Icon } from './Icon';
@@ -327,6 +328,14 @@ export function MoPaste({
     });
     setSaving(false);
     if (ok) {
+      const points = chosen.reduce((sum, row) => sum + pointsForCategory(row.category), 0);
+      const sameCategory = chosen.every((row) => row.category === chosen[0].category);
+      celebrateContribution({
+        kind: 'add',
+        points,
+        count: chosen.length,
+        ...(sameCategory ? { label: CATEGORY_LABEL[chosen[0].category] } : {}),
+      });
       setAdded(chosen.length);
       setRows(null);
       setText('');

@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
+import { ContributionCelebration } from '../components/ContributionCelebration';
 import { Sheets, UndoBar } from '../components/Overlays';
 import { RedesignIntro } from '../components/RedesignIntro';
 import { Sidebar } from '../components/Sidebar';
@@ -10,6 +11,7 @@ import '../styles/fonts.css';
 import '../styles/app.css';
 import '../styles/week-motion.css';
 import '../styles/chrome-motion.css';
+import '../styles/celebration.css';
 import '../styles/redesign-intro.css';
 
 export const metadata: Metadata = {
@@ -54,6 +56,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             <div className="app-main">{children}</div>
           </div>
           <UndoBar />
+          <ContributionCelebration />
           <TabBar />
           <Sheets />
         </AppProvider>
