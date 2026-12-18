@@ -14,6 +14,10 @@
 - **LINE 機器人（Mo）**：於班級群組支援 `@Mo 課表`、`/課表`、自然語言問答與新增／刪除待辦確認卡片，並內建 Prompt Injection 防護。
 - **每日定時推播與值日輪替**：由 Cloudflare Cron Triggers 統一排程（Asia/Taipei 週一至週五每 15 分鐘檢查一次），週末與國定假日不推播且零資料庫寫入。
 - **自託管字體與跨瀏覽器深淺模式**：內建本地 `.woff2` 字體（Google Sans 與 Noto Sans TC），不連線外部 CDN；使用跨瀏覽器 CSS 語義變數與渲染前初始化腳本消除閃白。
+- **「Morrow 全新改版」開場動畫**：首次載入時播放一次，以 Apple HIG 風格彈簧進場、約 2.8 秒後自動以抽屜式上滑退場；可點擊／點按任意處、按 Esc／Enter／Space，或按「跳過開場」立即進入。
+  - 以 `localStorage` 鍵 `morrow_redesign_intro_v1` 記憶已看過；網址加 `?intro=1` 可強制重播、`?intro=0` 可略過（僅該次載入）。
+  - 在 `prefers-reduced-motion` 下改為 140ms 透明度淡入淡出、總長約 1.3 秒。
+  - 由 `web/public/redesign-intro-boot.js` 在首次繪製前預先掛載，避免開場閃爍；開場期間延後自動登入提示，結束後才顯示；若 hydration 失敗有 9 秒失效保險。
 
 ---
 

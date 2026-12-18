@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 import { Sheets, UndoBar } from '../components/Overlays';
+import { RedesignIntro } from '../components/RedesignIntro';
 import { Sidebar } from '../components/Sidebar';
 import { TabBar } from '../components/TabBar';
 import { AppProvider } from '../lib/store';
@@ -9,6 +10,7 @@ import '../styles/fonts.css';
 import '../styles/app.css';
 import '../styles/week-motion.css';
 import '../styles/chrome-motion.css';
+import '../styles/redesign-intro.css';
 
 export const metadata: Metadata = {
   title: 'Morrow',
@@ -42,6 +44,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           crossOrigin="anonymous"
         />
         <script src="/theme-boot.js" />
+        <script src="/redesign-intro-boot.js" />
       </head>
       <body className="tool">
         <div className="ambient-backdrop" aria-hidden="true" />
@@ -54,6 +57,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <TabBar />
           <Sheets />
         </AppProvider>
+        <RedesignIntro />
       </body>
     </html>
   );
