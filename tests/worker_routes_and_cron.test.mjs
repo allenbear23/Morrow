@@ -135,7 +135,9 @@ describe('worker routes, contributions, caching, assets & cron', () => {
     assert.equal(saveRes.status, 200);
 
     const lbRes = await app.fetch(
-      new Request('https://morrow.test/api/leaderboard?period=all'),
+      new Request('https://morrow.test/api/leaderboard?period=all', {
+        headers: { Authorization: `Bearer ${alice.token}` },
+      }),
       env
     );
     assert.equal(lbRes.status, 200);
@@ -224,7 +226,12 @@ describe('worker routes, contributions, caching, assets & cron', () => {
       ],
     });
 
-    const getRes = await app.fetch(new Request('https://morrow.test/api/pending-task/pt_confirm_1'), env);
+    const getRes = await app.fetch(
+      new Request('https://morrow.test/api/pending-task/pt_confirm_1', {
+        headers: { Authorization: `Bearer ${student.token}` },
+      }),
+      env
+    );
     assert.equal(getRes.status, 200);
 
     const confirmRes = await app.fetch(
@@ -246,7 +253,10 @@ describe('worker routes, contributions, caching, assets & cron', () => {
     const replayRes = await app.fetch(
       new Request('https://morrow.test/api/confirm-pending-task', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          Authorization: `Bearer ${student.token}`,
+          'Content-Type': 'application/json',
+        },
         body: JSON.stringify({ taskId: 'pt_confirm_1' }),
       }),
       env
@@ -262,17 +272,138 @@ describe('worker routes, contributions, caching, assets & cron', () => {
     const cancelRes = await app.fetch(
       new Request('https://morrow.test/api/cancel-pending-task', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          Authorization: `Bearer ${student.token}`,
+          'Content-Type': 'application/json',
+        },
         body: JSON.stringify({ taskId: 'pt_cancel_1' }),
       }),
       env
     );
     assert.equal(cancelRes.status, 200);
     const afterCancelGet = await app.fetch(
-      new Request('https://morrow.test/api/pending-task/pt_cancel_1'),
+      new Request('https://morrow.test/api/pending-task/pt_cancel_1', {
+        headers: { Authorization: `Bearer ${student.token}` },
+      }),
       env
     );
     assert.equal(afterCancelGet.status, 404);
+  });
+
+  it('requires login for all classmate data endpoints and ignores spoofed author on confirm', async () => {
+    const student = await createSession(env, {
+      userId: 'U_DANA_004',
+      displayName: 'Dana',
+      seatNumber: 9,
+      isAdmin: false,
+    });
+
+    await createPendingTask(env, {
+      id: 'pt_spoof_1',
+      rawText: '明天帶課本',
+      tasks: [
+        {
+          date: '2026-09-01',
+          week: 1,
+          day_of_week: 2,
+          day_name: '星期二',
+          period: 2,
+          period_name: '第二節',
+          subject: '國文',
+          slot_key: '2-2',
+          category: 'bring',
+          category_tag: '[帶]',
+          content: '帶課本',
+          text: '帶課本',
+        },
+      ],
+    });
+
+    const privateEndpoints = [
+      ['GET', '/api/todos'],
+      ['GET', '/api/duties/today'],
+      ['GET', '/api/leaderboard'],
+      ['GET', '/api/pending-task/pt_spoof_1'],
+      ['POST', '/api/confirm-pending-task', { taskId: 'pt_spoof_1' }],
+      ['POST', '/api/cancel-pending-task', { taskId: 'pt_spoof_1' }],
+    ];
+    for (const [method, path, body] of privateEndpoints) {
+      const res = await app.fetch(
+        new Request(`https://morrow.test${path}`, {
+          method,
+          headers: body ? { 'Content-Type': 'application/json' } : undefined,
+          body: body ? JSON.stringify(body) : undefined,
+        }),
+        env
+      );
+      assert.equal(res.status, 401, `Anonymous ${method} ${path} must return 401`);
+      assert.equal(res.headers.get('Cache-Control'), 'no-store');
+      const text = await res.text();
+      assert.ok(!text.includes('displayName'), `${path} must not leak names`);
+      assert.ok(!text.includes('seatNumber'), `${path} must not leak seat numbers`);
+    }
+
+    // A forged Bearer token is rejected too.
+    const forgedRes = await app.fetch(
+      new Request('https://morrow.test/api/todos', {
+        headers: { Authorization: `Bearer ${student.token.slice(0, -4)}xxxx` },
+      }),
+      env
+    );
+    assert.equal(forgedRes.status, 401);
+
+    // Authenticated classmate can read the protected endpoints.
+    const todosRes = await app.fetch(
+      new Request('https://morrow.test/api/todos', {
+        headers: { Authorization: `Bearer ${student.token}` },
+      }),
+      env
+    );
+    assert.equal(todosRes.status, 200);
+    const dutiesRes = await app.fetch(
+      new Request('https://morrow.test/api/duties/today', {
+        headers: { Authorization: `Bearer ${student.token}` },
+      }),
+      env
+    );
+    assert.equal(dutiesRes.status, 200);
+
+    // Confirming a pending task takes identity from the session, never the request body.
+    const confirmRes = await app.fetch(
+      new Request('https://morrow.test/api/confirm-pending-task', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${student.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          taskId: 'pt_spoof_1',
+          author: { userId: 'U_SPOOFED', displayName: 'Spoofer', seatNumber: 45 },
+        }),
+      }),
+      env
+    );
+    assert.equal(confirmRes.status, 200);
+    const confirmJson = await confirmRes.json();
+    assert.equal(confirmJson.author, 'Dana');
+    assert.equal(confirmJson.seatNumber, 9);
+
+    const afterRes = await app.fetch(
+      new Request('https://morrow.test/api/todos', {
+        headers: { Authorization: `Bearer ${student.token}` },
+      }),
+      env
+    );
+    const afterJson = await afterRes.json();
+    const items = Object.values(afterJson.data).flat();
+    assert.equal(items.length, 1);
+    assert.equal(items[0].author.userId, 'U_DANA_004');
+    assert.equal(items[0].author.displayName, 'Dana');
+    assert.equal(items[0].author.seatNumber, 9);
+
+    // Public non-personal endpoints stay reachable without login.
+    const schedulesRes = await app.fetch(new Request('https://morrow.test/api/schedules'), env);
+    assert.equal(schedulesRes.status, 200);
   });
 
   it('returns secondary-bot status reading non-secret D1 flag without leaking secrets', async () => {

@@ -195,6 +195,8 @@ export function clearSession(): void {
   writeLocal(KEYS.token, null);
   writeLocal(KEYS.user, null);
   writeLocal(KEYS.admin, null);
+  // Derived class data must never outlive the session that was allowed to read it.
+  writeLocal(KEYS.items, null);
 }
 
 export async function logout(): Promise<void> {

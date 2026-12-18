@@ -310,6 +310,7 @@ export const authenticateMiddleware: MiddlewareHandler<AppEnv> = async (c, next)
 
 export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (!c.get('user')) {
+    c.header('Cache-Control', 'no-store');
     return c.json(
       {
         success: false,

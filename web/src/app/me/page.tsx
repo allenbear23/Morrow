@@ -80,7 +80,21 @@ export default function MePage() {
           </div>
         </section>
 
-        <Leaderboard me={app.user?.userId} />
+        {app.user ? (
+          <Leaderboard me={app.user.userId} />
+        ) : app.sessionReady ? (
+          <section className="section" aria-labelledby="board-title">
+            <h2 id="board-title" className="section-title">
+              {'班級貢獻排行榜'}
+            </h2>
+            <div className="signin-gate glass">
+              <p className="hint">{'登入後才能查看班級貢獻排行榜。'}</p>
+              <button type="button" className="button primary" onClick={app.login}>
+                {'用 LINE 登入'}
+              </button>
+            </div>
+          </section>
+        ) : null}
 
         <section className="section" aria-label="更多功能">
           <ul className="rows glass">

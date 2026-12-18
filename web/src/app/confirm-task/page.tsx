@@ -13,7 +13,7 @@ import { MoFace } from '../../components/MoFace';
 import { PageHead } from '../../components/PageHead';
 import { ListSkeleton } from '../../components/Skeleton';
 import { reviewRowToAiTask, TaskReview, toReviewRows, type ReviewRow } from '../../components/TaskReview';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 import { homeWeek, nextSchoolDay, schoolDayOf } from '../../lib/dates';
 import { OTHER_PERIOD } from '../../lib/school';
 import { useApp, type Slot } from '../../lib/store';
@@ -27,6 +27,7 @@ export default function ConfirmTaskPage() {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ count: number; message: string } | null>(null);
   const [cancelled, setCancelled] = useState(false);
+  const [authRequired, setAuthRequired] = useState(false);
 
   const fallbackSlot = useMemo<Slot>(() => {
     const now = new Date();
@@ -42,18 +43,50 @@ export default function ConfirmTaskPage() {
     const params = new URLSearchParams(window.location.search);
     const id = params.get('id') || params.get('taskId') || '';
     setTaskId(id);
-    if (!id) {
+  }, []);
+
+  useEffect(() => {
+    if (taskId === null) return;
+    if (!taskId) {
       setLoading(false);
       return;
     }
+    if (!app.sessionReady) {
+      setLoading(true);
+      return;
+    }
+    if (!app.user) {
+      setLoading(false);
+      setRecord(null);
+      setAuthRequired(true);
+      setError('');
+      return;
+    }
 
+    let cancelled = false;
+    setAuthRequired(false);
     setLoading(true);
     setError('');
-    api<GetPendingTaskResponse>(`/api/pending-task/${encodeURIComponent(id)}`, { auth: false })
-      .then((res) => setRecord(res.data))
-      .catch((e: Error) => setError(e.message || '找不到這筆待確認的任務，可能已經過期或處理過了。'))
-      .finally(() => setLoading(false));
-  }, []);
+    api<GetPendingTaskResponse>(`/api/pending-task/${encodeURIComponent(taskId)}`)
+      .then((res) => {
+        if (!cancelled) setRecord(res.data);
+      })
+      .catch((e: Error) => {
+        if (cancelled) return;
+        if ((e as ApiError).status === 401) {
+          setRecord(null);
+          setAuthRequired(true);
+          return;
+        }
+        setError(e.message || '找不到這筆待確認的任務，可能已經過期或處理過了。');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [taskId, app.sessionReady, app.user]);
 
   const initialRows = useMemo(() => {
     if (!record) return [];
@@ -70,14 +103,6 @@ export default function ConfirmTaskPage() {
         body: {
           taskId: record.id,
           selectedTasks: chosen.map(reviewRowToAiTask),
-          author: app.user
-            ? {
-                userId: app.user.userId,
-                displayName: app.user.displayName,
-                pictureUrl: app.user.pictureUrl,
-                seatNumber: app.user.seatNumber,
-              }
-            : undefined,
         },
       });
       await app.reloadItems();
@@ -112,6 +137,21 @@ export default function ConfirmTaskPage() {
       <div className="page-body">
         {loading ? (
           <ListSkeleton rows={4} />
+        ) : authRequired ? (
+          <div className="mo-workspace glass">
+            <p className="mo-intro">
+              <MoFace size={44} />
+              <span>{'登入後才能查看與確認這筆待處理事項。'}</span>
+            </p>
+            <div className="button-row">
+              <button type="button" className="button primary" onClick={app.login}>
+                {'用 LINE 登入'}
+              </button>
+              <Link href="/" className="button">
+                {'回到課表'}
+              </Link>
+            </div>
+          </div>
         ) : !taskId ? (
           <div className="mo-workspace glass">
             <p className="mo-intro">

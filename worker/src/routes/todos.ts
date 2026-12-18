@@ -35,7 +35,7 @@ export function createTodoRoutes(): Hono<AppEnv> {
     message: '資料變更操作過於頻繁，請稍後再試',
   });
 
-  router.get('/api/duties/today', async (c) => {
+  router.get('/api/duties/today', requireAuth, async (c) => {
     const rawDate = c.req.query('date');
     let dateKey = getTaipeiNowParts().dateKey;
     if (rawDate) {
@@ -71,7 +71,7 @@ export function createTodoRoutes(): Hono<AppEnv> {
     });
   });
 
-  router.get('/api/todos', async (c) => {
+  router.get('/api/todos', requireAuth, async (c) => {
     return serveWithEdgeCache(c, {
       key: todosCacheKey(),
       policy: TODOS_EDGE_CACHE_POLICY,

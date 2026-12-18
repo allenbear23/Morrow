@@ -2,13 +2,6 @@
 
 export const API_BASE = (process.env.NEXT_PUBLIC_API_BASE ?? '').replace(/\/+$/, '');
 
-declare global {
-  interface Window {
-    /** Responses started by the inline head script in layout.tsx; each is consumed once by api(). */
-    __morrowPrefetch?: Record<string, Promise<Response | null>>;
-  }
-}
-
 // Storage keys preserved for seamless sign-in continuity across upgrades.
 export const KEYS = {
   token: 'ckhs_session_token',
@@ -56,15 +49,6 @@ export class ApiError extends Error {
 
 type Options = { method?: string; body?: unknown; auth?: boolean; signal?: AbortSignal };
 
-function takePrefetched(url: string): Promise<Response | null> | null {
-  if (typeof window === 'undefined') return null;
-  const prefetched = window.__morrowPrefetch;
-  if (!prefetched || !Object.prototype.hasOwnProperty.call(prefetched, url)) return null;
-  const pending = prefetched[url];
-  delete prefetched[url];
-  return pending ?? null;
-}
-
 export async function api<T = unknown>(
   path: string,
   { method = 'GET', body, auth = true, signal }: Options = {}
@@ -75,13 +59,10 @@ export async function api<T = unknown>(
   if (token) headers.Authorization = `Bearer ${token}`;
 
   const url = API_BASE + path;
-  // The head script prefetches public GETs with the same URL, credentials and cache mode.
-  const prefetched = method === 'GET' && body === undefined && !auth && !signal ? takePrefetched(url) : null;
 
   let res: Response;
   try {
-    const early = prefetched ? await prefetched.catch(() => null) : null;
-    res = early ?? await fetch(url, {
+    res = await fetch(url, {
       method,
       headers,
       signal,
@@ -91,6 +72,11 @@ export async function api<T = unknown>(
     });
   } catch {
     throw new ApiError('連不上伺服器，請檢查網路。', 0, 'OFFLINE');
+  }
+
+  // A rejected Bearer session means private class data must be dropped everywhere.
+  if (res.status === 401 && token && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('morrow:unauthorized'));
   }
 
   const json = (await res.json().catch(() => null)) as { success?: boolean; error?: string; code?: string } | null;

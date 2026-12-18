@@ -5,6 +5,7 @@ export class InMemoryD1Database {
   constructor() {
     this.reads = 0;
     this.writes = 0;
+    this.readSql = [];
     this.tables = {
       schedules: [],
       settings: new Map([
@@ -41,6 +42,7 @@ export class InMemoryD1Database {
   resetCounters() {
     this.reads = 0;
     this.writes = 0;
+    this.readSql = [];
   }
 
   prepare(sql) {
@@ -99,6 +101,7 @@ export class InMemoryD1Database {
 
   async _execute(rawSql, params) {
     const sql = rawSql.replace(/\s+/g, ' ').trim();
+    if (/^SELECT\b/i.test(sql)) this.readSql.push(sql);
     const nowIso = new Date().toISOString();
 
     if (/^SELECT 1 AS ok$/i.test(sql)) {
