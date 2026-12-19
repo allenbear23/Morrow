@@ -21,6 +21,7 @@ export class InMemoryD1Database {
         ['secondary_bot_token', ''],
         ['secondary_bot_storage', ''],
       ]),
+      bridge_settings: new Map(),
       todos: new Map([['all', '{}']]),
       line_groups: new Map(),
       line_group_members: new Map(),
@@ -121,6 +122,25 @@ export class InMemoryD1Database {
         results.push({ key, value });
       }
       return this._ok(results);
+    }
+
+    if (/^SELECT value FROM settings WHERE key = \?$/i.test(sql)) {
+      this.reads += 1;
+      const value = this.tables.settings.get(String(params[0]));
+      return this._ok(value !== undefined ? [{ value }] : []);
+    }
+
+    // --- BRIDGE SETTINGS (internal bridge persistence) ---
+    if (/^SELECT value FROM bridge_settings WHERE key = \?$/i.test(sql)) {
+      this.reads += 1;
+      const value = this.tables.bridge_settings.get(String(params[0]));
+      return this._ok(value !== undefined ? [{ value }] : []);
+    }
+
+    if (/^INSERT INTO bridge_settings \(key, value, updated_at\) VALUES/i.test(sql)) {
+      this.writes += 1;
+      this.tables.bridge_settings.set(String(params[0]), String(params[1] ?? ''));
+      return this._ok([], 1);
     }
 
     if (/^INSERT INTO settings \(key, value, updated_at\) VALUES/i.test(sql)) {

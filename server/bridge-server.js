@@ -94,19 +94,45 @@ function createWindowLimiter(windowMs, max, maxBuckets = MAX_TRACKED_CLIENT_BUCK
 const LOOPBACK_REMOTE_ADDRESSES = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const MAX_CLIENT_IP_LENGTH = 128;
 
-function getClientIp(req) {
+function getClientIp(req, trustProxy = process.env.TRUST_PROXY === '1') {
   const headers = (req && req.headers) || {};
   const remote = req && req.socket && typeof req.socket.remoteAddress === 'string'
     ? req.socket.remoteAddress
     : '';
+  const readHeader = (name) => {
+    const raw = headers[name];
+    const value = Array.isArray(raw) ? raw[0] : raw;
+    return typeof value === 'string' && value.trim() ? value.trim() : '';
+  };
+
   // Only trust the Cloudflare-injected client IP header when the peer is the
   // local tunnel (loopback). Otherwise a direct caller could spoof it and
   // bypass per-IP rate limits.
   if (LOOPBACK_REMOTE_ADDRESSES.has(remote)) {
-    const cfHeader = headers['cf-connecting-ip'];
-    const cfValue = Array.isArray(cfHeader) ? cfHeader[0] : cfHeader;
-    if (typeof cfValue === 'string' && cfValue.trim()) {
-      return cfValue.trim().slice(0, MAX_CLIENT_IP_LENGTH);
+    const cfValue = readHeader('cf-connecting-ip');
+    if (cfValue) return cfValue.slice(0, MAX_CLIENT_IP_LENGTH);
+  }
+  // Render runs behind Cloudflare, so the observed header layout is:
+  //   X-Forwarded-For: <client-supplied>, <real client>, <Cloudflare edge>, <Render proxy 10.x>
+  // i.e. the LAST X-Forwarded-For entry is the Cloudflare edge / Render proxy,
+  // not the client. The unforgeable client IP is CF-Connecting-IP (Cloudflare
+  // also overwrites True-Client-IP), so prefer the Cloudflare headers first and
+  // only fall back to XFF's last entry when no better header is present. All of
+  // this is trusted only when the deployment explicitly opts in with
+  // TRUST_PROXY=1.
+  if (trustProxy) {
+    const cfValue = readHeader('cf-connecting-ip');
+    if (cfValue) return cfValue.slice(0, MAX_CLIENT_IP_LENGTH);
+    const trueClientValue = readHeader('true-client-ip');
+    if (trueClientValue) return trueClientValue.slice(0, MAX_CLIENT_IP_LENGTH);
+    const realValue = readHeader('x-real-ip');
+    if (realValue) return realValue.slice(0, MAX_CLIENT_IP_LENGTH);
+    const xffHeader = headers['x-forwarded-for'];
+    const xffValue = Array.isArray(xffHeader) ? xffHeader.join(',') : xffHeader;
+    if (typeof xffValue === 'string' && xffValue.trim()) {
+      const parts = xffValue.split(',').map((part) => part.trim()).filter(Boolean);
+      const last = parts[parts.length - 1];
+      if (last) return last.slice(0, MAX_CLIENT_IP_LENGTH);
     }
   }
   return remote.slice(0, MAX_CLIENT_IP_LENGTH) || 'unknown';
@@ -602,7 +628,11 @@ function createBridgeHandler(options = {}) {
       return;
     }
 
-    if (!isAuthorized(req, token)) {
+    // GET /health is intentionally public so managed platforms (Render) can
+    // probe liveness without the bridge token. It only reports ok/service/time.
+    const isPublicHealth = method === 'GET' && pathname === '/health';
+
+    if (!isPublicHealth && !isAuthorized(req, token)) {
       const attempt = unauthorizedLimiter.allow(clientIp, now);
       if (!attempt.allowed) {
         sendRateLimited(res, attempt.retryAfterSec);
@@ -710,14 +740,90 @@ function resolveBridgeConfig(env = process.env) {
   return { token, port, host };
 }
 
+/**
+ * `server/secondaryBot.js` passes a Node `http(s).Agent` as the `dispatcher` fetch
+ * option. Node's built-in fetch (undici) only accepts undici dispatchers, so every
+ * outbound request failed with `TypeError: agent.dispatch is not a function`
+ * (surfacing as "fetch failed"). Wrap fetch once at bridge startup to drop
+ * non-undici dispatchers; undici's built-in keep-alive pool takes over.
+ */
+function installFetchDispatcherCompat(target = globalThis) {
+  if (!target || typeof target.fetch !== 'function') return false;
+  if (target.fetch.__morrowBridgeCompat === true) return false;
+  const nativeFetch = target.fetch;
+  const wrapped = function fetchWithoutInvalidDispatcher(input, init) {
+    if (
+      init &&
+      typeof init === 'object' &&
+      init.dispatcher != null &&
+      typeof init.dispatcher.dispatch !== 'function'
+    ) {
+      const { dispatcher: _ignored, ...rest } = init;
+      return nativeFetch.call(this, input, rest);
+    }
+    return nativeFetch.call(this, input, init);
+  };
+  wrapped.__morrowBridgeCompat = true;
+  target.fetch = wrapped;
+  return true;
+}
+
+/**
+ * 啟動暖機：Render 重啟後 `/health` 不會初始化 LINE client，若等到第一次 Worker
+ * `/status`（5 秒逾時）或 `/trigger`（10 秒逾時）才 lazy 登入，可能因逾時而 fallback。
+ * 因此啟動後非阻塞呼叫一次 `checkSecondaryBotStatus()`（內含單飛／冷卻的登入邏輯）。
+ *
+ * - `secondary_bot_enabled === '0'` → 跳過。
+ * - 讀取設定失敗 → 跳過（不可讓啟動失敗；正式請求仍走 fail-closed）。
+ * - bot 沒有 `checkSecondaryBotStatus`（測試用 stub）→ 跳過。
+ * - `checkSecondaryBotStatus()` 失敗時向外拋出，由呼叫端遮蔽權杖後記錄。
+ */
+async function warmSecondaryBotOnStartup(bot, token, logger = console, deps = {}) {
+  const readSetting =
+    typeof deps.getSetting === 'function'
+      ? deps.getSetting
+      : async (key) => {
+          const config = require('./config');
+          return config.getSetting(key);
+        };
+
+  let enabled;
+  try {
+    enabled = await readSetting('secondary_bot_enabled');
+  } catch (err) {
+    try {
+      if (logger && typeof logger.warn === 'function') {
+        logger.warn(
+          `[secondary-bridge] 啟動暖機略過：無法讀取 secondary_bot_enabled (${sanitizeMessage(err, token)})`
+        );
+      }
+    } catch {
+      /* ignore logging failures */
+    }
+    return false;
+  }
+
+  if (enabled !== null && enabled !== undefined && String(enabled) === '0') return false;
+  if (!bot || typeof bot.checkSecondaryBotStatus !== 'function') return false;
+
+  await bot.checkSecondaryBotStatus();
+  return true;
+}
+
 function startBridgeServer(env = process.env) {
   const config = resolveBridgeConfig(env);
+  installFetchDispatcherCompat();
   const bot = require('./secondaryBot');
   const server = createBridgeServer({ token: config.token, bot });
   return new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(config.port, config.host, () => {
       console.log(`[secondary-bridge] 已啟動，監聽 http://${config.host}:${config.port}`);
+      // Non-blocking warm-up: never delay the listen promise, and never leak the
+      // bridge token through an error message.
+      void warmSecondaryBotOnStartup(bot, config.token).catch((err) => {
+        console.warn(`[secondary-bridge] 副帳號啟動暖機失敗: ${sanitizeMessage(err, config.token)}`);
+      });
       resolve({ server, config });
     });
   });
@@ -743,7 +849,9 @@ module.exports = {
   createBridgeServer,
   getClientIp,
   resolveBridgeConfig,
+  installFetchDispatcherCompat,
   startBridgeServer,
+  warmSecondaryBotOnStartup,
   sanitizeMessage,
   MAX_BODY_BYTES,
 };

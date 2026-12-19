@@ -1,9 +1,15 @@
 /**
  * 副機器人獨立運行版設定存取層 (相容舊 Express 後端的 getSetting / setSetting 介面)。
  *
- * Cloudflare Workers 遷移後，原本的 server/config.js 已移除。
- * 此檔使用 Node.js 內建 node:sqlite 直接操作 server/database.sqlite 的 settings 表，
+ * 預設使用 Node.js 內建 node:sqlite 直接操作 server/database.sqlite 的 settings 表，
  * 若執行環境不支援 node:sqlite，則自動退回 JSON 檔案儲存 (server/.secondary-bot-settings.json)。
+ *
+ * 若同時設定 BRIDGE_REMOTE_SETTINGS_URL 與 BRIDGE_REMOTE_SETTINGS_TOKEN，設定會優先
+ * 讀寫 Cloudflare Worker 的 D1 內部 API（Render 免費方案重啟後仍能保留登入憑證）；
+ * 遠端失敗時會節流警告並退回本地 SQLite/JSON 快取，寫入失敗不會中斷發送流程。
+ * 例外：secondary_bot_enabled 的遠端讀取失敗會 fail-closed（丟錯），避免在無法確認
+ * 開關狀態時誤發訊息；遠端寫入失敗的 key 會在同一 process 內以 pending 本地值優先，
+ * 直到之後的遠端寫入成功為止。
  */
 const fs = require('fs');
 const path = require('path');
@@ -11,8 +17,78 @@ const path = require('path');
 const DB_PATH = process.env.SECONDARY_BOT_DB_PATH || path.join(__dirname, 'database.sqlite');
 const FALLBACK_PATH = process.env.SECONDARY_BOT_SETTINGS_PATH || path.join(__dirname, '.secondary-bot-settings.json');
 
+const REMOTE_TIMEOUT_MS = 4000;
+const REMOTE_WARN_INTERVAL_MS = 60 * 1000;
+const REMOTE_SETTINGS_PATH = '/api/internal/bridge-settings/';
+const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+
 let sqliteDb = null;
 let sqliteUnavailable = false;
+let remoteDisabledWarned = false;
+let remoteIncompleteWarned = false;
+let remoteEnabledLogged = false;
+const lastRemoteWarnAt = { read: 0, write: 0, local: 0 };
+// Keys whose remote PUT failed: the local value is the only fresh copy until a
+// later remote write succeeds, so reads must not be overwritten by a stale
+// remote GET in the same process.
+const pendingLocalWrites = new Map();
+
+function warnRemoteDisabled() {
+  if (remoteDisabledWarned) return;
+  remoteDisabledWarned = true;
+  console.warn(
+    '[SecondaryBot][config] BRIDGE_REMOTE_SETTINGS_URL 無效（僅允許不含帳密的 https:，或 localhost/127.0.0.1/::1 的 http:），已停用遠端設定'
+  );
+}
+
+function warnRemoteIncomplete() {
+  if (remoteIncompleteWarned) return;
+  remoteIncompleteWarned = true;
+  console.warn(
+    '[SecondaryBot][config] 遠端設定不完整（BRIDGE_REMOTE_SETTINGS_URL 與 BRIDGE_REMOTE_SETTINGS_TOKEN 必須同時設定），已停用遠端設定並改用本地儲存'
+  );
+}
+
+function resolveRemoteSettings() {
+  const rawUrl = String(process.env.BRIDGE_REMOTE_SETTINGS_URL || '').trim();
+  const token = String(process.env.BRIDGE_REMOTE_SETTINGS_TOKEN || '').trim();
+  if (!rawUrl && !token) return null;
+  if (!rawUrl || !token) {
+    warnRemoteIncomplete();
+    return null;
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    warnRemoteDisabled();
+    return null;
+  }
+
+  const isHttps = parsed.protocol === 'https:';
+  const isLoopbackHttp = parsed.protocol === 'http:' && LOOPBACK_HOSTNAMES.has(parsed.hostname);
+  // Embedded credentials (https://user:pass@host) are rejected: otherwise the
+  // base URL could leak them into the enable log or a fetch TypeError message.
+  if (!isHttps && !isLoopbackHttp) {
+    warnRemoteDisabled();
+    return null;
+  }
+  if (parsed.username || parsed.password) {
+    warnRemoteDisabled();
+    return null;
+  }
+
+  const baseUrl = rawUrl.replace(/\/+$/, '');
+  if (!remoteEnabledLogged) {
+    remoteEnabledLogged = true;
+    // Never log the token; the base URL is not a secret.
+    console.log(`[SecondaryBot][config] 已啟用遠端設定模式: ${baseUrl}`);
+  }
+  return { baseUrl, token };
+}
+
+const remoteSettings = resolveRemoteSettings();
 
 function getSqliteDb() {
   if (sqliteDb) return sqliteDb;
@@ -70,7 +146,7 @@ function writeFallback(data) {
   }
 }
 
-async function getSetting(key) {
+function getLocalSetting(key) {
   const db = getSqliteDb();
   if (db) {
     const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(String(key));
@@ -80,7 +156,7 @@ async function getSetting(key) {
   return Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null;
 }
 
-async function setSetting(key, value) {
+function setLocalSetting(key, value) {
   const db = getSqliteDb();
   if (db) {
     db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
@@ -90,6 +166,154 @@ async function setSetting(key, value) {
   const data = readFallback();
   data[key] = value == null ? '' : String(value);
   writeFallback(data);
+}
+
+function warnRemoteFailure(kind, message) {
+  const now = Date.now();
+  if (now - lastRemoteWarnAt[kind] < REMOTE_WARN_INTERVAL_MS) return;
+  lastRemoteWarnAt[kind] = now;
+  console.warn(message);
+}
+
+function buildRemoteSettingsUrl(key) {
+  return `${remoteSettings.baseUrl}${REMOTE_SETTINGS_PATH}${encodeURIComponent(String(key))}`;
+}
+
+function remoteErrorMessage(err) {
+  const raw =
+    err && typeof err.message === 'string' && err.message
+      ? err.message
+      : String(err || 'unknown error');
+  // Defensive: never let the bearer token leak through an error message.
+  if (!remoteSettings || !remoteSettings.token) return raw;
+  return raw.split(remoteSettings.token).join('[redacted]');
+}
+
+async function fetchRemoteSettings(key, options) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REMOTE_TIMEOUT_MS);
+  try {
+    return await fetch(buildRemoteSettingsUrl(key), {
+      ...options,
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${remoteSettings.token}`,
+        ...(options && options.headers ? options.headers : {}),
+      },
+      redirect: 'error',
+      credentials: 'omit',
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function getRemoteSetting(key) {
+  const res = await fetchRemoteSettings(key, { method: 'GET' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+  let payload;
+  try {
+    payload = await res.json();
+  } catch {
+    throw new Error('遠端回應不是有效的 JSON');
+  }
+  if (
+    !payload ||
+    payload.success !== true ||
+    !payload.data ||
+    typeof payload.data !== 'object' ||
+    Array.isArray(payload.data)
+  ) {
+    throw new Error('遠端回應格式不正確');
+  }
+
+  const value = payload.data.value;
+  return value === undefined ? null : value;
+}
+
+async function putRemoteSetting(key, value) {
+  const res = await fetchRemoteSettings(key, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ value: value == null ? '' : String(value) }),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+  // The Worker now answers `{ success: true, data: { key } }` (no value echo),
+  // so only the success flag matters; a 200 with an invalid/negative body is a
+  // failed write and must fall back to the local cache + pending marker.
+  let payload;
+  try {
+    payload = await res.json();
+  } catch {
+    throw new Error('遠端回應不是有效的 JSON');
+  }
+  if (!payload || payload.success !== true) {
+    throw new Error('遠端回應格式不正確');
+  }
+}
+
+async function getSetting(key) {
+  const normalizedKey = String(key);
+  if (remoteSettings) {
+    if (pendingLocalWrites.has(normalizedKey)) {
+      // A failed remote write left the local value as the freshest copy; do not
+      // let a stale remote GET overwrite it in this process.
+      return pendingLocalWrites.get(normalizedKey);
+    }
+    try {
+      return await getRemoteSetting(key);
+    } catch (err) {
+      const detail = remoteErrorMessage(err);
+      if (normalizedKey === 'secondary_bot_enabled') {
+        // Fail closed: without a trustworthy enable flag the bridge must not
+        // act. bridge-server.js turns this throw into a 403; secondaryBot.js
+        // aborts the trigger instead of falling back to a stale local value.
+        warnRemoteFailure(
+          'read',
+          `[SecondaryBot][config] 遠端設定讀取失敗，無法確認 secondary_bot_enabled 狀態，已停用副帳號: ${detail}`
+        );
+        throw new Error(`無法從遠端讀取 secondary_bot_enabled: ${detail}`);
+      }
+      warnRemoteFailure(
+        'read',
+        `[SecondaryBot][config] 遠端設定讀取失敗，改用本地快取: ${detail}`
+      );
+    }
+  }
+  return getLocalSetting(key);
+}
+
+async function setSetting(key, value) {
+  const normalizedKey = String(key);
+  const normalizedValue = value == null ? '' : String(value);
+  if (!remoteSettings) {
+    setLocalSetting(key, value);
+    return;
+  }
+
+  try {
+    await putRemoteSetting(key, value);
+    pendingLocalWrites.delete(normalizedKey);
+  } catch (err) {
+    pendingLocalWrites.set(normalizedKey, normalizedValue);
+    warnRemoteFailure(
+      'write',
+      `[SecondaryBot][config] 遠端設定寫入失敗，已暫存本地: ${remoteErrorMessage(err)}`
+    );
+  }
+
+  try {
+    setLocalSetting(key, value);
+  } catch (err) {
+    // Local cache is best-effort in remote mode; never break the sender flow.
+    warnRemoteFailure(
+      'local',
+      `[SecondaryBot][config] 本地設定快取寫入失敗: ${remoteErrorMessage(err)}`
+    );
+  }
 }
 
 module.exports = { getSetting, setSetting, getSqliteDb };

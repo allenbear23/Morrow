@@ -15,8 +15,10 @@ import { createAiRoutes } from './routes/ai.ts';
 import { createSeatReminderRoutes } from './routes/seatReminders.ts';
 import { createAdminRoutes } from './routes/admin.ts';
 import { createSecondaryBotRoutes } from './routes/secondaryBot.ts';
+import { createBridgeSettingsRoutes } from './routes/bridgeSettings.ts';
 import { createWebhookRoutes } from './routes/webhook.ts';
 import { runScheduledCron } from './services/cron.ts';
+import { BRIDGE_KEEPALIVE_CRON, pingBridgeHealth } from './services/bridgeKeepAlive.ts';
 
 export type { WorkerEnv } from './env.ts';
 
@@ -24,6 +26,11 @@ export function createApp(): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
   app.use('*', securityHeadersMiddleware);
+
+  // Bridge-internal settings API is registered before the general rate limiter
+  // and session authentication so the external bridge authenticates with its
+  // own SECONDARY_BOT_TOKEN bearer secret instead of an admin session.
+  app.route('/', createBridgeSettingsRoutes());
 
   const generalApiLimiter = createRateLimiter({
     windowMs: 60_000,
@@ -110,6 +117,10 @@ export default {
     env: WorkerEnv,
     ctx: ExecutionContext
   ): Promise<void> {
+    if (controller.cron === BRIDGE_KEEPALIVE_CRON) {
+      ctx.waitUntil(pingBridgeHealth(env).then(() => undefined));
+      return;
+    }
     ctx.waitUntil(runScheduledCron(env, controller.scheduledTime));
   },
 };

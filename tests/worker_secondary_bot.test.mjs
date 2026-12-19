@@ -857,6 +857,106 @@ describe('server/bridge-server.js', () => {
     execFileSync(process.execPath, ['--check', target], { stdio: 'pipe' });
   });
 
+  it('strips non-undici dispatchers so secondaryBot fetches stop failing with fetch failed', async () => {
+    const { installFetchDispatcherCompat } = bridgeServerModule;
+    assert.equal(typeof installFetchDispatcherCompat, 'function');
+    const seen = [];
+    const fakeTarget = {
+      fetch(input, init) {
+        seen.push({ input, init });
+        return Promise.resolve({ ok: true, status: 200 });
+      },
+    };
+    assert.equal(installFetchDispatcherCompat(fakeTarget), true);
+    assert.equal(installFetchDispatcherCompat(fakeTarget), false, 'idempotent');
+
+    // Node http(s).Agent passed as `dispatcher` (no .dispatch method) is dropped.
+    const headers = { 'x-line-application': 'DESKTOPMAC' };
+    await fakeTarget.fetch('https://line.me/R/', {
+      method: 'GET',
+      headers,
+      dispatcher: { keepAlive: true },
+    });
+    assert.equal(seen.length, 1);
+    assert.equal('dispatcher' in seen[0].init, false);
+    assert.equal(seen[0].init.headers, headers);
+    assert.equal(seen[0].init.method, 'GET');
+
+    // Real undici dispatchers (with .dispatch) are preserved.
+    const dispatcher = { dispatch() {} };
+    await fakeTarget.fetch('https://line.me/R/', { dispatcher });
+    assert.equal(seen[1].init.dispatcher, dispatcher);
+  });
+
+  it('derives the client IP from Cloudflare headers before the Render XFF chain', () => {
+    const { getClientIp } = bridgeServerModule;
+    const makeReq = (remoteAddress, headers) => ({ socket: { remoteAddress }, headers });
+
+    // Loopback peer = local tunnel: cf-connecting-ip is trusted.
+    assert.equal(
+      getClientIp(makeReq('127.0.0.1', { 'cf-connecting-ip': '203.0.113.5' })),
+      '203.0.113.5'
+    );
+    // Without TRUST_PROXY no header is trusted, cf-connecting-ip included.
+    assert.equal(
+      getClientIp(makeReq('10.0.0.2', { 'cf-connecting-ip': '203.0.113.5' }), false),
+      '10.0.0.2'
+    );
+    assert.equal(
+      getClientIp(
+        makeReq('10.0.0.2', {
+          'true-client-ip': '203.0.113.6',
+          'x-real-ip': '203.0.113.7',
+          'x-forwarded-for': '198.51.100.9, 203.0.113.8',
+        }),
+        false
+      ),
+      '10.0.0.2'
+    );
+    // Render sits behind Cloudflare: the last XFF entry is the Render proxy
+    // (10.x), not the client. The unforgeable client IP is cf-connecting-ip.
+    assert.equal(
+      getClientIp(
+        makeReq('10.0.0.2', {
+          'cf-connecting-ip': '203.0.113.5',
+          'x-forwarded-for': '198.51.100.9, 203.0.113.7, 104.23.160.178, 10.21.157.68',
+        }),
+        true
+      ),
+      '203.0.113.5'
+    );
+    // Priority without cf-connecting-ip: true-client-ip, x-real-ip, last XFF.
+    assert.equal(
+      getClientIp(
+        makeReq('10.0.0.2', {
+          'true-client-ip': '203.0.113.10',
+          'x-real-ip': '203.0.113.11',
+          'x-forwarded-for': '198.51.100.9, 203.0.113.7',
+        }),
+        true
+      ),
+      '203.0.113.10'
+    );
+    assert.equal(
+      getClientIp(
+        makeReq('10.0.0.2', {
+          'x-real-ip': '203.0.113.11',
+          'x-forwarded-for': '198.51.100.9, 203.0.113.7',
+        }),
+        true
+      ),
+      '203.0.113.11'
+    );
+    assert.equal(
+      getClientIp(
+        makeReq('10.0.0.2', { 'x-forwarded-for': '198.51.100.9, 203.0.113.7' }),
+        true
+      ),
+      '203.0.113.7'
+    );
+    assert.equal(getClientIp(makeReq('10.0.0.2', {}), true), '10.0.0.2');
+  });
+
   it('requires a bridge token, enforces bearer auth, and shapes mention payloads', async () => {
     assert.throws(() => createBridgeServer({ token: '' }));
 
@@ -933,6 +1033,11 @@ describe('server/bridge-server.js', () => {
       const anon = await fetch(`${base}/status`);
       assert.equal(anon.status, 401);
       assert.equal((await anon.json()).success, false);
+
+      // Health probes stay public (Render health checks carry no bridge token).
+      const anonHealth = await fetch(`${base}/health`);
+      assert.equal(anonHealth.status, 200);
+      assert.equal((await anonHealth.json()).data.ok, true);
 
       const wrong = await fetch(`${base}/status`, {
         headers: { Authorization: 'Bearer wrong-token' },
@@ -1086,6 +1191,50 @@ describe('server/bridge-server.js', () => {
     }
   });
 
+  it('rate-limits each Cloudflare client IP separately despite the Render XFF chain', async () => {
+    const bot = {
+      async checkSecondaryBotStatus() {
+        return { online: false, status: 'offline', login_status: 'idle', user: null, error: null };
+      },
+    };
+    const server = createBridgeServer({
+      token: BRIDGE_TOKEN,
+      bot,
+      logger: { log() {}, error() {} },
+      getSetting: async () => null,
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    const base = `http://127.0.0.1:${address.port}`;
+    const renderHeaders = (clientIp) => ({
+      'cf-connecting-ip': clientIp,
+      'x-forwarded-for': `198.51.100.9, ${clientIp}, 104.23.160.178, 10.21.157.68`,
+    });
+    try {
+      // One noisy client exhausts its own 120/min bucket via the public health probe.
+      for (let i = 0; i < 125; i += 1) {
+        const res = await fetch(`${base}/health`, { headers: renderHeaders('203.0.113.50') });
+        assert.equal(res.status, i < 120 ? 200 : 429, `health ${i + 1}`);
+        await res.arrayBuffer();
+      }
+      // A different cf-connecting-ip still has a fresh bucket, so the Worker's
+      // /status request is not punished by the noisy client.
+      const otherClient = await fetch(`${base}/status`, {
+        headers: { Authorization: `Bearer ${BRIDGE_TOKEN}`, ...renderHeaders('203.0.113.51') },
+      });
+      assert.equal(otherClient.status, 200);
+      await otherClient.arrayBuffer();
+      // The noisy client itself stays limited.
+      const sameClient = await fetch(`${base}/health`, {
+        headers: renderHeaders('203.0.113.50'),
+      });
+      assert.equal(sameClient.status, 429);
+      await sameClient.arrayBuffer();
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
   it('blocks state-changing routes with 403 when secondary_bot_enabled is explicitly 0', async () => {
     const bot = {
       async sendViaSecondaryBot() {
@@ -1179,9 +1328,9 @@ describe('server/bridge-server.js', () => {
     }
   });
 
-  it('only trusts cf-connecting-ip from loopback peers and keeps the 128-char cap', () => {
+  it('trusts cf-connecting-ip only from loopback peers or with TRUST_PROXY=1 and keeps the 128-char cap', () => {
     const { getClientIp } = bridgeServerModule;
-    // Non-loopback peers cannot spoof the Cloudflare client IP header.
+    // Default (no TRUST_PROXY): non-loopback peers cannot spoof the header.
     assert.equal(
       getClientIp({
         headers: { 'cf-connecting-ip': '198.51.100.7' },
@@ -1195,6 +1344,18 @@ describe('server/bridge-server.js', () => {
         socket: { remoteAddress: '10.0.0.5' },
       }),
       '10.0.0.5'
+    );
+    // Render/Cloudflare opt-in (TRUST_PROXY=1): the Cloudflare header is the
+    // client even when the socket peer is a proxy address.
+    assert.equal(
+      getClientIp(
+        {
+          headers: { 'cf-connecting-ip': '198.51.100.7' },
+          socket: { remoteAddress: '10.0.0.5' },
+        },
+        true
+      ),
+      '198.51.100.7'
     );
     // Loopback peers (local tunnel) may supply the header.
     for (const remoteAddress of ['127.0.0.1', '::1', '::ffff:127.0.0.1']) {
@@ -1220,6 +1381,56 @@ describe('server/bridge-server.js', () => {
         socket: { remoteAddress: '' },
       }),
       'unknown'
+    );
+  });
+
+  it('warms up the LINE connection on startup only when the bot is enabled', async () => {
+    const { warmSecondaryBotOnStartup } = bridgeServerModule;
+    assert.equal(typeof warmSecondaryBotOnStartup, 'function');
+    const logger = { log() {}, warn() {}, error() {} };
+    const calls = [];
+    const bot = {
+      async checkSecondaryBotStatus() {
+        calls.push('status');
+        return { online: true, status: 'online' };
+      },
+    };
+
+    // Enabled: warm once.
+    assert.equal(
+      await warmSecondaryBotOnStartup(bot, BRIDGE_TOKEN, logger, {
+        getSetting: async (key) => (key === 'secondary_bot_enabled' ? '1' : null),
+      }),
+      true
+    );
+    assert.equal(calls.length, 1);
+
+    // Explicitly disabled: skip.
+    calls.length = 0;
+    assert.equal(
+      await warmSecondaryBotOnStartup(bot, BRIDGE_TOKEN, logger, {
+        getSetting: async () => '0',
+      }),
+      false
+    );
+    assert.equal(calls.length, 0);
+
+    // Setting read failure (e.g. remote D1 unavailable): skip without throwing.
+    await assert.doesNotReject(
+      warmSecondaryBotOnStartup(bot, BRIDGE_TOKEN, logger, {
+        getSetting: async () => {
+          throw new Error('remote settings unavailable');
+        },
+      })
+    );
+    assert.equal(calls.length, 0);
+
+    // A stub bot without checkSecondaryBotStatus is tolerated.
+    assert.equal(
+      await warmSecondaryBotOnStartup({}, BRIDGE_TOKEN, logger, {
+        getSetting: async () => '1',
+      }),
+      false
     );
   });
 });

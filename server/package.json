@@ -11,5 +11,8 @@
   "dependencies": {
     "@evex-dev/linejs": "3.6.4",
     "qrcode": "1.5.4"
+  },
+  "engines": {
+    "node": ">=24 <25"
   }
 }

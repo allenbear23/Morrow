@@ -28,12 +28,12 @@
 | `worker/src/` | Cloudflare Workers 後端（Hono 路由、D1 資料存取與快取、Web Crypto 驗簽、LINE Flex 卡片、Gemini AI 解析、座號提醒、Cron 排程） |
 | `web/` | Next.js 靜態匯出前端（輸出至 `web/out`，由 Workers Static Assets `ASSETS` 託管） |
 | `shared/` | 前後端共用的單一資料來源：課表／假日／段考（`school.ts`）、Taipei 時區日期工具（`dates.ts`）、API Zod 合約（`contracts.ts`） |
-| `migrations/` | Cloudflare D1 資料庫結構遷移檔（`0001_initial.sql`、`0002_line_group_members.sql`、`0003_audit_logs.sql`、`0004_webhook_events.sql`） |
+| `migrations/` | Cloudflare D1 資料庫結構遷移檔（`0001_initial.sql`、`0002_line_group_members.sql`、`0003_audit_logs.sql`、`0004_webhook_events.sql`、`0005_bridge_settings.sql`） |
 | `scripts/` | 供應鏈白名單檢查（`check-deps.mjs`）、Worker 打包體積檢查（`check-bundle.mjs`）、靜態頁 CSP hash 產生器（`generate-static-csp-hashes.mjs`）、Supabase 匯入轉換工具（`migrate-from-supabase.mjs`） |
 | `tests/` | Node 22 內建 `node:test` 自動化測試（零第三方測試套件依賴） |
 | `server/secondaryBot.js` | 既有副帳號 LINE 機器人程式（保留不動）：由外部 Node 程序執行，Worker 不直接載入 |
 | `server/bridge-server.js` | 副帳號外部橋接服務（Node 內建模組，Bearer Token 保護）：包裝 `secondaryBot.js` 供 Worker 以 HTTP 呼叫，不引入 Worker 依賴 |
-| `wrangler.toml` | Cloudflare Workers、Static Assets、D1 與統一 Cron Trigger 設定檔 |
+| `wrangler.toml` | Cloudflare Workers、Static Assets、D1 與 Cron Triggers（主排程＋Render keep-alive）設定檔 |
 | `.github/workflows/ci.yml` | GitHub Actions CI（供應鏈檢查、`npm audit`、嚴格 TypeScript 檢查、`node:test`、`next build`、`wrangler deploy --dry-run` 體積檢查） |
 
 ---
@@ -169,7 +169,7 @@ npm run check:bundle             # 驗證 Worker 打包體積 <= 1.5 MiB gzip
 | **D1 每日讀取列數** | 5,000,000 列／日 | **≤ 2,500,000 列／日** | `settings`、公開設定與天氣預報使用短時快取；高頻查詢皆建立索引避免全表掃描 |
 | **D1 每日寫入列數** | 100,000 列／日 | **≤ 50,000 列／日** | `users.last_seen` 節流為每小時最多更新 1 次；Cron 於週末／國定假日與非推播時段保持 0 寫入 |
 | **D1 儲存容量** | 5 GB | **≤ 2.5 GB** | Cron 每週自動清理過期 Session 與超過 90 天的推播紀錄 |
-| **Cron Triggers** | 5 個排程 | **≤ 2 個排程** | 僅註冊 **1 個** 統一排程（`*/15 * * * 0-5` UTC），涵蓋台灣時間週一至週五全部推播與清理任務 |
+| **Cron Triggers** | 5 個排程 | **≤ 2 個排程** | 僅註冊 **2 個**排程：主排程 `*/15 * * * SUN-FRI` UTC（UTC 週日至週五，涵蓋台北時間週一 00:00 至週六 07:45 全部推播與清理任務；Cloudflare 星期編號為 1=週日…7=週六，`0` 無效）＋ `*/10 * * * *` keep-alive（每 10 分鐘 ping Render 免費橋接 `/health`，避免 15 分鐘休眠） |
 
 ---
 
@@ -192,10 +192,17 @@ npm run check:bundle             # 驗證 Worker 打包體積 <= 1.5 MiB gzip
 副帳號功能採「Worker ＋ 外部 Node 橋接服務」分工，維持 Worker 輕量與安全：
 
 - **Worker 不執行 LINE 輪詢或掃碼**：`server/secondaryBot.js` 完整保留不動；Worker 不引入 `@evex-dev/linejs`，只透過 HTTP 呼叫外部橋接服務。
-- **橋接服務（`server/bridge-server.js`）**：以 Node.js 內建模組包裝 `secondaryBot.js`，提供 `GET /health`、`GET /status`、`POST /login-qr`、`GET /qr-status`、`GET /groups`、`POST /logout`、`POST /trigger`、`POST /send`、`POST /unsend`，全部要求 `Authorization: Bearer <token>`。
-  - **濫用防護**：每個 handler 實例內建固定窗口限流（全域 300 次/分、單一 IP 120 次/分；僅於連線來源為本機迴環時信任 `cf-connecting-ip`，其餘以 socket 來源 IP 判斷）、單一 IP 未授權嘗試 20 次/分後回傳 `429 RATE_LIMITED`（附 `Retry-After`）、並行請求上限 32（超過回傳 `503 BUSY`）；請求主體上限 64KB、回應/請求逾時與 headers timeout 已收緊，日誌僅記錄方法與路徑且權杖會遮蔽。
-  - **停用開關**：若橋接主機本地設定（`server/config.js` 的 `secondary_bot_enabled`）明確為 `'0'`，狀態變更端點（`/login-qr`、`/logout`、`/trigger`、`/send`、`/unsend`）回傳 `403 SECONDARY_BOT_DISABLED`；設定缺漏時視為啟用，但讀取失敗時 fail-closed（回傳 403 停用）。
-- **啟動方式**：於可執行 `server/`（已安裝 `@evex-dev/linejs`、`qrcode`）的外部主機設定 `SECONDARY_BOT_BRIDGE_TOKEN`（必填，未設定拒絕啟動），選填 `PORT`（預設 8790；正式隧道對應本機 8989）、`HOST`（預設 `127.0.0.1`，僅監聽本機；僅在明確需要時以環境變數覆寫），執行 `npm --prefix server run start:bridge`；正式環境請置於 HTTPS 隧道／反向代理後方（例如 Cloudflare Tunnel）。
+- **橋接服務（`server/bridge-server.js`）**：以 Node.js 內建模組包裝 `secondaryBot.js`，提供 `GET /health`（公開，僅回報 ok/service/time 供平台健康檢查）、`GET /status`、`POST /login-qr`、`GET /qr-status`、`GET /groups`、`POST /logout`、`POST /trigger`、`POST /send`、`POST /unsend`；除 `/health` 外全部要求 `Authorization: Bearer <token>`。
+  - **濫用防護**：每個 handler 實例內建固定窗口限流（全域 300 次/分、單一 IP 120 次/分；僅於連線來源為本機迴圈時信任 `cf-connecting-ip`；部署於 Render 等代理後方時設 `TRUST_PROXY=1`，依序優先採用 Cloudflare 覆寫的 `cf-connecting-ip`、`true-client-ip`、`x-real-ip`，最後才用 `x-forwarded-for` 最後一筆／socket 來源 IP；Render 的 XFF 最後一筆是 edge／Render proxy，不可當 client IP）、單一 IP 未授權嘗試 20 次/分後回傳 `429 RATE_LIMITED`（附 `Retry-After`）、並行請求上限 32（超過回傳 `503 BUSY`）；請求主體上限 64KB、回應/請求逾時與 headers timeout 已收緊，日誌僅記錄方法與路徑且權杖會遮蔽。
+  - **停用開關**：若設定（`server/config.js` 的 `secondary_bot_enabled`）明確為 `'0'`，狀態變更端點（`/login-qr`、`/logout`、`/trigger`、`/send`、`/unsend`）回傳 `403 SECONDARY_BOT_DISABLED`；設定缺漏時視為啟用，但讀取失敗時 fail-closed（回傳 403 停用）。遠端設定模式下此鍵唯讀鏡像自 D1 `settings`，遠端讀取失敗時視為停用（fail-closed）。
+- **啟動方式**：於可執行 `server/`（已安裝 `@evex-dev/linejs`、`qrcode`）的外部主機設定 `SECONDARY_BOT_BRIDGE_TOKEN`（必填，未設定拒絕啟動），選填 `PORT`（預設 8790）、`HOST`（預設 `127.0.0.1`；Render 設 `0.0.0.0`），執行 `npm --prefix server run start:bridge`；正式環境請置於 HTTPS 反向代理後方（Render 已內建 TLS）。
+- **Render 免費部署（正式站）**：
+  - 服務：`https://smartreminder-cwaw.onrender.com`（Web Service、Free plan、region oregon、repo `allenbear23/Morrow` branch `main`、Root Directory `server`、Build `npm ci`、Start `node bridge-server.js`、Health Check `/health`）。
+  - 環境變數：`HOST=0.0.0.0`、`TRUST_PROXY=1`、`TZ=Asia/Taipei`、`NODE_VERSION=24.x`、`SECONDARY_BOT_BRIDGE_TOKEN=<與 Worker SECONDARY_BOT_TOKEN 相同>`、`BRIDGE_REMOTE_SETTINGS_URL=https://morrow.allenwesu.workers.dev`、`BRIDGE_REMOTE_SETTINGS_TOKEN=<同上>`。不需要 `SECONDARY_BOT_DB_PATH` 或磁碟。
+  - **憑證持久化（D1 `bridge_settings`）**：Render 免費方案沒有持久磁碟、重啟或重新部署會清空檔案；`server/config.js` 在遠端模式會把 `secondary_bot_token`、`secondary_bot_storage`、`secondary_bot_ratelimit_state`、`secondary_bot_risk_patterns` 透過 Worker 內部 API `GET/PUT /api/internal/bridge-settings/:key` 存到 D1 新表 `bridge_settings`（migration `0005_bridge_settings.sql`），並保留本地 SQLite/JSON 作 fallback。內部 API 僅接受 `Authorization: Bearer <Worker SECONDARY_BOT_TOKEN>`（限流 300 次/分/IP、金鑰白名單、value 上限 64KB、`Cache-Control: no-store`；PUT 回應不回傳 value；`secondary_bot_token` 等密鑰永不寫入 `settings` 表或回傳前端）。遠端 PUT 失敗時該鍵在目前 process 以本地新值為準；`secondary_bot_enabled` 遠端讀取失敗時 fail-closed；環境變數只設一半會警告並停用遠端模式。
+  - **避免休眠**：Worker 第二個 cron `*/10 * * * *`（`BRIDGE_KEEPALIVE_CRON`）呼叫 `pingBridgeHealth()`，每 10 分鐘公開 `GET <SECONDARY_BOT_URL>/health`（不帶權杖、不跟隨重導）喚醒/保持 Render 免費服務，避免 15 分鐘無流量休眠造成 LINE 連線中斷。bridge 啟動後會以 `checkSecondaryBotStatus()` 非阻塞暖機（`secondary_bot_enabled='0'` 時跳過）；平台重啟或冷啟動時會從 D1 讀回憑證自動重連。
+  - **Render 免費額度風險**：Render 每個 workspace 每月有 750 free instance hours，且所有免費 Web Service 共用；本服務被 keep-alive 24/7 保持清醒約需 720h（30 天）／744h（31 天）。若同一 workspace 還有其他免費 Web Service 長時間運行，可能超額而導致所有免費服務被停到隔月；目前 workspace 僅此一個免費服務。Render 冷啟動約 1 分鐘，若真的休眠，第一次 keep-alive ping（8 秒逾時）可能失敗但請求仍會喚醒服務。
+  - 本機 Mac 的 LaunchAgents（`com.morrow.secondary-bridge`、`com.morrow.secondary-bridge-tunnel`）與 Cloudflare Tunnel 僅保留為備援，正式站不再依賴。
 - **Worker 設定**：
   - Secret `SECONDARY_BOT_TOKEN`（`npx wrangler secret put SECONDARY_BOT_TOKEN`）必須與橋接服務的 `SECONDARY_BOT_BRIDGE_TOKEN` 相同，永不寫入 D1 或回傳前端。
   - **橋接網址限制**：僅接受不含帳密的公開 `https://` 網址；拒絕 `http://`、`localhost`、`127.*`、`10.*`、`172.16-31.*`、`192.168.*`、`169.254.*`、`::1`、`fc/fd/fe80:*`、單一標籤主機名稱（如 `metadata`、`instance-data`、`kubernetes`）、`.local`、`.internal`、`.svc`、`.localdomain`、`0.0.0.0` 等本機／內網／link-local 位址。Worker 呼叫橋接服務時不跟隨重導向（`redirect: 'error'`）、不帶 ambient cookie，並將回應主體限制在 256 KiB。
