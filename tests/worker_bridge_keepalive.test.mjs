@@ -35,10 +35,11 @@ describe('bridge keep-alive cron', () => {
       crons.includes(BRIDGE_KEEPALIVE_CRON),
       `crons must include ${BRIDGE_KEEPALIVE_CRON}, got ${JSON.stringify(crons)}`
     );
-    // Sun-Fri UTC (0-5) covers Monday 00:00 Taipei; Mon-Sat UTC (1-6) missed it.
+    // Cloudflare weekdays are 1=SUN..7=SAT (0 is invalid), so use SUN-FRI to
+    // cover Monday 00:00 Taipei; a Linux-style 0-5 is rejected by CF.
     assert.ok(
-      crons.includes('*/15 * * * 0-5'),
-      `crons must include '*/15 * * * 0-5', got ${JSON.stringify(crons)}`
+      crons.includes('*/15 * * * SUN-FRI'),
+      `crons must include '*/15 * * * SUN-FRI', got ${JSON.stringify(crons)}`
     );
     assert.equal(crons.length, 2, 'Cloudflare Free budget keeps exactly two crons');
   });
@@ -140,7 +141,7 @@ describe('bridge keep-alive cron', () => {
     // 2026-12-19 is a Saturday in Taipei time, so runScheduledCron exits before D1.
     await workerApp.scheduled(
       {
-        cron: '*/15 * * * 0-5',
+        cron: '*/15 * * * SUN-FRI',
         scheduledTime: Date.UTC(2026, 11, 19, 0, 0),
         type: 'scheduled',
       },

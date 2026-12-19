@@ -17,13 +17,15 @@ migrations_dir = "migrations"
 [triggers]
 # Two cron triggers (2 of 5 CF Free limit; budget <= 2).
 # Cloudflare schedules run in UTC; Asia/Taipei is UTC+8.
-# Running every 15 minutes on Sun-Fri UTC covers Mon 00:00 through Sat 07:45
+# Cloudflare weekday numbering is Quartz-style: 1=SUN .. 7=SAT (0 is INVALID,
+# unlike Linux cron). Use names to avoid ambiguity.
+# Running every 15 minutes on SUN-FRI UTC covers Mon 00:00 through Sat 07:45
 # Taipei time (including Mon 07:30 seat reminders at Sun 23:30 UTC) while
 # keeping daily Worker invocations < 0.2% of the 50,000/day budget ceiling.
 # The */10 trigger is a keep-alive: it pings the Render free-tier bridge
 # `/health` every 10 minutes so the service never hits Render's 15-minute
 # idle sleep and keeps the secondary LINE session alive.
-crons = ["*/15 * * * 0-5", "*/10 * * * *"]
+crons = ["*/15 * * * SUN-FRI", "*/10 * * * *"]
 
 [vars]
 SITE_URL = "https://morrow.allenwesu.workers.dev"
