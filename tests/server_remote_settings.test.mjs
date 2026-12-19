@@ -546,6 +546,41 @@ describe('server/config.js remote settings bridge', () => {
     );
   });
 
+  it('rejects remote URLs with embedded credentials without logging them', async () => {
+    setEnv({
+      BRIDGE_REMOTE_SETTINGS_URL: 'https://user:supersecret@example.invalid/api',
+      BRIDGE_REMOTE_SETTINGS_TOKEN: REMOTE_TOKEN,
+      ...tempPaths('embedded-credentials'),
+    });
+
+    let fetchCalls = 0;
+    globalThis.fetch = async () => {
+      fetchCalls += 1;
+      throw new Error('remote fetch must not be used for URLs with credentials');
+    };
+
+    const capture = captureWarnings();
+    const logCapture = captureLogs();
+    let config;
+    try {
+      config = loadConfig();
+      await config.setSetting('secondary_bot_token', 'local-only-value');
+      assert.equal(await config.getSetting('secondary_bot_token'), 'local-only-value');
+    } finally {
+      capture.restore();
+      logCapture.restore();
+    }
+
+    assert.equal(fetchCalls, 0);
+    assert.equal(requests.length, 0);
+    const allOutput = [...capture.warnings, ...logCapture.logs].join('\n');
+    assert.ok(allOutput.includes('BRIDGE_REMOTE_SETTINGS_URL'), 'expected a one-time invalid URL warning');
+    assert.equal(allOutput.includes('supersecret'), false, 'credentials must never reach logs');
+    assert.equal(allOutput.includes('user:'), false, 'credentials must never reach logs');
+    assert.equal(allOutput.includes(REMOTE_TOKEN), false, 'the token must never reach logs');
+    assert.equal(allOutput.includes('已啟用遠端設定模式'), false, 'remote mode must stay disabled');
+  });
+
   it('enables remote mode for loopback http URLs', async () => {
     remoteEnv('loopback-http');
     const config = loadConfig();

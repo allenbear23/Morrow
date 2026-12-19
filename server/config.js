@@ -37,7 +37,7 @@ function warnRemoteDisabled() {
   if (remoteDisabledWarned) return;
   remoteDisabledWarned = true;
   console.warn(
-    '[SecondaryBot][config] BRIDGE_REMOTE_SETTINGS_URL 無效（僅允許 https:，或 localhost/127.0.0.1/::1 的 http:），已停用遠端設定'
+    '[SecondaryBot][config] BRIDGE_REMOTE_SETTINGS_URL 無效（僅允許不含帳密的 https:，或 localhost/127.0.0.1/::1 的 http:），已停用遠端設定'
   );
 }
 
@@ -68,7 +68,13 @@ function resolveRemoteSettings() {
 
   const isHttps = parsed.protocol === 'https:';
   const isLoopbackHttp = parsed.protocol === 'http:' && LOOPBACK_HOSTNAMES.has(parsed.hostname);
+  // Embedded credentials (https://user:pass@host) are rejected: otherwise the
+  // base URL could leak them into the enable log or a fetch TypeError message.
   if (!isHttps && !isLoopbackHttp) {
+    warnRemoteDisabled();
+    return null;
+  }
+  if (parsed.username || parsed.password) {
     warnRemoteDisabled();
     return null;
   }
