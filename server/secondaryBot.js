@@ -577,9 +577,9 @@ const dbStorage = new DbSettingsStorage();
 // ============================================
 // 完整憑證持久化 (accessToken, refreshToken, cert, qrCert, expire, device)
 // ============================================
-async function persistSecondaryBotCredentials(loggedClient) {
+async function persistSecondaryBotCredentials(loggedClient, accessTokenOverride) {
   if (!loggedClient) return;
-  const accessToken = loggedClient.base?.authToken || loggedClient.authToken;
+  const accessToken = accessTokenOverride || loggedClient.base?.authToken || loggedClient.authToken;
   if (!accessToken) return;
 
   const [refreshToken, expire, cert, qrCert] = await Promise.all([
@@ -620,6 +620,18 @@ function createCustomFetch(deviceProfile) {
   };
 }
 
+// 建立 BaseClient / loginWithAuthToken 共用的選項（統一關閉 LEGY 加密傳輸）。
+function buildLineClientOptions(deviceProfile, customFetch) {
+  return {
+    device: deviceProfile.device,
+    storage: dbStorage,
+    fetch: customFetch,
+    // LINE 的 LEGY 加密閘道 (/enc) 會回空 404，導致登入後的 getProfile 失敗並丟失
+    // token；改走一般 /S4（仍為 TLS）。見 evex-dev/linejs issue #280。
+    legy: LEGY_TRANSPORT,
+  };
+}
+
 // ============================================
 // QR 登入建立 Client (統一裝置指紋 + 自定義 fetch)
 // ============================================
@@ -631,11 +643,19 @@ async function createLineClientWithQr({ onReceiveQRUrl, onPincodeRequest }) {
 
   const deviceProfile = getCurrentDeviceProfile();
   const customFetch = createCustomFetch(deviceProfile);
-  const base = new BaseClient({
-    device: deviceProfile.device,
-    storage: dbStorage,
-    fetch: customFetch,
-  });
+  const base = new BaseClient(buildLineClientOptions(deviceProfile, customFetch));
+
+  // 提早落盤：qrCodeLoginV2ForSecure 成功後即保存 access token，
+  // 即使後續 ready()/getProfile 失敗，仍可用已存 token 重新登入。
+  let earlyTokenSaved = false;
+  const earlyPersist = (token) => {
+    if (earlyTokenSaved || typeof token !== 'string' || !token.trim()) return;
+    earlyTokenSaved = true;
+    void persistSecondaryBotCredentials(base, token).catch((e) => {
+      console.warn('[SecondaryBot] 提早持久化 QR 登入 Token 失敗:', e.message);
+    });
+  };
+  base.on('update:authtoken', earlyPersist);
 
   // 覆寫 QR 登入裝置識別字串
   const origQrLogin = base.loginProcess.qrCodeLoginV2ForSecure.bind(base.loginProcess);
@@ -651,6 +671,7 @@ async function createLineClientWithQr({ onReceiveQRUrl, onPincodeRequest }) {
   base.on('pincall', onPincodeRequest);
   await base.loginProcess.withQrCode({});
   await base.loginProcess.ready();
+  base.off('update:authtoken', earlyPersist);
   return new Client(base);
 }
 
@@ -660,11 +681,7 @@ async function createLineClientWithQr({ onReceiveQRUrl, onPincodeRequest }) {
 async function loginWithSavedToken(savedToken, deviceProfile) {
   const { loginWithAuthToken } = await import('@evex-dev/linejs');
   const customFetch = createCustomFetch(deviceProfile);
-  return loginWithAuthToken(savedToken.trim(), {
-    device: deviceProfile.device,
-    fetch: customFetch,
-    storage: dbStorage,
-  });
+  return loginWithAuthToken(savedToken.trim(), buildLineClientOptions(deviceProfile, customFetch));
 }
 
 function attachClientPersistence(loggedClient) {
@@ -1407,6 +1424,11 @@ function matchGroupMember(groupContacts, targetName, targetMid) {
 // ============================================
 // 常數定義
 // ============================================
+// 關閉 LEGY 加密傳輸（改走明文 Thrift over TLS 的 /S4）。
+// 2026-11-18 起 LINE 的 /enc 閘道間歇回空 404（server: legy），linejs 官方建議的
+// 暫時解法即為 legy.encrypted=false；是 QR 登入後 getProfile / 後續請求失敗的根因。
+const LEGY_TRANSPORT = Object.freeze({ encrypted: false });
+
 const KEEP_ALIVE_BASE_MS = 30 * 60 * 1000;       // 基準 30 分鐘
 const KEEP_ALIVE_JITTER_MS = 5 * 60 * 1000;      // ±5 分鐘抖動
 const TOKEN_REFRESH_MARGIN_SEC = 2 * 60 * 60;    // 距到期 2 小時內自動續期
@@ -1448,6 +1470,8 @@ module.exports = {
   DbSettingsStorage,
   dbStorage,
   persistSecondaryBotCredentials,
+  buildLineClientOptions,
+  LEGY_TRANSPORT,
   refreshSecondaryBotTokenIfNeeded,
   ensureSecondaryBotClient,
   stopKeepAliveTimer,
