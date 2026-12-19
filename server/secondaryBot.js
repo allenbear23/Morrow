@@ -647,13 +647,15 @@ async function createLineClientWithQr({ onReceiveQRUrl, onPincodeRequest }) {
 
   // 提早落盤：qrCodeLoginV2ForSecure 成功後即保存 access token，
   // 即使後續 ready()/getProfile 失敗，仍可用已存 token 重新登入。
-  let earlyTokenSaved = false;
+  // 每次 update:authtoken（含 x-line-next-access 更新）都依序落盤，最後一筆為最新。
+  let earlyPersistChain = Promise.resolve();
   const earlyPersist = (token) => {
-    if (earlyTokenSaved || typeof token !== 'string' || !token.trim()) return;
-    earlyTokenSaved = true;
-    void persistSecondaryBotCredentials(base, token).catch((e) => {
-      console.warn('[SecondaryBot] 提早持久化 QR 登入 Token 失敗:', e.message);
-    });
+    if (typeof token !== 'string' || !token.trim()) return;
+    earlyPersistChain = earlyPersistChain
+      .then(() => persistSecondaryBotCredentials(base, token))
+      .catch((e) => {
+        console.warn('[SecondaryBot] 提早持久化 QR 登入 Token 失敗:', e.message);
+      });
   };
   base.on('update:authtoken', earlyPersist);
 
@@ -669,9 +671,17 @@ async function createLineClientWithQr({ onReceiveQRUrl, onPincodeRequest }) {
 
   base.on('qrcall', onReceiveQRUrl);
   base.on('pincall', onPincodeRequest);
-  await base.loginProcess.withQrCode({});
-  await base.loginProcess.ready();
-  base.off('update:authtoken', earlyPersist);
+  try {
+    await base.loginProcess.withQrCode({});
+    await base.loginProcess.ready();
+  } catch (err) {
+    // 等落盤完成再回報失敗，避免呼叫端立刻讀到舊的 token。
+    await earlyPersistChain;
+    throw err;
+  } finally {
+    base.off('update:authtoken', earlyPersist);
+  }
+  await earlyPersistChain;
   return new Client(base);
 }
 

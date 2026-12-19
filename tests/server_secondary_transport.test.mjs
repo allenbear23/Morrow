@@ -68,18 +68,25 @@ describe('secondaryBot LEGY transport hardening', () => {
     }
   });
 
-  it('linejs BaseClient stops encrypting talk requests once legy.encrypted=false', async () => {
-    const baseEntry = path.join(
-      testDir,
-      '..',
-      'server',
-      'node_modules',
-      '@evex-dev',
-      'linejs',
-      'dist',
-      'base',
-      'mod.mjs'
+  it('wires the hardened options into both QR and saved-token client creation', () => {
+    const source = fs.readFileSync(
+      path.join(testDir, '..', 'server', 'secondaryBot.js'),
+      'utf8'
     );
+    assert.match(source, /new BaseClient\(buildLineClientOptions\(deviceProfile, customFetch\)\)/);
+    assert.match(
+      source,
+      /loginWithAuthToken\(savedToken\.trim\(\), buildLineClientOptions\(deviceProfile, customFetch\)\)/
+    );
+  });
+
+  it('linejs BaseClient stops encrypting talk requests once legy.encrypted=false', async () => {
+    const rel = ['@evex-dev', 'linejs', 'dist', 'base', 'mod.mjs'];
+    const baseEntry = [
+      path.join(testDir, '..', 'server', 'node_modules', ...rel),
+      path.join(testDir, '..', 'node_modules', ...rel),
+    ].find((candidate) => fs.existsSync(candidate));
+    assert.ok(baseEntry, 'linejs base entry not found');
     const { BaseClient } = await import(pathToFileURL(baseEntry).href);
     const token = makeFakeJwt();
     const headers = { 'x-line-access': token };
