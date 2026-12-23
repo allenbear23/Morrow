@@ -11,6 +11,7 @@ import { isTabCurrent } from './TabBar';
 const NAV_ITEMS: { href: string; label: string; icon: AnyIconName }[] = [
   { href: '/', label: '課表', icon: 'calendar' },
   { href: '/mo/', label: 'Mo 助理', icon: 'chat' },
+  { href: '/slides/', label: '簡報', icon: 'slides' },
   { href: '/me/', label: '我的', icon: 'user' },
 ];
 
@@ -58,14 +59,24 @@ export function Sidebar() {
           );
         })}
         {app.isAdmin && (
-          <Link
-            href="/admin/"
-            className="sidebar-link"
-            aria-current={isTabCurrent(pathname, '/admin/') ? 'page' : undefined}
-          >
-            <Icon name="settings" filled={isTabCurrent(pathname, '/admin/')} />
-            <span>{'管理後台'}</span>
-          </Link>
+          <>
+            <Link
+              href="/slides/admin/"
+              className="sidebar-link"
+              aria-current={isTabCurrent(pathname, '/slides/admin/') ? 'page' : undefined}
+            >
+              <Icon name="monitor" filled={isTabCurrent(pathname, '/slides/admin/')} />
+              <span>{'簡報管理'}</span>
+            </Link>
+            <Link
+              href="/admin/"
+              className="sidebar-link"
+              aria-current={isTabCurrent(pathname, '/admin/') ? 'page' : undefined}
+            >
+              <Icon name="settings" filled={isTabCurrent(pathname, '/admin/')} />
+              <span>{'管理後台'}</span>
+            </Link>
+          </>
         )}
       </nav>
 

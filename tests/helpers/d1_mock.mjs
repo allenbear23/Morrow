@@ -34,6 +34,9 @@ export class InMemoryD1Database {
       pending_tasks: new Map(),
       audit_logs: [],
       webhook_events: new Map(),
+      presentations: [],
+      presentation_submissions: [],
+      presentation_file_chunks: [],
     };
     this.autoInc = {
       schedules: 1,
@@ -41,6 +44,8 @@ export class InMemoryD1Database {
       contributions: 1,
       line_push_logs: 1,
       audit_logs: 1,
+      presentations: 1,
+      presentation_submissions: 1,
     };
   }
 
@@ -807,6 +812,362 @@ export class InMemoryD1Database {
       const before = this.tables.seat_reminders.length;
       this.tables.seat_reminders = this.tables.seat_reminders.filter((r) => r.id !== id);
       return this._ok([], before - this.tables.seat_reminders.length);
+    }
+
+    // --- PRESENTATIONS & SLIDE SUBMISSIONS ---
+    if (/^SELECT COALESCE\(SUM\(CASE WHEN submission_type = 'file'/i.test(sql) && /FROM presentation_submissions$/i.test(sql)) {
+      this.reads += 1;
+      let used_bytes = 0;
+      let file_count = 0;
+      let chunk_count = 0;
+      for (const s of this.tables.presentation_submissions) {
+        if (s.submission_type === 'file' && s.file_cleared === 0) {
+          chunk_count += Number(s.chunk_count ?? 0);
+          if (Number(s.chunk_count ?? 0) > 0) {
+            used_bytes += Number(s.file_size ?? 0);
+            file_count += 1;
+          }
+        }
+      }
+      return this._ok([{ used_bytes, file_count, chunk_count }]);
+    }
+
+    if (/^SELECT \* FROM presentations ORDER BY/i.test(sql)) {
+      this.reads += 1;
+      const sorted = [...this.tables.presentations].sort((a, b) => {
+        const sa = a.status === 'open' ? 0 : 1;
+        const sb = b.status === 'open' ? 0 : 1;
+        if (sa !== sb) return sa - sb;
+        const da = a.presentation_date ?? '9999-99-99';
+        const db = b.presentation_date ?? '9999-99-99';
+        if (da !== db) return da.localeCompare(db);
+        return b.id - a.id;
+      });
+      return this._ok(sorted.map((r) => ({ ...r })));
+    }
+
+    if (/^SELECT \* FROM presentations WHERE id = \?$/i.test(sql)) {
+      this.reads += 1;
+      const id = Number(params[0]);
+      const found = this.tables.presentations.find((p) => p.id === id);
+      return this._ok(found ? [{ ...found }] : []);
+    }
+
+    if (/^SELECT id FROM presentations WHERE id = \?$/i.test(sql)) {
+      this.reads += 1;
+      const id = Number(params[0]);
+      const found = this.tables.presentations.find((p) => p.id === id);
+      return this._ok(found ? [{ id: found.id }] : []);
+    }
+
+    if (/^INSERT INTO presentations\b/i.test(sql)) {
+      this.writes += 1;
+      const id = this.autoInc.presentations++;
+      this.tables.presentations.push({
+        id,
+        title: params[0],
+        subject: params[1],
+        description: params[2],
+        mode: params[3],
+        presentation_date: params[4],
+        due_at: params[5],
+        allow_late: Number(params[6]),
+        status: params[7],
+        created_by_user_id: params[8],
+        created_at: nowIso,
+        updated_at: nowIso,
+      });
+      return this._ok([], 1, id);
+    }
+
+    if (/^UPDATE presentations SET\b/i.test(sql)) {
+      this.writes += 1;
+      const id = Number(params[8]);
+      const found = this.tables.presentations.find((p) => p.id === id);
+      if (!found) return this._ok([], 0);
+      found.title = params[0];
+      found.subject = params[1];
+      found.description = params[2];
+      found.mode = params[3];
+      found.presentation_date = params[4];
+      found.due_at = params[5];
+      found.allow_late = Number(params[6]);
+      found.status = params[7];
+      found.updated_at = nowIso;
+      return this._ok([], 1);
+    }
+
+    if (/^DELETE FROM presentations WHERE id = \?$/i.test(sql)) {
+      this.writes += 1;
+      const id = Number(params[0]);
+      const before = this.tables.presentations.length;
+      this.tables.presentations = this.tables.presentations.filter((p) => p.id !== id);
+      return this._ok([], before - this.tables.presentations.length);
+    }
+
+    if (/^SELECT presentation_id, COUNT\(\*\) AS submission_count/i.test(sql)) {
+      this.reads += 1;
+      const filterPresId = /WHERE presentation_id = \?/i.test(sql) ? Number(params[0]) : null;
+      const byPres = new Map();
+      for (const s of this.tables.presentation_submissions) {
+        if (filterPresId !== null && s.presentation_id !== filterPresId) continue;
+        const cur = byPres.get(s.presentation_id) ?? {
+          presentation_id: s.presentation_id,
+          submission_count: 0,
+          presented_count: 0,
+          total_file_bytes: 0,
+        };
+        cur.submission_count += 1;
+        if (s.presented === 1) cur.presented_count += 1;
+        if (s.submission_type === 'file' && s.file_cleared === 0 && s.chunk_count > 0) {
+          cur.total_file_bytes += Number(s.file_size ?? 0);
+        }
+        byPres.set(s.presentation_id, cur);
+      }
+      return this._ok(Array.from(byPres.values()));
+    }
+
+    if (/^SELECT COUNT\(\*\) AS file_count, COALESCE\(SUM\(file_size\), 0\) AS used_bytes FROM presentation_submissions WHERE presentation_id = \?/i.test(sql)) {
+      this.reads += 1;
+      const presId = Number(params[0]);
+      let file_count = 0;
+      let used_bytes = 0;
+      for (const s of this.tables.presentation_submissions) {
+        if (
+          s.presentation_id === presId &&
+          s.submission_type === 'file' &&
+          s.file_cleared === 0 &&
+          s.chunk_count > 0
+        ) {
+          file_count += 1;
+          used_bytes += Number(s.file_size ?? 0);
+        }
+      }
+      return this._ok([{ file_count, used_bytes }]);
+    }
+
+    if (/^SELECT \* FROM presentation_submissions WHERE user_id = \?$/i.test(sql)) {
+      this.reads += 1;
+      const uid = String(params[0]);
+      return this._ok(
+        this.tables.presentation_submissions.filter((s) => s.user_id === uid).map((r) => ({ ...r }))
+      );
+    }
+
+    if (/^SELECT \* FROM presentation_submissions WHERE presentation_id = \? AND user_id = \?$/i.test(sql)) {
+      this.reads += 1;
+      const presId = Number(params[0]);
+      const uid = String(params[1]);
+      const found = this.tables.presentation_submissions.find(
+        (s) => s.presentation_id === presId && s.user_id === uid
+      );
+      return this._ok(found ? [{ ...found }] : []);
+    }
+
+    if (/^SELECT \* FROM presentation_submissions WHERE id = \? AND presentation_id = \?$/i.test(sql)) {
+      this.reads += 1;
+      const subId = Number(params[0]);
+      const presId = Number(params[1]);
+      const found = this.tables.presentation_submissions.find(
+        (s) => s.id === subId && s.presentation_id === presId
+      );
+      return this._ok(found ? [{ ...found }] : []);
+    }
+
+    if (/^SELECT id FROM presentation_submissions WHERE id = \? AND presentation_id = \?$/i.test(sql)) {
+      this.reads += 1;
+      const subId = Number(params[0]);
+      const presId = Number(params[1]);
+      const found = this.tables.presentation_submissions.find(
+        (s) => s.id === subId && s.presentation_id === presId
+      );
+      return this._ok(found ? [{ id: found.id }] : []);
+    }
+
+    if (/^SELECT chunk_count FROM presentation_submissions WHERE id = \?$/i.test(sql)) {
+      this.reads += 1;
+      const subId = Number(params[0]);
+      const found = this.tables.presentation_submissions.find((s) => s.id === subId);
+      return this._ok(found ? [{ chunk_count: found.chunk_count }] : []);
+    }
+
+    if (/^SELECT \* FROM presentation_submissions WHERE presentation_id = \? ORDER BY/i.test(sql)) {
+      this.reads += 1;
+      const presId = Number(params[0]);
+      const rows = this.tables.presentation_submissions
+        .filter((s) => s.presentation_id === presId)
+        .sort((a, b) => {
+          const oa = a.presented_order ?? 9999;
+          const ob = b.presented_order ?? 9999;
+          if (oa !== ob) return oa - ob;
+          const sa = a.seat_number ?? 9999;
+          const sb = b.seat_number ?? 9999;
+          if (sa !== sb) return sa - sb;
+          return a.id - b.id;
+        })
+        .map((r) => ({ ...r }));
+      return this._ok(rows);
+    }
+
+    if (/^INSERT INTO presentation_submissions\b/i.test(sql)) {
+      this.writes += 1;
+      const id = this.autoInc.presentation_submissions++;
+      this.tables.presentation_submissions.push({
+        id,
+        presentation_id: Number(params[0]),
+        user_id: String(params[1]),
+        display_name: String(params[2] ?? ''),
+        seat_number: params[3] === null || params[3] === undefined ? null : Number(params[3]),
+        group_label: String(params[4] ?? ''),
+        members_text: String(params[5] ?? ''),
+        title: String(params[6] ?? ''),
+        note: String(params[7] ?? ''),
+        submission_type: String(params[8]),
+        link_url: String(params[9] ?? ''),
+        file_name: String(params[10] ?? ''),
+        file_mime: String(params[11] ?? ''),
+        file_size: Number(params[12] ?? 0),
+        chunk_count: Number(params[13] ?? 0),
+        file_cleared: 0,
+        presented: 0,
+        presented_order: null,
+        created_at: nowIso,
+        updated_at: nowIso,
+      });
+      return this._ok([], 1, id);
+    }
+
+    if (/^UPDATE presentation_submissions SET display_name = \?/i.test(sql)) {
+      this.writes += 1;
+      const subId = Number(params[12]);
+      const found = this.tables.presentation_submissions.find((s) => s.id === subId);
+      if (!found) return this._ok([], 0);
+      found.display_name = String(params[0] ?? '');
+      found.seat_number = params[1] === null || params[1] === undefined ? null : Number(params[1]);
+      found.group_label = String(params[2] ?? '');
+      found.members_text = String(params[3] ?? '');
+      found.title = String(params[4] ?? '');
+      found.note = String(params[5] ?? '');
+      found.submission_type = String(params[6]);
+      found.link_url = String(params[7] ?? '');
+      found.file_name = String(params[8] ?? '');
+      found.file_mime = String(params[9] ?? '');
+      found.file_size = Number(params[10] ?? 0);
+      found.chunk_count = Number(params[11] ?? 0);
+      found.file_cleared = 0;
+      found.updated_at = nowIso;
+      return this._ok([], 1);
+    }
+
+    if (/^UPDATE presentation_submissions SET presented = \?/i.test(sql)) {
+      this.writes += 1;
+      const subId = Number(params[6]);
+      const presId = Number(params[7]);
+      const found = this.tables.presentation_submissions.find(
+        (s) => s.id === subId && s.presentation_id === presId
+      );
+      if (!found) return this._ok([], 0);
+      found.presented = Number(params[0]);
+      found.presented_order = params[1] === null || params[1] === undefined ? null : Number(params[1]);
+      found.group_label = String(params[2] ?? '');
+      found.members_text = String(params[3] ?? '');
+      found.title = String(params[4] ?? '');
+      found.note = String(params[5] ?? '');
+      found.updated_at = nowIso;
+      return this._ok([], 1);
+    }
+
+    if (/^UPDATE presentation_submissions SET chunk_count = 0/i.test(sql)) {
+      this.writes += 1;
+      const presId = Number(params[0]);
+      let changes = 0;
+      for (const s of this.tables.presentation_submissions) {
+        if (s.presentation_id === presId && s.submission_type === 'file') {
+          s.chunk_count = 0;
+          s.file_cleared = 1;
+          s.updated_at = nowIso;
+          changes += 1;
+        }
+      }
+      return this._ok([], changes);
+    }
+
+    if (/^DELETE FROM presentation_submissions WHERE presentation_id = \?$/i.test(sql)) {
+      this.writes += 1;
+      const presId = Number(params[0]);
+      const before = this.tables.presentation_submissions.length;
+      this.tables.presentation_submissions = this.tables.presentation_submissions.filter(
+        (s) => s.presentation_id !== presId
+      );
+      return this._ok([], before - this.tables.presentation_submissions.length);
+    }
+
+    if (/^DELETE FROM presentation_submissions WHERE id = \? AND presentation_id = \?$/i.test(sql)) {
+      this.writes += 1;
+      const subId = Number(params[0]);
+      const presId = Number(params[1]);
+      const before = this.tables.presentation_submissions.length;
+      this.tables.presentation_submissions = this.tables.presentation_submissions.filter(
+        (s) => !(s.id === subId && s.presentation_id === presId)
+      );
+      return this._ok([], before - this.tables.presentation_submissions.length);
+    }
+
+    if (/^DELETE FROM presentation_submissions WHERE id = \?$/i.test(sql)) {
+      this.writes += 1;
+      const subId = Number(params[0]);
+      const before = this.tables.presentation_submissions.length;
+      this.tables.presentation_submissions = this.tables.presentation_submissions.filter(
+        (s) => s.id !== subId
+      );
+      return this._ok([], before - this.tables.presentation_submissions.length);
+    }
+
+    if (/^DELETE FROM presentation_file_chunks WHERE submission_id IN \(SELECT id FROM presentation_submissions WHERE presentation_id = \?\)$/i.test(sql)) {
+      this.writes += 1;
+      const presId = Number(params[0]);
+      const subIds = new Set(
+        this.tables.presentation_submissions
+          .filter((s) => s.presentation_id === presId)
+          .map((s) => s.id)
+      );
+      const before = this.tables.presentation_file_chunks.length;
+      this.tables.presentation_file_chunks = this.tables.presentation_file_chunks.filter(
+        (c) => !subIds.has(c.submission_id)
+      );
+      return this._ok([], before - this.tables.presentation_file_chunks.length);
+    }
+
+    if (/^DELETE FROM presentation_file_chunks WHERE submission_id = \?$/i.test(sql)) {
+      this.writes += 1;
+      const subId = Number(params[0]);
+      const before = this.tables.presentation_file_chunks.length;
+      this.tables.presentation_file_chunks = this.tables.presentation_file_chunks.filter(
+        (c) => c.submission_id !== subId
+      );
+      return this._ok([], before - this.tables.presentation_file_chunks.length);
+    }
+
+    if (/^INSERT INTO presentation_file_chunks \(submission_id, chunk_index, data\) VALUES/i.test(sql)) {
+      this.writes += 1;
+      this.tables.presentation_file_chunks.push({
+        submission_id: Number(params[0]),
+        chunk_index: Number(params[1]),
+        data: String(params[2] ?? ''),
+      });
+      return this._ok([], 1);
+    }
+
+    if (/^SELECT chunk_index, data FROM presentation_file_chunks WHERE submission_id = \? AND chunk_index >= \? AND chunk_index < \? ORDER BY chunk_index ASC$/i.test(sql)) {
+      this.reads += 1;
+      const subId = Number(params[0]);
+      const start = Number(params[1]);
+      const end = Number(params[2]);
+      const rows = this.tables.presentation_file_chunks
+        .filter((c) => c.submission_id === subId && c.chunk_index >= start && c.chunk_index < end)
+        .sort((a, b) => a.chunk_index - b.chunk_index)
+        .map((r) => ({ chunk_index: r.chunk_index, data: r.data }));
+      return this._ok(rows);
     }
 
     throw new Error(`Unsupported mock D1 SQL: ${sql}`);
