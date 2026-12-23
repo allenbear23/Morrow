@@ -147,6 +147,38 @@ describe('internal bridge settings API', () => {
       success: true,
       data: { key: 'secondary_bot_risk_patterns', value: null },
     });
+
+    // QR restriction cooldown timestamp is persisted across Render restarts.
+    const putRestriction = await request(app, env, 'PUT', 'secondary_bot_qr_restricted_until', {
+      token: BRIDGE_TOKEN,
+      body: { value: '1790000000000' },
+    });
+    assert.equal(putRestriction.status, 200);
+    assert.equal(db.tables.bridge_settings.get('secondary_bot_qr_restricted_until'), '1790000000000');
+    const getRestriction = await request(app, env, 'GET', 'secondary_bot_qr_restricted_until', {
+      token: BRIDGE_TOKEN,
+    });
+    assert.equal(getRestriction.status, 200);
+    assert.deepEqual(await getRestriction.json(), {
+      success: true,
+      data: { key: 'secondary_bot_qr_restricted_until', value: '1790000000000' },
+    });
+
+    // Clearing the cooldown stores an empty string and reads back as ''.
+    const clearRestriction = await request(app, env, 'PUT', 'secondary_bot_qr_restricted_until', {
+      token: BRIDGE_TOKEN,
+      body: { value: '' },
+    });
+    assert.equal(clearRestriction.status, 200);
+    assert.equal(db.tables.bridge_settings.get('secondary_bot_qr_restricted_until'), '');
+    const getClearedRestriction = await request(app, env, 'GET', 'secondary_bot_qr_restricted_until', {
+      token: BRIDGE_TOKEN,
+    });
+    assert.equal(getClearedRestriction.status, 200);
+    assert.deepEqual(await getClearedRestriction.json(), {
+      success: true,
+      data: { key: 'secondary_bot_qr_restricted_until', value: '' },
+    });
   });
 
   it('mirrors settings keys read-only and never writes them', async () => {
@@ -204,6 +236,19 @@ describe('internal bridge settings API', () => {
     assert.equal(unknownPut.status, 400);
     assert.equal((await unknownPut.json()).code, 'VALIDATION_ERROR');
 
+    // Unknown keys next to the QR cooldown key stay rejected by the allowlist.
+    const unknownQrGet = await request(app, env, 'GET', 'secondary_bot_qr_restricted_until_extra', {
+      token: BRIDGE_TOKEN,
+    });
+    assert.equal(unknownQrGet.status, 400);
+    assert.equal((await unknownQrGet.json()).code, 'VALIDATION_ERROR');
+    const unknownQrPut = await request(app, env, 'PUT', 'secondary_bot_qr_restricted_until_extra', {
+      token: BRIDGE_TOKEN,
+      body: { value: 'x' },
+    });
+    assert.equal(unknownQrPut.status, 400);
+    assert.equal((await unknownQrPut.json()).code, 'VALIDATION_ERROR');
+
     const badBodies = [
       '{}',
       '{',
@@ -232,6 +277,17 @@ describe('internal bridge settings API', () => {
     const longText = await longRes.text();
     assert.equal(JSON.parse(longText).code, 'VALIDATION_ERROR');
     assert.ok(!longText.includes('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'));
+
+    // The same 65536-character limit applies to the QR cooldown key.
+    const tooLongRestriction = await request(app, env, 'PUT', 'secondary_bot_qr_restricted_until', {
+      token: BRIDGE_TOKEN,
+      body: { value: tooLong },
+    });
+    assert.equal(tooLongRestriction.status, 400);
+    const tooLongRestrictionText = await tooLongRestriction.text();
+    assert.equal(JSON.parse(tooLongRestrictionText).code, 'VALIDATION_ERROR');
+    assert.ok(!tooLongRestrictionText.includes('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'));
+    assert.equal(db.tables.bridge_settings.has('secondary_bot_qr_restricted_until'), false);
 
     // Boundary: exactly 65536 characters is accepted.
     const maxValue = 'y'.repeat(65536);

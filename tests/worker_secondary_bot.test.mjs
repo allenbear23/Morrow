@@ -394,6 +394,70 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
     assert.match(json.error, /休眠中喚醒/);
   });
 
+  it('maps a bridge 403 SECONDARY_BOT_DISABLED envelope to a clear disabled failure, not an auth error', async () => {
+    const { admin } = await setupBridgeConfigured(db, env, app);
+    globalThis.fetch = async () =>
+      jsonResponse({ success: false, error: '副帳號功能已停用', code: 'SECONDARY_BOT_DISABLED' }, 403);
+
+    const res = await app.fetch(
+      new Request('https://morrow.test/api/secondary-bot/logout', {
+        method: 'POST',
+        headers: authHeaders(admin.token),
+      }),
+      env
+    );
+    assert.equal(res.status, 400);
+    const text = await res.text();
+    assert.equal(text.includes(BRIDGE_TOKEN), false);
+    const json = JSON.parse(text);
+    assert.equal(json.success, false);
+    assert.equal(json.code, 'SECONDARY_BOT_DISABLED');
+    assert.equal(json.error, '副帳號功能已停用');
+    assert.equal(/驗證失敗|SECONDARY_BOT_BRIDGE_TOKEN/.test(text), false);
+    assert.equal(
+      db.tables.audit_logs.filter((row) => row.action === 'secondary_bot_logout').length,
+      0
+    );
+
+    // The status endpoint reports the disabled state as disconnected, not waking.
+    const statusRes = await app.fetch(
+      new Request('https://morrow.test/api/secondary-bot/status', {
+        headers: authHeaders(admin.token),
+      }),
+      env
+    );
+    assert.equal(statusRes.status, 200);
+    const statusText = await statusRes.text();
+    assert.equal(statusText.includes(BRIDGE_TOKEN), false);
+    const statusJson = SecondaryBotStatusResponseSchema.parse(JSON.parse(statusText));
+    assert.equal(statusJson.data.status, 'disconnected');
+    assert.equal(statusJson.data.connected, false);
+    assert.equal(statusJson.data.lastError, '副帳號功能已停用');
+    assert.equal(/驗證失敗|喚醒/.test(statusJson.data.message), false);
+
+    // A real 401 (wrong bridge token) still maps to the auth-failure message.
+    globalThis.fetch = async () =>
+      jsonResponse(
+        { success: false, error: '未授權：缺少或錯誤的橋接權杖', code: 'UNAUTHORIZED' },
+        401
+      );
+    const authRes = await app.fetch(
+      new Request('https://morrow.test/api/secondary-bot/logout', {
+        method: 'POST',
+        headers: authHeaders(admin.token),
+      }),
+      env
+    );
+    assert.equal(authRes.status, 502);
+    const authText = await authRes.text();
+    assert.equal(authText.includes(BRIDGE_TOKEN), false);
+    const authJson = JSON.parse(authText);
+    assert.equal(authJson.success, false);
+    assert.equal(authJson.code, 'SECONDARY_BOT_BRIDGE_ERROR');
+    assert.match(authJson.error, /驗證失敗/);
+    assert.match(authJson.error, /SECONDARY_BOT_TOKEN/);
+  });
+
   it('PATCH settings validates bridge URL and persists values; settings exposes env token flag', async () => {
     addDbAdmin(db, 'U_ADMIN_PATCH');
     const admin = await createSession(env, {
@@ -1105,6 +1169,60 @@ describe('secondary bot bridge client (unit)', () => {
     assert.equal(result.code, 'SECONDARY_BOT_BRIDGE_ERROR');
     assert.equal(result.reason, 'http');
     assert.match(result.error, /副帳號橋接服務回傳錯誤：忙碌中/);
+  });
+
+  it('classifies 403/401 SECONDARY_BOT_DISABLED envelopes as disabled, not auth or waking', async () => {
+    globalThis.fetch = async () =>
+      jsonResponse(
+        { success: false, error: '副帳號功能已停用', code: 'SECONDARY_BOT_DISABLED' },
+        403
+      );
+    const forbidden = await bridgeGetStatus(bridgeConfig());
+    assert.equal(forbidden.ok, false);
+    assert.equal(forbidden.code, 'SECONDARY_BOT_DISABLED');
+    assert.equal(forbidden.reason, 'disabled');
+    assert.equal(forbidden.error, '副帳號功能已停用');
+    assert.equal(/驗證失敗|喚醒/.test(forbidden.error), false);
+
+    // A 401 whose envelope explicitly carries the disabled code is also disabled.
+    globalThis.fetch = async () =>
+      jsonResponse(
+        { success: false, error: '副帳號功能已停用：無法確認開關狀態', code: 'SECONDARY_BOT_DISABLED' },
+        401
+      );
+    const unauthorizedDisabled = await bridgeGetStatus(bridgeConfig());
+    assert.equal(unauthorizedDisabled.ok, false);
+    assert.equal(unauthorizedDisabled.code, 'SECONDARY_BOT_DISABLED');
+    assert.equal(unauthorizedDisabled.reason, 'disabled');
+    assert.equal(unauthorizedDisabled.error, '副帳號功能已停用：無法確認開關狀態');
+
+    // Missing error falls back to the default message; an echoed token is redacted.
+    globalThis.fetch = async () =>
+      jsonResponse({ success: false, code: 'SECONDARY_BOT_DISABLED' }, 403);
+    const fallback = await bridgeGetStatus(bridgeConfig());
+    assert.equal(fallback.ok, false);
+    assert.equal(fallback.code, 'SECONDARY_BOT_DISABLED');
+    assert.equal(fallback.error, '副帳號功能已停用');
+
+    globalThis.fetch = async () =>
+      jsonResponse(
+        { success: false, error: `token=${BRIDGE_TOKEN}`, code: 'SECONDARY_BOT_DISABLED' },
+        403
+      );
+    const redacted = await bridgeGetStatus(bridgeConfig());
+    assert.equal(redacted.ok, false);
+    assert.equal(redacted.code, 'SECONDARY_BOT_DISABLED');
+    assert.equal(redacted.error.includes(BRIDGE_TOKEN), false);
+    assert.match(redacted.error, /\[redacted\]/);
+
+    // A plain 403 without the disabled code keeps the existing auth-failure mapping.
+    globalThis.fetch = async () =>
+      jsonResponse({ success: false, error: 'forbidden', code: 'FORBIDDEN' }, 403);
+    const auth = await bridgeGetStatus(bridgeConfig());
+    assert.equal(auth.ok, false);
+    assert.equal(auth.code, 'SECONDARY_BOT_BRIDGE_ERROR');
+    assert.equal(auth.reason, 'auth');
+    assert.match(auth.error, /驗證失敗/);
   });
 
   it('redacts a bearer token echoed in a bridge JSON error', async () => {

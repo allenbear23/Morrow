@@ -429,6 +429,332 @@ describe('server/config.js remote settings bridge', () => {
     assert.equal(await localOnly.getSetting('secondary_bot_token'), 'NEW-2');
   });
 
+  it('has no pending writes and resolves flushPendingSetting immediately in local mode', async () => {
+    localEnv('local-pending-api');
+    const config = loadConfig();
+    let fetchCalls = 0;
+    globalThis.fetch = async () => {
+      fetchCalls += 1;
+      throw new Error('remote fetch must not be used in local mode');
+    };
+
+    assert.equal(config.hasPendingSettingWrite('x'), false);
+    assert.equal(await config.flushPendingSetting('x'), true);
+
+    await config.setSetting('secondary_bot_token', 'local-only-token');
+    assert.equal(config.hasPendingSettingWrite('secondary_bot_token'), false);
+    assert.equal(await config.flushPendingSetting('secondary_bot_token'), true);
+    assert.equal(fetchCalls, 0);
+    assert.equal(requests.length, 0);
+  });
+
+  it('retries a failed secondary_bot_qr_restricted_until write via flushPendingSetting', async () => {
+    remoteEnv('remote-qr-flush');
+    const config = loadConfig();
+    const key = 'secondary_bot_qr_restricted_until';
+    const pendingValue = String(Date.now() + 15 * 60 * 1000);
+    assert.equal(config.hasPendingSettingWrite(key), false);
+    remoteStore.set(key, 'OLD-REMOTE');
+    remoteRules.set(`PUT:${key}`, { status: 500 });
+
+    const capture = captureWarnings();
+    const logCapture = captureLogs();
+    try {
+      await assert.doesNotReject(config.setSetting(key, pendingValue));
+      assert.equal(config.hasPendingSettingWrite(key), true);
+      assert.equal(await config.getSetting(key), pendingValue);
+      // The pending local value short-circuits remote GETs.
+      assert.deepEqual(
+        requests.map((request) => request.method),
+        ['PUT']
+      );
+
+      // Remote still failing: flush reports false, keeps pending, and the
+      // failure warning must never include the pending setting value.
+      const realDateNow = Date.now;
+      let flushFailedResult;
+      try {
+        // Skip the 60s write-warning throttle so the flush warning branch runs.
+        Date.now = () => realDateNow() + 61_000;
+        flushFailedResult = await config.flushPendingSetting(key);
+      } finally {
+        Date.now = realDateNow;
+      }
+      assert.equal(flushFailedResult, false);
+      assert.equal(config.hasPendingSettingWrite(key), true);
+      assert.equal(await config.getSetting(key), pendingValue);
+      assert.equal(remoteStore.get(key), 'OLD-REMOTE');
+      assert.ok(
+        capture.warnings.some((line) => line.includes('重送遠端設定失敗')),
+        'expected a flush write-failure warning'
+      );
+      assert.equal(
+        [...capture.warnings, ...logCapture.logs].some((line) => line.includes(pendingValue)),
+        false,
+        'pending setting values must never be logged'
+      );
+      assert.equal(capture.warnings.some((line) => line.includes(REMOTE_TOKEN)), false);
+
+      // Remote recovers: flush writes the pending value and clears the marker.
+      remoteRules.delete(`PUT:${key}`);
+      assert.equal(await config.flushPendingSetting(key), true);
+      assert.equal(config.hasPendingSettingWrite(key), false);
+      assert.equal(remoteStore.get(key), pendingValue);
+      assert.equal(await config.getSetting(key), pendingValue);
+    } finally {
+      capture.restore();
+      logCapture.restore();
+    }
+
+    const putBodies = requests.filter((request) => request.method === 'PUT').map((request) => request.body);
+    assert.equal(putBodies.length, 3);
+    for (const body of putBodies) {
+      assert.deepEqual(body, { value: pendingValue });
+    }
+    assert.equal(
+      [...capture.warnings, ...logCapture.logs].some(
+        (line) => line.includes(pendingValue) || line.includes(REMOTE_TOKEN)
+      ),
+      false
+    );
+  });
+
+  it('keeps a newer pending write when an older flush succeeds mid-flight, then flushes the newest value', async () => {
+    const paths = remoteEnv('remote-flush-race');
+    const config = loadConfig();
+    const key = 'secondary_bot_token';
+    const pendingA = 'PENDING-A-VALUE-111';
+    const pendingB = 'PENDING-B-VALUE-222';
+    remoteStore.set(key, 'OLD-REMOTE');
+    remoteRules.set(`PUT:${key}`, { status: 500 });
+
+    const capture = captureWarnings();
+    try {
+      // A fails remotely and becomes the pending value.
+      await assert.doesNotReject(config.setSetting(key, pendingA));
+      assert.equal(config.hasPendingSettingWrite(key), true);
+      assert.equal(await config.getSetting(key), pendingA);
+
+      remoteRules.delete(`PUT:${key}`);
+
+      // Hold the response to the first flush PUT (A) so a newer setSetting(B)
+      // can fail and replace the pending value before flush(A) completes.
+      let releaseGatedPut;
+      const gatedPutGate = new Promise((resolve) => {
+        releaseGatedPut = resolve;
+      });
+      let markGatedPutStarted;
+      const gatedPutStarted = new Promise((resolve) => {
+        markGatedPutStarted = resolve;
+      });
+      let putCalls = 0;
+      globalThis.fetch = async (url, init) => {
+        if (init && init.method === 'PUT') {
+          putCalls += 1;
+          if (putCalls === 1) {
+            // Let the request reach the server and succeed there, but delay
+            // handing the response back to config.js.
+            const response = await originalFetch(url, init);
+            markGatedPutStarted();
+            await gatedPutGate;
+            return response;
+          }
+        }
+        return originalFetch(url, init);
+      };
+
+      const flushA = config.flushPendingSetting(key);
+      await gatedPutStarted;
+
+      // While PUT(A) is delayed, setSetting(B) is queued behind it; once A finishes,
+      // B runs, fails, and records pending B. (Same-key remote PUTs are serialized.)
+      remoteRules.set(`PUT:${key}`, { status: 500 });
+      const setB = config.setSetting(key, pendingB);
+
+      releaseGatedPut();
+      assert.equal(await flushA, false);
+      await assert.doesNotReject(setB);
+      // The delayed successful PUT(A) must not clear pending B or overwrite local B.
+      assert.equal(config.hasPendingSettingWrite(key), true);
+      assert.equal(await config.getSetting(key), pendingB);
+      assert.equal(remoteStore.get(key), pendingA);
+
+      // Remote recovers: flushing the latest pending value (B) wins.
+      remoteRules.delete(`PUT:${key}`);
+      assert.equal(await config.flushPendingSetting(key), true);
+      assert.equal(config.hasPendingSettingWrite(key), false);
+      assert.equal(remoteStore.get(key), pendingB);
+      assert.equal(await config.getSetting(key), pendingB);
+    } finally {
+      capture.restore();
+    }
+
+    assert.equal(
+      capture.warnings.some(
+        (line) => line.includes(pendingA) || line.includes(pendingB) || line.includes(REMOTE_TOKEN)
+      ),
+      false,
+      'pending values and the bearer token must never be logged'
+    );
+
+    // The local cache also holds the latest value (B).
+    setEnv({
+      BRIDGE_REMOTE_SETTINGS_URL: null,
+      BRIDGE_REMOTE_SETTINGS_TOKEN: null,
+      ...paths,
+    });
+    const localOnly = loadConfig();
+    assert.equal(await localOnly.getSetting(key), pendingB);
+  });
+
+  it('does not let an older successful setSetting clear a newer failed pending value', async () => {
+    const paths = remoteEnv('remote-set-race');
+    const config = loadConfig();
+    const key = 'secondary_bot_token';
+    const valueA = 'INFLIGHT-A-VALUE-111';
+    const valueB = 'FAILED-B-VALUE-222';
+    remoteStore.set(key, 'OLD-REMOTE');
+
+    // Let PUT(A) reach the server and succeed there, but delay its response.
+    let releaseGatedPut;
+    const gatedPutGate = new Promise((resolve) => {
+      releaseGatedPut = resolve;
+    });
+    let markGatedPutStarted;
+    const gatedPutStarted = new Promise((resolve) => {
+      markGatedPutStarted = resolve;
+    });
+    let putCalls = 0;
+    globalThis.fetch = async (url, init) => {
+      if (init && init.method === 'PUT') {
+        putCalls += 1;
+        if (putCalls === 1) {
+          const response = await originalFetch(url, init);
+          markGatedPutStarted();
+          await gatedPutGate;
+          return response;
+        }
+      }
+      return originalFetch(url, init);
+    };
+
+    const capture = captureWarnings();
+    try {
+      const setA = config.setSetting(key, valueA);
+      await gatedPutStarted;
+      assert.equal(remoteStore.get(key), valueA);
+
+      // While A's response is delayed, B is queued behind it and fails once it runs.
+      remoteRules.set(`PUT:${key}`, { status: 500 });
+      const setB = config.setSetting(key, valueB);
+
+      releaseGatedPut();
+      await assert.doesNotReject(setA);
+      await assert.doesNotReject(setB);
+      // A's completion must not clear pending B or write A over local B.
+      assert.equal(config.hasPendingSettingWrite(key), true);
+      assert.equal(await config.getSetting(key), valueB);
+      assert.equal(remoteStore.get(key), valueA);
+
+      // B still flushes and becomes the remote value.
+      remoteRules.delete(`PUT:${key}`);
+      assert.equal(await config.flushPendingSetting(key), true);
+      assert.equal(config.hasPendingSettingWrite(key), false);
+      assert.equal(remoteStore.get(key), valueB);
+      assert.equal(await config.getSetting(key), valueB);
+    } finally {
+      capture.restore();
+    }
+
+    assert.equal(
+      capture.warnings.some(
+        (line) => line.includes(valueA) || line.includes(valueB) || line.includes(REMOTE_TOKEN)
+      ),
+      false,
+      'pending values and the bearer token must never be logged'
+    );
+
+    // The local cache holds the newer value (B), not the late older success (A).
+    setEnv({
+      BRIDGE_REMOTE_SETTINGS_URL: null,
+      BRIDGE_REMOTE_SETTINGS_TOKEN: null,
+      ...paths,
+    });
+    const localOnly = loadConfig();
+    assert.equal(await localOnly.getSetting(key), valueB);
+  });
+
+  it('serializes same-key writes so a stale flush cannot overwrite a newer successful set', async () => {
+    const paths = remoteEnv('remote-flush-then-set-success');
+    const config = loadConfig();
+    const key = 'secondary_bot_token';
+    const pendingA = 'STALE-PENDING-A-111';
+    const newerB = 'NEWER-B-222';
+    remoteStore.set(key, 'OLD-REMOTE');
+    remoteRules.set(`PUT:${key}`, { status: 500 });
+
+    const capture = captureWarnings();
+    try {
+      // A fails remotely and becomes pending.
+      await assert.doesNotReject(config.setSetting(key, pendingA));
+      assert.equal(config.hasPendingSettingWrite(key), true);
+      assert.equal(await config.getSetting(key), pendingA);
+
+      remoteRules.delete(`PUT:${key}`);
+      // Hold the response to flush(A); while it is delayed, setSetting(B) is queued.
+      let releaseGatedPut;
+      const gatedPutGate = new Promise((resolve) => {
+        releaseGatedPut = resolve;
+      });
+      let markGatedPutStarted;
+      const gatedPutStarted = new Promise((resolve) => {
+        markGatedPutStarted = resolve;
+      });
+      let putCalls = 0;
+      globalThis.fetch = async (url, init) => {
+        if (init && init.method === 'PUT') {
+          putCalls += 1;
+          if (putCalls === 1) {
+            const response = await originalFetch(url, init);
+            markGatedPutStarted();
+            await gatedPutGate;
+            return response;
+          }
+        }
+        return originalFetch(url, init);
+      };
+
+      const flushA = config.flushPendingSetting(key);
+      await gatedPutStarted;
+      const setB = config.setSetting(key, newerB);
+      releaseGatedPut();
+
+      // A's flush reports false (superseded) and B runs after it, winning remotely and locally.
+      assert.equal(await flushA, false);
+      await assert.doesNotReject(setB);
+      assert.equal(config.hasPendingSettingWrite(key), false);
+      assert.equal(await config.getSetting(key), newerB);
+      assert.equal(remoteStore.get(key), newerB);
+    } finally {
+      capture.restore();
+    }
+
+    assert.equal(
+      capture.warnings.some(
+        (line) => line.includes(pendingA) || line.includes(newerB) || line.includes(REMOTE_TOKEN)
+      ),
+      false,
+      'pending values and the bearer token must never be logged'
+    );
+
+    setEnv({
+      BRIDGE_REMOTE_SETTINGS_URL: null,
+      BRIDGE_REMOTE_SETTINGS_TOKEN: null,
+      ...paths,
+    });
+    assert.equal(await loadConfig().getSetting(key), newerB);
+  });
+
   it('fails closed when secondary_bot_enabled cannot be read remotely, while other keys fall back locally', async () => {
     const paths = localEnv('remote-enabled-fail-closed');
     const localConfig = loadConfig();
@@ -458,6 +784,50 @@ describe('server/config.js remote settings bridge', () => {
       'expected a fail-closed warning'
     );
     assert.equal(capture.warnings.some((line) => line.includes(REMOTE_TOKEN)), false);
+  });
+
+  it('fails closed when secondary_bot_qr_restricted_until cannot be read remotely, while other keys fall back locally', async () => {
+    const paths = localEnv('remote-qr-restriction-fail-closed');
+    const localConfig = loadConfig();
+    await localConfig.setSetting('secondary_bot_qr_restricted_until', '1790000000000');
+    await localConfig.setSetting('secondary_bot_token', 'local-fallback-token');
+
+    setEnv({
+      BRIDGE_REMOTE_SETTINGS_URL: remoteBaseUrl,
+      BRIDGE_REMOTE_SETTINGS_TOKEN: REMOTE_TOKEN,
+      ...paths,
+    });
+    remoteRules.set('GET:secondary_bot_qr_restricted_until', { status: 500 });
+    remoteRules.set('GET:secondary_bot_token', { status: 500 });
+    const config = loadConfig();
+
+    const capture = captureWarnings();
+    try {
+      await assert.rejects(
+        config.getSetting('secondary_bot_qr_restricted_until'),
+        (err) => {
+          assert.match(err.message, /無法從遠端讀取 secondary_bot_qr_restricted_until: HTTP 500/);
+          assert.equal(err.message.includes(REMOTE_TOKEN), false);
+          return true;
+        }
+      );
+      // Other non-enabled keys keep the local fallback behavior.
+      assert.equal(await config.getSetting('secondary_bot_token'), 'local-fallback-token');
+    } finally {
+      capture.restore();
+    }
+
+    assert.ok(
+      capture.warnings.some(
+        (line) => line.includes('無法確認 QR 限制冷卻狀態') && line.includes('secondary_bot_qr_restricted_until')
+      ),
+      'expected a fail-closed warning for the QR restriction cooldown'
+    );
+    assert.equal(capture.warnings.some((line) => line.includes(REMOTE_TOKEN)), false);
+    assert.deepEqual(
+      requests.map((request) => request.method),
+      ['GET', 'GET']
+    );
   });
 
   it('warns and stays local-only when only one remote env variable is set', async () => {

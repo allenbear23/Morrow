@@ -427,6 +427,17 @@ async function callBridge<T>(
     const rawError = parsedRecord ? asNonEmptyStringOrNull(parsedRecord.error) : null;
 
     if (!resp.ok) {
+      // The bridge answers 403 with `{ success:false, error, code:'SECONDARY_BOT_DISABLED' }`
+      // when the feature is switched off or its enable flag cannot be verified
+      // (fail-closed). Treat it as an explicit disabled state, not an auth mismatch
+      // and never as a waking/hibernating bridge.
+      if (
+        (resp.status === 403 || resp.status === 401) &&
+        parsedRecord?.code === 'SECONDARY_BOT_DISABLED'
+      ) {
+        const safe = rawError ? sanitizeBridgeText(rawError, config.token) : '';
+        return bridgeError(safe || '副帳號功能已停用', 'disabled', 'SECONDARY_BOT_DISABLED');
+      }
       if (resp.status === 401 || resp.status === 403) {
         return bridgeError(
           '副帳號橋接服務驗證失敗，請確認 Worker 的 SECONDARY_BOT_TOKEN 與橋接服務的 SECONDARY_BOT_BRIDGE_TOKEN 一致',
