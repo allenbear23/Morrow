@@ -2,8 +2,10 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { PageHead } from '../../components/PageHead';
+import { Note } from '../../components/Confirm';
 import { Icon } from '../../components/Icon';
+import { StatusLine } from '../../components/Overlays';
+import { PageHead } from '../../components/PageHead';
 import { api, ApiError } from '../../lib/api';
 import { useApp } from '../../lib/store';
 import type {
@@ -50,12 +52,12 @@ export default function MusicPage() {
   const [history, setHistory] = useState<MusicHistoryItem[] | null>(null);
   const [leaders, setLeaders] = useState<{ users: MusicUserLeader[]; songs: MusicSongLeader[] } | null>(null);
   const [busyId, setBusyId] = useState<number | string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const noticeTimerRef = useRef<number | null>(null);
-  const showNotice = useCallback((msg: string) => {
-    setNotice(msg);
-    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
-    noticeTimerRef.current = window.setTimeout(() => setNotice(null), 3500);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const noteTimerRef = useRef<number | null>(null);
+  const showNote = useCallback((text: string, ok = true) => {
+    setNote({ ok, text });
+    if (noteTimerRef.current !== null) window.clearTimeout(noteTimerRef.current);
+    noteTimerRef.current = window.setTimeout(() => setNote(null), 4000);
   }, []);
 
   const versionRef = useRef(0);
@@ -74,7 +76,7 @@ export default function MusicPage() {
         setQueue(res.data.queue);
       }
     } catch {
-      // Keep previous UI state silently on transient poll error.
+      // Keep previous UI silently on transient poll error.
     } finally {
       setLoading(false);
     }
@@ -87,9 +89,9 @@ export default function MusicPage() {
       });
       setHistory(res.data);
     } catch {
-      showNotice('無法載入播放紀錄');
+      showNote('無法載入播放紀錄', false);
     }
-  }, [app]);
+  }, [showNote]);
 
   const loadLeaders = useCallback(async () => {
     try {
@@ -99,9 +101,9 @@ export default function MusicPage() {
       }>('/api/music/leaderboards', { auth: false });
       setLeaders(res.data);
     } catch {
-      showNotice('無法載入排行榜');
+      showNote('無法載入排行榜', false);
     }
-  }, [app]);
+  }, [showNote]);
 
   // Visibility-aware polling (pauses immediately when tab is hidden)
   useEffect(() => {
@@ -133,6 +135,7 @@ export default function MusicPage() {
     return () => {
       stop();
       document.removeEventListener('visibilitychange', onVis);
+      if (noteTimerRef.current !== null) window.clearTimeout(noteTimerRef.current);
     };
   }, [fetchState]);
 
@@ -148,7 +151,7 @@ export default function MusicPage() {
   const submitSong = useCallback(
     async (urlOrId: string) => {
       if (!app.user) {
-        showNotice('請先用 LINE 登入再點歌');
+        showNote('請先用 LINE 登入再點歌', false);
         return;
       }
       setSubmitting(true);
@@ -159,15 +162,15 @@ export default function MusicPage() {
         });
         setQuery('');
         setSearchResults(null);
-        showNotice('已加入點歌清單！');
+        showNote('已加入班級點歌清單！', true);
         await fetchState(true);
       } catch (err) {
-        showNotice(err instanceof ApiError ? err.message : '點歌失敗，請稍後再試');
+        showNote(err instanceof ApiError ? err.message : '點歌失敗，請稍後再試', false);
       } finally {
         setSubmitting(false);
       }
     },
-    [app, fetchState]
+    [app.user, fetchState, showNote]
   );
 
   const handleFormSubmit = async (e: FormEvent) => {
@@ -188,14 +191,15 @@ export default function MusicPage() {
       setSearchConfigured(res.searchConfigured);
       setSearchResults(res.data);
       if (res.data.length === 0) {
-        showNotice(
+        showNote(
           res.searchConfigured
             ? '找不到相關影片，試試換關鍵字或貼上 YouTube 連結'
-            : '尚未設定 YouTube 搜尋金鑰，目前僅搜尋點歌紀錄；請直接貼上 YouTube 網址'
+            : '尚未設定 YouTube 搜尋金鑰，目前僅搜尋點歌紀錄；請直接貼上 YouTube 網址',
+          false
         );
       }
     } catch (err) {
-      showNotice(err instanceof ApiError ? err.message : '搜尋失敗');
+      showNote(err instanceof ApiError ? err.message : '搜尋失敗', false);
     } finally {
       setSearching(false);
     }
@@ -205,10 +209,10 @@ export default function MusicPage() {
     setBusyId(id);
     try {
       await api(`/api/music/queue/${id}`, { method: 'DELETE' });
-      showNotice('已撤回點歌');
+      showNote('已撤回點歌', true);
       await fetchState(true);
     } catch (err) {
-      showNotice(err instanceof ApiError ? err.message : '撤回失敗');
+      showNote(err instanceof ApiError ? err.message : '撤回失敗', false);
     } finally {
       setBusyId(null);
     }
@@ -216,7 +220,7 @@ export default function MusicPage() {
 
   const handleVoteSkip = async () => {
     if (!app.user) {
-      showNotice('請先用 LINE 登入再投票');
+      showNote('請先用 LINE 登入再投票切歌', false);
       return;
     }
     setBusyId('vote');
@@ -224,10 +228,10 @@ export default function MusicPage() {
       const res = await api<{ success: true; message: string }>('/api/music/vote-skip', {
         method: 'POST',
       });
-      showNotice(res.message);
+      showNote(res.message, true);
       await fetchState(true);
     } catch (err) {
-      showNotice(err instanceof ApiError ? err.message : '投票失敗');
+      showNote(err instanceof ApiError ? err.message : '投票失敗', false);
     } finally {
       setBusyId(null);
     }
@@ -235,321 +239,399 @@ export default function MusicPage() {
 
   const current = queue[0] ?? null;
   const waiting = queue.slice(1);
+  const votePct = current
+    ? Math.min(100, Math.round((current.votes / Math.max(1, settings.skipThreshold)) * 100))
+    : 0;
 
   return (
-    <main className="page">
-      <div className="page-inner music-shell">
-        <PageHead
-          title="點歌"
-          sub="班級點歌系統"
-          actions={
-            <>
-              <Link href="/music/play/" className="button small">
-                <Icon name="play" />
-                <span>播放頁</span>
+    <main>
+      <PageHead
+        title="點歌"
+        sub="班級 YouTube 點歌清單與排行榜"
+        actions={
+          <>
+            <Link href="/music/play/" className="pill-link glass">
+              <Icon name="monitor" />
+              <span>{'大螢幕播放'}</span>
+            </Link>
+            {app.isAdmin && (
+              <Link href="/music/admin/" className="pill-link glass">
+                <Icon name="settings" />
+                <span>{'點歌管理'}</span>
               </Link>
-              {app.isAdmin && (
-                <Link href="/music/admin/" className="button small">
-                  <Icon name="settings" />
-                  <span>管理</span>
-                </Link>
-              )}
-            </>
-          }
-        />
+            )}
+          </>
+        }
+      />
 
-        {notice && (
-          <div className="card" role="status" style={{ padding: '10px 14px', fontSize: '0.88rem' }}>
-            {notice}
-          </div>
-        )}
+      <div className="page-body">
+        <StatusLine />
 
-        <section className="card">
-          <form className="music-input-row" onSubmit={handleFormSubmit}>
-            <input
-              type="text"
-              className="input"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                if (!e.target.value.trim()) setSearchResults(null);
-              }}
-              placeholder={
-                searchConfigured
-                  ? '貼上 YouTube 網址 / ID，或輸入歌名搜尋'
-                  : '貼上 YouTube 網址或影片 ID（也可用關鍵字找點過的歌）'
-              }
-              maxLength={300}
-            />
-            <button
-              type="submit"
-              className="button primary"
-              disabled={submitting || searching || !query.trim()}
-            >
-              {submitting ? '加入中…' : searching ? '搜尋中…' : looksLikeUrlOrId(query) ? '點歌' : '搜尋 / 點歌'}
-            </button>
-          </form>
-
-          {!app.user && (
-            <p className="music-sub" style={{ marginTop: 8 }}>
-              瀏覽清單免登入；要點歌或投票切歌請先
-              <button
-                type="button"
-                className="link-button"
-                style={{ marginLeft: 4 }}
-                onClick={app.login}
-              >
-                用 LINE 登入
-              </button>
-              。
-            </p>
-          )}
-
-          {searchResults && (
-            <div style={{ marginTop: 12 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                <span className="music-sub">
-                  搜尋結果（{searchResults.length}）
-                  {!searchConfigured && ' · 來自點歌紀錄'}
-                </span>
+        <div className="music-layout">
+          <div className="music-primary-col">
+            <section className="panel glass music-search-wrap" aria-label="點歌或搜尋">
+              <form className="music-search-bar" onSubmit={handleFormSubmit}>
+                <div className="music-search-field">
+                  <Icon name="search" />
+                  <input
+                    type="text"
+                    className="input"
+                    value={query}
+                    onChange={(e) => {
+                      setQuery(e.target.value);
+                      if (!e.target.value.trim()) setSearchResults(null);
+                    }}
+                    placeholder={
+                      searchConfigured
+                        ? '貼上 YouTube 網址，或輸入歌名搜尋…'
+                        : '貼上 YouTube 網址／ID，或搜尋點過的歌…'
+                    }
+                    aria-label="YouTube 網址或關鍵字"
+                    maxLength={300}
+                  />
+                </div>
                 <button
-                  type="button"
-                  className="button small"
-                  onClick={() => setSearchResults(null)}
+                  type="submit"
+                  className="button primary"
+                  disabled={submitting || searching || !query.trim()}
                 >
-                  清除
+                  {submitting
+                    ? '加入中…'
+                    : searching
+                      ? '搜尋中…'
+                      : looksLikeUrlOrId(query)
+                        ? '加入清單'
+                        : '搜尋'}
                 </button>
-              </div>
-              <div className="music-list">
-                {searchResults.map((r) => (
-                  <div key={r.videoId} className="music-row">
-                    <img
-                      src={r.thumbnail}
-                      alt=""
-                      className="music-thumb-sm"
-                      loading="lazy"
-                      decoding="async"
-                    />
-                    <div className="music-meta" style={{ flex: 1 }}>
-                      <p className="music-title">{r.title}</p>
-                      <p className="music-sub">{r.channel || 'YouTube'}</p>
-                    </div>
+              </form>
+
+              <Note note={note} />
+
+              {!app.user && (
+                <p className="hint" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
+                  <span>{'瀏覽清單免登入；要點歌或投票切歌請先'}</span>
+                  <button
+                    type="button"
+                    className="link-button"
+                    style={{ minHeight: 0, padding: '2px 4px', fontSize: 'inherit' }}
+                    onClick={app.login}
+                  >
+                    {'用 LINE 登入'}
+                  </button>
+                </p>
+              )}
+
+              {searchResults && (
+                <div className="music-search-results">
+                  <div className="panel-head">
+                    <span className="hint">
+                      {`搜尋結果（${searchResults.length}）`}
+                      {!searchConfigured && ' · 來自班級點歌紀錄'}
+                    </span>
                     <button
                       type="button"
-                      className="button small primary"
-                      disabled={submitting}
-                      onClick={() => void submitSong(r.videoId)}
+                      className="button small-button"
+                      onClick={() => setSearchResults(null)}
                     >
-                      點播
+                      {'清除'}
                     </button>
                   </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </section>
+                  <ul className="rows" style={{ padding: 0 }}>
+                    {searchResults.map((r) => (
+                      <li key={r.videoId}>
+                        <div className="row">
+                          <img
+                            src={r.thumbnail}
+                            alt=""
+                            className="music-thumb-sm"
+                            loading="lazy"
+                            decoding="async"
+                          />
+                          <div className="row-main">
+                            <span className="row-title music-track-title">{r.title}</span>
+                            <span className="row-sub">{r.channel || 'YouTube'}</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="button primary small-button"
+                            disabled={submitting}
+                            onClick={() => void submitSong(r.videoId)}
+                          >
+                            {'點播'}
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </section>
 
-        <section className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-            <strong>正在播放</strong>
-            {current && (
+            <div className="segmented" role="tablist" aria-label="點歌資訊切換">
               <button
                 type="button"
-                className="button small"
-                disabled={busyId === 'vote' || current.votedByMe}
-                onClick={() => void handleVoteSkip()}
+                role="tab"
+                aria-selected={tab === 'queue'}
+                onClick={() => setTab('queue')}
               >
-                <Icon name="skip" />
-                <span>
-                  {current.votedByMe ? '已投切歌' : '投票切歌'}（{current.votes}/{settings.skipThreshold}）
-                </span>
+                {`排隊中 (${waiting.length})`}
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'history'}
+                onClick={() => setTab('history')}
+              >
+                {'播放紀錄'}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'leaderboard'}
+                onClick={() => setTab('leaderboard')}
+              >
+                {'排行榜'}
+              </button>
+            </div>
+
+            {tab === 'queue' && (
+              <section className="section" aria-label="排隊歌單">
+                {loading ? (
+                  <div className="skeleton skeleton-list glass" aria-busy="true">
+                    <div className="skeleton-line short" />
+                    <div className="skeleton-line mid" />
+                  </div>
+                ) : waiting.length === 0 ? (
+                  <div className="panel glass">
+                    <p className="empty">{'目前沒有等待中的歌曲，歡迎貼上 YouTube 連結加歌。'}</p>
+                  </div>
+                ) : (
+                  <ul className="rows glass">
+                    {waiting.map((item, idx) => {
+                      const isMine = Boolean(app.user && item.requesterId === app.user.userId);
+                      return (
+                        <li key={item.id}>
+                          <div className="row">
+                            <span className={`board-rank${idx === 0 ? ' top' : ''}`}>
+                              {idx + 1}
+                            </span>
+                            <img
+                              src={item.thumbnail}
+                              alt=""
+                              className="music-thumb-sm"
+                              loading="lazy"
+                              decoding="async"
+                            />
+                            <div className="row-main">
+                              <span className="row-title music-track-title">{item.title}</span>
+                              <span className="row-sub">
+                                {item.requesterName || '同學'}
+                                {item.channel ? ` · ${item.channel}` : ''}
+                              </span>
+                            </div>
+                            {(isMine || app.isAdmin) && (
+                              <button
+                                type="button"
+                                className="button small-button"
+                                disabled={busyId === item.id}
+                                onClick={() => void handleWithdraw(item.id)}
+                              >
+                                {'撤回'}
+                              </button>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            )}
+
+            {tab === 'history' && (
+              <section className="section" aria-label="播放紀錄">
+                {history === null ? (
+                  <div className="skeleton skeleton-list glass" aria-busy="true">
+                    <div className="skeleton-line short" />
+                    <div className="skeleton-line mid" />
+                  </div>
+                ) : history.length === 0 ? (
+                  <div className="panel glass">
+                    <p className="empty">{'尚無播放紀錄。'}</p>
+                  </div>
+                ) : (
+                  <ul className="rows glass">
+                    {history.map((item) => (
+                      <li key={item.id}>
+                        <div className="row">
+                          <img
+                            src={item.thumbnail}
+                            alt=""
+                            className="music-thumb-sm"
+                            loading="lazy"
+                            decoding="async"
+                          />
+                          <div className="row-main">
+                            <span className="row-title music-track-title">{item.title}</span>
+                            <span className="row-sub">{`點歌人：${item.requesterName || '同學'}`}</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="button small-button"
+                            disabled={submitting}
+                            onClick={() => void submitSong(item.videoId)}
+                          >
+                            {'再點一次'}
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
+
+            {tab === 'leaderboard' && (
+              <div className="music-board-grid">
+                <section className="section">
+                  <h2 className="section-title">{'熱門歌曲榜'}</h2>
+                  {leaders === null ? (
+                    <div className="skeleton skeleton-list glass" aria-busy="true">
+                      <div className="skeleton-line short" />
+                      <div className="skeleton-line mid" />
+                    </div>
+                  ) : leaders.songs.length === 0 ? (
+                    <div className="panel glass">
+                      <p className="empty">{'尚無統計資料。'}</p>
+                    </div>
+                  ) : (
+                    <ul className="rows glass">
+                      {leaders.songs.map((s, i) => (
+                        <li key={s.videoId}>
+                          <div className="row board-row">
+                            <span className={`board-rank${i < 3 ? ' top' : ''}`}>{i + 1}</span>
+                            <img
+                              src={s.thumbnail}
+                              alt=""
+                              className="music-thumb-sm"
+                              loading="lazy"
+                              decoding="async"
+                            />
+                            <div className="row-main">
+                              <span className="row-title music-track-title">{s.title}</span>
+                              <span className="row-sub">{`${s.requestCount} 次點播`}</span>
+                            </div>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+
+                <section className="section">
+                  <h2 className="section-title">{'點歌達人榜'}</h2>
+                  {leaders === null ? (
+                    <div className="skeleton skeleton-list glass" aria-busy="true">
+                      <div className="skeleton-line short" />
+                      <div className="skeleton-line mid" />
+                    </div>
+                  ) : leaders.users.length === 0 ? (
+                    <div className="panel glass">
+                      <p className="empty">{'尚無統計資料。'}</p>
+                    </div>
+                  ) : (
+                    <ul className="rows glass">
+                      {leaders.users.map((u, i) => (
+                        <li key={u.userId}>
+                          <div className="row board-row">
+                            <span className={`board-rank${i < 3 ? ' top' : ''}`}>{i + 1}</span>
+                            <div className="row-main">
+                              <span className="row-title">{u.displayName}</span>
+                            </div>
+                            <span className="row-end">
+                              <strong>{u.requestCount}</strong>
+                              <span>{'首'}</span>
+                            </span>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              </div>
             )}
           </div>
 
-          {loading ? (
-            <p className="music-sub">載入中…</p>
-          ) : current ? (
-            <div className="music-now">
-              <img
-                src={current.thumbnail}
-                alt=""
-                className="music-thumb"
-                loading="lazy"
-                decoding="async"
-              />
-              <div className="music-meta">
-                <p className="music-title">{current.title}</p>
-                <p className="music-sub">{current.channel || 'YouTube'}</p>
-                <p className="music-sub">點歌人：{current.requesterName || '同學'}</p>
+          <aside className="music-now-col" aria-label="正在播放">
+            <section className="panel glass music-now-card">
+              <div className="panel-head">
+                <h2>{'正在播放'}</h2>
+                <span className={`badge ${current ? 'tone-ok' : 'tone-muted'}`}>
+                  {current ? 'Live' : '待命中'}
+                </span>
               </div>
-            </div>
-          ) : (
-            <p className="music-sub">目前沒有歌曲，快來點第一首歌吧！</p>
-          )}
-        </section>
 
-        <div className="music-tabs" role="tablist" aria-label="點歌資訊分頁">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'queue'}
-            className={`music-tab${tab === 'queue' ? ' is-active' : ''}`}
-            onClick={() => setTab('queue')}
-          >
-            排隊中（{waiting.length}）
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'history'}
-            className={`music-tab${tab === 'history' ? ' is-active' : ''}`}
-            onClick={() => setTab('history')}
-          >
-            播放紀錄
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'leaderboard'}
-            className={`music-tab${tab === 'leaderboard' ? ' is-active' : ''}`}
-            onClick={() => setTab('leaderboard')}
-          >
-            排行榜
-          </button>
-        </div>
-
-        {tab === 'queue' && (
-          <section className="card">
-            {waiting.length === 0 ? (
-              <p className="music-sub">目前沒有排隊等待中的歌曲。</p>
-            ) : (
-              <div className="music-list">
-                {waiting.map((item, idx) => {
-                  const isMine = Boolean(app.user && item.requesterId === app.user.userId);
-                  return (
-                    <div key={item.id} className="music-row">
-                      <span className="music-rank">{idx + 1}</span>
-                      <img
-                        src={item.thumbnail}
-                        alt=""
-                        className="music-thumb-sm"
-                        loading="lazy"
-                        decoding="async"
-                      />
-                      <div className="music-meta" style={{ flex: 1 }}>
-                        <p className="music-title">{item.title}</p>
-                        <p className="music-sub">
-                          {item.requesterName || '同學'}
-                          {item.channel ? ` · ${item.channel}` : ''}
-                        </p>
-                      </div>
-                      {(isMine || app.isAdmin) && (
-                        <button
-                          type="button"
-                          className="button small"
-                          disabled={busyId === item.id}
-                          onClick={() => void handleWithdraw(item.id)}
-                        >
-                          撤回
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        )}
-
-        {tab === 'history' && (
-          <section className="card">
-            {history === null ? (
-              <p className="music-sub">載入播放紀錄中…</p>
-            ) : history.length === 0 ? (
-              <p className="music-sub">尚無播放紀錄。</p>
-            ) : (
-              <div className="music-list">
-                {history.map((item) => (
-                  <div key={item.id} className="music-row">
+              {loading ? (
+                <div className="skeleton-list" style={{ padding: 0 }} aria-busy="true">
+                  <div className="skeleton-line mid" />
+                  <div className="skeleton-line short" />
+                </div>
+              ) : current ? (
+                <>
+                  <div className="music-now-art-wrap">
                     <img
-                      src={item.thumbnail}
+                      src={current.thumbnail}
                       alt=""
-                      className="music-thumb-sm"
-                      loading="lazy"
+                      className="music-now-art"
+                      loading="eager"
                       decoding="async"
                     />
-                    <div className="music-meta" style={{ flex: 1 }}>
-                      <p className="music-title">{item.title}</p>
-                      <p className="music-sub">{item.requesterName || '同學'}</p>
+                    <span className="music-now-live-pill">
+                      <span className="music-live-dot" aria-hidden="true" />
+                      <span>{'教室播放中'}</span>
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'grid', gap: 4 }}>
+                    <h3 className="music-now-title">{current.title}</h3>
+                    <p className="music-now-meta">
+                      {current.channel || 'YouTube'} · {`點歌人：${current.requesterName || '同學'}`}
+                    </p>
+                  </div>
+
+                  <div className="music-vote-box">
+                    <div className="music-vote-head">
+                      <span>{'投票切歌進度'}</span>
+                      <strong>{`${current.votes} / ${settings.skipThreshold} 票`}</strong>
+                    </div>
+                    <div className="meter" aria-hidden="true">
+                      <span style={{ width: `${votePct}%` }} />
                     </div>
                     <button
                       type="button"
-                      className="button small"
-                      disabled={submitting}
-                      onClick={() => void submitSong(item.videoId)}
+                      className="button wide"
+                      disabled={busyId === 'vote' || current.votedByMe}
+                      onClick={() => void handleVoteSkip()}
                     >
-                      再點一次
+                      <Icon name="skip" />
+                      <span>
+                        {current.votedByMe ? '已投下切歌票' : '投票切歌'}
+                      </span>
                     </button>
                   </div>
-                ))}
-              </div>
-            )}
-          </section>
-        )}
-
-        {tab === 'leaderboard' && (
-          <div className="music-player-grid">
-            <section className="card">
-              <strong style={{ display: 'block', marginBottom: 10 }}>熱門歌曲榜</strong>
-              {leaders === null ? (
-                <p className="music-sub">載入中…</p>
-              ) : leaders.songs.length === 0 ? (
-                <p className="music-sub">尚無統計資料。</p>
+                </>
               ) : (
-                <div className="music-list">
-                  {leaders.songs.map((s, i) => (
-                    <div key={s.videoId} className="music-row">
-                      <span className="music-rank">{i + 1}</span>
-                      <img
-                        src={s.thumbnail}
-                        alt=""
-                        className="music-thumb-sm"
-                        loading="lazy"
-                        decoding="async"
-                      />
-                      <div className="music-meta" style={{ flex: 1 }}>
-                        <p className="music-title">{s.title}</p>
-                        <p className="music-sub">{s.requestCount} 次點播</p>
-                      </div>
-                    </div>
-                  ))}
+                <div className="music-empty-now">
+                  <span className="music-empty-now-icon" aria-hidden="true">
+                    <Icon name="music" />
+                  </span>
+                  <p className="row-title" style={{ margin: 0 }}>{'目前沒有播放中的歌曲'}</p>
+                  <p className="hint">{'在左側貼上 YouTube 網址，馬上點播第一首歌！'}</p>
                 </div>
               )}
             </section>
-
-            <section className="card">
-              <strong style={{ display: 'block', marginBottom: 10 }}>點歌達人榜</strong>
-              {leaders === null ? (
-                <p className="music-sub">載入中…</p>
-              ) : leaders.users.length === 0 ? (
-                <p className="music-sub">尚無統計資料。</p>
-              ) : (
-                <div className="music-list">
-                  {leaders.users.map((u, i) => (
-                    <div key={u.userId} className="music-row">
-                      <span className="music-rank">{i + 1}</span>
-                      <div className="music-meta" style={{ flex: 1 }}>
-                        <p className="music-title">{u.displayName}</p>
-                        <p className="music-sub">{u.requestCount} 首</p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-          </div>
-        )}
+          </aside>
+        </div>
       </div>
     </main>
   );

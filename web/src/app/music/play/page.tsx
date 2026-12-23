@@ -2,14 +2,18 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { PageHead } from '../../../components/PageHead';
+import { InlineError } from '../../../components/Controls';
 import { Icon } from '../../../components/Icon';
+import { Sheet } from '../../../components/Sheet';
 import { api, ApiError } from '../../../lib/api';
-import { useApp } from '../../../lib/store';
 import type { MusicQueueItem, MusicSettings } from '../../../../../shared/contracts';
 
 interface YTPlayer {
   loadVideoById: (videoId: string) => void;
+  playVideo: () => void;
+  pauseVideo: () => void;
+  mute: () => void;
+  unMute: () => void;
   setVolume: (vol: number) => void;
   destroy: () => void;
 }
@@ -42,11 +46,20 @@ interface StateResp {
     settings: MusicSettings;
     queue?: MusicQueueItem[];
     canControl?: boolean;
+    isAdmin?: boolean;
   };
 }
 
+function formatClockTaipei(date: Date): string {
+  return new Intl.DateTimeFormat('zh-TW', {
+    timeZone: 'Asia/Taipei',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(date);
+}
+
 export default function MusicPlayPage() {
-  const app = useApp();
   const [queue, setQueue] = useState<MusicQueueItem[]>([]);
   const [settings, setSettings] = useState<MusicSettings>({
     skipThreshold: 3,
@@ -55,16 +68,27 @@ export default function MusicPlayPage() {
     version: 0,
   });
   const [canControl, setCanControl] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+
+  const [unlockOpen, setUnlockOpen] = useState(false);
   const [passkey, setPasskey] = useState('');
   const [unlocking, setUnlocking] = useState(false);
+  const [unlockError, setUnlockError] = useState('');
+
   const [ytReady, setYtReady] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [theater, setTheater] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [clockText, setClockText] = useState('');
   const [busy, setBusy] = useState(false);
+
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
   const showNotice = useCallback((msg: string) => {
     setNotice(msg);
     if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
-    noticeTimerRef.current = window.setTimeout(() => setNotice(null), 3500);
+    noticeTimerRef.current = window.setTimeout(() => setNotice(null), 3200);
   }, []);
 
   const playerRef = useRef<YTPlayer | null>(null);
@@ -73,10 +97,37 @@ export default function MusicPlayPage() {
   const versionRef = useRef(0);
   const finishingRef = useRef(false);
   const canControlRef = useRef(false);
+  const volumeRef = useRef(100);
+  const volSaveTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     canControlRef.current = canControl;
   }, [canControl]);
+
+  useEffect(() => {
+    volumeRef.current = settings.volume;
+  }, [settings.volume]);
+
+  // Live classroom clock (client-only to avoid SSR mismatch) + dark overscroll backdrop
+  useEffect(() => {
+    const prevBg = document.documentElement.style.backgroundColor;
+    document.documentElement.style.backgroundColor = '#0c0b0a';
+    const tick = () => setClockText(formatClockTaipei(new Date()));
+    tick();
+    const id = window.setInterval(tick, 15_000);
+    return () => {
+      window.clearInterval(id);
+      document.documentElement.style.backgroundColor = prevBg;
+    };
+  }, []);
+
+  // Track Fullscreen API state
+  useEffect(() => {
+    const syncFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    syncFs();
+    document.addEventListener('fullscreenchange', syncFs);
+    return () => document.removeEventListener('fullscreenchange', syncFs);
+  }, []);
 
   const fetchState = useCallback(async (force = false) => {
     try {
@@ -85,6 +136,7 @@ export default function MusicPlayPage() {
       versionRef.current = res.data.version;
       setSettings(res.data.settings);
       setCanControl(Boolean(res.data.canControl));
+      setIsAdmin(Boolean(res.data.isAdmin));
       if (!res.unchanged && res.data.queue) {
         setQueue(res.data.queue);
       }
@@ -92,11 +144,11 @@ export default function MusicPlayPage() {
         try {
           playerRef.current.setVolume(res.data.settings.volume);
         } catch {
-          // ignore until player ready
+          // ignore until ready
         }
       }
     } catch {
-      // keep existing UI
+      // keep existing UI on transient error
     }
   }, []);
 
@@ -133,7 +185,7 @@ export default function MusicPlayPage() {
     }
   }, []);
 
-  // Poll every 4s only when visible
+  // Visibility-aware 4s state polling
   useEffect(() => {
     void fetchState(true);
     const id = window.setInterval(() => {
@@ -146,26 +198,45 @@ export default function MusicPlayPage() {
 
   const current = queue[0] ?? null;
   const waiting = queue.slice(1);
+  const currentVideoId = current?.videoId ?? null;
 
-  // Create or update YouTube player when current video changes
+  // Manage YouTube player lifecycle cleanly when current video changes or queue empties
   useEffect(() => {
-    if (!ytReady || !stageElRef.current || !current) return;
-    if (currentVideoRef.current === current.videoId && playerRef.current) return;
+    if (!currentVideoId) {
+      if (playerRef.current) {
+        try {
+          playerRef.current.destroy();
+        } catch {
+          // ignore
+        }
+        playerRef.current = null;
+      }
+      currentVideoRef.current = null;
+      setIsPlaying(false);
+      return;
+    }
 
-    currentVideoRef.current = current.videoId;
+    if (!ytReady || !stageElRef.current) return;
+    if (currentVideoRef.current === currentVideoId && playerRef.current) return;
+
+    currentVideoRef.current = currentVideoId;
     if (playerRef.current) {
       try {
-        playerRef.current.loadVideoById(current.videoId);
+        playerRef.current.loadVideoById(currentVideoId);
         return;
       } catch {
-        playerRef.current.destroy();
+        try {
+          playerRef.current.destroy();
+        } catch {
+          // ignore
+        }
         playerRef.current = null;
       }
     }
 
     if (!window.YT?.Player) return;
     playerRef.current = new window.YT.Player(stageElRef.current, {
-      videoId: current.videoId,
+      videoId: currentVideoId,
       playerVars: {
         autoplay: 1,
         rel: 0,
@@ -174,21 +245,29 @@ export default function MusicPlayPage() {
       },
       events: {
         onReady: (e) => {
-          e.target.setVolume(settings.volume);
+          e.target.setVolume(volumeRef.current);
         },
         onStateChange: (e) => {
-          // 0 = ENDED
-          if (e.data === 0) void advanceSong();
+          // 1 = PLAYING, 2 = PAUSED, 0 = ENDED
+          if (e.data === 1) setIsPlaying(true);
+          else if (e.data === 2 || e.data === -1) setIsPlaying(false);
+          else if (e.data === 0) {
+            setIsPlaying(false);
+            void advanceSong();
+          }
         },
         onError: () => {
+          setIsPlaying(false);
           void advanceSong();
         },
       },
     });
-  }, [ytReady, current, advanceSong, settings.volume]);
+  }, [ytReady, currentVideoId, advanceSong]);
 
   useEffect(() => {
     return () => {
+      if (volSaveTimerRef.current !== null) window.clearTimeout(volSaveTimerRef.current);
+      if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
       if (playerRef.current) {
         try {
           playerRef.current.destroy();
@@ -200,10 +279,98 @@ export default function MusicPlayPage() {
     };
   }, []);
 
+  const togglePlayPause = useCallback(() => {
+    const p = playerRef.current;
+    if (!p || !currentVideoId) return;
+    try {
+      if (isPlaying) {
+        p.pauseVideo();
+      } else {
+        p.playVideo();
+      }
+    } catch {
+      // ignore
+    }
+  }, [isPlaying, currentVideoId]);
+
+  const toggleMute = useCallback(() => {
+    const p = playerRef.current;
+    setMuted((prev) => {
+      const next = !prev;
+      if (p) {
+        try {
+          if (next) p.mute();
+          else p.unMute();
+        } catch {
+          // ignore
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch {
+      showNotice('此瀏覽器不支援自動全螢幕，可按 F11 切換');
+    }
+  }, [showNotice]);
+
+  const handleSkip = useCallback(async () => {
+    if (!canControlRef.current) return;
+    setBusy(true);
+    try {
+      await api('/api/music/skip', { method: 'POST', auth: false });
+      showNotice('已切至下一首');
+      await fetchState(true);
+    } catch (err) {
+      showNotice(err instanceof ApiError ? err.message : '無法切歌');
+    } finally {
+      setBusy(false);
+    }
+  }, [fetchState, showNotice]);
+
+  // Big-screen keyboard shortcuts (Space, F, T, M, N)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (unlockOpen) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        togglePlayPause();
+      } else if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        void toggleFullscreen();
+      } else if (e.key === 't' || e.key === 'T') {
+        e.preventDefault();
+        setTheater((v) => !v);
+      } else if (e.key === 'm' || e.key === 'M') {
+        e.preventDefault();
+        toggleMute();
+      } else if ((e.key === 'n' || e.key === 'N') && canControlRef.current && currentVideoId) {
+        e.preventDefault();
+        void handleSkip();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [unlockOpen, togglePlayPause, toggleFullscreen, toggleMute, handleSkip, currentVideoId]);
+
   const handleUnlock = async (e: FormEvent) => {
     e.preventDefault();
     if (!passkey.trim()) return;
     setUnlocking(true);
+    setUnlockError('');
     try {
       await api('/api/classroom-desk/unlock', {
         method: 'POST',
@@ -211,26 +378,24 @@ export default function MusicPlayPage() {
         auth: false,
       });
       setPasskey('');
-      showNotice('已解鎖播放控制權限');
+      setUnlockOpen(false);
+      showNotice('已解鎖大螢幕播放控制權限');
       await fetchState(true);
     } catch (err) {
-      showNotice(err instanceof ApiError ? err.message : '金鑰無效或已過期');
+      setUnlockError(err instanceof ApiError ? err.message : '限時金鑰無效或已過期');
     } finally {
       setUnlocking(false);
     }
   };
 
-  const handleSkip = async () => {
-    setBusy(true);
+  const handleLock = async () => {
     try {
-      await api('/api/music/skip', { method: 'POST', auth: false });
-      showNotice('已跳過目前歌曲');
-      await fetchState(true);
-    } catch (err) {
-      showNotice(err instanceof ApiError ? err.message : '無法跳過');
-    } finally {
-      setBusy(false);
+      await api('/api/classroom-desk/lock', { method: 'POST', auth: false });
+    } catch {
+      // ignore
     }
+    showNotice('已鎖定播放控制');
+    await fetchState(true);
   };
 
   const handleJump = async (id: number) => {
@@ -280,193 +445,287 @@ export default function MusicPlayPage() {
     }
   };
 
-  const handleVolumeChange = async (vol: number) => {
+  const handleVolumeChange = (vol: number) => {
     setSettings((s) => ({ ...s, volume: vol }));
+    if (muted && vol > 0) setMuted(false);
     if (playerRef.current) {
       try {
+        playerRef.current.unMute();
         playerRef.current.setVolume(vol);
       } catch {
         // ignore
       }
     }
     if (!canControl) return;
-    try {
-      await api('/api/music/settings', {
+    if (volSaveTimerRef.current !== null) window.clearTimeout(volSaveTimerRef.current);
+    volSaveTimerRef.current = window.setTimeout(() => {
+      void api('/api/music/settings', {
         method: 'PATCH',
         body: { volume: vol },
         auth: false,
-      });
-    } catch {
-      // ignore
-    }
+      }).catch(() => {});
+    }, 250);
   };
 
   return (
-    <main className="page">
-      <div className="page-inner music-shell">
-        <PageHead
-          title="播放頁"
-          sub="班級電腦點歌播放器"
-          actions={
-            <>
-              <Link href="/music/" className="button small">
-                <Icon name="music" />
-                <span>點歌頁</span>
-              </Link>
-              <Link href="/slides/desk/" className="button small">
-                <Icon name="monitor" />
-                <span>簡報講台</span>
-              </Link>
-            </>
-          }
-        />
-
-        {notice && (
-          <div className="card" role="status" style={{ padding: '10px 14px', fontSize: '0.88rem' }}>
-            {notice}
-          </div>
-        )}
-
-        {!canControl && (
-          <section className="card">
-            <form className="music-input-row" onSubmit={handleUnlock}>
-              <span className="music-sub" style={{ whiteSpace: 'normal' }}>
-                輸入講台限時金鑰即可解鎖切歌、插播與排序（與簡報講台共用同一組金鑰）：
+    <main className="tv-stage" aria-label="教室大螢幕點歌播放台">
+      <header className="tv-topbar">
+        <div className="tv-brand">
+          <span className="tv-brand-mark" aria-hidden="true">
+            <Icon name="music" />
+          </span>
+          <div className="tv-brand-text">
+            <h1 className="tv-brand-title">{'Morrow 點歌播放台'}</h1>
+            <span className={`tv-status-pill${current ? ' is-live' : ''}`}>
+              {current && <span className="music-live-dot" aria-hidden="true" />}
+              <span>{current ? (isPlaying ? '播放中' : '準備播放') : '待命中'}</span>
+            </span>
+            {canControl && (
+              <span className="tv-status-pill is-unlocked">
+                <Icon name="check" />
+                <span>{isAdmin ? '管理員控制' : '講台已解鎖'}</span>
               </span>
-              <input
-                type="text"
-                className="input"
-                style={{ maxWidth: 160 }}
-                value={passkey}
-                onChange={(e) => setPasskey(e.target.value)}
-                placeholder="例如 ABC-234"
-                maxLength={16}
-              />
-              <button type="submit" className="button small primary" disabled={unlocking || !passkey.trim()}>
-                <Icon name="key" />
-                <span>{unlocking ? '驗證中…' : '解鎖控制'}</span>
-              </button>
-            </form>
-          </section>
-        )}
+            )}
+          </div>
+        </div>
 
-        <div className="music-player-grid">
-          <section className="card">
-            <div className="music-stage">
+        <div className="tv-topbar-right">
+          {clockText && <time className="tv-clock" aria-label="目前時間">{clockText}</time>}
+
+          {canControl ? (
+            !isAdmin && (
+              <button
+                type="button"
+                className="tv-pill-btn"
+                onClick={() => void handleLock()}
+                title="鎖定講台控制權限"
+              >
+                <Icon name="lock" />
+                <span>{'鎖定'}</span>
+              </button>
+            )
+          ) : (
+            <button
+              type="button"
+              className="tv-pill-btn is-primary"
+              onClick={() => {
+                setUnlockError('');
+                setUnlockOpen(true);
+              }}
+            >
+              <Icon name="key" />
+              <span>{'解鎖控制'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            className={`tv-pill-btn${theater ? ' is-active' : ''}`}
+            onClick={() => setTheater((v) => !v)}
+            aria-pressed={theater}
+            title="切換劇院模式（T）"
+          >
+            <Icon name="panelRight" />
+            <span>{theater ? '顯示歌單' : '劇院模式'}</span>
+          </button>
+
+          <button
+            type="button"
+            className="tv-pill-btn is-icon"
+            onClick={() => void toggleFullscreen()}
+            aria-label={isFullscreen ? '退出全螢幕' : '進入全螢幕'}
+            title={isFullscreen ? '退出全螢幕（F）' : '全螢幕（F）'}
+          >
+            <Icon name={isFullscreen ? 'fullscreenExit' : 'fullscreen'} />
+          </button>
+
+          <Link href="/slides/desk/" className="tv-pill-btn" title="切換至班級電腦簡報台">
+            <Icon name="slides" />
+            <span>{'簡報台'}</span>
+          </Link>
+
+          <Link href="/music/" className="tv-pill-btn" title="返回點歌頁">
+            <Icon name="music" />
+            <span>{'點歌頁'}</span>
+          </Link>
+        </div>
+      </header>
+
+      <div className={`tv-body${theater ? ' is-theater' : ''}`}>
+        <section className="tv-hero-col" aria-label="主播放畫面">
+          <div className="tv-video-area">
+            <div className="tv-video-frame">
               {current ? (
-                <div ref={stageElRef} />
+                <div ref={stageElRef} className="tv-yt-mount" />
               ) : (
-                <div
-                  style={{
-                    display: 'grid',
-                    placeItems: 'center',
-                    color: '#a1a1aa',
-                    fontSize: '0.95rem',
-                  }}
-                >
-                  目前沒有排隊中的歌曲
+                <div className="tv-idle">
+                  <span className="tv-idle-orb" aria-hidden="true">
+                    <Icon name="music" />
+                  </span>
+                  <h2>{'目前沒有排隊中的歌曲'}</h2>
+                  <p>{'請同學用手機打開 Morrow 點歌頁，貼上 YouTube 連結或搜尋歌名即可加入播放清單。'}</p>
+                  <span className="tv-idle-url">morrow.allenwesu.workers.dev/music</span>
                 </div>
               )}
             </div>
+          </div>
 
-            {current && (
-              <div style={{ marginTop: 12 }}>
-                <p className="music-title" style={{ fontSize: '1.08rem' }}>{current.title}</p>
-                <p className="music-sub" style={{ marginTop: 4 }}>
-                  {current.channel || 'YouTube'} · 點歌人：{current.requesterName || '同學'} · 投票切歌 {current.votes}/{settings.skipThreshold}
-                </p>
-              </div>
-            )}
-
-            <div className="music-controls-bar">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <label htmlFor="music-vol" className="music-sub">音量 {settings.volume}%</label>
-                <input
-                  id="music-vol"
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={settings.volume}
-                  onChange={(e) => void handleVolumeChange(Number(e.target.value))}
-                  disabled={!canControl}
-                />
-              </div>
-
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button
-                  type="button"
-                  className="button small"
-                  onClick={() => void fetchState(true)}
-                >
-                  重新整理
-                </button>
-                {canControl && current && (
-                  <button
-                    type="button"
-                    className="button small primary"
-                    disabled={busy}
-                    onClick={() => void handleSkip()}
-                  >
-                    <Icon name="skip" />
-                    <span>下一首</span>
-                  </button>
+          <div className="tv-nowbar tv-glass">
+            <div className="tv-now-info">
+              <p className="tv-now-title" title={current?.title ?? ''}>
+                {current ? current.title : '等待第一首點播歌曲'}
+              </p>
+              <div className="tv-now-meta">
+                {current ? (
+                  <>
+                    <span>{current.channel || 'YouTube'}</span>
+                    <span className="tv-meta-chip">{`點歌：${current.requesterName || '同學'}`}</span>
+                    <span className={`tv-meta-chip${current.votes > 0 ? ' is-warn' : ''}`}>
+                      {`投票切歌 ${current.votes} / ${settings.skipThreshold}`}
+                    </span>
+                  </>
+                ) : (
+                  <span>{canControl ? '已解鎖控制 · 歌曲加入後將自動開始播放' : '點右上角「解鎖控制」可輸入講台限時金鑰管理播放'}</span>
                 )}
               </div>
             </div>
-          </section>
 
-          <section className="card">
-            <strong style={{ display: 'block', marginBottom: 10 }}>
-              接下來播放（{waiting.length}）
-            </strong>
+            <div className="tv-transport">
+              {current && (
+                <button
+                  type="button"
+                  className="tv-pill-btn is-icon"
+                  onClick={togglePlayPause}
+                  aria-label={isPlaying ? '暫停' : '播放'}
+                  title={isPlaying ? '暫停（空白鍵）' : '播放（空白鍵）'}
+                >
+                  <Icon name={isPlaying ? 'pause' : 'play'} />
+                </button>
+              )}
+
+              <div className="tv-volume-group">
+                <button
+                  type="button"
+                  className="tv-pill-btn is-icon"
+                  style={{ background: 'transparent', boxShadow: 'none' }}
+                  onClick={toggleMute}
+                  aria-label={muted ? '取消靜音' : '靜音'}
+                  title="靜音切換（M）"
+                >
+                  <Icon name={muted || settings.volume === 0 ? 'volumeMute' : 'volume'} />
+                </button>
+                <input
+                  type="range"
+                  className="tv-volume-slider"
+                  aria-label="播放音量"
+                  min={0}
+                  max={100}
+                  value={muted ? 0 : settings.volume}
+                  onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                  disabled={!canControl}
+                />
+                <span className="tv-volume-val">{`${muted ? 0 : settings.volume}%`}</span>
+              </div>
+
+              {canControl && current && (
+                <button
+                  type="button"
+                  className="tv-pill-btn is-primary"
+                  disabled={busy}
+                  onClick={() => void handleSkip()}
+                  title="切至下一首（N）"
+                >
+                  <Icon name="skip" />
+                  <span>{'下一首'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {!theater && (
+          <aside className="tv-rail tv-glass" aria-label="待播歌單">
+            <header className="tv-rail-head">
+              <h2 className="tv-rail-title">
+                <span>{'接下來播放'}</span>
+                <span className="tv-count-pill">{waiting.length}</span>
+              </h2>
+              <button
+                type="button"
+                className="tv-pill-btn is-icon"
+                onClick={() => void fetchState(true)}
+                aria-label="重新整理歌單"
+                title="重新整理"
+              >
+                <Icon name="undo" />
+              </button>
+            </header>
+
             {waiting.length === 0 ? (
-              <p className="music-sub">清單已空，請同學到點歌頁加歌。</p>
+              <div className="tv-rail-empty">
+                <p style={{ margin: 0 }}>{'待播清單目前是空的'}</p>
+                <p style={{ margin: 0, fontSize: 13 }}>{'同學點歌後會自動即時出現'}</p>
+              </div>
             ) : (
-              <div className="music-list">
+              <div className="tv-rail-scroll">
                 {waiting.map((item, idx) => (
-                  <div key={item.id} className="music-row">
-                    <span className="music-rank">{idx + 1}</span>
-                    <div className="music-meta" style={{ flex: 1 }}>
-                      <p className="music-title">{item.title}</p>
-                      <p className="music-sub">{item.requesterName || '同學'}</p>
+                  <div key={item.id} className={`tv-track${idx === 0 ? ' is-next' : ''}`}>
+                    <span className="tv-track-index">{String(idx + 1).padStart(2, '0')}</span>
+                    <img
+                      src={item.thumbnail}
+                      alt=""
+                      className="tv-track-thumb"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <div className="tv-track-meta">
+                      <p className="tv-track-title">{item.title}</p>
+                      <p className="tv-track-sub">
+                        {item.requesterName || '同學'}
+                        {item.channel ? ` · ${item.channel}` : ''}
+                      </p>
                     </div>
                     {canControl && (
-                      <div className="music-row-actions">
+                      <div className="tv-track-actions">
                         <button
                           type="button"
-                          className="button small"
+                          className="tv-mini-btn"
                           disabled={busy}
                           onClick={() => void handleJump(item.id)}
-                          title="插播"
+                          title="立即插播"
+                          aria-label={`插播 ${item.title}`}
                         >
-                          插播
+                          <Icon name="play" />
                         </button>
                         <button
                           type="button"
-                          className="button small"
+                          className="tv-mini-btn"
                           disabled={busy || idx === 0}
                           onClick={() => void handleMove(idx, -1)}
+                          title="上移"
                           aria-label="上移"
                         >
-                          ↑
+                          <Icon name="chevronUp" />
                         </button>
                         <button
                           type="button"
-                          className="button small"
+                          className="tv-mini-btn"
                           disabled={busy || idx === waiting.length - 1}
                           onClick={() => void handleMove(idx, 1)}
+                          title="下移"
                           aria-label="下移"
                         >
-                          ↓
+                          <Icon name="chevronDown" />
                         </button>
                         <button
                           type="button"
-                          className="button small"
+                          className="tv-mini-btn is-danger"
                           disabled={busy}
                           onClick={() => void handleDelete(item.id)}
-                          aria-label="刪除"
+                          title="移除"
+                          aria-label="移除"
                         >
-                          ✕
+                          <Icon name="close" />
                         </button>
                       </div>
                     )}
@@ -474,9 +733,65 @@ export default function MusicPlayPage() {
                 ))}
               </div>
             )}
-          </section>
-        </div>
+
+            <footer className="tv-rail-foot">
+              <p className="tv-rail-foot-url">
+                <span>{'點歌網址'}</span>
+                <code>morrow.allenwesu.workers.dev/music</code>
+              </p>
+              <p className="tv-shortcuts-hint">{'快捷鍵：空白鍵 播放/暫停 · T 劇院 · F 全螢幕 · N 下一首'}</p>
+            </footer>
+          </aside>
+        )}
       </div>
+
+      {notice && (
+        <div className="tv-toast" role="status" aria-live="polite">
+          {notice}
+        </div>
+      )}
+
+      {unlockOpen && (
+        <Sheet
+          title="解鎖教室播放控制"
+          onClose={() => setUnlockOpen(false)}
+        >
+          <p className="sheet-sub">
+            {'輸入管理員產生的 6 碼講台限時金鑰（與「班級電腦簡報台」共用同一組），即可控制切歌、插播、排序與音量。'}
+          </p>
+          <form className="admin-form" onSubmit={handleUnlock}>
+            <label className="field">
+              <span className="field-label">{'限時金鑰（不分大小寫、可省略連字號）'}</span>
+              <input
+                type="text"
+                className="input desk-code-input"
+                value={passkey}
+                onChange={(e) => setPasskey(e.target.value.toUpperCase())}
+                placeholder="K7M-9P2"
+                maxLength={16}
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                autoFocus
+              />
+            </label>
+            {unlockError && <InlineError message={unlockError} />}
+            <div className="button-row">
+              <button type="button" className="button" onClick={() => setUnlockOpen(false)}>
+                {'取消'}
+              </button>
+              <button
+                type="submit"
+                className="button primary"
+                disabled={unlocking || !passkey.trim()}
+              >
+                <Icon name="key" />
+                <span>{unlocking ? '驗證中…' : '解鎖控制'}</span>
+              </button>
+            </div>
+          </form>
+        </Sheet>
+      )}
     </main>
   );
 }

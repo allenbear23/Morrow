@@ -15,7 +15,14 @@ export type ExtraIconName =
   | 'key'
   | 'lock'
   | 'music'
-  | 'skip';
+  | 'skip'
+  | 'pause'
+  | 'volume'
+  | 'volumeMute'
+  | 'fullscreen'
+  | 'fullscreenExit'
+  | 'panelRight'
+  | 'search';
 export type AnyIconName = IconName | ExtraIconName;
 
 const EXTRA_ICONS: Record<ExtraIconName, string[]> = {
@@ -77,6 +84,39 @@ const EXTRA_ICONS: Record<ExtraIconName, string[]> = {
   skip: [
     'M4.5 5.4 11.7 10l-7.2 4.6V5.4Z',
     'M14.5 5.2v9.6',
+  ],
+  pause: [
+    'M7.2 5.2v9.6',
+    'M12.8 5.2v9.6',
+  ],
+  volume: [
+    'M4 8.2h2.8l3.7-3v9.6l-3.7-3H4V8.2Z',
+    'M13.3 7.6a3.4 3.4 0 0 1 0 4.8',
+    'M15.4 5.6a6.2 6.2 0 0 1 0 8.8',
+  ],
+  volumeMute: [
+    'M4 8.2h2.8l3.7-3v9.6l-3.7-3H4V8.2Z',
+    'M13.2 8l3.4 3.4M16.6 8l-3.4 3.4',
+  ],
+  fullscreen: [
+    'M4.2 7.5V4.8a.6.6 0 0 1 .6-.6h2.7',
+    'M15.8 7.5V4.8a.6.6 0 0 0-.6-.6h-2.7',
+    'M4.2 12.5v2.7a.6.6 0 0 0 .6.6h2.7',
+    'M15.8 12.5v2.7a.6.6 0 0 1-.6.6h-2.7',
+  ],
+  fullscreenExit: [
+    'M7.5 4.2v2.7a.6.6 0 0 1-.6.6H4.2',
+    'M12.5 4.2v2.7a.6.6 0 0 0 .6.6h2.7',
+    'M7.5 15.8v-2.7a.6.6 0 0 0-.6-.6H4.2',
+    'M12.5 15.8v-2.7a.6.6 0 0 1 .6-.6h2.7',
+  ],
+  panelRight: [
+    'M3.5 4.8A1.3 1.3 0 0 1 4.8 3.5h10.4a1.3 1.3 0 0 1 1.3 1.3v10.4a1.3 1.3 0 0 1-1.3 1.3H4.8a1.3 1.3 0 0 1-1.3-1.3V4.8Z',
+    'M12.2 3.5v13',
+  ],
+  search: [
+    'M9.2 14.2a5 5 0 1 1 0-10 5 5 0 0 1 0 10Z',
+    'M13 13l3.2 3.2',
   ],
 };
 

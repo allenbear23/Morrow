@@ -1,9 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { PageHead } from '../../../components/PageHead';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Note } from '../../../components/Confirm';
 import { Icon } from '../../../components/Icon';
+import { PageHead } from '../../../components/PageHead';
 import { api, ApiError } from '../../../lib/api';
 import { useApp } from '../../../lib/store';
 import type { MusicBannedUser, MusicQueueItem, MusicSettings } from '../../../../../shared/contracts';
@@ -21,10 +22,12 @@ export default function MusicAdminPage() {
   const [bannedUsers, setBannedUsers] = useState<MusicBannedUser[]>([]);
   const [newWord, setNewWord] = useState('');
   const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  const showNotice = useCallback((msg: string) => {
-    setNotice(msg);
-    window.setTimeout(() => setNotice((cur) => (cur === msg ? null : cur)), 3500);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const noteTimerRef = useRef<number | null>(null);
+  const showNote = useCallback((text: string, ok = true) => {
+    setNote({ ok, text });
+    if (noteTimerRef.current !== null) window.clearTimeout(noteTimerRef.current);
+    noteTimerRef.current = window.setTimeout(() => setNote(null), 4000);
   }, []);
 
   const loadAll = useCallback(async () => {
@@ -42,12 +45,15 @@ export default function MusicAdminPage() {
       setBannedWords(words.data);
       setBannedUsers(users.data);
     } catch (err) {
-      showNotice(err instanceof ApiError ? err.message : '載入管理資料失敗');
+      showNote(err instanceof ApiError ? err.message : '載入管理資料失敗', false);
     }
-  }, [app]);
+  }, [app.isAdmin, showNote]);
 
   useEffect(() => {
     void loadAll();
+    return () => {
+      if (noteTimerRef.current !== null) window.clearTimeout(noteTimerRef.current);
+    };
   }, [loadAll]);
 
   const handleSaveSettings = async (e: FormEvent) => {
@@ -63,9 +69,9 @@ export default function MusicAdminPage() {
         },
       });
       setSettings(res.data);
-      showNotice('已儲存點歌設定');
+      showNote('已儲存點歌設定', true);
     } catch (err) {
-      showNotice(err instanceof ApiError ? err.message : '儲存失敗');
+      showNote(err instanceof ApiError ? err.message : '儲存失敗', false);
     } finally {
       setSaving(false);
     }
@@ -81,9 +87,9 @@ export default function MusicAdminPage() {
       });
       setBannedWords(res.data);
       setNewWord('');
-      showNotice('已新增違禁詞');
+      showNote('已新增違禁詞', true);
     } catch (err) {
-      showNotice(err instanceof ApiError ? err.message : '新增失敗');
+      showNote(err instanceof ApiError ? err.message : '新增失敗', false);
     }
   };
 
@@ -95,7 +101,7 @@ export default function MusicAdminPage() {
       });
       setBannedWords(res.data);
     } catch (err) {
-      showNotice(err instanceof ApiError ? err.message : '移除失敗');
+      showNote(err instanceof ApiError ? err.message : '移除失敗', false);
     }
   };
 
@@ -106,9 +112,9 @@ export default function MusicAdminPage() {
         body: { userId, displayName, minutes: 10 },
       });
       setBannedUsers(res.data);
-      showNotice(`已停權「${displayName || userId}」10 分鐘`);
+      showNote(`已停權「${displayName || userId}」10 分鐘`, true);
     } catch (err) {
-      showNotice(err instanceof ApiError ? err.message : '停權失敗');
+      showNote(err instanceof ApiError ? err.message : '停權失敗', false);
     }
   };
 
@@ -119,28 +125,32 @@ export default function MusicAdminPage() {
         body: { userId },
       });
       setBannedUsers(res.data);
-      showNotice('已解除停權');
+      showNote('已解除停權', true);
     } catch (err) {
-      showNotice(err instanceof ApiError ? err.message : '解除失敗');
+      showNote(err instanceof ApiError ? err.message : '解除失敗', false);
     }
   };
 
   if (!app.isAdmin) {
     return (
-      <main className="page">
-        <div className="page-inner music-shell">
-          <PageHead title="點歌管理" sub="僅限管理員操作" />
-          <section className="card">
-            <p className="music-sub" style={{ marginBottom: 12 }}>
-              請先登入管理員帳號；若只要在班級電腦切歌、插播與排序，可直接前往播放頁輸入講台限時金鑰。
+      <main>
+        <PageHead title="點歌管理" sub="僅限班級管理員操作" />
+        <div className="page-body">
+          <section className="signin-gate glass">
+            <span className="signin-gate-icon" aria-hidden="true">
+              <Icon name="lock" />
+            </span>
+            <h2 className="section-title">{'需要管理員權限'}</h2>
+            <p className="hint">
+              {'請先登入管理員帳號；若只要在教室電腦切歌、插播與排序，可直接前往大螢幕播放頁輸入講台限時金鑰。'}
             </p>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <Link href="/music/play/" className="button primary small">
-                <Icon name="play" />
-                <span>前往播放頁</span>
+            <div className="button-row" style={{ justifyContent: 'center' }}>
+              <Link href="/music/play/" className="button primary">
+                <Icon name="monitor" />
+                <span>{'大螢幕播放'}</span>
               </Link>
-              <Link href="/music/" className="button small">
-                返回點歌頁
+              <Link href="/music/" className="button">
+                {'返回點歌頁'}
               </Link>
             </div>
           </section>
@@ -150,112 +160,117 @@ export default function MusicAdminPage() {
   }
 
   return (
-    <main className="page">
-      <div className="page-inner music-shell">
-        <PageHead
-          title="點歌管理"
-          sub="設定、違禁詞與停權名單"
-          actions={
-            <>
-              <Link href="/music/play/" className="button small">
-                <Icon name="play" />
-                <span>播放頁</span>
-              </Link>
-              <Link href="/music/" className="button small">
-                <Icon name="music" />
-                <span>點歌頁</span>
-              </Link>
-            </>
-          }
-        />
+    <main>
+      <PageHead
+        title="點歌管理"
+        sub="播放設定、違禁詞與停權名單"
+        actions={
+          <>
+            <Link href="/music/play/" className="pill-link glass">
+              <Icon name="monitor" />
+              <span>{'大螢幕播放'}</span>
+            </Link>
+            <Link href="/music/" className="pill-link glass">
+              <Icon name="music" />
+              <span>{'點歌頁'}</span>
+            </Link>
+          </>
+        }
+      />
 
-        {notice && (
-          <div className="card" role="status" style={{ padding: '10px 14px', fontSize: '0.88rem' }}>
-            {notice}
+      <div className="page-body">
+        <Note note={note} />
+
+        <section className="panel glass">
+          <div className="panel-head">
+            <h2>{'播放與投票設定'}</h2>
           </div>
-        )}
-
-        <section className="card">
-          <strong style={{ display: 'block', marginBottom: 12 }}>播放與投票設定</strong>
-          <form className="music-input-row" onSubmit={handleSaveSettings}>
-            <label className="music-sub">
-              切歌門檻（票）
-              <input
-                type="number"
-                className="input"
-                style={{ width: 90, marginLeft: 6 }}
-                min={1}
-                max={30}
-                value={settings.skipThreshold}
-                onChange={(e) =>
-                  setSettings((s) => ({ ...s, skipThreshold: Number(e.target.value) || 1 }))
-                }
-              />
-            </label>
-            <label className="music-sub">
-              投票有效（秒）
-              <input
-                type="number"
-                className="input"
-                style={{ width: 96, marginLeft: 6 }}
-                min={15}
-                max={300}
-                value={settings.voteTimeoutSec}
-                onChange={(e) =>
-                  setSettings((s) => ({ ...s, voteTimeoutSec: Number(e.target.value) || 60 }))
-                }
-              />
-            </label>
-            <label className="music-sub">
-              預設音量（%）
-              <input
-                type="number"
-                className="input"
-                style={{ width: 90, marginLeft: 6 }}
-                min={0}
-                max={100}
-                value={settings.volume}
-                onChange={(e) =>
-                  setSettings((s) => ({ ...s, volume: Math.min(100, Math.max(0, Number(e.target.value) || 0)) }))
-                }
-              />
-            </label>
-            <button type="submit" className="button primary small" disabled={saving}>
-              {saving ? '儲存中…' : '儲存設定'}
-            </button>
+          <form className="admin-form" onSubmit={handleSaveSettings}>
+            <div className="music-settings-grid">
+              <label className="field">
+                <span className="field-label">{'切歌門檻（票）'}</span>
+                <input
+                  type="number"
+                  className="input"
+                  min={1}
+                  max={30}
+                  value={settings.skipThreshold}
+                  onChange={(e) =>
+                    setSettings((s) => ({ ...s, skipThreshold: Number(e.target.value) || 1 }))
+                  }
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">{'投票有效時間（秒）'}</span>
+                <input
+                  type="number"
+                  className="input"
+                  min={15}
+                  max={300}
+                  value={settings.voteTimeoutSec}
+                  onChange={(e) =>
+                    setSettings((s) => ({ ...s, voteTimeoutSec: Number(e.target.value) || 60 }))
+                  }
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">{'預設音量（%）'}</span>
+                <input
+                  type="number"
+                  className="input"
+                  min={0}
+                  max={100}
+                  value={settings.volume}
+                  onChange={(e) =>
+                    setSettings((s) => ({
+                      ...s,
+                      volume: Math.min(100, Math.max(0, Number(e.target.value) || 0)),
+                    }))
+                  }
+                />
+              </label>
+            </div>
+            <div>
+              <button type="submit" className="button primary" disabled={saving}>
+                {saving ? '儲存中…' : '儲存設定'}
+              </button>
+            </div>
           </form>
         </section>
 
-        <div className="music-player-grid">
-          <section className="card">
-            <strong style={{ display: 'block', marginBottom: 10 }}>違禁詞清單</strong>
-            <form className="music-input-row" onSubmit={handleAddWord} style={{ marginBottom: 12 }}>
+        <div className="music-admin-grid">
+          <section className="panel glass">
+            <div className="panel-head">
+              <h2>{'違禁詞清單'}</h2>
+              <span className="badge tone-muted">{`${bannedWords.length} 筆`}</span>
+            </div>
+            <form className="inline-form" onSubmit={handleAddWord}>
               <input
                 type="text"
                 className="input"
                 value={newWord}
                 onChange={(e) => setNewWord(e.target.value)}
-                placeholder="輸入要封鎖的歌名關鍵字"
+                placeholder="輸入要封鎖的歌名關鍵字…"
                 maxLength={40}
               />
-              <button type="submit" className="button small primary" disabled={!newWord.trim()}>
-                新增
+              <button type="submit" className="button primary small-button" disabled={!newWord.trim()}>
+                {'新增'}
               </button>
             </form>
             {bannedWords.length === 0 ? (
-              <p className="music-sub">目前沒有設定違禁詞。</p>
+              <p className="empty">{'目前沒有設定違禁詞。'}</p>
             ) : (
               <div className="music-chip-list">
                 {bannedWords.map((w) => (
-                  <span key={w} className="music-chip">
+                  <span key={w} className="music-word-pill">
                     <span>{w}</span>
                     <button
                       type="button"
-                      style={{ border: 0, background: 'transparent', cursor: 'pointer', padding: 0 }}
+                      className="music-word-remove"
                       onClick={() => void handleRemoveWord(w)}
                       aria-label={`移除 ${w}`}
                     >
-                      ✕
+                      <Icon name="close" />
                     </button>
                   </span>
                 ))}
@@ -263,77 +278,96 @@ export default function MusicAdminPage() {
             )}
           </section>
 
-          <section className="card">
-            <strong style={{ display: 'block', marginBottom: 10 }}>停權名單</strong>
+          <section className="panel glass">
+            <div className="panel-head">
+              <h2>{'停權名單'}</h2>
+              <span className={`badge ${bannedUsers.length > 0 ? 'tone-warn' : 'tone-muted'}`}>
+                {`${bannedUsers.length} 人`}
+              </span>
+            </div>
             {bannedUsers.length === 0 ? (
-              <p className="music-sub">目前沒有停權中的使用者。</p>
+              <p className="empty">{'目前沒有停權中的使用者。'}</p>
             ) : (
-              <div className="music-list">
+              <ul className="rows" style={{ padding: 0 }}>
                 {bannedUsers.map((u) => {
                   const minsLeft = Math.max(1, Math.ceil((u.bannedUntil - Date.now()) / 60_000));
                   return (
-                    <div key={u.userId} className="music-row">
-                      <div className="music-meta" style={{ flex: 1 }}>
-                        <p className="music-title">{u.displayName}</p>
-                        <p className="music-sub">剩餘約 {minsLeft} 分鐘</p>
+                    <li key={u.userId}>
+                      <div className="row">
+                        <div className="row-main">
+                          <span className="row-title">{u.displayName}</span>
+                          <span className="row-sub">{`剩餘約 ${minsLeft} 分鐘`}</span>
+                        </div>
+                        <button
+                          type="button"
+                          className="button small-button"
+                          onClick={() => void handleUnban(u.userId)}
+                        >
+                          {'解除'}
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        className="button small"
-                        onClick={() => void handleUnban(u.userId)}
-                      >
-                        解除
-                      </button>
-                    </div>
+                    </li>
                   );
                 })}
-              </div>
+              </ul>
             )}
           </section>
         </div>
 
-        <section className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-            <strong>目前排隊佇列（{queue.length}）</strong>
-            <button type="button" className="button small" onClick={() => void loadAll()}>
-              重新整理
+        <section className="panel glass">
+          <div className="panel-head">
+            <h2>{`目前排隊佇列（${queue.length}）`}</h2>
+            <button type="button" className="button small-button" onClick={() => void loadAll()}>
+              <Icon name="undo" />
+              <span>{'重新整理'}</span>
             </button>
           </div>
           {queue.length === 0 ? (
-            <p className="music-sub">目前沒有歌曲。</p>
+            <p className="empty">{'目前沒有歌曲。'}</p>
           ) : (
-            <div className="music-list">
+            <ul className="rows" style={{ padding: 0 }}>
               {queue.map((item, idx) => (
-                <div key={item.id} className="music-row">
-                  <span className="music-rank">{idx === 0 ? '▶' : idx}</span>
-                  <div className="music-meta" style={{ flex: 1 }}>
-                    <p className="music-title">{item.title}</p>
-                    <p className="music-sub">點歌人：{item.requesterName || '同學'}</p>
-                  </div>
-                  <div className="music-row-actions">
-                    {item.requesterId && (
+                <li key={item.id}>
+                  <div className="row">
+                    <span className={`board-rank${idx === 0 ? ' top' : ''}`}>
+                      {idx === 0 ? '▶' : idx}
+                    </span>
+                    <img
+                      src={item.thumbnail}
+                      alt=""
+                      className="music-thumb-sm"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <div className="row-main">
+                      <span className="row-title music-track-title">{item.title}</span>
+                      <span className="row-sub">{`點歌人：${item.requesterName || '同學'}`}</span>
+                    </div>
+                    <div className="slides-sub-actions">
+                      {item.requesterId && (
+                        <button
+                          type="button"
+                          className="button small-button"
+                          onClick={() => void handleBanUser(item.requesterId, item.requesterName)}
+                        >
+                          {'停權 10 分'}
+                        </button>
+                      )}
                       <button
                         type="button"
-                        className="button small"
-                        onClick={() => void handleBanUser(item.requesterId, item.requesterName)}
+                        className="button danger small-button"
+                        onClick={async () => {
+                          await api(`/api/music/admin/queue/${item.id}`, { method: 'DELETE' });
+                          void loadAll();
+                        }}
                       >
-                        停權 10 分
+                        {'刪除'}
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      className="button small"
-                      onClick={async () => {
-                        await api(`/api/music/admin/queue/${item.id}`, { method: 'DELETE' });
-                        void loadAll();
-                      }}
-                    >
-                      刪除
-                    </button>
+                    </div>
                   </div>
-                </div>
+                </li>
               ))}
-            </div>
+            </ul>
           )}
         </section>
       </div>
