@@ -1823,44 +1823,71 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
    ========================================================================= */
 
 .tv-stage {
-  --tv-bg: #0c0b0a;
-  --tv-surface: rgb(28 27 25 / 72%);
-  --tv-surface-strong: rgb(42 40 38 / 82%);
-  --tv-edge: rgb(255 255 255 / 12%);
-  --tv-divider: rgb(255 255 255 / 9%);
-  --tv-ink: #f7f5f2;
-  --tv-ink-2: rgb(247 245 242 / 70%);
-  --tv-ink-3: rgb(247 245 242 / 46%);
-  --tv-accent: #e58360;
-  --tv-accent-bg: #c6613f;
+  --tv-surface: var(--glass-fill);
+  --tv-edge: var(--glass-edge);
+  --tv-divider: var(--glass-divider);
+  --tv-ink: var(--text-primary);
+  --tv-ink-2: var(--text-secondary);
+  --tv-ink-3: var(--text-tertiary);
+  --tv-accent: var(--button-clay-bg);
+  --tv-ctrl-bg: var(--glass-selected);
+  --tv-ctrl-hover: rgb(255 255 255 / 96%);
+  --tv-menu-bg: rgb(255 255 255 / 92%);
+  --tv-menu-hover: rgb(0 0 0 / 6%);
+  --tv-track-bg: rgb(255 255 255 / 44%);
+  --tv-track-hover: rgb(255 255 255 / 72%);
+  --tv-idle-bg: linear-gradient(180deg, rgb(255 255 255 / 58%), rgb(246 241 234 / 86%));
+  --tv-video-shadow: 0 18px 46px rgb(80 50 30 / 16%), 0 2px 6px rgb(0 0 0 / 6%);
+  --tv-toast-bg: rgb(32 29 26 / 90%);
+  --tv-toast-fg: #fff;
 
   position: relative;
   min-height: 100dvh;
   width: 100%;
   color: var(--tv-ink);
-  background-color: var(--tv-bg);
-  background-image:
-    radial-gradient(85% 65% at 18% 12%, rgb(217 119 87 / 18%), transparent 60%),
-    radial-gradient(75% 55% at 88% 85%, rgb(82 142 224 / 15%), transparent 62%),
-    radial-gradient(60% 45% at 50% 50%, rgb(255 255 255 / 3%), transparent 70%);
+  background: transparent;
   display: flex;
   flex-direction: column;
-  padding: clamp(14px, 1.6vw, 26px) clamp(16px, 2vw, 32px);
+  padding: clamp(14px, 1.6vw, 24px) clamp(16px, 2vw, 28px);
   gap: clamp(12px, 1.4vw, 20px);
 }
 
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .tv-stage {
+    --tv-ctrl-hover: rgb(255 255 255 / 22%);
+    --tv-menu-bg: rgb(38 35 32 / 92%);
+    --tv-menu-hover: rgb(255 255 255 / 12%);
+    --tv-track-bg: rgb(255 255 255 / 6%);
+    --tv-track-hover: rgb(255 255 255 / 12%);
+    --tv-idle-bg: linear-gradient(180deg, rgb(32 30 28 / 90%), rgb(21 19 17 / 96%));
+    --tv-video-shadow: 0 24px 60px rgb(0 0 0 / 55%);
+    --tv-toast-bg: rgb(42 39 36 / 94%);
+  }
+}
+
+:root[data-theme="dark"] .tv-stage {
+  --tv-ctrl-hover: rgb(255 255 255 / 22%);
+  --tv-menu-bg: rgb(38 35 32 / 92%);
+  --tv-menu-hover: rgb(255 255 255 / 12%);
+  --tv-track-bg: rgb(255 255 255 / 6%);
+  --tv-track-hover: rgb(255 255 255 / 12%);
+  --tv-idle-bg: linear-gradient(180deg, rgb(32 30 28 / 90%), rgb(21 19 17 / 96%));
+  --tv-video-shadow: 0 24px 60px rgb(0 0 0 / 55%);
+  --tv-toast-bg: rgb(42 39 36 / 94%);
+}
+
 .tv-glass {
-  background: var(--tv-surface);
-  -webkit-backdrop-filter: blur(26px) saturate(1.5);
-  backdrop-filter: blur(26px) saturate(1.5);
-  box-shadow: inset 0 0 0 1px var(--tv-edge), 0 16px 40px rgb(0 0 0 / 42%);
+  background: var(--glass-fill);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: inset 0 0 0 1px var(--glass-edge), var(--glass-shadow);
 }
 
 @media (prefers-reduced-transparency: reduce) {
   .tv-glass {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
-    background: #1a1918;
+    background: var(--field-base);
   }
 }
 
@@ -1885,21 +1912,23 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   width: 8px;
   height: 8px;
   border-radius: var(--radius-full);
-  background: rgb(255 255 255 / 26%);
+  background: var(--text-tertiary);
+  opacity: 0.45;
   flex: none;
 }
 
 .tv-presence-dot.is-live {
   background: var(--tv-accent);
-  box-shadow: 0 0 0 4px rgb(229 131 96 / 20%);
+  opacity: 1;
+  box-shadow: 0 0 0 4px rgb(217 119 87 / 22%);
 }
 
 .tv-brand-title {
   margin: 0;
-  font-size: clamp(16px, 1.2vw, 19px);
-  font-weight: 600;
+  font-size: clamp(17px, 1.25vw, 20px);
+  font-weight: 700;
   letter-spacing: -0.015em;
-  color: var(--tv-ink-2);
+  color: var(--tv-ink);
 }
 
 .tv-topbar-right {
@@ -1910,11 +1939,11 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
 }
 
 .tv-clock {
-  font-size: clamp(17px, 1.3vw, 21px);
+  font-size: clamp(17px, 1.25vw, 20px);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
-  color: var(--tv-ink);
+  color: var(--tv-ink-2);
   padding: 0 6px;
   white-space: nowrap;
 }
@@ -1925,8 +1954,8 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   padding: 0;
   border: 0;
   border-radius: var(--radius-full);
-  background: rgb(255 255 255 / 8%);
-  box-shadow: inset 0 0 0 1px var(--tv-edge);
+  background: var(--tv-ctrl-bg);
+  box-shadow: inset 0 0 0 1px var(--tv-edge), var(--pill-shadow);
   color: var(--tv-ink);
   display: inline-grid;
   place-items: center;
@@ -1936,7 +1965,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
 .tv-icon-ctrl .icon { width: 19px; height: 19px; }
 .tv-icon-ctrl:active:not(:disabled) { transform: scale(0.94); }
 .tv-icon-ctrl.is-active {
-  background: rgb(255 255 255 / 20%);
+  background: var(--tv-ctrl-hover);
 }
 .tv-icon-ctrl.is-ghost {
   background: transparent;
@@ -1944,11 +1973,11 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .tv-icon-ctrl:hover:not(:disabled) { background: rgb(255 255 255 / 15%); }
-  .tv-icon-ctrl.is-ghost:hover:not(:disabled) { background: rgb(255 255 255 / 10%); }
+  .tv-icon-ctrl:hover:not(:disabled) { background: var(--tv-ctrl-hover); }
+  .tv-icon-ctrl.is-ghost:hover:not(:disabled) { background: var(--tv-menu-hover); }
 }
 
-/* macOS / tvOS frosted overflow menu */
+/* Frosted overflow menu matching Morrow glass panels */
 .tv-menu-wrap {
   position: relative;
 }
@@ -1961,10 +1990,10 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   min-width: 224px;
   padding: 6px;
   border-radius: var(--radius-lg);
-  background: rgb(34 32 30 / 88%);
-  -webkit-backdrop-filter: blur(28px) saturate(1.6);
-  backdrop-filter: blur(28px) saturate(1.6);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 14%), 0 18px 44px rgb(0 0 0 / 55%);
+  background: var(--tv-menu-bg);
+  -webkit-backdrop-filter: blur(26px) saturate(1.6);
+  backdrop-filter: blur(26px) saturate(1.6);
+  box-shadow: inset 0 0 0 1px var(--tv-edge), var(--glass-shadow);
   display: grid;
   gap: 2px;
 }
@@ -1994,11 +2023,11 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   font-weight: 500;
   color: var(--tv-ink-3);
 }
-.tv-menu-item.is-danger { color: #ff9c9c; }
-.tv-menu-item.is-danger .icon { color: #ff9c9c; }
+.tv-menu-item.is-danger { color: var(--danger); }
+.tv-menu-item.is-danger .icon { color: var(--danger); }
 
 @media (hover: hover) and (pointer: fine) {
-  .tv-menu-item:hover { background: rgb(255 255 255 / 12%); }
+  .tv-menu-item:hover { background: var(--tv-menu-hover); }
 }
 
 .tv-menu-sep {
@@ -2010,8 +2039,8 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
 .tv-menu-note {
   padding: 8px 12px;
   font-size: 12.5px;
-  color: #8ee05e;
-  font-weight: 500;
+  color: var(--clay-text);
+  font-weight: 600;
 }
 
 /* Main two-column big-screen grid */
@@ -2019,7 +2048,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(320px, 26vw, 430px);
+  grid-template-columns: minmax(0, 1fr) clamp(320px, 26vw, 420px);
   gap: clamp(14px, 1.6vw, 24px);
   align-items: stretch;
 }
@@ -2048,10 +2077,10 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   position: relative;
   width: 100%;
   aspect-ratio: 16 / 9;
-  border-radius: clamp(16px, 1.5vw, 24px);
+  border-radius: var(--radius-xl);
   overflow: hidden;
-  background: #060606;
-  box-shadow: 0 24px 64px rgb(0 0 0 / 60%), inset 0 0 0 1px rgb(255 255 255 / 12%);
+  background: #141210;
+  box-shadow: var(--tv-video-shadow), inset 0 0 0 1px var(--tv-edge);
 }
 
 .tv-video-frame iframe,
@@ -2063,7 +2092,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   border: 0;
 }
 
-/* Serene Apple TV-style idle stage when queue is empty */
+/* Serene idle stage matching Morrow glass surface */
 .tv-idle {
   position: absolute;
   inset: 0;
@@ -2073,26 +2102,24 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   text-align: center;
   gap: 14px;
   padding: 32px;
-  background:
-    radial-gradient(70% 70% at 50% 42%, rgb(217 119 87 / 18%), transparent 70%),
-    linear-gradient(180deg, rgb(26 25 23 / 92%), rgb(14 13 12 / 98%));
+  background: var(--tv-idle-bg);
 }
 
 .tv-idle-orb {
-  width: clamp(64px, 6vw, 88px);
-  height: clamp(64px, 6vw, 88px);
+  width: clamp(64px, 6vw, 84px);
+  height: clamp(64px, 6vw, 84px);
   border-radius: var(--radius-full);
-  background: rgb(217 119 87 / 18%);
-  box-shadow: inset 0 0 0 1px rgb(217 119 87 / 38%), 0 12px 32px rgb(0 0 0 / 35%);
+  background: rgb(217 119 87 / 14%);
+  box-shadow: inset 0 0 0 1px rgb(217 119 87 / 32%);
   color: var(--tv-accent);
   display: grid;
   place-items: center;
 }
-.tv-idle-orb .icon { width: 34px; height: 34px; }
+.tv-idle-orb .icon { width: 32px; height: 32px; }
 
 .tv-idle h2 {
   margin: 0;
-  font-size: clamp(22px, 2.2vw, 34px);
+  font-size: clamp(22px, 2vw, 32px);
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--tv-ink);
@@ -2100,29 +2127,29 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
 
 .tv-idle p {
   margin: 0;
-  font-size: clamp(15px, 1.2vw, 19px);
+  font-size: clamp(15px, 1.15vw, 18px);
   color: var(--tv-ink-2);
   max-width: 44ch;
 }
 
 .tv-idle-url {
-  margin-top: 6px;
+  margin-top: 4px;
   padding: 8px 18px;
   border-radius: var(--radius-full);
-  background: rgb(255 255 255 / 10%);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 16%);
+  background: var(--tv-ctrl-bg);
+  box-shadow: inset 0 0 0 1px var(--tv-edge), var(--pill-shadow);
   font-family: var(--font-mono);
-  font-size: clamp(14px, 1.15vw, 18px);
+  font-size: clamp(14px, 1.1vw, 17px);
   font-weight: 600;
-  color: #fff;
+  color: var(--tv-ink);
   letter-spacing: 0.01em;
 }
 
 /* Now Playing transport dock under the video */
 .tv-nowbar {
   flex: none;
-  border-radius: clamp(16px, 1.4vw, 22px);
-  padding: clamp(14px, 1.3vw, 20px) clamp(16px, 1.5vw, 22px);
+  border-radius: var(--radius-xl);
+  padding: clamp(14px, 1.25vw, 18px) clamp(16px, 1.4vw, 22px);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2134,12 +2161,12 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   min-width: 240px;
   flex: 1 1 0%;
   display: grid;
-  gap: 6px;
+  gap: 4px;
 }
 
 .tv-now-title {
   margin: 0;
-  font-size: clamp(18px, 1.55vw, 26px);
+  font-size: clamp(17px, 1.45vw, 24px);
   font-weight: 700;
   line-height: 1.28;
   letter-spacing: -0.015em;
@@ -2152,7 +2179,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
 
 .tv-now-meta {
   margin: 0;
-  font-size: clamp(14px, 1.05vw, 15.5px);
+  font-size: clamp(14px, 1vw, 15px);
   color: var(--tv-ink-2);
   white-space: nowrap;
   overflow: hidden;
@@ -2174,8 +2201,8 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   padding: 0 14px 0 2px;
   min-height: 44px;
   border-radius: var(--radius-full);
-  background: rgb(255 255 255 / 8%);
-  box-shadow: inset 0 0 0 1px var(--tv-edge);
+  background: var(--tv-ctrl-bg);
+  box-shadow: inset 0 0 0 1px var(--tv-edge), var(--pill-shadow);
 }
 
 .tv-volume-slider {
@@ -2197,7 +2224,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
 .tv-rail {
   min-width: 0;
   min-height: 0;
-  border-radius: clamp(18px, 1.5vw, 24px);
+  border-radius: var(--radius-xl);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -2209,13 +2236,13 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 14px 16px 12px 18px;
+  padding: 16px 18px 14px;
   border-bottom: 1px solid var(--tv-divider);
 }
 
 .tv-rail-title {
   margin: 0;
-  font-size: clamp(16px, 1.15vw, 19px);
+  font-size: clamp(16px, 1.15vw, 18px);
   font-weight: 700;
   display: flex;
   align-items: center;
@@ -2234,7 +2261,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 10px 12px;
+  padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2257,18 +2284,18 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   gap: 10px;
   padding: 10px;
   border-radius: var(--radius-lg);
-  background: rgb(255 255 255 / 5%);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 6%);
+  background: var(--tv-track-bg);
+  box-shadow: inset 0 0 0 1px var(--tv-edge);
   transition: background var(--duration-hover) var(--ease-out-quart);
 }
 
 .tv-track.is-next {
-  background: rgb(217 119 87 / 13%);
+  background: var(--tomorrow-tint);
   box-shadow: inset 0 0 0 1px rgb(217 119 87 / 32%);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .tv-track:hover { background: rgb(255 255 255 / 10%); }
+  .tv-track:hover { background: var(--tv-track-hover); }
   .tv-track.is-next:hover { background: rgb(217 119 87 / 18%); }
 }
 
@@ -2281,7 +2308,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   font-variant-numeric: tabular-nums;
   color: var(--tv-ink-3);
 }
-.tv-track.is-next .tv-track-index { color: var(--tv-accent); }
+.tv-track.is-next .tv-track-index { color: var(--clay-text); }
 
 .tv-track-thumb {
   width: 72px;
@@ -2289,7 +2316,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   object-fit: cover;
   border-radius: var(--radius-sm);
   flex: none;
-  background: rgb(255 255 255 / 8%);
+  background: var(--glass-divider);
 }
 
 .tv-track-meta {
@@ -2333,7 +2360,8 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   padding: 0 7px;
   border: 0;
   border-radius: var(--radius-full);
-  background: rgb(255 255 255 / 9%);
+  background: var(--tv-ctrl-bg);
+  box-shadow: inset 0 0 0 1px var(--tv-edge);
   color: var(--tv-ink);
   font-size: 12px;
   font-weight: 600;
@@ -2344,8 +2372,8 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
 }
 .tv-mini-btn .icon { width: 15px; height: 15px; }
 @media (hover: hover) and (pointer: fine) {
-  .tv-mini-btn:hover:not(:disabled) { background: rgb(255 255 255 / 20%); }
-  .tv-mini-btn.is-danger:hover:not(:disabled) { background: rgb(220 68 68 / 32%); color: #ffb4b4; }
+  .tv-mini-btn:hover:not(:disabled) { background: var(--tv-ctrl-hover); }
+  .tv-mini-btn.is-danger:hover:not(:disabled) { background: rgb(220 68 68 / 16%); color: var(--danger); }
 }
 
 .tv-rail-foot {
@@ -2371,11 +2399,11 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   z-index: 40;
   padding: 10px 18px;
   border-radius: var(--radius-full);
-  background: rgb(32 30 28 / 92%);
+  background: var(--tv-toast-bg);
   -webkit-backdrop-filter: blur(20px);
   backdrop-filter: blur(20px);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 16%), 0 12px 32px rgb(0 0 0 / 50%);
-  color: #fff;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 14%), var(--glass-shadow);
+  color: var(--tv-toast-fg);
   font-size: 15px;
   font-weight: 500;
   pointer-events: none;

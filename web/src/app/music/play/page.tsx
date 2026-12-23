@@ -129,16 +129,13 @@ export default function MusicPlayPage() {
     };
   }, [menuOpen]);
 
-  // Live classroom clock + dark overscroll backdrop
+  // Live classroom clock
   useEffect(() => {
-    const prevBg = document.documentElement.style.backgroundColor;
-    document.documentElement.style.backgroundColor = '#0c0b0a';
     const tick = () => setClockText(formatClockTaipei(new Date()));
     tick();
     const id = window.setInterval(tick, 15_000);
     return () => {
       window.clearInterval(id);
-      document.documentElement.style.backgroundColor = prevBg;
     };
   }, []);
 
