@@ -657,7 +657,7 @@ export default function MusicPlayPage() {
                 aria-label="重新整理歌單"
                 title="重新整理"
               >
-                <Icon name="undo" />
+                <Icon name="refresh" />
               </button>
             </header>
 

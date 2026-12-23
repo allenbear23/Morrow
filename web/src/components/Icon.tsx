@@ -22,7 +22,8 @@ export type ExtraIconName =
   | 'fullscreen'
   | 'fullscreenExit'
   | 'panelRight'
-  | 'search';
+  | 'search'
+  | 'refresh';
 export type AnyIconName = IconName | ExtraIconName;
 
 const EXTRA_ICONS: Record<ExtraIconName, string[]> = {
@@ -117,6 +118,10 @@ const EXTRA_ICONS: Record<ExtraIconName, string[]> = {
   search: [
     'M9.2 14.2a5 5 0 1 1 0-10 5 5 0 0 1 0 10Z',
     'M13 13l3.2 3.2',
+  ],
+  refresh: [
+    'M15.8 8.2A6 6 0 1 0 14.6 13.6',
+    'M15.8 4.4v3.8H12',
   ],
 };
 

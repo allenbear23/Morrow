@@ -1951,8 +1951,8 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
 }
 
 .tv-pill-btn {
-  min-height: 40px;
-  padding: 0 14px;
+  min-height: 44px;
+  padding: 0 15px;
   border: 0;
   border-radius: var(--radius-full);
   background: rgb(255 255 255 / 9%);
@@ -1981,7 +1981,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   color: #fff;
 }
 .tv-pill-btn.is-icon {
-  width: 40px;
+  width: 44px;
   padding: 0;
 }
 
@@ -2098,26 +2098,26 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
 .tv-nowbar {
   flex: none;
   border-radius: clamp(16px, 1.4vw, 22px);
-  padding: clamp(14px, 1.3vw, 20px) clamp(16px, 1.6vw, 24px);
+  padding: clamp(14px, 1.3vw, 20px) clamp(16px, 1.5vw, 22px);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
+  gap: 16px;
   flex-wrap: wrap;
 }
 
 .tv-now-info {
-  min-width: 0;
-  flex: 1 1 320px;
+  min-width: 240px;
+  flex: 1 1 0%;
   display: grid;
   gap: 6px;
 }
 
 .tv-now-title {
   margin: 0;
-  font-size: clamp(19px, 1.75vw, 28px);
+  font-size: clamp(18px, 1.55vw, 26px);
   font-weight: 700;
-  line-height: 1.25;
+  line-height: 1.28;
   letter-spacing: -0.015em;
   color: var(--tv-ink);
   display: -webkit-box;
@@ -2174,7 +2174,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
 }
 
 .tv-volume-slider {
-  width: clamp(76px, 7vw, 116px);
+  width: clamp(76px, 6.5vw, 112px);
   accent-color: var(--tv-accent);
   cursor: pointer;
 }
@@ -2204,7 +2204,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 16px 18px 12px;
+  padding: 14px 16px 12px 18px;
   border-bottom: 1px solid var(--tv-divider);
 }
 
@@ -2326,13 +2326,13 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
 .tv-track-actions {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   flex: none;
 }
 
 .tv-mini-btn {
-  min-width: 30px;
-  height: 30px;
+  min-width: 34px;
+  height: 34px;
   padding: 0 7px;
   border: 0;
   border-radius: var(--radius-full);
@@ -2345,7 +2345,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   justify-content: center;
   transition: background var(--duration-hover) var(--ease-out-quart);
 }
-.tv-mini-btn .icon { width: 14px; height: 14px; }
+.tv-mini-btn .icon { width: 15px; height: 15px; }
 @media (hover: hover) and (pointer: fine) {
   .tv-mini-btn:hover:not(:disabled) { background: rgb(255 255 255 / 20%); }
   .tv-mini-btn.is-danger:hover:not(:disabled) { background: rgb(220 68 68 / 32%); color: #ffb4b4; }
@@ -2353,32 +2353,34 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
 
 .tv-rail-foot {
   flex: none;
-  padding: 12px 16px 14px;
+  padding: 14px 18px 16px;
   border-top: 1px solid var(--tv-divider);
   background: rgb(0 0 0 / 18%);
   display: grid;
-  gap: 4px;
+  gap: 8px;
 }
 
 .tv-rail-foot-url {
   margin: 0;
-  font-size: 13px;
-  color: var(--tv-ink-2);
+  font-size: 12px;
+  color: var(--tv-ink-3);
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
 }
 
 .tv-rail-foot-url code {
-  font-size: 12.5px;
+  font-size: 13.5px;
   color: var(--tv-ink);
   font-weight: 600;
+  letter-spacing: 0.01em;
 }
 
 .tv-shortcuts-hint {
   margin: 0;
   font-size: 12px;
+  line-height: 1.45;
   color: var(--tv-ink-3);
 }
 

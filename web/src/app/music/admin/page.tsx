@@ -318,7 +318,7 @@ export default function MusicAdminPage() {
           <div className="panel-head">
             <h2>{`目前排隊佇列（${queue.length}）`}</h2>
             <button type="button" className="button small-button" onClick={() => void loadAll()}>
-              <Icon name="undo" />
+              <Icon name="refresh" />
               <span>{'重新整理'}</span>
             </button>
           </div>
