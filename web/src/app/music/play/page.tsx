@@ -70,6 +70,7 @@ export default function MusicPlayPage() {
   const [canControl, setCanControl] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
 
+  const [menuOpen, setMenuOpen] = useState(false);
   const [unlockOpen, setUnlockOpen] = useState(false);
   const [passkey, setPasskey] = useState('');
   const [unlocking, setUnlocking] = useState(false);
@@ -91,6 +92,7 @@ export default function MusicPlayPage() {
     noticeTimerRef.current = window.setTimeout(() => setNotice(null), 3200);
   }, []);
 
+  const menuWrapRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<YTPlayer | null>(null);
   const stageElRef = useRef<HTMLDivElement | null>(null);
   const currentVideoRef = useRef<string | null>(null);
@@ -108,7 +110,26 @@ export default function MusicPlayPage() {
     volumeRef.current = settings.volume;
   }, [settings.volume]);
 
-  // Live classroom clock (client-only to avoid SSR mismatch) + dark overscroll backdrop
+  // Close overflow menu on outside click or Escape
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (menuWrapRef.current && !menuWrapRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onEsc);
+    };
+  }, [menuOpen]);
+
+  // Live classroom clock + dark overscroll backdrop
   useEffect(() => {
     const prevBg = document.documentElement.style.backgroundColor;
     document.documentElement.style.backgroundColor = '#0c0b0a';
@@ -200,7 +221,6 @@ export default function MusicPlayPage() {
   const waiting = queue.slice(1);
   const currentVideoId = current?.videoId ?? null;
 
-  // Manage YouTube player lifecycle cleanly when current video changes or queue empties
   useEffect(() => {
     if (!currentVideoId) {
       if (playerRef.current) {
@@ -248,7 +268,6 @@ export default function MusicPlayPage() {
           e.target.setVolume(volumeRef.current);
         },
         onStateChange: (e) => {
-          // 1 = PLAYING, 2 = PAUSED, 0 = ENDED
           if (e.data === 1) setIsPlaying(true);
           else if (e.data === 2 || e.data === -1) setIsPlaying(false);
           else if (e.data === 0) {
@@ -283,11 +302,8 @@ export default function MusicPlayPage() {
     const p = playerRef.current;
     if (!p || !currentVideoId) return;
     try {
-      if (isPlaying) {
-        p.pauseVideo();
-      } else {
-        p.playVideo();
-      }
+      if (isPlaying) p.pauseVideo();
+      else p.playVideo();
     } catch {
       // ignore
     }
@@ -311,13 +327,10 @@ export default function MusicPlayPage() {
 
   const toggleFullscreen = useCallback(async () => {
     try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
-      } else {
-        await document.documentElement.requestFullscreen();
-      }
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
     } catch {
-      showNotice('此瀏覽器不支援自動全螢幕，可按 F11 切換');
+      showNotice('此瀏覽器不支援自動全螢幕，可按 F11');
     }
   }, [showNotice]);
 
@@ -335,7 +348,6 @@ export default function MusicPlayPage() {
     }
   }, [fetchState, showNotice]);
 
-  // Big-screen keyboard shortcuts (Space, F, T, M, N)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (unlockOpen) return;
@@ -379,16 +391,17 @@ export default function MusicPlayPage() {
       });
       setPasskey('');
       setUnlockOpen(false);
-      showNotice('已解鎖大螢幕播放控制權限');
+      showNotice('已解鎖播放控制');
       await fetchState(true);
     } catch (err) {
-      setUnlockError(err instanceof ApiError ? err.message : '限時金鑰無效或已過期');
+      setUnlockError(err instanceof ApiError ? err.message : '金鑰無效或已過期');
     } finally {
       setUnlocking(false);
     }
   };
 
   const handleLock = async () => {
+    setMenuOpen(false);
     try {
       await api('/api/classroom-desk/lock', { method: 'POST', auth: false });
     } catch {
@@ -467,87 +480,148 @@ export default function MusicPlayPage() {
     }, 250);
   };
 
+  const metaParts: string[] = [];
+  if (current) {
+    metaParts.push(current.channel || 'YouTube');
+    if (current.requesterName) metaParts.push(current.requesterName);
+    if (current.votes > 0) metaParts.push(`切歌 ${current.votes}/${settings.skipThreshold}`);
+  }
+
   return (
     <main className="tv-stage" aria-label="教室大螢幕點歌播放台">
       <header className="tv-topbar">
         <div className="tv-brand">
-          <span className="tv-brand-mark" aria-hidden="true">
-            <Icon name="music" />
-          </span>
-          <div className="tv-brand-text">
-            <h1 className="tv-brand-title">{'Morrow 點歌播放台'}</h1>
-            <span className={`tv-status-pill${current ? ' is-live' : ''}`}>
-              {current && <span className="music-live-dot" aria-hidden="true" />}
-              <span>{current ? (isPlaying ? '播放中' : '準備播放') : '待命中'}</span>
-            </span>
-            {canControl && (
-              <span className="tv-status-pill is-unlocked">
-                <Icon name="check" />
-                <span>{isAdmin ? '管理員控制' : '講台已解鎖'}</span>
-              </span>
-            )}
-          </div>
+          <span className={`tv-presence-dot${current ? ' is-live' : ''}`} aria-hidden="true" />
+          <h1 className="tv-brand-title">{'Morrow 點歌'}</h1>
         </div>
 
         <div className="tv-topbar-right">
           {clockText && <time className="tv-clock" aria-label="目前時間">{clockText}</time>}
 
-          {canControl ? (
-            !isAdmin && (
-              <button
-                type="button"
-                className="tv-pill-btn"
-                onClick={() => void handleLock()}
-                title="鎖定講台控制權限"
-              >
-                <Icon name="lock" />
-                <span>{'鎖定'}</span>
-              </button>
-            )
-          ) : (
+          {!canControl && (
             <button
               type="button"
-              className="tv-pill-btn is-primary"
+              className="tv-icon-ctrl"
               onClick={() => {
                 setUnlockError('');
                 setUnlockOpen(true);
               }}
+              aria-label="解鎖控制"
+              title="輸入講台金鑰解鎖控制"
             >
               <Icon name="key" />
-              <span>{'解鎖控制'}</span>
             </button>
           )}
 
-          <button
-            type="button"
-            className={`tv-pill-btn${theater ? ' is-active' : ''}`}
-            onClick={() => setTheater((v) => !v)}
-            aria-pressed={theater}
-            title="切換劇院模式（T）"
-          >
-            <Icon name="panelRight" />
-            <span>{theater ? '顯示歌單' : '劇院模式'}</span>
-          </button>
+          <div className="tv-menu-wrap" ref={menuWrapRef}>
+            <button
+              type="button"
+              className={`tv-icon-ctrl${menuOpen ? ' is-active' : ''}`}
+              aria-label="更多選項"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((o) => !o)}
+            >
+              <Icon name="more" />
+            </button>
 
-          <button
-            type="button"
-            className="tv-pill-btn is-icon"
-            onClick={() => void toggleFullscreen()}
-            aria-label={isFullscreen ? '退出全螢幕' : '進入全螢幕'}
-            title={isFullscreen ? '退出全螢幕（F）' : '全螢幕（F）'}
-          >
-            <Icon name={isFullscreen ? 'fullscreenExit' : 'fullscreen'} />
-          </button>
+            {menuOpen && (
+              <div className="tv-menu" role="menu" aria-label="播放器選單">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="tv-menu-item"
+                  onClick={() => {
+                    setTheater((v) => !v);
+                    setMenuOpen(false);
+                  }}
+                >
+                  <Icon name="panelRight" />
+                  <span>{theater ? '顯示歌單' : '劇院模式'}</span>
+                  <kbd>T</kbd>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="tv-menu-item"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void toggleFullscreen();
+                  }}
+                >
+                  <Icon name={isFullscreen ? 'fullscreenExit' : 'fullscreen'} />
+                  <span>{isFullscreen ? '退出全螢幕' : '全螢幕'}</span>
+                  <kbd>F</kbd>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="tv-menu-item"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void fetchState(true);
+                    showNotice('已重新整理歌單');
+                  }}
+                >
+                  <Icon name="refresh" />
+                  <span>{'重新整理'}</span>
+                </button>
 
-          <Link href="/slides/desk/" className="tv-pill-btn" title="切換至班級電腦簡報台">
-            <Icon name="slides" />
-            <span>{'簡報台'}</span>
-          </Link>
+                <div className="tv-menu-sep" role="separator" />
 
-          <Link href="/music/" className="tv-pill-btn" title="返回點歌頁">
-            <Icon name="music" />
-            <span>{'點歌頁'}</span>
-          </Link>
+                <Link
+                  href="/music/"
+                  role="menuitem"
+                  className="tv-menu-item"
+                  onClick={() => setMenuOpen(false)}
+                >
+                  <Icon name="music" />
+                  <span>{'前往點歌頁'}</span>
+                </Link>
+                <Link
+                  href="/slides/desk/"
+                  role="menuitem"
+                  className="tv-menu-item"
+                  onClick={() => setMenuOpen(false)}
+                >
+                  <Icon name="slides" />
+                  <span>{'班級簡報台'}</span>
+                </Link>
+
+                <div className="tv-menu-sep" role="separator" />
+
+                {canControl ? (
+                  isAdmin ? (
+                    <div className="tv-menu-note">{'管理員已授權控制'}</div>
+                  ) : (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="tv-menu-item is-danger"
+                      onClick={() => void handleLock()}
+                    >
+                      <Icon name="lock" />
+                      <span>{'鎖定控制'}</span>
+                    </button>
+                  )
+                ) : (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tv-menu-item"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setUnlockError('');
+                      setUnlockOpen(true);
+                    }}
+                  >
+                    <Icon name="key" />
+                    <span>{'解鎖控制…'}</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -562,8 +636,8 @@ export default function MusicPlayPage() {
                   <span className="tv-idle-orb" aria-hidden="true">
                     <Icon name="music" />
                   </span>
-                  <h2>{'目前沒有排隊中的歌曲'}</h2>
-                  <p>{'請同學用手機打開 Morrow 點歌頁，貼上 YouTube 連結或搜尋歌名即可加入播放清單。'}</p>
+                  <h2>{'等待點播'}</h2>
+                  <p>{'打開 Morrow 點歌頁加入 YouTube 歌曲'}</p>
                   <span className="tv-idle-url">morrow.allenwesu.workers.dev/music</span>
                 </div>
               )}
@@ -573,28 +647,18 @@ export default function MusicPlayPage() {
           <div className="tv-nowbar tv-glass">
             <div className="tv-now-info">
               <p className="tv-now-title" title={current?.title ?? ''}>
-                {current ? current.title : '等待第一首點播歌曲'}
+                {current ? current.title : '目前沒有播放中的歌曲'}
               </p>
-              <div className="tv-now-meta">
-                {current ? (
-                  <>
-                    <span>{current.channel || 'YouTube'}</span>
-                    <span className="tv-meta-chip">{`點歌：${current.requesterName || '同學'}`}</span>
-                    <span className={`tv-meta-chip${current.votes > 0 ? ' is-warn' : ''}`}>
-                      {`投票切歌 ${current.votes} / ${settings.skipThreshold}`}
-                    </span>
-                  </>
-                ) : (
-                  <span>{canControl ? '已解鎖控制 · 歌曲加入後將自動開始播放' : '點右上角「解鎖控制」可輸入講台限時金鑰管理播放'}</span>
-                )}
-              </div>
+              <p className="tv-now-meta">
+                {current ? metaParts.join(' · ') : 'morrow.allenwesu.workers.dev/music'}
+              </p>
             </div>
 
             <div className="tv-transport">
               {current && (
                 <button
                   type="button"
-                  className="tv-pill-btn is-icon"
+                  className="tv-icon-ctrl"
                   onClick={togglePlayPause}
                   aria-label={isPlaying ? '暫停' : '播放'}
                   title={isPlaying ? '暫停（空白鍵）' : '播放（空白鍵）'}
@@ -603,14 +667,25 @@ export default function MusicPlayPage() {
                 </button>
               )}
 
+              {canControl && current && (
+                <button
+                  type="button"
+                  className="tv-icon-ctrl"
+                  disabled={busy}
+                  onClick={() => void handleSkip()}
+                  aria-label="下一首"
+                  title="下一首（N）"
+                >
+                  <Icon name="skip" />
+                </button>
+              )}
+
               <div className="tv-volume-group">
                 <button
                   type="button"
-                  className="tv-pill-btn is-icon"
-                  style={{ background: 'transparent', boxShadow: 'none' }}
+                  className="tv-icon-ctrl is-ghost"
                   onClick={toggleMute}
                   aria-label={muted ? '取消靜音' : '靜音'}
-                  title="靜音切換（M）"
                 >
                   <Icon name={muted || settings.volume === 0 ? 'volumeMute' : 'volume'} />
                 </button>
@@ -624,21 +699,7 @@ export default function MusicPlayPage() {
                   onChange={(e) => handleVolumeChange(Number(e.target.value))}
                   disabled={!canControl}
                 />
-                <span className="tv-volume-val">{`${muted ? 0 : settings.volume}%`}</span>
               </div>
-
-              {canControl && current && (
-                <button
-                  type="button"
-                  className="tv-pill-btn is-primary"
-                  disabled={busy}
-                  onClick={() => void handleSkip()}
-                  title="切至下一首（N）"
-                >
-                  <Icon name="skip" />
-                  <span>{'下一首'}</span>
-                </button>
-              )}
             </div>
           </div>
         </section>
@@ -646,31 +707,19 @@ export default function MusicPlayPage() {
         {!theater && (
           <aside className="tv-rail tv-glass" aria-label="待播歌單">
             <header className="tv-rail-head">
-              <h2 className="tv-rail-title">
-                <span>{'接下來播放'}</span>
-                <span className="tv-count-pill">{waiting.length}</span>
-              </h2>
-              <button
-                type="button"
-                className="tv-pill-btn is-icon"
-                onClick={() => void fetchState(true)}
-                aria-label="重新整理歌單"
-                title="重新整理"
-              >
-                <Icon name="refresh" />
-              </button>
+              <h2 className="tv-rail-title">{'接下來播放'}</h2>
+              <span className="tv-rail-count">{waiting.length}</span>
             </header>
 
             {waiting.length === 0 ? (
               <div className="tv-rail-empty">
-                <p style={{ margin: 0 }}>{'待播清單目前是空的'}</p>
-                <p style={{ margin: 0, fontSize: 13 }}>{'同學點歌後會自動即時出現'}</p>
+                <p style={{ margin: 0 }}>{'目前沒有待播歌曲'}</p>
               </div>
             ) : (
               <div className="tv-rail-scroll">
                 {waiting.map((item, idx) => (
                   <div key={item.id} className={`tv-track${idx === 0 ? ' is-next' : ''}`}>
-                    <span className="tv-track-index">{String(idx + 1).padStart(2, '0')}</span>
+                    <span className="tv-track-index">{idx + 1}</span>
                     <img
                       src={item.thumbnail}
                       alt=""
@@ -680,10 +729,7 @@ export default function MusicPlayPage() {
                     />
                     <div className="tv-track-meta">
                       <p className="tv-track-title">{item.title}</p>
-                      <p className="tv-track-sub">
-                        {item.requesterName || '同學'}
-                        {item.channel ? ` · ${item.channel}` : ''}
-                      </p>
+                      <p className="tv-track-sub">{item.requesterName || '同學'}</p>
                     </div>
                     {canControl && (
                       <div className="tv-track-actions">
@@ -692,7 +738,6 @@ export default function MusicPlayPage() {
                           className="tv-mini-btn"
                           disabled={busy}
                           onClick={() => void handleJump(item.id)}
-                          title="立即插播"
                           aria-label={`插播 ${item.title}`}
                         >
                           <Icon name="play" />
@@ -702,7 +747,6 @@ export default function MusicPlayPage() {
                           className="tv-mini-btn"
                           disabled={busy || idx === 0}
                           onClick={() => void handleMove(idx, -1)}
-                          title="上移"
                           aria-label="上移"
                         >
                           <Icon name="chevronUp" />
@@ -712,7 +756,6 @@ export default function MusicPlayPage() {
                           className="tv-mini-btn"
                           disabled={busy || idx === waiting.length - 1}
                           onClick={() => void handleMove(idx, 1)}
-                          title="下移"
                           aria-label="下移"
                         >
                           <Icon name="chevronDown" />
@@ -722,7 +765,6 @@ export default function MusicPlayPage() {
                           className="tv-mini-btn is-danger"
                           disabled={busy}
                           onClick={() => void handleDelete(item.id)}
-                          title="移除"
                           aria-label="移除"
                         >
                           <Icon name="close" />
@@ -735,11 +777,7 @@ export default function MusicPlayPage() {
             )}
 
             <footer className="tv-rail-foot">
-              <p className="tv-rail-foot-url">
-                <span>{'點歌網址'}</span>
-                <code>morrow.allenwesu.workers.dev/music</code>
-              </p>
-              <p className="tv-shortcuts-hint">{'快捷鍵：空白鍵 播放/暫停 · T 劇院 · F 全螢幕 · N 下一首'}</p>
+              <code>morrow.allenwesu.workers.dev/music</code>
             </footer>
           </aside>
         )}
@@ -752,16 +790,13 @@ export default function MusicPlayPage() {
       )}
 
       {unlockOpen && (
-        <Sheet
-          title="解鎖教室播放控制"
-          onClose={() => setUnlockOpen(false)}
-        >
+        <Sheet title="解鎖播放控制" onClose={() => setUnlockOpen(false)}>
           <p className="sheet-sub">
-            {'輸入管理員產生的 6 碼講台限時金鑰（與「班級電腦簡報台」共用同一組），即可控制切歌、插播、排序與音量。'}
+            {'輸入管理員產生的 6 碼講台限時金鑰（與簡報講台共用）。'}
           </p>
           <form className="admin-form" onSubmit={handleUnlock}>
             <label className="field">
-              <span className="field-label">{'限時金鑰（不分大小寫、可省略連字號）'}</span>
+              <span className="field-label">{'限時金鑰'}</span>
               <input
                 type="text"
                 className="input desk-code-input"
@@ -780,13 +815,8 @@ export default function MusicPlayPage() {
               <button type="button" className="button" onClick={() => setUnlockOpen(false)}>
                 {'取消'}
               </button>
-              <button
-                type="submit"
-                className="button primary"
-                disabled={unlocking || !passkey.trim()}
-              >
-                <Icon name="key" />
-                <span>{unlocking ? '驗證中…' : '解鎖控制'}</span>
+              <button type="submit" className="button primary" disabled={unlocking || !passkey.trim()}>
+                {unlocking ? '驗證中…' : '解鎖'}
               </button>
             </div>
           </form>
