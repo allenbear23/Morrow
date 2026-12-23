@@ -17,7 +17,8 @@ const POP_MS = 260;
 
 export function isTabCurrent(pathname: string, href: string): boolean {
   if (href === '/') return pathname === '/' || pathname === '/timetable' || pathname === '/timetable/';
-  return pathname === href || pathname === href.slice(0, -1);
+  const base = href.endsWith('/') ? href.slice(0, -1) : href;
+  return pathname === base || pathname.startsWith(`${base}/`);
 }
 
 export function TabBar() {

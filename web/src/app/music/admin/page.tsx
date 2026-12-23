@@ -142,16 +142,25 @@ export default function MusicAdminPage() {
             </span>
             <h2 className="section-title">{'需要管理員權限'}</h2>
             <p className="hint">
-              {'請先登入管理員帳號；若只要在教室電腦切歌、插播與排序，可直接前往大螢幕播放頁輸入講台限時金鑰。'}
+              {app.user
+                ? '目前帳號不是管理員。若只要在教室電腦控播，可前往大螢幕播放頁輸入限時金鑰。'
+                : '請先用管理員帳號登入；若只要在教室電腦控播，可前往大螢幕播放頁輸入限時金鑰。'}
             </p>
             <div className="button-row" style={{ justifyContent: 'center' }}>
-              <Link href="/music/play/" className="button primary">
+              {!app.user && (
+                <button type="button" className="button primary" onClick={app.login}>
+                  {'用 LINE 登入'}
+                </button>
+              )}
+              <Link href="/music/play/" className={app.user ? 'button primary' : 'button'}>
                 <Icon name="monitor" />
                 <span>{'大螢幕播放'}</span>
               </Link>
-              <Link href="/music/" className="button">
-                {'返回點歌頁'}
-              </Link>
+              {app.user && (
+                <Link href="/music/" className="button">
+                  {'返回點歌頁'}
+                </Link>
+              )}
             </div>
           </section>
         </div>

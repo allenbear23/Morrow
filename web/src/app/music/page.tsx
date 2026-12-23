@@ -308,12 +308,12 @@ export default function MusicPage() {
               <Note note={note} />
 
               {!app.user && (
-                <p className="hint" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
-                  <span>{'瀏覽清單免登入；要點歌或投票切歌請先'}</span>
+                <p className="hint" style={{ margin: 0 }}>
+                  {'瀏覽清單免登入；要點歌或投票切歌請先 '}
                   <button
                     type="button"
                     className="link-button"
-                    style={{ minHeight: 0, padding: '2px 4px', fontSize: 'inherit' }}
+                    style={{ minHeight: 0, padding: 0, fontSize: 'inherit', verticalAlign: 'baseline' }}
                     onClick={app.login}
                   >
                     {'用 LINE 登入'}
@@ -586,10 +586,6 @@ export default function MusicPage() {
                       loading="eager"
                       decoding="async"
                     />
-                    <span className="music-now-live-pill">
-                      <span className="music-live-dot" aria-hidden="true" />
-                      <span>{'教室播放中'}</span>
-                    </span>
                   </div>
 
                   <div style={{ display: 'grid', gap: 4 }}>

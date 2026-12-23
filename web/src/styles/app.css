@@ -346,6 +346,7 @@ code, pre.mono { font-family: var(--font-mono); }
   align-items: center;
   justify-content: center;
   gap: 8px;
+  white-space: nowrap;
   transition: transform var(--spring-press-duration) var(--spring-press), background var(--duration-hover) var(--ease-out-quart);
 }
 .button:active:not(:disabled) { transform: scale(0.975); }
@@ -823,7 +824,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
 }
 .signin-gate-icon .icon { width: 24px; height: 24px; }
 .signin-gate .section-title { margin: 0; }
-.signin-gate .hint { margin: 0; max-width: 36ch; }
+.signin-gate .hint { margin: 0; max-width: 42ch; text-wrap: balance; }
 
 .profile { border-radius: var(--radius-xl); padding: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
 .profile > .button, .seat-form { flex-basis: 100%; }
@@ -1334,7 +1335,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
     display: grid;
     grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
     gap: 24px;
-    padding: 20px 24px 36px;
+    padding: 20px 24px;
     align-items: start;
   }
 
@@ -1606,6 +1607,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
 }
 
 .music-search-field .input {
+  height: var(--touch-target);
   padding-left: 38px;
 }
 

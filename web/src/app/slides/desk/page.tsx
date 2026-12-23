@@ -291,11 +291,13 @@ export default function ClassroomDeskPage() {
         }
         actions={
           <>
-            <Link className="icon-button glass" href="/slides/" aria-label="前往簡報上傳" title="簡報上傳">
+            <Link className="pill-link glass" href="/slides/">
               <Icon name="slides" />
+              <span>{'簡報上傳'}</span>
             </Link>
-            <Link className="icon-button glass" href="/slides/admin/" aria-label="前往簡報管理" title="簡報管理">
-              <Icon name="monitor" />
+            <Link className="pill-link glass" href="/slides/admin/">
+              <Icon name="settings" />
+              <span>{'簡報管理'}</span>
             </Link>
           </>
         }
@@ -335,7 +337,6 @@ export default function ClassroomDeskPage() {
                   autoComplete="off"
                   autoCapitalize="characters"
                   spellCheck={false}
-                  autoFocus
                 />
               </label>
               <button
