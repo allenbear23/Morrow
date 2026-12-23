@@ -33,8 +33,14 @@
       canStore = true;
     } catch (e) {}
 
+    var path = '';
+    try {
+      path = window.location.pathname || '';
+    } catch (e) {}
+    var isKioskRoute = /^\/(?:music\/play|slides\/desk)(?:\/|$)/.test(path);
+
     var force = mode === 'force';
-    var suppress = mode === 'suppress';
+    var suppress = mode === 'suppress' || (isKioskRoute && !force);
     if (!suppress && (force || (canStore && !seen))) {
       var root = document.documentElement;
       root.dataset.intro = 'armed';

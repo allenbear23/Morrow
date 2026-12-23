@@ -3,8 +3,7 @@ import type { ReactNode } from 'react';
 import { ContributionCelebration } from '../components/ContributionCelebration';
 import { Sheets, UndoBar } from '../components/Overlays';
 import { RedesignIntro } from '../components/RedesignIntro';
-import { Sidebar } from '../components/Sidebar';
-import { TabBar } from '../components/TabBar';
+import { AppFrame } from '../components/AppFrame';
 import { AppProvider } from '../lib/store';
 import '../styles/foundation.css';
 import '../styles/fonts.css';
@@ -51,13 +50,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body className="tool">
         <div className="ambient-backdrop" aria-hidden="true" />
         <AppProvider>
-          <div className="app-shell">
-            <Sidebar />
-            <div className="app-main">{children}</div>
-          </div>
+          <AppFrame>{children}</AppFrame>
           <UndoBar />
           <ContributionCelebration />
-          <TabBar />
           <Sheets />
         </AppProvider>
         <RedesignIntro />

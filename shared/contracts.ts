@@ -1236,4 +1236,120 @@ export const ClassroomDeskSubmissionsResponseSchema = z.object({
 });
 export type ClassroomDeskSubmissionsResponse = z.infer<typeof ClassroomDeskSubmissionsResponseSchema>;
 
+// =============================================================================
+// Music Request (integrated from song-request, streamlined for Morrow)
+// =============================================================================
+
+export const MusicQueueItemSchema = z.object({
+  id: z.number().int().positive(),
+  videoId: z.string().min(6).max(20),
+  title: z.string(),
+  channel: z.string(),
+  thumbnail: z.string(),
+  requesterId: z.string(),
+  requesterName: z.string(),
+  requesterPicture: z.string(),
+  votes: z.number().int().min(0),
+  votedByMe: z.boolean().optional().default(false),
+  voteStartedAt: z.number().int().positive().nullable(),
+  sortOrder: z.number().int(),
+  createdAt: z.string(),
+});
+export type MusicQueueItem = z.infer<typeof MusicQueueItemSchema>;
+
+export const MusicHistoryItemSchema = z.object({
+  id: z.number().int().positive(),
+  videoId: z.string().min(6).max(20),
+  title: z.string(),
+  channel: z.string(),
+  thumbnail: z.string(),
+  requesterId: z.string(),
+  requesterName: z.string(),
+  playedAt: z.string(),
+});
+export type MusicHistoryItem = z.infer<typeof MusicHistoryItemSchema>;
+
+export const MusicSettingsSchema = z.object({
+  skipThreshold: z.number().int().min(1).max(30),
+  voteTimeoutSec: z.number().int().min(15).max(300),
+  volume: z.number().int().min(0).max(100),
+  version: z.number().int().min(1),
+});
+export type MusicSettings = z.infer<typeof MusicSettingsSchema>;
+
+export const MusicSearchResultSchema = z.object({
+  videoId: z.string().min(6).max(20),
+  title: z.string(),
+  channel: z.string(),
+  thumbnail: z.string(),
+  source: z.enum(['youtube', 'history']),
+});
+export type MusicSearchResult = z.infer<typeof MusicSearchResultSchema>;
+
+export const MusicUserLeaderSchema = z.object({
+  userId: z.string(),
+  displayName: z.string(),
+  pictureUrl: z.string(),
+  requestCount: z.number().int().min(0),
+});
+export type MusicUserLeader = z.infer<typeof MusicUserLeaderSchema>;
+
+export const MusicSongLeaderSchema = z.object({
+  videoId: z.string(),
+  title: z.string(),
+  channel: z.string(),
+  thumbnail: z.string(),
+  requestCount: z.number().int().min(0),
+});
+export type MusicSongLeader = z.infer<typeof MusicSongLeaderSchema>;
+
+export const MusicBannedUserSchema = z.object({
+  userId: z.string(),
+  displayName: z.string(),
+  pictureUrl: z.string(),
+  bannedUntil: z.number().int().positive(),
+});
+export type MusicBannedUser = z.infer<typeof MusicBannedUserSchema>;
+
+export const MusicRequestCreateSchema = z.object({
+  url: z.string().trim().min(6, '請貼上 YouTube 網址或影片 ID').max(300, '網址過長'),
+});
+export type MusicRequestCreate = z.infer<typeof MusicRequestCreateSchema>;
+
+export const MusicReorderRequestSchema = z.object({
+  orderedIds: z.array(z.number().int().positive()).min(1).max(200),
+});
+export type MusicReorderRequest = z.infer<typeof MusicReorderRequestSchema>;
+
+export const MusicSettingsUpdateSchema = z.object({
+  skipThreshold: z.number().int().min(1).max(30).optional(),
+  voteTimeoutSec: z.number().int().min(15).max(300).optional(),
+  volume: z.number().int().min(0).max(100).optional(),
+});
+export type MusicSettingsUpdate = z.infer<typeof MusicSettingsUpdateSchema>;
+
+export const MusicBanUserRequestSchema = z.object({
+  userId: z.string().trim().min(1, '請提供使用者 ID').max(120),
+  displayName: z.string().trim().max(80).optional().default(''),
+  minutes: z.number().int().min(1).max(10080).optional().default(10),
+});
+export type MusicBanUserRequest = z.infer<typeof MusicBanUserRequestSchema>;
+
+export const MusicBannedWordRequestSchema = z.object({
+  word: z.string().trim().min(1, '請輸入違禁詞').max(40, '違禁詞過長'),
+});
+export type MusicBannedWordRequest = z.infer<typeof MusicBannedWordRequestSchema>;
+
+export const MusicStateResponseSchema = z.object({
+  success: z.literal(true),
+  unchanged: z.boolean().optional(),
+  data: z.object({
+    version: z.number().int().min(1),
+    settings: MusicSettingsSchema,
+    queue: z.array(MusicQueueItemSchema).optional(),
+    canControl: z.boolean().optional(),
+  }),
+});
+export type MusicStateResponse = z.infer<typeof MusicStateResponseSchema>;
+
 

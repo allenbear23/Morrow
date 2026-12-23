@@ -9,6 +9,7 @@ const TABS: { href: string; label: string; icon: AnyIconName }[] = [
   { href: '/', label: '課表', icon: 'calendar' },
   { href: '/mo/', label: 'Mo 助理', icon: 'chat' },
   { href: '/slides/', label: '簡報', icon: 'slides' },
+  { href: '/music/', label: '點歌', icon: 'music' },
   { href: '/me/', label: '我的', icon: 'user' },
 ];
 
@@ -16,7 +17,8 @@ const POP_MS = 260;
 
 export function isTabCurrent(pathname: string, href: string): boolean {
   if (href === '/') return pathname === '/' || pathname === '/timetable' || pathname === '/timetable/';
-  return pathname === href || pathname === href.slice(0, -1);
+  const base = href.endsWith('/') ? href.slice(0, -1) : href;
+  return pathname === base || pathname.startsWith(`${base}/`);
 }
 
 export function TabBar() {

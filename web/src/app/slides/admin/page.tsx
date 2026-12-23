@@ -26,6 +26,7 @@ import { Note, useConfirm } from '../../../components/Confirm';
 import { InlineError } from '../../../components/Controls';
 import { Icon } from '../../../components/Icon';
 import { PageHead } from '../../../components/PageHead';
+import { QrCode } from '../../../components/QrCode';
 import { Sheet } from '../../../components/Sheet';
 import { api } from '../../../lib/api';
 import { loginWithAdminKey, publicConfig } from '../../../lib/auth';
@@ -1778,8 +1779,15 @@ function ClassroomKeyPanel({
   const [creating, setCreating] = useState(false);
   const [revokingId, setRevokingId] = useState<number | null>(null);
   const [freshCode, setFreshCode] = useState<{ code: string; expiresAt: number; label: string } | null>(null);
+  const [copiedBundle, setCopiedBundle] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
+
+  const shortDeskUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/d`
+      : 'https://morrow.allenwesu.workers.dev/d';
+  const shortDeskDisplay = shortDeskUrl.replace(/^https?:\/\//, '');
 
   const activeKeys = useMemo(() => keys.filter((k) => k.isActive), [keys]);
 
@@ -1826,6 +1834,18 @@ function ClassroomKeyPanel({
     }
   };
 
+  const copyBundle = async () => {
+    if (!freshCode) return;
+    const text = `班級電腦講台：${shortDeskUrl}\n限時金鑰：${freshCode.code}（有效至 ${formatTimestampTaipei(freshCode.expiresAt)}）`;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedBundle(true);
+      setTimeout(() => setCopiedBundle(false), 2000);
+    } catch {
+      onNotify({ ok: false, text: '無法寫入剪貼簿，請手動複製。' });
+    }
+  };
+
   const copyCode = async () => {
     if (!freshCode) return;
     try {
@@ -1838,12 +1858,8 @@ function ClassroomKeyPanel({
   };
 
   const copyDeskUrl = async () => {
-    const url =
-      typeof window !== 'undefined'
-        ? `${window.location.origin}/slides/desk/`
-        : '/slides/desk/';
     try {
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(shortDeskUrl);
       setCopiedUrl(true);
       setTimeout(() => setCopiedUrl(false), 2000);
     } catch {
@@ -1861,11 +1877,11 @@ function ClassroomKeyPanel({
       </div>
 
       <p className="hint">
-        {'產生一組 6 碼限時密碼，在教室電腦打開 '}
+        {'產生一組 6 碼限時密碼，在教室電腦輸入短網址 '}
         <Link href="/slides/desk/" className="slides-inline-link">
-          {'/slides/desk/'}
+          {shortDeskDisplay}
         </Link>
-        {' 輸入即可開啟全班簡報，不需登入帳號。'}
+        {'（或前往大螢幕播放頁 /m）即可操作全班簡報與點歌，不需登入帳號。'}
       </p>
 
       <form
@@ -1913,19 +1929,31 @@ function ClassroomKeyPanel({
             <span className="badge tone-ok">{'新金鑰（僅顯示這一次）'}</span>
             <span className="hint">{formatRemainingTime(freshCode.expiresAt)}</span>
           </div>
-          <p className="desk-key-code">{freshCode.code}</p>
-          <p className="hint" style={{ textAlign: 'center' }}>
-            {`有效至 ${formatTimestampTaipei(freshCode.expiresAt)}`}
-            {freshCode.label ? ` · ${freshCode.label}` : ''}
-          </p>
+          <div className="desk-key-qr-row">
+            <QrCode value={shortDeskUrl} size={84} label="班級電腦簡報台短網址 QR Code" />
+            <div className="desk-key-qr-info">
+              <p className="desk-key-code">{freshCode.code}</p>
+              <p className="hint" style={{ margin: 0 }}>
+                {shortDeskDisplay}
+              </p>
+              <p className="hint" style={{ margin: 0 }}>
+                {`有效至 ${formatTimestampTaipei(freshCode.expiresAt)}`}
+                {freshCode.label ? ` · ${freshCode.label}` : ''}
+              </p>
+            </div>
+          </div>
           <div className="button-row">
+            <button type="button" className="button primary small-button" onClick={() => void copyBundle()}>
+              <Icon name="clipboard" />
+              <span>{copiedBundle ? '已複製全部' : '複製金鑰與短網址'}</span>
+            </button>
             <button type="button" className="button small-button" onClick={() => void copyCode()}>
               <Icon name="check" />
-              <span>{copiedCode ? '已複製金鑰' : '複製金鑰'}</span>
+              <span>{copiedCode ? '已複製金鑰' : '只複製金鑰'}</span>
             </button>
             <button type="button" className="button small-button" onClick={() => void copyDeskUrl()}>
               <Icon name="link" />
-              <span>{copiedUrl ? '已複製網址' : '複製班級台網址'}</span>
+              <span>{copiedUrl ? '已複製網址' : '短網址 /d'}</span>
             </button>
           </div>
         </div>

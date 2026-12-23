@@ -5,7 +5,7 @@
 //   network first with cache fallback, so new releases show promptly and offline still works.
 // - /api/*, non-GET, Range and cross-origin requests are never intercepted or cached.
 // Bump CACHE when caching behavior changes; activate deletes every older cache.
-const CACHE = 'morrow-v2';
+const CACHE = 'morrow-v3';
 
 const IMAGE_PATH = /\.(?:png|svg|ico|webp|jpe?g|gif)$/i;
 
@@ -24,19 +24,26 @@ function isCacheable(response) {
   return Boolean(response) && response.status === 200 && response.type === 'basic' && !response.redirected;
 }
 
-// Scripts, styles, fonts and images must never be replaced by an HTML error or challenge page.
-function isCacheableAsset(response) {
+// Scripts, styles, fonts and images must never be replaced by an HTML error, challenge, or empty MIME response.
+function isCacheableAsset(response, requestUrl) {
   if (!isCacheable(response)) return false;
   const type = (response.headers.get('content-type') || '').toLowerCase();
-  return !type.includes('text/html');
+  if (!type || type.includes('text/html')) return false;
+  if (requestUrl) {
+    const path = new URL(requestUrl).pathname.toLowerCase();
+    if (path.endsWith('.css') && !type.includes('text/css')) return false;
+    if (path.endsWith('.js') && !type.includes('javascript')) return false;
+  }
+  return true;
 }
 
 async function cacheFirst(event, request) {
   const cache = await caches.open(CACHE);
   const cached = await cache.match(request);
-  if (cached) return cached;
+  if (cached && isCacheableAsset(cached, request.url)) return cached;
+  if (cached) event.waitUntil(cache.delete(request).catch(() => undefined));
   const response = await fetch(request);
-  if (isCacheableAsset(response)) {
+  if (isCacheableAsset(response, request.url)) {
     event.waitUntil(cache.put(request, response.clone()).catch(() => undefined));
   }
   return response;

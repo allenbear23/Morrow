@@ -55,6 +55,7 @@ export default function ClassroomDeskPage() {
   const [quickOrder, setQuickOrder] = useState<'asc' | 'desc'>('asc');
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [activeIdx, setActiveIdx] = useState(0);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
@@ -218,6 +219,88 @@ export default function ClassroomDeskPage() {
     return list;
   }, [sessionSubmissions, filter, query]);
 
+  const visibleCount = source === 'quick' ? visibleQuickSlides.length : visibleSessionSubmissions.length;
+
+  useEffect(() => {
+    setActiveIdx((prev) => {
+      if (visibleCount === 0) return 0;
+      return Math.min(prev, visibleCount - 1);
+    });
+  }, [visibleCount, source, filter, query]);
+
+  const nextPendingQuick = useMemo(
+    () => quickWithOrder.find(({ slide }) => !slide.presented) ?? null,
+    [quickWithOrder]
+  );
+  const nextPendingSubmission = useMemo(
+    () => sessionSubmissions.find((s) => !s.presented) ?? null,
+    [sessionSubmissions]
+  );
+
+  const openQuickSlide = useCallback((slide: QuickSlide) => {
+    if (slide.submissionType === 'link' && slide.linkUrl) {
+      window.open(slide.linkUrl, '_blank', 'noopener,noreferrer');
+    } else if (slide.hasFile) {
+      const isPdf = slide.fileMime === 'application/pdf';
+      const url = deskQuickSlideFileUrl(slide.id, isPdf ? { inline: true } : undefined);
+      if (isPdf) window.open(url, '_blank', 'noopener,noreferrer');
+      else window.location.href = url;
+    }
+  }, []);
+
+  const openSessionSubmission = useCallback(
+    (sub: PresentationSubmission) => {
+      if (sub.submissionType === 'link' && sub.linkUrl) {
+        window.open(sub.linkUrl, '_blank', 'noopener,noreferrer');
+      } else if (sub.hasFile && selectedSession) {
+        const isPdf = sub.fileMime === 'application/pdf';
+        const url = deskSubmissionFileUrl(selectedSession.id, sub.id, isPdf ? { inline: true } : undefined);
+        if (isPdf) window.open(url, '_blank', 'noopener,noreferrer');
+        else window.location.href = url;
+      }
+    },
+    [selectedSession]
+  );
+
+  // Keyboard navigation for lectern use: ArrowLeft / ArrowRight to focus, Enter to open
+  useEffect(() => {
+    if (!access || visibleCount === 0) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        setActiveIdx((i) => Math.min(visibleCount - 1, i + 1));
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        setActiveIdx((i) => Math.max(0, i - 1));
+      } else if (e.key === 'Enter' && target?.tagName !== 'BUTTON' && target?.tagName !== 'A') {
+        e.preventDefault();
+        if (source === 'quick') {
+          const entry = visibleQuickSlides[activeIdx];
+          if (entry) openQuickSlide(entry.slide);
+        } else {
+          const sub = visibleSessionSubmissions[activeIdx];
+          if (sub) openSessionSubmission(sub);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    access,
+    visibleCount,
+    activeIdx,
+    source,
+    visibleQuickSlides,
+    visibleSessionSubmissions,
+    openQuickSlide,
+    openSessionSubmission,
+  ]);
+
   const toggleQuickPresented = async (slide: QuickSlide) => {
     const key = `q:${slide.id}`;
     if (busyKey === key) return;
@@ -291,11 +374,13 @@ export default function ClassroomDeskPage() {
         }
         actions={
           <>
-            <Link className="icon-button glass" href="/slides/" aria-label="前往簡報上傳" title="簡報上傳">
+            <Link className="pill-link glass" href="/slides/">
               <Icon name="slides" />
+              <span>{'簡報上傳'}</span>
             </Link>
-            <Link className="icon-button glass" href="/slides/admin/" aria-label="前往簡報管理" title="簡報管理">
-              <Icon name="monitor" />
+            <Link className="pill-link glass" href="/slides/admin/">
+              <Icon name="settings" />
+              <span>{'簡報管理'}</span>
             </Link>
           </>
         }
@@ -335,7 +420,6 @@ export default function ClassroomDeskPage() {
                   autoComplete="off"
                   autoCapitalize="characters"
                   spellCheck={false}
-                  autoFocus
                 />
               </label>
               <button
@@ -496,6 +580,67 @@ export default function ClassroomDeskPage() {
                 </div>
               </div>
 
+              {((source === 'quick' && nextPendingQuick) ||
+                (source !== 'quick' && nextPendingSubmission)) && (
+                <div className="desk-next-bar glass-inset" aria-label="下一位未報告">
+                  <div className="desk-next-info">
+                    <span className="badge tone-ok">{'下一位未報告'}</span>
+                    <strong>
+                      {source === 'quick' && nextPendingQuick
+                        ? `#${nextPendingQuick.order} ${quickSlideDisplayWho(nextPendingQuick.slide)}`
+                        : nextPendingSubmission
+                          ? submissionDisplayWho(
+                              nextPendingSubmission,
+                              selectedSession?.mode ?? 'individual'
+                            )
+                          : ''}
+                    </strong>
+                    <span className="hint desk-next-title">
+                      {source === 'quick' && nextPendingQuick
+                        ? nextPendingQuick.slide.title ||
+                          nextPendingQuick.slide.fileName ||
+                          detectLinkProvider(nextPendingQuick.slide.linkUrl)
+                        : nextPendingSubmission
+                          ? nextPendingSubmission.title ||
+                            nextPendingSubmission.fileName ||
+                            detectLinkProvider(nextPendingSubmission.linkUrl)
+                          : ''}
+                    </span>
+                  </div>
+                  <div className="desk-next-actions">
+                    <button
+                      type="button"
+                      className="button primary small-button"
+                      onClick={() => {
+                        if (source === 'quick' && nextPendingQuick) {
+                          openQuickSlide(nextPendingQuick.slide);
+                        } else if (nextPendingSubmission) {
+                          openSessionSubmission(nextPendingSubmission);
+                        }
+                      }}
+                    >
+                      <Icon name="play" />
+                      <span>{'開啟這份簡報'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="button small-button"
+                      disabled={busyKey !== null}
+                      onClick={() => {
+                        if (source === 'quick' && nextPendingQuick) {
+                          void toggleQuickPresented(nextPendingQuick.slide);
+                        } else if (nextPendingSubmission) {
+                          void toggleSubmissionPresented(nextPendingSubmission);
+                        }
+                      }}
+                    >
+                      <Icon name="check" />
+                      <span>{'標記已報並跳下一位'}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {source === 'quick' ? (
                 loadingOverview && quickSlides.length === 0 ? (
                   <p className="hint">{'載入直接上傳清單中…'}</p>
@@ -507,13 +652,14 @@ export default function ClassroomDeskPage() {
                   </p>
                 ) : (
                   <ul className="slides-sub-list">
-                    {visibleQuickSlides.map(({ slide, order }) => {
+                    {visibleQuickSlides.map(({ slide, order }, idx) => {
                       const isPdf = slide.fileMime === 'application/pdf';
                       const busy = busyKey === `q:${slide.id}`;
                       return (
                         <li
                           key={slide.id}
-                          className={`slides-sub-row glass-inset${slide.presented ? ' is-presented' : ''}`}
+                          className={`slides-sub-row glass-inset${slide.presented ? ' is-presented' : ''}${idx === activeIdx ? ' is-focused' : ''}`}
+                          onClick={() => setActiveIdx(idx)}
                         >
                           <div className="slides-sub-main">
                             <div className="slides-sub-who">
@@ -597,13 +743,14 @@ export default function ClassroomDeskPage() {
                 </p>
               ) : (
                 <ul className="slides-sub-list">
-                  {visibleSessionSubmissions.map((sub) => {
+                  {visibleSessionSubmissions.map((sub, idx) => {
                     const isPdf = sub.fileMime === 'application/pdf';
                     const busy = busyKey === `s:${sub.id}`;
                     return (
                       <li
                         key={sub.id}
-                        className={`slides-sub-row glass-inset${sub.presented ? ' is-presented' : ''}`}
+                        className={`slides-sub-row glass-inset${sub.presented ? ' is-presented' : ''}${idx === activeIdx ? ' is-focused' : ''}`}
+                        onClick={() => setActiveIdx(idx)}
                       >
                         <div className="slides-sub-main">
                           <div className="slides-sub-who">
@@ -680,6 +827,12 @@ export default function ClassroomDeskPage() {
                     );
                   })}
                 </ul>
+              )}
+
+              {visibleCount > 0 && (
+                <p className="hint desk-kbd-hint">
+                  {'講台快捷鍵：方向鍵 ← / → 切換項目，按 Enter 開啟目前選取的簡報。'}
+                </p>
               )}
             </section>
           </>
