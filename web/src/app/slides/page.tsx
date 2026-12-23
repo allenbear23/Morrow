@@ -19,7 +19,7 @@ import { MoFace } from '../../components/MoFace';
 import { StatusLine } from '../../components/Overlays';
 import { PageHead } from '../../components/PageHead';
 import { Sheet } from '../../components/Sheet';
-import { api, ApiError } from '../../lib/api';
+import { api, ApiError, apiUpload } from '../../lib/api';
 import {
   canStudentSubmit,
   detectLinkProvider,
@@ -424,6 +424,7 @@ function StudentSubmissionPanel({
   const [dragging, setDragging] = useState(false);
   const [fileError, setFileError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [uploadPct, setUploadPct] = useState<number | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const { confirm, sheet } = useConfirm();
@@ -463,6 +464,7 @@ function StudentSubmissionPanel({
     }
 
     setBusy(true);
+    setUploadPct(null);
     try {
       if (kind === 'link') {
         const cleanUrl = linkUrl.trim();
@@ -494,9 +496,9 @@ function StudentSubmissionPanel({
         fd.append('membersText', membersText.trim());
         fd.append('note', note.trim());
 
-        await api<PresentationSubmissionSingleResponse>(`/api/presentations/${p.id}/submissions`, {
-          method: 'POST',
-          body: fd,
+        setUploadPct(0);
+        await apiUpload<PresentationSubmissionSingleResponse>(`/api/presentations/${p.id}/submissions`, fd, {
+          onProgress: (pct) => setUploadPct(pct),
         });
       }
 
@@ -511,6 +513,7 @@ function StudentSubmissionPanel({
       setFeedback({ ok: false, text: err.message || '上傳失敗，請再試一次。' });
     } finally {
       setBusy(false);
+      setUploadPct(null);
     }
   };
 
@@ -820,6 +823,18 @@ function StudentSubmissionPanel({
             />
           </label>
 
+          {busy && uploadPct !== null && (
+            <div className="slides-upload-progress" role="status" aria-live="polite">
+              <div className="slides-upload-progress-head">
+                <span>{uploadPct >= 99 ? '伺服器處理中…' : '正在上傳簡報…'}</span>
+                <strong>{`${uploadPct}%`}</strong>
+              </div>
+              <div className="meter" aria-hidden="true">
+                <span style={{ width: `${uploadPct}%` }} />
+              </div>
+            </div>
+          )}
+
           <button
             type="submit"
             className="button primary wide"
@@ -834,7 +849,9 @@ function StudentSubmissionPanel({
             <Icon name={kind === 'file' ? 'upload' : 'link'} />
             <span>
               {busy
-                ? '上傳處理中…'
+                ? uploadPct !== null
+                  ? `上傳中 ${uploadPct}%…`
+                  : '上傳處理中…'
                 : mine
                   ? '更新並覆蓋簡報'
                   : kind === 'file'
@@ -868,6 +885,7 @@ function QuickSlideUploadPanel({
   const [dragging, setDragging] = useState(false);
   const [fileError, setFileError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [uploadPct, setUploadPct] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const { confirm, sheet } = useConfirm();
@@ -890,6 +908,7 @@ function QuickSlideUploadPanel({
     setFeedback(null);
     setFileError('');
     setBusy(true);
+    setUploadPct(null);
     try {
       if (kind === 'link') {
         const cleanUrl = linkUrl.trim();
@@ -921,9 +940,9 @@ function QuickSlideUploadPanel({
         if (title.trim()) fd.append('title', title.trim());
         if (note.trim()) fd.append('note', note.trim());
 
-        await api<QuickSlideSingleResponse>('/api/quick-slides', {
-          method: 'POST',
-          body: fd,
+        setUploadPct(0);
+        await apiUpload<QuickSlideSingleResponse>('/api/quick-slides', fd, {
+          onProgress: (pct) => setUploadPct(pct),
         });
         setFeedback({ ok: true, text: `「${pickedFile.name}」上傳完成！班級電腦會依上傳順序顯示。` });
         setPickedFile(null);
@@ -936,6 +955,7 @@ function QuickSlideUploadPanel({
       setFeedback({ ok: false, text: msg });
     } finally {
       setBusy(false);
+      setUploadPct(null);
     }
   };
 
@@ -1109,6 +1129,18 @@ function QuickSlideUploadPanel({
           />
         </label>
 
+        {busy && uploadPct !== null && (
+          <div className="slides-upload-progress" role="status" aria-live="polite">
+            <div className="slides-upload-progress-head">
+              <span>{uploadPct >= 99 ? '伺服器處理中…' : '正在上傳簡報…'}</span>
+              <strong>{`${uploadPct}%`}</strong>
+            </div>
+            <div className="meter" aria-hidden="true">
+              <span style={{ width: `${uploadPct}%` }} />
+            </div>
+          </div>
+        )}
+
         <button
           type="submit"
           className="button primary wide"
@@ -1120,7 +1152,15 @@ function QuickSlideUploadPanel({
           }
         >
           <Icon name={kind === 'file' ? 'upload' : 'link'} />
-          <span>{busy ? '上傳處理中…' : kind === 'file' ? '立即直接上傳' : '送出簡報連結'}</span>
+          <span>
+            {busy
+              ? uploadPct !== null
+                ? `上傳中 ${uploadPct}%…`
+                : '上傳處理中…'
+              : kind === 'file'
+                ? '立即直接上傳'
+                : '送出簡報連結'}
+          </span>
         </button>
 
         <Note note={feedback} />

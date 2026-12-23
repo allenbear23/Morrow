@@ -3,10 +3,30 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { InlineError } from '../../../components/Controls';
-import { Icon } from '../../../components/Icon';
+import { Icon, type AnyIconName } from '../../../components/Icon';
+import { QrCode } from '../../../components/QrCode';
 import { Sheet } from '../../../components/Sheet';
 import { api, ApiError } from '../../../lib/api';
+import { useTheme, type ThemePreference } from '../../../lib/theme';
 import type { MusicQueueItem, MusicSettings } from '../../../../../shared/contracts';
+
+const NEXT_THEME: Record<ThemePreference, ThemePreference> = {
+  system: 'light',
+  light: 'dark',
+  dark: 'system',
+};
+
+const THEME_LABEL: Record<ThemePreference, string> = {
+  system: '外觀：跟隨系統',
+  light: '外觀：淺色',
+  dark: '外觀：深色',
+};
+
+const THEME_ICON: Record<ThemePreference, AnyIconName> = {
+  system: 'monitor',
+  light: 'sun',
+  dark: 'moon',
+};
 
 interface YTPlayer {
   loadVideoById: (videoId: string) => void;
@@ -60,6 +80,7 @@ function formatClockTaipei(date: Date): string {
 }
 
 export default function MusicPlayPage() {
+  const { theme, setTheme } = useTheme();
   const [queue, setQueue] = useState<MusicQueueItem[]>([]);
   const [settings, setSettings] = useState<MusicSettings>({
     skipThreshold: 3,
@@ -67,6 +88,7 @@ export default function MusicPlayPage() {
     volume: 100,
     version: 0,
   });
+  const [localVolume, setLocalVolume] = useState<number>(100);
   const [canControl, setCanControl] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
 
@@ -78,11 +100,14 @@ export default function MusicPlayPage() {
 
   const [ytReady, setYtReady] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [muted, setMuted] = useState(false);
   const [theater, setTheater] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [clockText, setClockText] = useState('');
   const [busy, setBusy] = useState(false);
+  const [offline, setOffline] = useState(false);
+  const [siteOrigin, setSiteOrigin] = useState('https://morrow.allenwesu.workers.dev');
 
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
@@ -100,15 +125,23 @@ export default function MusicPlayPage() {
   const finishingRef = useRef(false);
   const canControlRef = useRef(false);
   const volumeRef = useRef(100);
+  const lastServerVolRef = useRef<number | null>(null);
   const volSaveTimerRef = useRef<number | null>(null);
+  const autoplayTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     canControlRef.current = canControl;
   }, [canControl]);
 
   useEffect(() => {
-    volumeRef.current = settings.volume;
-  }, [settings.volume]);
+    volumeRef.current = localVolume;
+  }, [localVolume]);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.location.origin) {
+      setSiteOrigin(window.location.origin);
+    }
+  }, []);
 
   // Close overflow menu on outside click or Escape
   useEffect(() => {
@@ -151,6 +184,7 @@ export default function MusicPlayPage() {
     try {
       const qs = !force && versionRef.current > 0 ? `?since=${versionRef.current}` : '';
       const res = await api<StateResp>(`/api/music/state${qs}`, { auth: false });
+      setOffline(false);
       versionRef.current = res.data.version;
       setSettings(res.data.settings);
       setCanControl(Boolean(res.data.canControl));
@@ -158,15 +192,22 @@ export default function MusicPlayPage() {
       if (!res.unchanged && res.data.queue) {
         setQueue(res.data.queue);
       }
-      if (playerRef.current) {
-        try {
-          playerRef.current.setVolume(res.data.settings.volume);
-        } catch {
-          // ignore until ready
+      // Only overwrite local volume when the server's volume setting actually changed
+      if (lastServerVolRef.current !== res.data.settings.volume) {
+        lastServerVolRef.current = res.data.settings.volume;
+        setLocalVolume(res.data.settings.volume);
+        if (playerRef.current) {
+          try {
+            playerRef.current.setVolume(res.data.settings.volume);
+          } catch {
+            // ignore until ready
+          }
         }
       }
     } catch {
-      // keep existing UI on transient error
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setOffline(true);
+      }
     }
   }, []);
 
@@ -203,7 +244,7 @@ export default function MusicPlayPage() {
     }
   }, []);
 
-  // Visibility-aware 4s state polling
+  // Visibility-aware 4s state polling + instant recovery on network reconnect
   useEffect(() => {
     void fetchState(true);
     const id = window.setInterval(() => {
@@ -211,7 +252,19 @@ export default function MusicPlayPage() {
         void fetchState(false);
       }
     }, 4000);
-    return () => window.clearInterval(id);
+    const onOnline = () => {
+      setOffline(false);
+      void fetchState(true);
+    };
+    const onOffline = () => setOffline(true);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    if (typeof navigator !== 'undefined' && !navigator.onLine) setOffline(true);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
   }, [fetchState]);
 
   const current = queue[0] ?? null;
@@ -219,6 +272,12 @@ export default function MusicPlayPage() {
   const currentVideoId = current?.videoId ?? null;
 
   useEffect(() => {
+    if (autoplayTimerRef.current !== null) {
+      window.clearTimeout(autoplayTimerRef.current);
+      autoplayTimerRef.current = null;
+    }
+    setAutoplayBlocked(false);
+
     if (!currentVideoId) {
       if (playerRef.current) {
         try {
@@ -237,9 +296,17 @@ export default function MusicPlayPage() {
     if (currentVideoRef.current === currentVideoId && playerRef.current) return;
 
     currentVideoRef.current = currentVideoId;
+    const armAutoplayCheck = () => {
+      if (autoplayTimerRef.current !== null) window.clearTimeout(autoplayTimerRef.current);
+      autoplayTimerRef.current = window.setTimeout(() => {
+        setAutoplayBlocked(true);
+      }, 2200);
+    };
+
     if (playerRef.current) {
       try {
         playerRef.current.loadVideoById(currentVideoId);
+        armAutoplayCheck();
         return;
       } catch {
         try {
@@ -252,6 +319,7 @@ export default function MusicPlayPage() {
     }
 
     if (!window.YT?.Player) return;
+    armAutoplayCheck();
     playerRef.current = new window.YT.Player(stageElRef.current, {
       videoId: currentVideoId,
       playerVars: {
@@ -265,9 +333,16 @@ export default function MusicPlayPage() {
           e.target.setVolume(volumeRef.current);
         },
         onStateChange: (e) => {
-          if (e.data === 1) setIsPlaying(true);
-          else if (e.data === 2 || e.data === -1) setIsPlaying(false);
-          else if (e.data === 0) {
+          if (e.data === 1 || e.data === 3) {
+            if (autoplayTimerRef.current !== null) {
+              window.clearTimeout(autoplayTimerRef.current);
+              autoplayTimerRef.current = null;
+            }
+            setAutoplayBlocked(false);
+            if (e.data === 1) setIsPlaying(true);
+          } else if (e.data === 2 || e.data === -1) {
+            setIsPlaying(false);
+          } else if (e.data === 0) {
             setIsPlaying(false);
             void advanceSong();
           }
@@ -284,6 +359,7 @@ export default function MusicPlayPage() {
     return () => {
       if (volSaveTimerRef.current !== null) window.clearTimeout(volSaveTimerRef.current);
       if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+      if (autoplayTimerRef.current !== null) window.clearTimeout(autoplayTimerRef.current);
       if (playerRef.current) {
         try {
           playerRef.current.destroy();
@@ -456,7 +532,7 @@ export default function MusicPlayPage() {
   };
 
   const handleVolumeChange = (vol: number) => {
-    setSettings((s) => ({ ...s, volume: vol }));
+    setLocalVolume(vol);
     if (muted && vol > 0) setMuted(false);
     if (playerRef.current) {
       try {
@@ -467,6 +543,8 @@ export default function MusicPlayPage() {
       }
     }
     if (!canControl) return;
+    lastServerVolRef.current = vol;
+    setSettings((s) => ({ ...s, volume: vol }));
     if (volSaveTimerRef.current !== null) window.clearTimeout(volSaveTimerRef.current);
     volSaveTimerRef.current = window.setTimeout(() => {
       void api('/api/music/settings', {
@@ -477,11 +555,17 @@ export default function MusicPlayPage() {
     }, 250);
   };
 
+  const requestUrl = `${siteOrigin}/music`;
+  const displayHostUrl = `${siteOrigin.replace(/^https?:\/\//, '')}/music`;
+  const votePct = current
+    ? Math.min(100, Math.round((current.votes / Math.max(1, settings.skipThreshold)) * 100))
+    : 0;
+
   const metaParts: string[] = [];
   if (current) {
     metaParts.push(current.channel || 'YouTube');
     if (current.requesterName) metaParts.push(current.requesterName);
-    if (current.votes > 0) metaParts.push(`切歌 ${current.votes}/${settings.skipThreshold}`);
+    if (current.votes > 0) metaParts.push(`切歌投票 ${current.votes}/${settings.skipThreshold}`);
   }
 
   return (
@@ -490,6 +574,11 @@ export default function MusicPlayPage() {
         <div className="tv-brand">
           <span className={`tv-presence-dot${current ? ' is-live' : ''}`} aria-hidden="true" />
           <h1 className="tv-brand-title">{'Morrow 點歌'}</h1>
+          {offline && (
+            <span className="tv-offline-pill" role="status">
+              {'離線中 · 重連後自動恢復'}
+            </span>
+          )}
         </div>
 
         <div className="tv-topbar-right">
@@ -549,6 +638,17 @@ export default function MusicPlayPage() {
                   <Icon name={isFullscreen ? 'fullscreenExit' : 'fullscreen'} />
                   <span>{isFullscreen ? '退出全螢幕' : '全螢幕'}</span>
                   <kbd>F</kbd>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="tv-menu-item"
+                  onClick={() => {
+                    setTheme(NEXT_THEME[theme]);
+                  }}
+                >
+                  <Icon name={THEME_ICON[theme]} />
+                  <span>{THEME_LABEL[theme]}</span>
                 </button>
                 <button
                   type="button"
@@ -630,28 +730,44 @@ export default function MusicPlayPage() {
                 <div ref={stageElRef} className="tv-yt-mount" />
               ) : (
                 <div className="tv-idle">
-                  <span className="tv-idle-orb" aria-hidden="true">
-                    <Icon name="music" />
-                  </span>
+                  <div className="tv-idle-qr">
+                    <QrCode value={requestUrl} size={132} label="掃碼前往 Morrow 點歌頁" />
+                  </div>
                   <h2>{'等待點播'}</h2>
-                  <p>{'打開 Morrow 點歌頁加入 YouTube 歌曲'}</p>
-                  <span className="tv-idle-url">morrow.allenwesu.workers.dev/music</span>
+                  <p>{'手機掃描 QR Code 或開啟點歌頁加入 YouTube 歌曲'}</p>
+                  <span className="tv-idle-url">{displayHostUrl}</span>
                 </div>
               )}
             </div>
           </div>
 
           <div className="tv-nowbar tv-glass">
+            {current && current.votes > 0 && (
+              <div className="tv-vote-strip" aria-hidden="true">
+                <span style={{ width: `${votePct}%` }} />
+              </div>
+            )}
             <div className="tv-now-info">
               <p className="tv-now-title" title={current?.title ?? ''}>
                 {current ? current.title : '目前沒有播放中的歌曲'}
               </p>
               <p className="tv-now-meta">
-                {current ? metaParts.join(' · ') : 'morrow.allenwesu.workers.dev/music'}
+                {current ? metaParts.join(' · ') : displayHostUrl}
               </p>
             </div>
 
             <div className="tv-transport">
+              {current && autoplayBlocked && !isPlaying && (
+                <button
+                  type="button"
+                  className="tv-autoplay-btn"
+                  onClick={togglePlayPause}
+                >
+                  <Icon name="play" />
+                  <span>{'點一下開始播放'}</span>
+                </button>
+              )}
+
               {current && (
                 <button
                   type="button"
@@ -677,14 +793,14 @@ export default function MusicPlayPage() {
                 </button>
               )}
 
-              <div className="tv-volume-group">
+              <div className="tv-volume-group" title={canControl ? '音量（同步班級設定）' : '本機音量'}>
                 <button
                   type="button"
                   className="tv-icon-ctrl is-ghost"
                   onClick={toggleMute}
                   aria-label={muted ? '取消靜音' : '靜音'}
                 >
-                  <Icon name={muted || settings.volume === 0 ? 'volumeMute' : 'volume'} />
+                  <Icon name={muted || localVolume === 0 ? 'volumeMute' : 'volume'} />
                 </button>
                 <input
                   type="range"
@@ -692,9 +808,8 @@ export default function MusicPlayPage() {
                   aria-label="播放音量"
                   min={0}
                   max={100}
-                  value={muted ? 0 : settings.volume}
+                  value={muted ? 0 : localVolume}
                   onChange={(e) => handleVolumeChange(Number(e.target.value))}
-                  disabled={!canControl}
                 />
               </div>
             </div>
@@ -726,7 +841,9 @@ export default function MusicPlayPage() {
                     />
                     <div className="tv-track-meta">
                       <p className="tv-track-title">{item.title}</p>
-                      <p className="tv-track-sub">{item.requesterName || '同學'}</p>
+                      <p className="tv-track-sub">
+                        {idx === 0 ? `下一首 · ${item.requesterName || '同學'}` : item.requesterName || '同學'}
+                      </p>
                     </div>
                     {canControl && (
                       <div className="tv-track-actions">
@@ -773,8 +890,14 @@ export default function MusicPlayPage() {
               </div>
             )}
 
-            <footer className="tv-rail-foot">
-              <code>morrow.allenwesu.workers.dev/music</code>
+            <footer className="tv-rail-foot tv-rail-qr-foot">
+              <div className="tv-rail-qr-box">
+                <QrCode value={requestUrl} size={64} label="掃碼點歌" />
+              </div>
+              <div className="tv-rail-qr-copy">
+                <span className="tv-rail-qr-title">{'掃碼點歌'}</span>
+                <code>{displayHostUrl}</code>
+              </div>
             </footer>
           </aside>
         )}

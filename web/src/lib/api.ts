@@ -89,3 +89,51 @@ export async function api<T = unknown>(
   }
   return json as T;
 }
+
+export function apiUpload<T = unknown>(
+  path: string,
+  formData: FormData,
+  { auth = true, onProgress }: { auth?: boolean; onProgress?: (percent: number) => void } = {}
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', API_BASE + path, true);
+    xhr.withCredentials = Boolean(API_BASE);
+
+    if (onProgress && xhr.upload) {
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && event.total > 0) {
+          onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)));
+        }
+      };
+    }
+
+    xhr.onerror = () => reject(new ApiError('連不上伺服器，請檢查網路。', 0, 'OFFLINE'));
+    xhr.onabort = () => reject(new ApiError('上傳已取消。', 0, 'ABORTED'));
+    xhr.onload = () => {
+      if (xhr.status === 401 && auth && typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('morrow:unauthorized'));
+      }
+      let json: { success?: boolean; error?: string; code?: string } | null = null;
+      try {
+        json = JSON.parse(xhr.responseText) as { success?: boolean; error?: string; code?: string };
+      } catch {
+        json = null;
+      }
+      if (xhr.status < 200 || xhr.status >= 300 || !json || json.success === false) {
+        const fallback =
+          xhr.status === 401
+            ? '登入已失效，請重新登入。'
+            : xhr.status === 403
+              ? '沒有權限做這件事。'
+              : '伺服器出了問題，請再試一次。';
+        reject(new ApiError(json?.error || fallback, xhr.status, json?.code));
+        return;
+      }
+      onProgress?.(100);
+      resolve(json as T);
+    };
+
+    xhr.send(formData);
+  });
+}

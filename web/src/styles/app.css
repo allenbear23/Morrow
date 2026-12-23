@@ -1609,6 +1609,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
 .music-search-field .input {
   height: var(--touch-target);
   padding-left: 38px;
+  padding-right: 78px;
 }
 
 .music-search-results {
@@ -2440,5 +2441,259 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
     display: none;
   }
 }
+
+/* =========================================================================
+   UX Upgrades: QR cards, autoplay hint, vote strip, paste/preview,
+   classroom desk next-presenter bar, upload progress & list performance
+   ========================================================================= */
+
+.qr-svg {
+  display: block;
+  flex: none;
+  border-radius: 10px;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 8%), inset 0 0 0 1px rgb(0 0 0 / 6%);
+}
+
+.tv-offline-pill {
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  background: rgb(217 119 87 / 16%);
+  color: var(--clay-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tv-idle-qr {
+  padding: 10px;
+  border-radius: var(--radius-lg);
+  background: #fff;
+  box-shadow: var(--glass-shadow);
+}
+
+.tv-nowbar {
+  position: relative;
+  overflow: hidden;
+}
+
+.tv-vote-strip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--glass-divider);
+}
+
+.tv-vote-strip > span {
+  display: block;
+  height: 100%;
+  background: var(--button-clay-bg);
+  transition: width 260ms var(--ease-out-quart);
+}
+
+.tv-autoplay-btn {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--button-clay-bg);
+  color: var(--button-clay-fg);
+  font-size: 14px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  transition: transform var(--spring-press-duration) var(--spring-press), opacity var(--duration-hover) var(--ease-out-quart);
+}
+.tv-autoplay-btn .icon { width: 16px; height: 16px; }
+.tv-autoplay-btn:active { transform: scale(0.96); }
+
+.tv-rail-qr-foot {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  text-align: left;
+  padding: 12px 16px;
+}
+
+.tv-rail-qr-box {
+  flex: none;
+  padding: 4px;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: var(--pill-shadow);
+}
+
+.tv-rail-qr-copy {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.tv-rail-qr-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--tv-ink);
+}
+
+.tv-rail-qr-copy code {
+  font-size: 12px;
+  color: var(--tv-ink-2);
+  word-break: break-all;
+}
+
+/* Music page inline paste/clear button, YouTube preview & empty search fallback */
+.music-input-inline-btn {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 32px;
+  min-width: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+  transition: background var(--duration-hover) var(--ease-out-quart), color var(--duration-hover) var(--ease-out-quart);
+}
+.music-input-inline-btn .icon { width: 15px; height: 15px; }
+.music-input-inline-btn.is-text {
+  background: var(--glass-divider);
+  padding: 0 10px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .music-input-inline-btn:hover {
+    background: var(--glass-selected);
+    color: var(--text-primary);
+  }
+}
+
+.music-link-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius-lg);
+  background: var(--tomorrow-tint);
+  box-shadow: inset 0 0 0 1px rgb(217 119 87 / 24%);
+}
+
+.music-search-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 6px 2px 2px;
+}
+
+.row.is-mine {
+  background: var(--tomorrow-tint);
+  border-radius: var(--radius-md);
+}
+
+/* Classroom desk next-presenter bar & keyboard focus highlight */
+.desk-next-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--tomorrow-tint);
+  box-shadow: inset 0 0 0 1px rgb(217 119 87 / 28%);
+}
+
+.desk-next-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.desk-next-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 34ch;
+}
+
+.desk-next-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: none;
+}
+
+.slides-sub-row.is-focused {
+  box-shadow: inset 0 0 0 1.5px var(--button-clay-bg), var(--pill-shadow);
+}
+
+.desk-kbd-hint {
+  margin: 4px 0 0;
+  text-align: center;
+}
+
+/* Slides upload progress meter */
+.slides-upload-progress {
+  display: grid;
+  gap: 6px;
+}
+
+.slides-upload-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.slides-upload-progress-head strong {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Admin passkey QR + short link layout */
+.desk-key-qr-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 4px 0;
+}
+
+.desk-key-qr-info {
+  display: grid;
+  gap: 4px;
+  text-align: left;
+}
+
+.desk-key-qr-info .desk-key-code {
+  margin: 0;
+  text-align: left;
+}
+
+/* Performance: skip offscreen layout/paint for long music & slides lists */
+.rows > li,
+.slides-sub-list > li {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 68px;
+}
+
 
 
