@@ -7,9 +7,9 @@
  * 若同時設定 BRIDGE_REMOTE_SETTINGS_URL 與 BRIDGE_REMOTE_SETTINGS_TOKEN，設定會優先
  * 讀寫 Cloudflare Worker 的 D1 內部 API（Render 免費方案重啟後仍能保留登入憑證）；
  * 遠端失敗時會節流警告並退回本地 SQLite/JSON 快取，寫入失敗不會中斷發送流程。
- * 例外：secondary_bot_enabled 的遠端讀取失敗會 fail-closed（丟錯），避免在無法確認
- * 開關狀態時誤發訊息；遠端寫入失敗的 key 會在同一 process 內以 pending 本地值優先，
- * 直到之後的遠端寫入成功為止。
+ * 例外：secondary_bot_enabled 與 secondary_bot_qr_restricted_until 的遠端讀取失敗會
+ * fail-closed（丟錯），避免在無法確認開關或 QR 限制冷卻狀態時誤動作；遠端寫入失敗
+ * 的 key 會在同一 process 內以 pending 本地值優先，直到之後的遠端寫入成功為止。
  */
 const fs = require('fs');
 const path = require('path');
@@ -32,6 +32,31 @@ const lastRemoteWarnAt = { read: 0, write: 0, local: 0 };
 // later remote write succeeds, so reads must not be overwritten by a stale
 // remote GET in the same process.
 const pendingLocalWrites = new Map();
+// Monotonic per-key sequence: a slow in-flight PUT/flush for a key must not
+// clear or overwrite a newer pending/local value started while it was awaiting.
+const settingWriteSeq = new Map();
+// 同 key 的遠端 PUT 必須依序執行：避免較舊的 flush/set 晚到而覆蓋較新寫入的遠端值
+// （即使本地 pending/seq 最後判定正確，遠端仍可能停在舊值）。
+const settingWriteQueues = new Map();
+
+function nextSettingWriteSeq(key) {
+  const next = (settingWriteSeq.get(String(key)) || 0) + 1;
+  settingWriteSeq.set(String(key), next);
+  return next;
+}
+
+function enqueueSettingWrite(key, task) {
+  const normalizedKey = String(key);
+  const previous = settingWriteQueues.get(normalizedKey) || Promise.resolve();
+  const run = previous.catch(() => {}).then(task);
+  const tail = run.catch(() => {});
+  settingWriteQueues.set(normalizedKey, tail);
+  const cleanup = () => {
+    if (settingWriteQueues.get(normalizedKey) === tail) settingWriteQueues.delete(normalizedKey);
+  };
+  tail.then(cleanup, cleanup);
+  return run;
+}
 
 function warnRemoteDisabled() {
   if (remoteDisabledWarned) return;
@@ -277,6 +302,15 @@ async function getSetting(key) {
         );
         throw new Error(`無法從遠端讀取 secondary_bot_enabled: ${detail}`);
       }
+      if (normalizedKey === 'secondary_bot_qr_restricted_until') {
+        // Fail closed: without the persisted cooldown timestamp a restart could
+        // bypass the QR identity-restriction backoff and hit LINE too early.
+        warnRemoteFailure(
+          'read',
+          `[SecondaryBot][config] 遠端設定讀取失敗，無法確認 QR 限制冷卻狀態 (secondary_bot_qr_restricted_until): ${detail}`
+        );
+        throw new Error(`無法從遠端讀取 secondary_bot_qr_restricted_until: ${detail}`);
+      }
       warnRemoteFailure(
         'read',
         `[SecondaryBot][config] 遠端設定讀取失敗，改用本地快取: ${detail}`
@@ -294,26 +328,88 @@ async function setSetting(key, value) {
     return;
   }
 
-  try {
-    await putRemoteSetting(key, value);
-    pendingLocalWrites.delete(normalizedKey);
-  } catch (err) {
-    pendingLocalWrites.set(normalizedKey, normalizedValue);
-    warnRemoteFailure(
-      'write',
-      `[SecondaryBot][config] 遠端設定寫入失敗，已暫存本地: ${remoteErrorMessage(err)}`
-    );
-  }
+  const seq = nextSettingWriteSeq(normalizedKey);
+  return enqueueSettingWrite(normalizedKey, async () => {
+    try {
+      await putRemoteSetting(key, value);
+      // Only the newest write may clear pending/update local: if a newer write for
+      // the same key was queued while this PUT was waiting, it runs after this one
+      // and owns the fresher value.
+      if (seq !== settingWriteSeq.get(normalizedKey)) return;
+      pendingLocalWrites.delete(normalizedKey);
+    } catch (err) {
+      if (seq !== settingWriteSeq.get(normalizedKey)) {
+        // Keep the newer pending/local value and just log the older failure.
+        warnRemoteFailure(
+          'write',
+          `[SecondaryBot][config] 遠端設定寫入失敗（已有較新寫入，保留較新值）: ${remoteErrorMessage(err)}`
+        );
+        return;
+      }
+      pendingLocalWrites.set(normalizedKey, normalizedValue);
+      warnRemoteFailure(
+        'write',
+        `[SecondaryBot][config] 遠端設定寫入失敗，已暫存本地: ${remoteErrorMessage(err)}`
+      );
+    }
 
-  try {
-    setLocalSetting(key, value);
-  } catch (err) {
-    // Local cache is best-effort in remote mode; never break the sender flow.
-    warnRemoteFailure(
-      'local',
-      `[SecondaryBot][config] 本地設定快取寫入失敗: ${remoteErrorMessage(err)}`
-    );
-  }
+    try {
+      setLocalSetting(key, value);
+    } catch (err) {
+      // Local cache is best-effort in remote mode; never break the sender flow.
+      warnRemoteFailure(
+        'local',
+        `[SecondaryBot][config] 本地設定快取寫入失敗: ${remoteErrorMessage(err)}`
+      );
+    }
+  });
 }
 
-module.exports = { getSetting, setSetting, getSqliteDb };
+function hasPendingSettingWrite(key) {
+  if (!remoteSettings) return false;
+  return pendingLocalWrites.has(String(key));
+}
+
+async function flushPendingSetting(key) {
+  const normalizedKey = String(key);
+  if (!remoteSettings || !pendingLocalWrites.has(normalizedKey)) return true;
+  return enqueueSettingWrite(normalizedKey, async () => {
+    // 依序執行後重新讀取最新 pending：期間若有較新 set 成功清除，這裡就不必再送舊值。
+    if (!pendingLocalWrites.has(normalizedKey)) return true;
+    const pendingValue = pendingLocalWrites.get(normalizedKey);
+    const seq = nextSettingWriteSeq(normalizedKey);
+    try {
+      await putRemoteSetting(normalizedKey, pendingValue);
+      // A newer write/flush for the same key started (or replaced/cleared the
+      // pending value) while this PUT was in flight: keep that newer state and
+      // report false so callers can flush the latest pending value again.
+      if (
+        seq !== settingWriteSeq.get(normalizedKey) ||
+        pendingLocalWrites.get(normalizedKey) !== pendingValue
+      ) {
+        return false;
+      }
+      pendingLocalWrites.delete(normalizedKey);
+      try {
+        // The pending value is now persisted remotely too; sync the local cache
+        // so a later local-only/fallback read cannot see a stale copy.
+        setLocalSetting(normalizedKey, pendingValue);
+      } catch (err) {
+        warnRemoteFailure(
+          'local',
+          `[SecondaryBot][config] 本地設定快取寫入失敗: ${remoteErrorMessage(err)}`
+        );
+      }
+      return true;
+    } catch (err) {
+      // Never log the pending value: it can be a LINE credential or session blob.
+      warnRemoteFailure(
+        'write',
+        `[SecondaryBot][config] 重送遠端設定失敗: ${remoteErrorMessage(err)}`
+      );
+      return false;
+    }
+  });
+}
+
+module.exports = { getSetting, setSetting, getSqliteDb, flushPendingSetting, hasPendingSettingWrite };

@@ -5,7 +5,7 @@
  * 支援手機瀏覽器掃碼登入、自動保存 Token，重啟或休眠喚醒自動重連。
  *
  * 反偵測強化版 (v2.0)：
- * - 統一裝置指紋 (DESKTOPMAC + MacBookPro18,1 + macOS 13.0.0)
+ * - 統一裝置指紋 (DESKTOPMAC + MacBookPro18,1 + MAC 13.0.0)
  * - 完整憑證持久化 (accessToken, refreshToken, cert, qrCert, expire, device)
  * - 自定義 fetch 注入一致的 User-Agent / x-line-application
  * - 隨機化行為模式 (keep-alive 抖動、發送前延遲、收回延遲、訊息變體)
@@ -16,7 +16,7 @@
  * - 請求時間抖動 + 網路延遲模擬 (log-normal 分佈)
  * - 風控錯誤碼學習機制 (記錄被封鎖模式，自動避開、換裝置、換 IP 提醒)
  */
-const { getSetting, setSetting } = require('./config');
+const { getSetting, setSetting, flushPendingSetting, hasPendingSettingWrite } = require('./config');
 const db = require('./db');
 const QRCode = require('qrcode');
 
@@ -28,11 +28,11 @@ const DEVICE_POOL = [
     id: 'macbook_pro_m3',
     device: 'DESKTOPMAC',
     modelName: 'MacBookPro18,1',
-    systemName: 'macOS',
+    systemName: 'MAC',
     systemVersion: '13.0.0',
     appVersion: '26.2.0',
-    userAgent: 'Line/26.2.0 CFNetwork/1408.0.4 Darwin/22.0.0',
-    lineApplication: 'DESKTOPMAC\t26.2.0\tMac\t13.0.0',
+    userAgent: 'Line/26.2.0',
+    lineApplication: 'DESKTOPMAC\t26.2.0\tMAC\t13.0.0',
     weight: 0.6, // 主力裝置權重較高
     lastUsed: 0,
     banScore: 0,
@@ -43,10 +43,10 @@ const DEVICE_POOL = [
     device: 'IOSIPAD',
     modelName: 'iPad13,6',
     systemName: 'iOS',
-    systemVersion: '16.6.1',
-    appVersion: '13.11.0',
-    userAgent: 'Line/13.11.0 CFNetwork/1408.0.4 Darwin/20.6.0',
-    lineApplication: 'IOSIPAD\t13.11.0\tiPadOS\t16.6.1',
+    systemVersion: '18.0',
+    appVersion: '26.7.2',
+    userAgent: 'Line/26.7.2',
+    lineApplication: 'IOSIPAD\t26.7.2\tiOS\t18.0',
     weight: 0.25,
     lastUsed: 0,
     banScore: 0,
@@ -56,11 +56,11 @@ const DEVICE_POOL = [
     id: 'android_tablet',
     device: 'ANDROIDSECONDARY',
     modelName: 'SM-X906B',
-    systemName: 'Android',
-    systemVersion: '13',
-    appVersion: '13.11.0',
-    userAgent: 'Line/13.11.0 (Linux; Android 13; SM-X906B Build/TP1A.220624.014)',
-    lineApplication: 'ANDROIDSECONDARY\t13.11.0\tAndroid\t13',
+    systemName: 'Android OS',
+    systemVersion: '16',
+    appVersion: '26.6.2',
+    userAgent: 'Line/26.6.2',
+    lineApplication: 'ANDROIDSECONDARY\t26.6.2\tAndroid OS\t16',
     weight: 0.15,
     lastUsed: 0,
     banScore: 0,
@@ -575,33 +575,259 @@ class DbSettingsStorage {
 const dbStorage = new DbSettingsStorage();
 
 // ============================================
+// AuthToken 同步 + 憑證/錯誤判斷工具
+// ============================================
+/**
+ * 監聽 linejs 的 `update:authtoken` 事件：
+ * - 立即同步 `base.authToken`（linejs 3.6.4 收到 x-line-next-access 時只 emit，不會自己更新）；
+ * - 將 persistToken 依事件順序排入私有佇列逐一執行，單次失敗不中斷後續事件。
+ * 回傳 { flush, detach }：flush 目前佇列、detach 移除 listener（不自動 flush）。
+ */
+function attachAuthTokenSync(base, persistToken) {
+  if (!base || typeof base.on !== 'function') {
+    return { flush: () => Promise.resolve(), detach: () => {} };
+  }
+
+  const persist = typeof persistToken === 'function' ? persistToken : async () => {};
+  let detached = false;
+  let chain = Promise.resolve();
+
+  const handler = (token) => {
+    if (detached) return;
+    if (typeof token !== 'string') return;
+    const trimmedToken = token.trim();
+    if (!trimmedToken) return;
+
+    base.authToken = trimmedToken;
+
+    chain = chain
+      .then(() => persist(trimmedToken))
+      .catch((err) => {
+        console.warn('[SecondaryBot] 自動持久化新的 AuthToken 失敗:', err?.message || String(err));
+      });
+  };
+
+  base.on('update:authtoken', handler);
+
+  return {
+    flush() {
+      return chain;
+    },
+    detach() {
+      if (detached) return;
+      detached = true;
+      if (typeof base.off === 'function') {
+        try {
+          base.off('update:authtoken', handler);
+        } catch {}
+      }
+    },
+  };
+}
+
+/**
+ * 合併 D1 `secondary_bot_token` JSON 與 linejs `secondary_bot_storage` 快照（純函式，不改輸入）。
+ * storage 是 linejs 最新寫入，refreshToken/cert/qrCert/expire 優先採用 storage。
+ */
+function mergeCredentialPayload(parsed, stored) {
+  const p = parsed && typeof parsed === 'object' ? parsed : {};
+  const s = stored && typeof stored === 'object' ? stored : {};
+
+  const trimString = (value) => (typeof value === 'string' ? value.trim() : '');
+  const pickString = (preferred, fallback) => trimString(preferred) || trimString(fallback) || '';
+  const pickFiniteNumber = (preferred, fallback) => {
+    if (typeof preferred === 'number' && Number.isFinite(preferred)) return preferred;
+    if (typeof fallback === 'number' && Number.isFinite(fallback)) return fallback;
+    return undefined;
+  };
+
+  return {
+    accessToken: trimString(p.accessToken),
+    refreshToken: pickString(s.refreshToken, p.refreshToken),
+    expire: pickFiniteNumber(s.expire, p.expire),
+    cert: pickString(s.cert, p.cert),
+    qrCert: pickString(s.qrCert, p.qrCert),
+    device: trimString(p.device) || undefined,
+    deviceProfileId: trimString(p.deviceProfileId) || undefined,
+  };
+}
+
+function collectErrorCodeTexts(error) {
+  if (typeof error === 'string') return [error];
+  if (!error || typeof error !== 'object') return [];
+  const texts = [];
+  if (typeof error.message === 'string') texts.push(error.message);
+  if (typeof error.code === 'string') texts.push(error.code);
+  if (error.data && typeof error.data.code === 'string') texts.push(error.data.code);
+  return texts;
+}
+
+function isCredentialRevokedError(error) {
+  const text = collectErrorCodeTexts(error).join('\n');
+  return /NOT_AUTHORIZED_DEVICE|V3_TOKEN_CLIENT_LOGGED_OUT/.test(text);
+}
+
+function isQrIdentityRestrictionError(error) {
+  const text = collectErrorCodeTexts(error).join('\n');
+  return /E2EE_GROUP_TOO_MANY_MEMBERS|本人確認が一時的にできません/.test(text);
+}
+
+function getQrRestrictionBackoffMinutes(failures) {
+  const count = (typeof failures === 'number' && Number.isInteger(failures) && failures > 0)
+    ? failures
+    : 1;
+  return Math.min(15 * Math.pow(2, count - 1), 120);
+}
+
+// ============================================
 // 完整憑證持久化 (accessToken, refreshToken, cert, qrCert, expire, device)
 // ============================================
-async function persistSecondaryBotCredentials(loggedClient, accessTokenOverride) {
-  if (!loggedClient) return;
-  const accessToken = accessTokenOverride || loggedClient.base?.authToken || loggedClient.authToken;
-  if (!accessToken) return;
+// 全域序列化佇列：多次 persist 不可交錯覆寫 D1 的 secondary_bot_token。
+let credentialPersistQueue = Promise.resolve();
 
-  const [refreshToken, expire, cert, qrCert] = await Promise.all([
-    dbStorage.get('refreshToken'),
-    dbStorage.get('expire'),
-    dbStorage.get('cert'),
-    dbStorage.get('qrCert'),
-  ]);
+// session epoch：每次 clearSecondaryBotSession（logout / revoked）遞增。
+// 舊 session 的 listener、persist 佇列、in-flight restore/QR 流程都不得再寫回憑證或復活登入狀態。
+let sessionEpoch = 0;
+// clearSecondaryBotSession 進行中：期間禁止新的 restore / QR / 操作把 session 復活。
+let sessionClearing = false;
+// QR flow 世代：每次真正啟動新的 QR 登入流程遞增，舊 flow 的 callback / then / catch 一律不得覆寫新 flow 狀態。
+let qrFlowSeq = 0;
 
-  const device = loggedClient.base?.device || currentDeviceProfile.device;
+/**
+ * 建立綁定特定 session epoch 的 storage 視圖，供 linejs 直接寫入 dbStorage 時使用。
+ * 讀取一律 delegate；寫入（set/delete/clear/migrate）在 epoch 已變更（logout/clear）後 no-op，
+ * 避免 in-flight 的 linejs refresh / QR 流程在清除後把憑證或快照寫回 D1。
+ */
+function createEpochScopedStorage(epochOrGetter, isCurrentFn) {
+  const getEpoch = typeof epochOrGetter === 'function' ? epochOrGetter : () => epochOrGetter;
+  const isCurrent = () => getEpoch() === sessionEpoch && (typeof isCurrentFn !== 'function' || isCurrentFn());
+  return {
+    async getAll() {
+      return dbStorage.getAll();
+    },
+    async get(key) {
+      return dbStorage.get(key);
+    },
+    async set(key, value) {
+      if (!isCurrent()) return;
+      return dbStorage.set(key, value);
+    },
+    async delete(key) {
+      if (!isCurrent()) return;
+      return dbStorage.delete(key);
+    },
+    async clear() {
+      if (!isCurrent()) return;
+      return dbStorage.clear();
+    },
+    async migrate(targetStorage) {
+      if (!isCurrent()) return;
+      return dbStorage.migrate(targetStorage);
+    },
+    withLock(fn) {
+      return dbStorage.withLock(fn);
+    },
+  };
+}
 
-  const payload = JSON.stringify({
-    accessToken: String(accessToken).trim(),
-    refreshToken: (typeof refreshToken === 'string' && refreshToken.trim()) ? refreshToken.trim() : '',
-    cert: cert || '',
-    qrCert: qrCert || '',
-    device,
-    deviceProfileId: currentDeviceProfile.id, // 記錄使用的裝置配置
-    ...(typeof expire === 'number' ? { expire } : {}),
+function getClientAuthEpoch(loggedClient) {
+  return loggedClient?.base?._authEpoch ?? loggedClient?._authEpoch;
+}
+
+// 除了 session epoch，QR client 另外綁定 flow 世代：舊 QR flow 晚到的 token 事件
+// 或 storage 寫入不得覆寫新 flow 的憑證。
+function isClientAuthCurrent(loggedClient) {
+  const base = loggedClient?.base || loggedClient;
+  if (!base) return true;
+  const epoch = getClientAuthEpoch(loggedClient);
+  if (typeof epoch === 'number' && epoch !== sessionEpoch) return false;
+  if (typeof base._isAuthCurrent === 'function') {
+    try {
+      if (!base._isAuthCurrent()) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isSettingWritePending(key) {
+  return typeof hasPendingSettingWrite === 'function' && hasPendingSettingWrite(key) === true;
+}
+
+/**
+ * 遠端寫入失敗（pending）時嘗試 flushPendingSetting 重送，最多 retries 次。
+ * 回傳 true 表示已無 pending（或無需 flush），false 表示最終仍 pending。
+ */
+async function tryFlushPendingSetting(key, retries = 1, delaysMs = []) {
+  if (!isSettingWritePending(key)) return true;
+  if (typeof flushPendingSetting !== 'function') return false;
+  for (let attempt = 0; attempt < retries; attempt += 1) {
+    if (attempt > 0) {
+      const delay = delaysMs[Math.min(attempt - 1, delaysMs.length - 1)] || 0;
+      if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+    try {
+      const ok = await flushPendingSetting(key);
+      if (ok === true || !isSettingWritePending(key)) return true;
+    } catch {}
+  }
+  return !isSettingWritePending(key);
+}
+
+function waitForCredentialPersistQueue() {
+  let tail;
+  const drain = async () => {
+    do {
+      tail = credentialPersistQueue;
+      await tail.catch(() => {});
+    } while (tail !== credentialPersistQueue);
+  };
+  return drain();
+}
+
+function persistSecondaryBotCredentials(loggedClient, accessTokenOverride) {
+  const run = credentialPersistQueue.then(async () => {
+    if (!loggedClient) return;
+
+    // session 已清除（logout / revoked）或 QR flow 已過期時，舊 client 不得再把憑證寫回 D1。
+    if (!isClientAuthCurrent(loggedClient)) return;
+
+    const overrideToken = typeof accessTokenOverride === 'string' ? accessTokenOverride.trim() : '';
+    const tokenSource = overrideToken || loggedClient.base?.authToken || loggedClient.authToken;
+    const accessToken = typeof tokenSource === 'string' ? tokenSource.trim() : '';
+    if (!accessToken) return;
+
+    const device = loggedClient.base?.device || loggedClient.device || currentDeviceProfile.device;
+    const snapshot = await dbStorage.getAll();
+
+    // await 期間可能剛好被 logout/clear 或新的 QR flow 取代：寫入前再檢查一次。
+    if (!isClientAuthCurrent(loggedClient)) return;
+
+    const creds = mergeCredentialPayload(
+      {
+        accessToken,
+        device,
+        deviceProfileId: currentDeviceProfile.id,
+      },
+      snapshot
+    );
+
+    const payload = JSON.stringify({
+      accessToken: creds.accessToken,
+      refreshToken: creds.refreshToken,
+      cert: creds.cert,
+      qrCert: creds.qrCert,
+      device: creds.device || currentDeviceProfile.device,
+      deviceProfileId: currentDeviceProfile.id, // 記錄使用的裝置配置
+      ...(typeof creds.expire === 'number' ? { expire: creds.expire } : {}),
+    });
+
+    await setSetting('secondary_bot_token', payload);
   });
 
-  await setSetting('secondary_bot_token', payload);
+  credentialPersistQueue = run.then(() => {}, () => {});
+  return run;
 }
 
 // ============================================
@@ -620,11 +846,12 @@ function createCustomFetch(deviceProfile) {
   };
 }
 
-// 建立 BaseClient / loginWithAuthToken 共用的選項（統一關閉 LEGY 加密傳輸）。
-function buildLineClientOptions(deviceProfile, customFetch) {
+// 建立 BaseClient（QR 登入與 Token 還原）共用的選項（統一關閉 LEGY 加密傳輸）。
+// storage 可傳入 createEpochScopedStorage(...) 以將 linejs 直接寫入綁定 session epoch。
+function buildLineClientOptions(deviceProfile, customFetch, storage = dbStorage) {
   return {
     device: deviceProfile.device,
-    storage: dbStorage,
+    storage,
     fetch: customFetch,
     // LINE 的 LEGY 加密閘道 (/enc) 會回空 404，導致登入後的 getProfile 失敗並丟失
     // token；改走一般 /S4（仍為 TLS）。見 evex-dev/linejs issue #280。
@@ -635,7 +862,14 @@ function buildLineClientOptions(deviceProfile, customFetch) {
 // ============================================
 // QR 登入建立 Client (統一裝置指紋 + 自定義 fetch)
 // ============================================
-async function createLineClientWithQr({ onReceiveQRUrl, onPincodeRequest }) {
+async function createLineClientWithQr({ onReceiveQRUrl, onPincodeRequest, epoch, flow, getEpoch, isFlowCurrent: flowCurrentFn }) {
+  // QR flow 開始時的 session epoch（呼叫端傳入 loginEpoch；未傳時取當下 epoch），
+  // 必須在建立 BaseClient 前取得，供 scoped storage 與 listener 綁定。
+  // epoch 可透過 getEpoch 動態取得（QR 成功取代舊 session 時會遞增 session epoch 並重新綁定）。
+  const loginEpoch = typeof epoch === 'number' ? epoch : sessionEpoch;
+  const epochGetter = typeof getEpoch === 'function' ? getEpoch : () => loginEpoch;
+  const loginFlow = typeof flow === 'number' ? flow : null;
+
   const [{ Client }, { BaseClient }] = await Promise.all([
     import('@evex-dev/linejs'),
     import('@evex-dev/linejs/base')
@@ -643,21 +877,23 @@ async function createLineClientWithQr({ onReceiveQRUrl, onPincodeRequest }) {
 
   const deviceProfile = getCurrentDeviceProfile();
   const customFetch = createCustomFetch(deviceProfile);
-  const base = new BaseClient(buildLineClientOptions(deviceProfile, customFetch));
+  const isFlowCurrent = typeof flowCurrentFn === 'function'
+    ? flowCurrentFn
+    : () => epochGetter() === sessionEpoch && (loginFlow === null || loginFlow === qrFlowSeq);
+  const base = new BaseClient(buildLineClientOptions(
+    deviceProfile,
+    customFetch,
+    createEpochScopedStorage(epochGetter, isFlowCurrent)
+  ));
 
-  // 提早落盤：qrCodeLoginV2ForSecure 成功後即保存 access token，
-  // 即使後續 ready()/getProfile 失敗，仍可用已存 token 重新登入。
-  // 每次 update:authtoken（含 x-line-next-access 更新）都依序落盤，最後一筆為最新。
-  let earlyPersistChain = Promise.resolve();
-  const earlyPersist = (token) => {
-    if (typeof token !== 'string' || !token.trim()) return;
-    earlyPersistChain = earlyPersistChain
-      .then(() => persistSecondaryBotCredentials(base, token))
-      .catch((e) => {
-        console.warn('[SecondaryBot] 提早持久化 QR 登入 Token 失敗:', e.message);
-      });
-  };
-  base.on('update:authtoken', earlyPersist);
+  // 綁定 QR 流程開始時的 session epoch 與 flow 世代：先設定 _authEpoch/_isAuthCurrent，
+  // attachClientPersistence 看到已是 number 就不會覆寫成當下 sessionEpoch。
+  base._authEpoch = loginEpoch;
+  base._isAuthCurrent = isFlowCurrent;
+  // 必須在 withQrCode 之前掛上：withQrCode 與後續 /S4 回應的 x-line-next-access
+  // 都會 emit update:authtoken，靠 listener 立即同步 base.authToken 並依序落盤。
+  // listener 終生保留，不 detach。
+  attachClientPersistence(base);
 
   // 覆寫 QR 登入裝置識別字串
   const origQrLogin = base.loginProcess.qrCodeLoginV2ForSecure.bind(base.loginProcess);
@@ -676,35 +912,56 @@ async function createLineClientWithQr({ onReceiveQRUrl, onPincodeRequest }) {
     await base.loginProcess.ready();
   } catch (err) {
     // 等落盤完成再回報失敗，避免呼叫端立刻讀到舊的 token。
-    await earlyPersistChain;
+    await base._authTokenSync?.flush?.().catch(() => {});
     throw err;
-  } finally {
-    base.off('update:authtoken', earlyPersist);
   }
-  await earlyPersistChain;
+  await base._authTokenSync?.flush?.().catch(() => {});
   return new Client(base);
 }
 
-// ============================================
-// Token 登入同樣使用自定義 fetch + 當前裝置配置
-// ============================================
-async function loginWithSavedToken(savedToken, deviceProfile) {
-  const { loginWithAuthToken } = await import('@evex-dev/linejs');
-  const customFetch = createCustomFetch(deviceProfile);
-  return loginWithAuthToken(savedToken.trim(), buildLineClientOptions(deviceProfile, customFetch));
+function attachClientPersistence(clientOrBase) {
+  if (!clientOrBase) return null;
+  const base = clientOrBase.base || clientOrBase;
+  if (!base) return null;
+  // 同一 base 已有同步 listener 時直接沿用，避免重複註冊。
+  if (base._authTokenSync) return base._authTokenSync;
+
+  // 綁定目前的 session epoch：之後 clearSecondaryBotSession 會遞增 sessionEpoch，
+  // 這個 listener 就不得再把 token 寫回（logout 後不可被 in-flight 事件還原）。
+  // 呼叫端若已先綁定特定 epoch（例如 restore 的 startEpoch / QR 的 loginEpoch）則保留。
+  if (typeof base._authEpoch !== 'number') base._authEpoch = sessionEpoch;
+
+  const handle = attachAuthTokenSync(base, (token) => {
+    if (!isClientAuthCurrent(base)) return Promise.resolve();
+    const persistTask = persistSecondaryBotCredentials(clientOrBase, token);
+    persistTask.then(
+      () => {
+        if (isClientAuthCurrent(base)) {
+          console.log('[SecondaryBot] 已自動同步並持久化新的 AuthToken');
+        }
+      },
+      () => {
+        // 失敗已由 attachAuthTokenSync 的佇列統一 console.warn。
+      }
+    );
+    return persistTask;
+  });
+  base._authTokenSync = handle;
+  return handle;
 }
 
-function attachClientPersistence(loggedClient) {
-  if (!loggedClient || !loggedClient.base || loggedClient._persistenceAttached) return;
-  loggedClient._persistenceAttached = true;
-  loggedClient.base.on('update:authtoken', async () => {
+async function discardAuthTokenSync(base) {
+  if (!base) return;
+  const sync = base._authTokenSync;
+  if (sync) {
     try {
-      await persistSecondaryBotCredentials(loggedClient);
-      console.log('[SecondaryBot] 已自動更新並持久化新的 AuthToken / RefreshToken');
-    } catch (e) {
-      console.warn('[SecondaryBot] 持久化更新後的 Token 失敗:', e.message);
-    }
-  });
+      sync.detach?.();
+    } catch {}
+    try {
+      await sync.flush?.().catch?.(() => {});
+    } catch {}
+  }
+  base._authTokenSync = null;
 }
 
 async function refreshSecondaryBotTokenIfNeeded(loggedClient, options = {}) {
@@ -717,8 +974,16 @@ async function refreshSecondaryBotTokenIfNeeded(loggedClient, options = {}) {
   const needsRefresh = options.force === true || (typeof expire === 'number' && expire - nowSec <= TOKEN_REFRESH_MARGIN_SEC);
   if (!needsRefresh) return false;
 
+  // session 已清除（或 QR flow 已過期）時不可再用舊 client 續期或寫回憑證。
+  if (!isClientAuthCurrent(loggedClient)) return false;
+
   await loggedClient.base.auth.tryRefreshToken();
+
+  if (!isClientAuthCurrent(loggedClient)) return false;
+
   await persistSecondaryBotCredentials(loggedClient);
+
+  if (!isClientAuthCurrent(loggedClient)) return false;
   return true;
 }
 
@@ -728,10 +993,13 @@ function getNextKeepAliveInterval() {
 
 function startKeepAliveTimer() {
   if (keepAliveTimer) return;
+  keepAliveActive = true;
   const scheduleNext = () => {
+    if (!keepAliveActive) return;
     const interval = getNextKeepAliveInterval();
-    keepAliveTimer = setTimeout(async () => {
+    const timer = setTimeout(async () => {
       try {
+        if (!keepAliveActive) return;
         if (isLoggingIn) return;
         if (client && qrStatus.status === 'logged_in') {
           await refreshSecondaryBotTokenIfNeeded(client).catch(async (err) => {
@@ -747,9 +1015,14 @@ function startKeepAliveTimer() {
       } catch (e) {
         console.warn('[SecondaryBot] 背景保活檢查異常:', e.message);
       } finally {
-        scheduleNext();
+        // stop 之後不可再排下一次；若期間已被新的 keepalive 取代也不可重複排程。
+        if (keepAliveActive && keepAliveTimer === timer) {
+          keepAliveTimer = null;
+          scheduleNext();
+        }
       }
     }, interval);
+    keepAliveTimer = timer;
     if (typeof keepAliveTimer.unref === 'function') {
       keepAliveTimer.unref();
     }
@@ -758,6 +1031,7 @@ function startKeepAliveTimer() {
 }
 
 function stopKeepAliveTimer() {
+  keepAliveActive = false;
   if (keepAliveTimer) {
     clearTimeout(keepAliveTimer);
     keepAliveTimer = null;
@@ -767,13 +1041,24 @@ function stopKeepAliveTimer() {
 let initPromise = null;
 
 async function initSecondaryBot(options = {}) {
-  if (initPromise && !options.forceReconnect) return initPromise;
+  // QR 登入流程進行中（含同 tick 剛啟動、尚未進入 await 的 QR 請求）或 session 清除
+  // （logout/revoked）進行中：不可啟動 restore 或同時以舊 token 還原、復活登入狀態。
+  if (isLoggingIn || qrStartPending || sessionClearing) return;
+  // 併發保護：已有 restore 在進行時直接共用同一個 Promise（即使 forceReconnect）。
+  if (initPromise) return initPromise;
   if (!options.forceReconnect && Date.now() < initCooldownUntil) {
     return;
   }
-  initPromise = (async () => {
+
+  let runPromise;
+  runPromise = (async () => {
+    // 本次 restore 所屬的 session；期間若 logout/clear 遞增 sessionEpoch，本次結果全部作廢。
+    const startEpoch = sessionEpoch;
+    await Promise.resolve();
+    let activeBase = null;
     try {
       const savedToken = (await getSetting('secondary_bot_token')) || process.env.SECONDARY_BOT_TOKEN;
+      if (sessionClearing || startEpoch !== sessionEpoch) return;
       if (!savedToken || !savedToken.trim()) {
         console.log('[SecondaryBot] 尚未設定副機器人 Token，處於待掃碼狀態');
         return;
@@ -786,6 +1071,9 @@ async function initSecondaryBot(options = {}) {
       } catch {
         parsed = { accessToken: savedToken.trim(), device: 'DESKTOPMAC' };
       }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        parsed = { accessToken: typeof savedToken === 'string' ? savedToken.trim() : '', device: 'DESKTOPMAC' };
+      }
 
       // 還原裝置配置
       const deviceProfileId = parsed.deviceProfileId;
@@ -796,26 +1084,132 @@ async function initSecondaryBot(options = {}) {
       currentDeviceIndex = DEVICE_POOL.indexOf(deviceProfile);
       currentDeviceProfile = deviceProfile;
 
-      // 還原 cert/qrCert/refreshToken/expire 到 dbStorage
-      if (parsed.cert) await dbStorage.set('cert', parsed.cert);
-      if (parsed.qrCert) await dbStorage.set('qrCert', parsed.qrCert);
-      if (parsed.refreshToken) await dbStorage.set('refreshToken', parsed.refreshToken);
-      if (parsed.expire) await dbStorage.set('expire', parsed.expire);
+      // 合併 D1 token blob 與 linejs storage 快照（storage 為最新寫入來源）
+      const snapshot = await dbStorage.getAll();
+      // await 期間若已 logout/clear，不可再寫回任何憑證。
+      if (sessionClearing || startEpoch !== sessionEpoch) return;
+      const creds = mergeCredentialPayload(parsed, snapshot);
 
-      const activeDeviceProfile = { ...currentDeviceProfile, device: parsed.device || currentDeviceProfile.device };
-      client = await loginWithSavedToken(parsed.accessToken, activeDeviceProfile);
-      attachClientPersistence(client);
+      // 把合併後仍有效的憑證寫回 dbStorage，供 linejs 還原流程使用
+      if (creds.refreshToken) await dbStorage.set('refreshToken', creds.refreshToken);
+      if (typeof creds.expire === 'number') await dbStorage.set('expire', creds.expire);
+      if (creds.cert) await dbStorage.set('cert', creds.cert);
+      if (creds.qrCert) await dbStorage.set('qrCert', creds.qrCert);
+      if (sessionClearing || startEpoch !== sessionEpoch) return;
 
-      try {
-        await refreshSecondaryBotTokenIfNeeded(client);
-        currentProfile = await client.getMyProfile();
-      } catch (profileErr) {
-        const refreshed = await refreshSecondaryBotTokenIfNeeded(client, { force: true }).catch(() => false);
-        if (!refreshed) throw profileErr;
-        currentProfile = await client.getMyProfile();
+      const activeDeviceProfile = { ...currentDeviceProfile, device: creds.device || currentDeviceProfile.device };
+
+      const { BaseClient } = await import('@evex-dev/linejs/base');
+      // 建立 BaseClient 前最後確認：期間若已開始 clear/logout，不建立連線、不改狀態。
+      if (sessionClearing || startEpoch !== sessionEpoch) return;
+      const createRestoreBase = () => {
+        const isRestoreCurrent = () => startEpoch === sessionEpoch;
+        const base = new BaseClient(buildLineClientOptions(
+          activeDeviceProfile,
+          createCustomFetch(activeDeviceProfile),
+          createEpochScopedStorage(startEpoch, isRestoreCurrent)
+        ));
+        // 先綁定本次 restore 開始時的 session epoch：期間 logout 後 listener/persist 一律失效，
+        // 且 linejs 直接寫入 storage 也會被 scoped storage 擋下。
+        base._authEpoch = startEpoch;
+        base._isAuthCurrent = isRestoreCurrent;
+        attachClientPersistence(base);
+        return base;
+      };
+
+      let restoredClient = null;
+      let attempt1Error = null;
+      let attempt2Error = null;
+      let refreshedAccessToken = '';
+
+      // 嘗試 1：storage 有 refreshToken 時先續期（官方 issue #187 建議），任何錯誤都 fallback。
+      if (creds.refreshToken) {
+        let base = null;
+        try {
+          base = createRestoreBase();
+          activeBase = base;
+          await base.auth.tryRefreshToken();
+          // 即使後續 ready() 失敗，也要保留這次續期取得的新 accessToken 給嘗試 2。
+          refreshedAccessToken = base.authToken || '';
+          await base.loginProcess.ready();
+          await base._authTokenSync?.flush?.().catch(() => {});
+          await persistSecondaryBotCredentials(base, base.authToken);
+          const { Client } = await import('@evex-dev/linejs');
+          restoredClient = new Client(base);
+        } catch (attemptErr) {
+          attempt1Error = attemptErr;
+          console.warn('[SecondaryBot] 使用 refreshToken 自動還原失敗，改用 accessToken 嘗試:', attemptErr?.message || String(attemptErr));
+          await discardAuthTokenSync(base);
+          if (activeBase === base) activeBase = null;
+        }
       }
 
-      await persistSecondaryBotCredentials(client);
+      // 嘗試 2：重新讀取最新 storage，以最新 accessToken（優先使用嘗試 1 續期取得者）還原。
+      if (!restoredClient) {
+        if (sessionClearing || startEpoch !== sessionEpoch) return;
+        const latestSnapshot = await dbStorage.getAll();
+        if (sessionClearing || startEpoch !== sessionEpoch) return;
+        const attempt2Creds = mergeCredentialPayload(
+          { ...parsed, accessToken: refreshedAccessToken || parsed.accessToken },
+          latestSnapshot
+        );
+        // 把合併後仍有效的憑證寫回 dbStorage（storage 優先），供 linejs 還原流程使用。
+        if (attempt2Creds.refreshToken) await dbStorage.set('refreshToken', attempt2Creds.refreshToken);
+        if (typeof attempt2Creds.expire === 'number') await dbStorage.set('expire', attempt2Creds.expire);
+        if (attempt2Creds.cert) await dbStorage.set('cert', attempt2Creds.cert);
+        if (attempt2Creds.qrCert) await dbStorage.set('qrCert', attempt2Creds.qrCert);
+        if (sessionClearing || startEpoch !== sessionEpoch) return;
+
+        if (attempt2Creds.accessToken) {
+          let base = null;
+          try {
+            base = createRestoreBase();
+            activeBase = base;
+            base.authToken = attempt2Creds.accessToken;
+            await base.loginProcess.ready();
+            await base._authTokenSync?.flush?.().catch(() => {});
+            await persistSecondaryBotCredentials(base, base.authToken);
+            const { Client } = await import('@evex-dev/linejs');
+            restoredClient = new Client(base);
+          } catch (attemptErr) {
+            attempt2Error = attemptErr;
+            console.warn('[SecondaryBot] 使用 accessToken 自動還原失敗:', attemptErr?.message || String(attemptErr));
+            await discardAuthTokenSync(base);
+            if (activeBase === base) activeBase = null;
+          }
+        }
+      }
+
+      if (!restoredClient) {
+        const attemptErrors = [attempt1Error, attempt2Error].filter(Boolean);
+        const finalError = attemptErrors.find((e) => isCredentialRevokedError(e))
+          || attempt2Error
+          || attempt1Error
+          || new Error('副帳號憑證無法還原，請重新掃碼登入');
+        throw finalError;
+      }
+
+      // 建立 restoredClient 期間若 session 已被清除（logout/revoked），不可復活登入狀態。
+      if (sessionClearing || startEpoch !== sessionEpoch) {
+        await discardAuthTokenSync(restoredClient.base);
+        return;
+      }
+
+      client = restoredClient;
+      attachClientPersistence(client);
+      // ready() 已設定 base.profile，優先沿用避免多打一次 request。
+      const restoredProfile = client.base?.profile || await client.getMyProfile();
+      // await 期間若 logout/clear，client 已被清為 null，不可再設定 profile/狀態。
+      if (sessionClearing || startEpoch !== sessionEpoch) {
+        await discardAuthTokenSync(restoredClient.base);
+        return;
+      }
+      currentProfile = restoredProfile;
+      await persistSecondaryBotCredentials(client, client.authToken);
+      if (sessionClearing || startEpoch !== sessionEpoch) {
+        await discardAuthTokenSync(restoredClient.base);
+        return;
+      }
       initCooldownUntil = 0;
       consecutiveQrFailures = 0;
       qrStatus = {
@@ -827,36 +1221,49 @@ async function initSecondaryBot(options = {}) {
         updatedAt: new Date().toISOString(),
       };
       startKeepAliveTimer();
-      console.log(`[SecondaryBot] 自動登入成功！副帳號: ${currentProfile.displayName} (MID: ${currentProfile.mid}) 裝置: ${currentDeviceProfile.id}`);
+      console.log(`[SecondaryBot] 自動登入成功！副帳號: ${currentProfile?.displayName || '未知'} (MID: ${currentProfile?.mid}) 裝置: ${currentDeviceProfile.id}`);
       recordDeviceSuccess();
     } catch (err) {
-      const errMsg = err.message || String(err);
+      // 清除 session 後才失敗的 restore：logout 已處理狀態，這裡只收尾，不可覆寫 qrStatus。
+      if (sessionClearing || startEpoch !== sessionEpoch) {
+        if (activeBase) {
+          await discardAuthTokenSync(activeBase);
+          activeBase = null;
+        }
+        return;
+      }
+      const errMsg = err?.message || String(err);
       console.warn('[SecondaryBot] Token 登入失效或過期，請重新掃碼登入:', errMsg);
       riskLearner.analyzeError(err, { phase: 'token_login' });
-      if (/NOT_AUTHORIZED_DEVICE|V3_TOKEN_CLIENT_LOGGED_OUT/i.test(errMsg)) {
-        await setSetting('secondary_bot_token', '').catch(() => {});
-        await dbStorage.clear().catch(() => {});
+      if (activeBase) {
+        await discardAuthTokenSync(activeBase);
+        activeBase = null;
+      }
+      client = null;
+      currentProfile = null;
+      qrStatus.status = 'idle';
+      qrStatus.error = errMsg;
+      qrStatus.updatedAt = new Date().toISOString();
+      if (isCredentialRevokedError(err)) {
+        await clearSecondaryBotSession({ error: errMsg });
         console.log('[SecondaryBot] 已自動清除失效的登出狀態 Token，避免重複請求');
       } else if (/403|Forbidden/i.test(errMsg)) {
         initCooldownUntil = Date.now() + 5 * 60 * 1000;
       } else {
         initCooldownUntil = Date.now() + 60 * 1000;
       }
-      client = null;
-      currentProfile = null;
-      qrStatus.status = 'idle';
-      qrStatus.error = errMsg;
     } finally {
-      initPromise = null;
+      if (initPromise === runPromise) initPromise = null;
     }
   })();
-  return initPromise;
+  initPromise = runPromise;
+  return runPromise;
 }
 
 async function checkSecondaryBotStatus() {
-  if (qrStatus.status !== 'logged_in' && !isLoggingIn) {
+  if (!sessionClearing && qrStatus.status !== 'logged_in' && !isLoggingIn && !qrStartPending && !client) {
     const savedToken = await getSetting('secondary_bot_token');
-    if (savedToken && savedToken.trim()) {
+    if (!sessionClearing && savedToken && savedToken.trim()) {
       await initSecondaryBot();
     }
   }
@@ -874,16 +1281,150 @@ async function checkSecondaryBotStatus() {
   };
 }
 
+// QR 身分驗證限制冷卻（LINE 風控時持久化，重啟後仍生效）
+let qrRestrictionLoadPromise = null;
+const QR_RESTRICTION_MAX_LOOKAHEAD_MS = 24 * 60 * 60 * 1000; // 惡意/錯誤時鐘值最多接受 24 小時冷卻
+
+// 限制冷卻時間必須是 > 0 的 finite number，且不得超過現在 + 24 小時；其餘一律視為 0（無冷卻）。
+function clampQrRestrictionUntil(until) {
+  if (typeof until !== 'number' || !Number.isFinite(until) || until <= 0) return 0;
+  return Math.min(until, Date.now() + QR_RESTRICTION_MAX_LOOKAHEAD_MS);
+}
+
+async function ensureQrRestrictionLoaded() {
+  if (qrRestrictionLoaded) return qrRestrictionUntil;
+  if (!qrRestrictionLoadPromise) {
+    qrRestrictionLoadPromise = (async () => {
+      try {
+        const raw = await getSetting('secondary_bot_qr_restricted_until');
+        if (raw === null || raw === undefined) {
+          // 尚未設定（或本地模式）：視為無冷卻，但不永久快取，下次重新讀取。
+          qrRestrictionUntil = 0;
+          qrRestrictionLoaded = false;
+        } else {
+          // 讀取成功（字串含 '' / '0' 代表無冷卻）：正常解析並標記已載入。
+          const parsed = Number(raw);
+          qrRestrictionUntil = clampQrRestrictionUntil(parsed);
+          qrRestrictionLoaded = true;
+        }
+      } catch {
+        // 遠端讀取失敗（fail-closed）：先套 60 秒 fail-safe 冷卻，不標記已載入，下次重試。
+        qrRestrictionUntil = Math.max(qrRestrictionUntil, Date.now() + 60 * 1000);
+        qrRestrictionLoaded = false;
+        console.warn('[SecondaryBot] 無法讀取 QR 限制冷卻狀態，先暫停掃碼 60 秒（fail-safe）');
+      } finally {
+        qrRestrictionLoadPromise = null;
+      }
+      return qrRestrictionUntil;
+    })();
+  }
+  return qrRestrictionLoadPromise;
+}
+
+/**
+ * 同步更新 in-memory 冷卻狀態，並回傳背景持久化 Promise（永不 reject）。
+ * 呼叫端在 request 路徑用 `void setQrRestrictionUntil(...)` 觸發，不可 await，
+ * 避免遠端 PUT / pending flush 阻塞 /login-qr 或 QR 成功回應。
+ */
+function setQrRestrictionUntil(until) {
+  qrRestrictionUntil = clampQrRestrictionUntil(until);
+  qrRestrictionLoaded = true;
+  const persistedValue = qrRestrictionUntil > 0 ? String(qrRestrictionUntil) : '';
+  return (async () => {
+    try {
+      await setSetting('secondary_bot_qr_restricted_until', persistedValue);
+      // 遠端寫入失敗時會留在 pending，重試 flush 最多 2 次（中間間隔 200ms）。
+      const flushed = await tryFlushPendingSetting('secondary_bot_qr_restricted_until', 2, [200]);
+      if (!flushed && isSettingWritePending('secondary_bot_qr_restricted_until')) {
+        console.warn('[SecondaryBot] QR 限制冷卻時間尚未同步至遠端（將於下次寫入重試）');
+      }
+    } catch (e) {
+      console.warn('[SecondaryBot] 寫入 QR 限制冷卻時間失敗:', e?.message || String(e));
+    }
+  })();
+}
+
 // ============================================
-// QR 登入：更嚴格節流 + 指數退避 + 風控學習
+// QR 登入：更嚴格節流 + 身分驗證限制冷卻 + 風控學習
 // ============================================
 async function startSecondaryBotQrLogin(force = false) {
+  // session 清除進行中：不設 isLoggingIn、不呼叫 LINE、不排 QR。
+  if (sessionClearing) {
+    return { status: 'error', error: '副帳號正在登出中，請稍後再試。' };
+  }
+  // 同 tick 併發保護：第一個呼叫在任何 await 之前就同步設旗標，
+  // 避免同 tick 的 initSecondaryBot 或第二個 QR 請求誤判狀態。
+  if (qrStartPending) {
+    return {
+      status: qrStatus.status,
+      url: qrStatus.url,
+      qrDataUrl: qrStatus.qrDataUrl,
+      pin: qrStatus.pin,
+    };
+  }
+  qrStartPending = true;
+  try {
+    return await startSecondaryBotQrLoginInner(force);
+  } finally {
+    qrStartPending = false;
+  }
+}
+
+async function startSecondaryBotQrLoginInner(force = false) {
+  // 本次 QR 請求所屬的 session；流程期間若 logout/clear 遞增 sessionEpoch，結果一律作廢。
+  const requestEpoch = sessionEpoch;
+  const staleRequestResponse = () => ({
+    status: qrStatus.status,
+    url: qrStatus.url,
+    qrDataUrl: qrStatus.qrDataUrl,
+    pin: qrStatus.pin,
+  });
+
+  // 若背景 restore 正在進行，先等它結束，避免同時建立兩個登入 client。
+  if (initPromise) {
+    await initPromise.catch(() => {});
+    if (requestEpoch !== sessionEpoch) return staleRequestResponse();
+    if (qrStatus.status === 'logged_in' && !force) {
+      return {
+        status: 'logged_in',
+        user: currentProfile ? { displayName: currentProfile.displayName, mid: currentProfile.mid } : null,
+      };
+    }
+  }
+
   if (qrStatus.status === 'logged_in' && !force) {
     return {
       status: 'logged_in',
       user: currentProfile ? { displayName: currentProfile.displayName, mid: currentProfile.mid } : null,
     };
   }
+
+  const checkQrRestrictionCooldown = () => {
+    if (Date.now() >= qrRestrictionUntil) return null;
+    const remainingMs = qrRestrictionUntil - Date.now();
+    const minutes = Math.max(1, Math.ceil(remainingMs / 60000));
+    const error = `LINE 暫時限制了條碼身分驗證，請靜候 ${minutes} 分鐘後再重新掃碼。`;
+    // 已登入狀態不可被冷卻查詢翻成 error；只回傳錯誤訊息，不改 qrStatus。
+    if (qrStatus.status !== 'logged_in') {
+      qrStatus.status = 'error';
+      qrStatus.error = error;
+      qrStatus.url = null;
+      qrStatus.qrDataUrl = null;
+      qrStatus.pin = null;
+      qrStatus.updatedAt = new Date().toISOString();
+    }
+    return { status: 'error', error };
+  };
+
+  // 先看 in-memory 冷卻：已知冷卻或 fail-safe 期間直接回錯誤，不重複遠端 GET。
+  const cachedCooldown = checkQrRestrictionCooldown();
+  if (cachedCooldown) return cachedCooldown;
+
+  // LINE 條碼身分驗證限制冷卻：無論 force 都必須擋下，不可再呼叫 LINE。
+  await ensureQrRestrictionLoaded();
+  if (requestEpoch !== sessionEpoch) return staleRequestResponse();
+  const loadedCooldown = checkQrRestrictionCooldown();
+  if (loadedCooldown) return loadedCooldown;
 
   const now = Date.now();
   const lastUpdate = qrStatus.updatedAt ? new Date(qrStatus.updatedAt).getTime() : 0;
@@ -912,20 +1453,14 @@ async function startSecondaryBotQrLogin(force = false) {
     };
   }
 
-  // 連續失敗指數退避檢查
-  if (consecutiveQrFailures >= MAX_QR_FAILURES) {
-    const backoffMinutes = Math.min(15 * Math.pow(2, consecutiveQrFailures - MAX_QR_FAILURES), 120);
-    const backoffUntil = (lastQrStartAt || 0) + backoffMinutes * 60 * 1000;
-    if (now < backoffUntil) {
-      qrStatus.error = `LINE 限制條碼驗證，請等待 ${Math.ceil((backoffUntil - now) / 60000)} 分鐘後再試。`;
-      qrStatus.status = 'error';
-      qrStatus.updatedAt = new Date().toISOString();
-      return {
-        status: 'error',
-        error: qrStatus.error,
-      };
-    }
-  }
+  // 已登入 client 的 QR 狀態快照（在改變 qrStatus 前）：force QR 失敗時維持 logged_in，
+  // 避免已可用的 client 被一次失敗的 QR 流程打成 offline。
+  const previousLoggedInQr = qrStatus.status === 'logged_in' ? { ...qrStatus } : null;
+
+  // 通過所有前置檢查、真正啟動新的 QR flow 前：遞增 flow 世代並綁定 session epoch。
+  const loginFlow = ++qrFlowSeq;
+  let loginEpoch = sessionEpoch;
+  const isCurrentFlow = () => loginEpoch === sessionEpoch && loginFlow === qrFlowSeq;
 
   // 嘗試輪換裝置配置 (QR 登入時)
   if (consecutiveQrFailures > 0) {
@@ -946,10 +1481,17 @@ async function startSecondaryBotQrLogin(force = false) {
     const qrReceivedPromise = new Promise(resolve => { resolveQr = resolve; });
 
     createLineClientWithQr({
+      epoch: loginEpoch,
+      flow: loginFlow,
+      getEpoch: () => loginEpoch,
+      isFlowCurrent: isCurrentFlow,
       onReceiveQRUrl: async (url) => {
         try {
+          if (!isCurrentFlow()) return;
           qrStatus.url = url;
-          qrStatus.qrDataUrl = await QRCode.toDataURL(url, { width: 260, margin: 1 });
+          const qrDataUrl = await QRCode.toDataURL(url, { width: 260, margin: 1 });
+          if (!isCurrentFlow()) return;
+          qrStatus.qrDataUrl = qrDataUrl;
           qrStatus.status = 'waiting_scan';
           qrStatus.updatedAt = new Date().toISOString();
           console.log('[SecondaryBot] 新 QR Code 已生成，等待手機 LINE 掃描...');
@@ -959,20 +1501,68 @@ async function startSecondaryBotQrLogin(force = false) {
         }
       },
       onPincodeRequest: (pin) => {
+        if (!isCurrentFlow()) return;
         qrStatus.pin = pin;
         qrStatus.status = 'waiting_pin';
         qrStatus.updatedAt = new Date().toISOString();
         console.log(`[SecondaryBot] 請在手機 LINE 填入驗證碼: [ ${pin} ]`);
       },
     }).then(async (loggedClient) => {
-      client = loggedClient;
-      isLoggingIn = false;
-      attachClientPersistence(client);
-      currentProfile = await client.getMyProfile().catch(() => null);
+      // QR flow 已失效（logout/clear 或已有更新 flow）：只收尾這次連線，不可復活或覆寫新狀態。
+      const abandonStaleLogin = async () => {
+        await discardAuthTokenSync(loggedClient.base);
+        if (resolveQr) resolveQr({ ...qrStatus });
+      };
 
-      await persistSecondaryBotCredentials(client);
-      initCooldownUntil = 0;
+      if (!isCurrentFlow()) {
+        await abandonStaleLogin();
+        return;
+      }
+      // 已有其他已登入 client（例如登入後 force 重新掃碼）：提交新 QR session 前先遞增
+      // session epoch、把新 client 重新綁到新 epoch，並停用舊 client 的 listener。
+      // 舊 session 晚到的 refresh / token 事件 / storage 寫入都必須失效，不可覆寫新 session 的憑證。
+      const previousClient = client;
+      if (previousClient && previousClient !== loggedClient) {
+        sessionEpoch += 1;
+        loginEpoch = sessionEpoch;
+        if (loggedClient.base) loggedClient.base._authEpoch = loginEpoch;
+        const previousBase = previousClient.base || previousClient;
+        const newBase = loggedClient.base || loggedClient;
+        if (previousBase && previousBase !== newBase) {
+          void discardAuthTokenSync(previousBase);
+        }
+      }
+      attachClientPersistence(loggedClient);
       consecutiveQrFailures = 0;
+      // QR 已成功：背景清除限制冷卻（不阻塞登入成功流程）。
+      void setQrRestrictionUntil(0);
+      if (!isCurrentFlow()) {
+        await abandonStaleLogin();
+        return;
+      }
+      const profile = loggedClient.base?.profile || await loggedClient.getMyProfile().catch((profileErr) => {
+        console.warn('[SecondaryBot] 取得個人資料失敗:', profileErr?.message || String(profileErr));
+        return null;
+      });
+      if (!isCurrentFlow()) {
+        await abandonStaleLogin();
+        return;
+      }
+
+      try {
+        await persistSecondaryBotCredentials(loggedClient, loggedClient.authToken);
+      } catch (persistErr) {
+        console.warn('[SecondaryBot] 持久化登入憑證失敗:', persistErr?.message || String(persistErr));
+      }
+      if (!isCurrentFlow()) {
+        await abandonStaleLogin();
+        return;
+      }
+      // 所有 await 與檢查完成後才同步提交 client / profile / logged_in 狀態，
+      // 避免舊 flow 在 await 期間留下半套狀態或蓋掉新 flow。
+      client = loggedClient;
+      currentProfile = profile;
+      initCooldownUntil = 0;
       joinedChatsCache = { data: null, expiresAt: 0 };
       groupContactsCache.clear();
       console.log('[SecondaryBot] 登入成功，Token 與 RefreshToken 已持久化保存至 settings 資料庫');
@@ -986,22 +1576,62 @@ async function startSecondaryBotQrLogin(force = false) {
         error: null,
         updatedAt: new Date().toISOString(),
       };
-      console.log(`[SecondaryBot] 副機器人已上線！使用者: ${currentProfile ? currentProfile.displayName : '未知'} 裝置: ${currentDeviceProfile.id}`);
-      recordDeviceSuccess();
-    }).catch(err => {
+      // 所有 await 完成且 qrStatus 已切為 logged_in 後才解除 isLoggingIn，
+      // 避免 /status 在登入完成前重複觸發 initSecondaryBot restore。
       isLoggingIn = false;
-      qrStatus.status = 'error';
-      const rawMsg = err.message || String(err);
+      console.log(`[SecondaryBot] 副機器人已上線！使用者: ${currentProfile?.displayName || '未知'} 裝置: ${currentDeviceProfile.id}`);
+      recordDeviceSuccess();
+      if (resolveQr) resolveQr(qrStatus);
+    }).catch(async (err) => {
+      if (!isCurrentFlow()) {
+        // 舊 flow / 舊 session 的失敗：不可覆寫 qrStatus / isLoggingIn，僅回覆現有狀態。
+        if (resolveQr) resolveQr({ ...qrStatus });
+        return;
+      }
+      const rawMsg = err?.message || String(err);
+      const restrictionError = isQrIdentityRestrictionError(err);
+      isLoggingIn = false;
       riskLearner.analyzeError(err, { phase: 'qr_login' });
-      if (rawMsg.includes('本人確認が一時的にできません') || rawMsg.includes('qrCodeLoginV2ForSecure')) {
+
+      if (previousLoggedInQr && client) {
+        // 已登入 client 仍可用：force QR 失敗不可讓 /status 掉成 offline，維持 logged_in 並附上錯誤。
+        if (restrictionError) {
+          consecutiveQrFailures++;
+          const backoffMinutes = getQrRestrictionBackoffMinutes(consecutiveQrFailures);
+          const until = Date.now() + backoffMinutes * 60 * 1000;
+          void setQrRestrictionUntil(until);
+          qrStatus = {
+            ...previousLoggedInQr,
+            error: `LINE 暫時限制了條碼身分驗證（常見於短時間多次掃碼或雲端共用 IP 風控），請靜候 ${backoffMinutes} 分鐘後再重新掃碼。`,
+            updatedAt: new Date().toISOString(),
+          };
+        } else {
+          consecutiveQrFailures = 0;
+          qrStatus = {
+            ...previousLoggedInQr,
+            error: rawMsg,
+            updatedAt: new Date().toISOString(),
+          };
+        }
+        console.error('[SecondaryBot] 登入過程失敗（已登入 client 維持線上）:', rawMsg);
+        if (resolveQr) resolveQr(qrStatus);
+        return;
+      }
+
+      qrStatus.status = 'error';
+      if (restrictionError) {
         consecutiveQrFailures++;
-        const backoffMinutes = Math.min(15 * Math.pow(2, consecutiveQrFailures - 1), 120);
+        const backoffMinutes = getQrRestrictionBackoffMinutes(consecutiveQrFailures);
+        const until = Date.now() + backoffMinutes * 60 * 1000;
+        // setQrRestrictionUntil 同步套用 in-memory 冷卻；先回錯誤、背景持久化，
+        // 避免遠端 PUT / pending flush 阻塞 /login-qr 回應與輪詢。
+        void setQrRestrictionUntil(until);
         qrStatus.error = `LINE 暫時限制了條碼身分驗證（常見於短時間多次掃碼或雲端共用 IP 風控），請靜候 ${backoffMinutes} 分鐘後再重新掃碼。`;
-        initCooldownUntil = Date.now() + backoffMinutes * 60 * 1000;
       } else {
         consecutiveQrFailures = 0;
         qrStatus.error = rawMsg;
       }
+      qrStatus.updatedAt = new Date().toISOString();
       console.error('[SecondaryBot] 登入過程失敗:', rawMsg);
       if (resolveQr) resolveQr(qrStatus);
     });
@@ -1019,9 +1649,18 @@ async function startSecondaryBotQrLogin(force = false) {
       error: qrStatus.error,
     };
   } catch (err) {
-    isLoggingIn = false;
-    qrStatus.status = 'error';
-    qrStatus.error = err.message;
+    // 只有目前 flow 的同步錯誤才可改狀態；舊 flow 不可覆寫新 flow。
+    if (isCurrentFlow()) {
+      isLoggingIn = false;
+      const errMsg = err?.message || String(err);
+      if (previousLoggedInQr && client) {
+        qrStatus = { ...previousLoggedInQr, error: errMsg, updatedAt: new Date().toISOString() };
+      } else {
+        qrStatus.status = 'error';
+        qrStatus.error = errMsg;
+        qrStatus.updatedAt = new Date().toISOString();
+      }
+    }
     throw err;
   }
 }
@@ -1038,25 +1677,76 @@ async function getSecondaryBotQrStatus() {
   };
 }
 
-async function logoutSecondaryBot() {
+// 清除目前副帳號 session（logout 與憑證 revoked 共用）：
+// 先同步遞增 session epoch + 清空狀態（讓 in-flight restore / QR / persist 全部失效，且 clearing 期間
+// /status 不再回 online），再停用同步 listener、等已排隊的憑證寫入結束，最後清 D1，
+// 避免舊 token 被寫回或 logout 後被還原復活。
+async function clearSecondaryBotSession({ error = null } = {}) {
+  // 1) 任何 await 前同步完成：進入 clearing、遞增 epoch、停 keepalive、抓出舊 base。
+  sessionClearing = true;
+  sessionEpoch += 1;
+  const clearEpoch = sessionEpoch;
   stopKeepAliveTimer();
-  initCooldownUntil = 0;
-  consecutiveQrFailures = 0;
-  joinedChatsCache = { data: null, expiresAt: 0 };
-  groupContactsCache.clear();
+  const activeBase = client ? (client.base || client) : null;
+
+  // 2) 同步清空狀態：clear 進行中 /status 不可再看到 online，restore / QR 也不得復活登入。
   client = null;
   currentProfile = null;
+  joinedChatsCache = { data: null, expiresAt: 0 };
+  groupContactsCache.clear();
+  initCooldownUntil = 0;
   isLoggingIn = false;
   qrStatus = {
     status: 'idle',
     url: null,
     qrDataUrl: null,
     pin: null,
-    error: null,
+    error: error || null,
     updatedAt: new Date().toISOString(),
   };
-  await setSetting('secondary_bot_token', '');
-  await dbStorage.clear();
+
+  try {
+    // 3) 停用舊 base 的 token listener，並等已排隊的憑證寫入結束。
+    await discardAuthTokenSync(activeBase);
+    if (sessionEpoch !== clearEpoch) return;
+
+    await waitForCredentialPersistQueue();
+    if (sessionEpoch !== clearEpoch) return;
+
+    // 4) 清除遠端/本地 token；每次 await 後與副作用前都確認 epoch 未變（不可清到新 session）。
+    await setSetting('secondary_bot_token', '').catch(() => {});
+    if (sessionEpoch !== clearEpoch) return;
+    // 遠端寫入失敗會留在 pending：最多再 flush 1 次（避免 /logout 超過 Worker 15 秒 timeout）。
+    const tokenFlushed = await tryFlushPendingSetting('secondary_bot_token', 1, []).catch(() => false);
+    if (sessionEpoch !== clearEpoch) return;
+    if (!tokenFlushed && isSettingWritePending('secondary_bot_token')) {
+      console.warn('[SecondaryBot] 無法從遠端清除副帳號憑證（將於下次寫入重試），重啟後可能自動還原');
+    }
+
+    // 5) 清除 storage 快照；其 pending flush 改為背景，不阻塞 /logout 回應。
+    await dbStorage.clear().catch(() => {});
+    if (sessionEpoch !== clearEpoch) return;
+    void tryFlushPendingSetting('secondary_bot_storage', 1, [])
+      .catch(() => false)
+      .then((storageFlushed) => {
+        if (sessionEpoch === clearEpoch && !storageFlushed && isSettingWritePending('secondary_bot_storage')) {
+          console.warn('[SecondaryBot] 無法從遠端清除副帳號儲存快照（將於下次寫入重試）');
+        }
+      });
+  } finally {
+    // 第二個 clear 進來時 sessionEpoch 已不同：舊 clear 的 finally 不可重設旗標。
+    if (sessionEpoch === clearEpoch) sessionClearing = false;
+  }
+}
+
+async function logoutSecondaryBot() {
+  stopKeepAliveTimer();
+  initCooldownUntil = 0;
+  consecutiveQrFailures = 0;
+  joinedChatsCache = { data: null, expiresAt: 0 };
+  groupContactsCache.clear();
+  isLoggingIn = false;
+  await clearSecondaryBotSession({ error: null });
   return { success: true };
 }
 
@@ -1089,12 +1779,21 @@ async function unsendSecondaryBotMessage(messageId) {
 }
 
 async function ensureSecondaryBotClient() {
+  if (sessionClearing) {
+    throw new Error('副帳號正在登出中，請稍後再試');
+  }
   if (!client || qrStatus.status !== 'logged_in') {
     const savedToken = (await getSetting('secondary_bot_token')) || process.env.SECONDARY_BOT_TOKEN;
+    if (sessionClearing) {
+      throw new Error('副帳號正在登出中，請稍後再試');
+    }
     if (!savedToken || !savedToken.trim()) {
       throw new Error('副帳號尚未登入，請先於管理後台點選「掃碼登入副帳號」完成登入。');
     }
     await initSecondaryBot();
+    if (sessionClearing) {
+      throw new Error('副帳號正在登出中，請稍後再試');
+    }
     if (!client || qrStatus.status !== 'logged_in') {
       throw new Error('副帳號登入態已過期，請於管理後台重新掃碼登入');
     }
@@ -1103,22 +1802,73 @@ async function ensureSecondaryBotClient() {
 }
 
 function isAuthRetryableError(err) {
+  if (isCredentialRevokedError(err)) return true;
   const msg = String(err && (err.message || err.code || err) || '');
-  return /MUST_REFRESH_V3_TOKEN|NotAuthorized|UNAUTHORIZED|Authentication|token|119|401/i.test(msg);
+  return /MUST_REFRESH_V3_TOKEN|NOT_AUTHORIZED_DEVICE|V3_TOKEN_CLIENT_LOGGED_OUT|NotAuthorized|UNAUTHORIZED|Authentication|token|119|401/i.test(msg);
 }
 
 async function withSecondaryBotAuthRetry(operation) {
   const activeClient = await ensureSecondaryBotClient();
+  const opEpoch = sessionEpoch;
+  const opClient = activeClient;
+  // 過期請求偵測：session 被清除/更換（epoch 變）或目前 client 已被換掉（新版 QR/restore）。
+  const isStale = () => sessionEpoch !== opEpoch || client !== opClient;
   try {
     return await operation(activeClient);
   } catch (err) {
     if (!isAuthRetryableError(err)) throw err;
-    console.warn('[SecondaryBot] 偵測到憑證逾時或異常，嘗試自動續期並重連:', err.message);
-    const refreshed = await refreshSecondaryBotTokenIfNeeded(activeClient, { force: true }).catch(() => false);
-    if (!refreshed) {
-      await initSecondaryBot({ forceReconnect: true });
+
+    // 憑證已被 LINE 登出/裝置未授權：只嘗試一次續期，失敗就清除狀態並要求重新掃碼，
+    // 不呼叫 initSecondaryBot({ forceReconnect: true }) 反覆用同一組失效憑證登入。
+    if (isCredentialRevokedError(err)) {
+      const errMsg = err?.message || String(err);
+      // 過期請求（已 logout / 已被新 session 取代）不可再續期或清除任何狀態。
+      if (isStale()) throw err;
+      console.warn('[SecondaryBot] 偵測到登入狀態已失效（revoked），嘗試強制續期一次:', errMsg);
+      const refreshed = await refreshSecondaryBotTokenIfNeeded(activeClient, { force: true })
+        .then((ok) => ok === true)
+        .catch((refreshErr) => {
+          console.warn('[SecondaryBot] 強制續期失敗，將清除登入狀態:', refreshErr?.message || String(refreshErr));
+          return false;
+        });
+      // 續期期間 session 已被清除/替換：不可清掉或覆寫新的 session。
+      if (isStale()) throw err;
+      if (refreshed) {
+        if (isStale()) throw err;
+        try {
+          return await operation(activeClient);
+        } catch (retryErr) {
+          if (isStale()) throw retryErr;
+          if (isCredentialRevokedError(retryErr)) {
+            // 續期後重試仍被登出：清除 session 並要求重新掃碼（log 不含 token 值）。
+            console.warn('[SecondaryBot] 強制續期後重試仍偵測到登入狀態失效（revoked），將清除副帳號登入狀態');
+            await clearSecondaryBotSession({ error: retryErr?.message || String(retryErr) });
+            throw new Error('副帳號登入狀態已失效，請於管理後台重新掃碼登入。');
+          }
+          throw retryErr;
+        }
+      }
+      if (isStale()) throw err;
+      await clearSecondaryBotSession({ error: errMsg });
+      throw new Error('副帳號登入狀態已失效，請於管理後台重新掃碼登入。');
     }
+
+    console.warn('[SecondaryBot] 偵測到憑證逾時或異常，嘗試自動續期並重連:', err?.message || String(err));
+    if (isStale()) throw err;
+    const refreshed = await refreshSecondaryBotTokenIfNeeded(activeClient, { force: true }).catch(() => false);
+    if (isStale()) throw err;
+    if (refreshed) {
+      if (isStale()) throw err;
+      return await operation(activeClient);
+    }
+    // 只有仍屬於同一 session 的請求才可觸發強制重連，避免過期請求覆寫新 session。
+    if (isStale()) throw err;
+    await initSecondaryBot({ forceReconnect: true });
+    // 重連期間 session 被清除/替換：不可用新 session 重試過期請求。
+    if (sessionEpoch !== opEpoch) throw err;
     const retryClient = await ensureSecondaryBotClient();
+    // ensure 期間若 session 又變了、client 尚未被換成新的（重連未生效），或又被換掉，放棄這次重試。
+    if (sessionEpoch !== opEpoch || client !== retryClient || retryClient === opClient) throw err;
     return await operation(retryClient);
   }
 }
@@ -1444,7 +2194,6 @@ const KEEP_ALIVE_JITTER_MS = 5 * 60 * 1000;      // ±5 分鐘抖動
 const TOKEN_REFRESH_MARGIN_SEC = 2 * 60 * 60;    // 距到期 2 小時內自動續期
 const CHAT_CACHE_TTL_MS = 10 * 60 * 1000;        // 群組/成員快取 10 分鐘
 const QR_THROTTLE_MS = 60 * 1000;                // QR 登入節流 60 秒
-const MAX_QR_FAILURES = 3;                       // 連續失敗上限
 
 let client = null;
 let currentProfile = null;
@@ -1457,10 +2206,14 @@ let qrStatus = {
   updatedAt: null,
 };
 let isLoggingIn = false;
+let qrStartPending = false;
 let keepAliveTimer = null;
+let keepAliveActive = false;
 let initCooldownUntil = 0;
 let lastQrStartAt = 0;
 let consecutiveQrFailures = 0;
+let qrRestrictionUntil = 0;
+let qrRestrictionLoaded = false;
 let joinedChatsCache = { data: null, expiresAt: 0 };
 const groupContactsCache = new Map();
 
@@ -1470,6 +2223,7 @@ module.exports = {
   startSecondaryBotQrLogin,
   getSecondaryBotQrStatus,
   logoutSecondaryBot,
+  clearSecondaryBotSession,
   sendViaSecondaryBot,
   triggerScheduleViaSecondaryBot,
   getSecondaryBotJoinedGroups,
@@ -1480,6 +2234,12 @@ module.exports = {
   DbSettingsStorage,
   dbStorage,
   persistSecondaryBotCredentials,
+  attachAuthTokenSync,
+  attachClientPersistence,
+  mergeCredentialPayload,
+  isCredentialRevokedError,
+  isQrIdentityRestrictionError,
+  getQrRestrictionBackoffMinutes,
   buildLineClientOptions,
   LEGY_TRANSPORT,
   refreshSecondaryBotTokenIfNeeded,

@@ -12,8 +12,11 @@ export const BRIDGE_KEEPALIVE_CRON = '*/10 * * * *';
 /**
  * Ping `${SECONDARY_BOT_URL}/health`. Returns true only on a 2xx response.
  * Never throws; unset/invalid URL, network errors and timeouts return false.
+ *
+ * Default timeout (20s) covers a Render free-tier cold start (~8-60s) so the
+ * first ping after a restart actually completes instead of aborting mid-boot.
  */
-export async function pingBridgeHealth(env: WorkerEnv, timeoutMs = 8000): Promise<boolean> {
+export async function pingBridgeHealth(env: WorkerEnv, timeoutMs = 20_000): Promise<boolean> {
   const base = normalizeBridgeBaseUrl(readEnvString(env, 'SECONDARY_BOT_URL'));
   if (!base) return false;
 
@@ -24,7 +27,11 @@ export async function pingBridgeHealth(env: WorkerEnv, timeoutMs = 8000): Promis
     const init: RequestInit & { credentials: 'omit' } = {
       method: 'GET',
       // Never follow redirects or attach ambient cookies; health needs no auth.
-      redirect: 'error',
+      // NOTE: Cloudflare Workers rejects the 'error' redirect mode unless the
+      // `fetch_redirect_error` compatibility flag is enabled (it throws a
+      // TypeError before any request is sent). `manual` never follows the
+      // redirect and still yields a non-2xx response, so resp.ok stays false.
+      redirect: 'manual',
       credentials: 'omit',
       signal: controller.signal,
     };

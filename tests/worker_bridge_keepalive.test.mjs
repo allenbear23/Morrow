@@ -56,7 +56,7 @@ describe('bridge keep-alive cron', () => {
     assert.equal(calls.length, 1);
     assert.equal(calls[0].url, `${BRIDGE_URL}/health`);
     assert.equal(calls[0].init.method, 'GET');
-    assert.equal(calls[0].init.redirect, 'error');
+    assert.equal(calls[0].init.redirect, 'manual');
     assert.equal(calls[0].init.credentials, 'omit');
     assert.ok(calls[0].init.signal instanceof AbortSignal);
 
@@ -68,6 +68,24 @@ describe('bridge keep-alive cron', () => {
   it('returns false for non-2xx responses without throwing', async () => {
     globalThis.fetch = async () => new Response('down', { status: 503 });
     assert.equal(await pingBridgeHealth({ SECONDARY_BOT_URL: BRIDGE_URL }), false);
+  });
+
+  it('treats a 3xx redirect response as unhealthy (never follows redirects)', async () => {
+    globalThis.fetch = async () =>
+      new Response(null, { status: 302, headers: { location: 'https://elsewhere.example/' } });
+    assert.equal(await pingBridgeHealth({ SECONDARY_BOT_URL: BRIDGE_URL }), false);
+  });
+
+  it('never uses redirect:"error" (Cloudflare Workers rejects it without a compat flag)', () => {
+    const src = readFileSync(
+      new URL('../worker/src/services/bridgeKeepAlive.ts', import.meta.url),
+      'utf8'
+    );
+    assert.equal(
+      /redirect\s*:\s*['"]error['"]/.test(src),
+      false,
+      'Workers throws TypeError for redirect:"error"; use "manual" instead'
+    );
   });
 
   it('returns false when fetch rejects', async () => {

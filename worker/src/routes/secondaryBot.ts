@@ -72,7 +72,8 @@ function failureResponse(c: Context<AppEnv>, failure: BridgeFailure): Response {
   const status =
     failure.code === 'SECONDARY_BOT_DISABLED'
       ? 400
-      : failure.code === 'SECONDARY_BOT_NOT_CONFIGURED'
+      : failure.code === 'SECONDARY_BOT_NOT_CONFIGURED' ||
+          failure.code === 'SECONDARY_BOT_WAKING'
         ? 503
         : 502;
   return c.json({ success: false, error: failure.error, code: failure.code }, status);
@@ -205,15 +206,24 @@ export function createSecondaryBotRoutes(): Hono<AppEnv> {
       const result = await bridgeGetStatus(config);
       if (!result.ok) {
         const safeError = sanitizeBridgeText(result.error, config.token);
+        // Bridge waking from a Render free-tier sleep (429 / gateway error),
+        // timed out, or unreachable: report "waking" so the admin panel asks
+        // the user to retry instead of showing a definitive disconnection.
+        const waking =
+          result.reason === 'waking' ||
+          result.reason === 'timeout' ||
+          result.reason === 'network';
         data = {
           ...base,
-          status: 'disconnected',
+          status: waking ? 'waking' : 'disconnected',
           connected: false,
           user: null,
           loginStatus: null,
           deviceProfile: null,
           lastError: safeError,
-          message: `無法取得副帳號狀態：${safeError}`,
+          message: waking
+            ? `副帳號橋接服務正在喚醒或連線中：${safeError}`
+            : `無法取得副帳號狀態：${safeError}`,
         };
       } else {
         const bridge = result.data;

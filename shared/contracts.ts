@@ -707,6 +707,7 @@ const SecondaryBotBridgeUrlSchema = z
 export const SecondaryBotStatusValueSchema = z.enum([
   'connected',
   'disconnected',
+  'waking',
   'disabled',
   'not_configured',
 ]);

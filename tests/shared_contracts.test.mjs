@@ -7,6 +7,7 @@ import {
   isPublicHttpsUrl,
   SecondaryBotSettingsPatchSchema,
   SecondaryBotStatusResponseSchema,
+  SecondaryBotStatusValueSchema,
   UpdateSettingsRequestSchema,
 } from '../shared/contracts.ts';
 
@@ -40,6 +41,29 @@ describe('shared/contracts Zod schemas', () => {
     });
     assert.equal(secondary.data.status, 'disabled');
     assert.equal(secondary.data.connected, false);
+    assert.equal(SecondaryBotStatusValueSchema.parse('waking'), 'waking');
+    const waking = SecondaryBotStatusResponseSchema.parse({
+      success: true,
+      data: {
+        enabled: true,
+        status: 'waking',
+        connected: false,
+        targetGroupId: null,
+        bridgeUrlConfigured: true,
+        bridgeUrlEnvLocked: false,
+        tokenConfigured: true,
+        user: null,
+        loginStatus: null,
+        deviceProfile: null,
+        lastError: '副帳號橋接服務正在從休眠中喚醒，請稍候約 1 分鐘再試',
+        message: '副帳號橋接服務正在喚醒或連線中：副帳號橋接服務正在從休眠中喚醒，請稍候約 1 分鐘再試',
+      },
+    });
+    assert.equal(waking.data.status, 'waking');
+    assert.equal(waking.data.connected, false);
+    assert.throws(() =>
+      SecondaryBotStatusValueSchema.parse('hibernating')
+    );
     assert.throws(() =>
       SecondaryBotStatusResponseSchema.parse({
         success: true,

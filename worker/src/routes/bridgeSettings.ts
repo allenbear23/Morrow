@@ -19,6 +19,7 @@ export const BRIDGE_SETTINGS_KEYS: ReadonlySet<string> = new Set([
   'secondary_bot_storage',
   'secondary_bot_ratelimit_state',
   'secondary_bot_risk_patterns',
+  'secondary_bot_qr_restricted_until',
 ]);
 
 /** Keys mirrored read-only from the existing settings table (GET only). */
