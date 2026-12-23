@@ -55,6 +55,8 @@ export function createApp(): Hono<AppEnv> {
 
   app.get('/tutorial', (c) => c.redirect('/guide/', 301));
   app.get('/tutorial/*', (c) => c.redirect('/guide/', 301));
+  app.get('/d', (c) => c.redirect('/slides/desk/', 302));
+  app.get('/desk', (c) => c.redirect('/slides/desk/', 302));
 
   app.all('/api/*', (c) =>
     c.json(

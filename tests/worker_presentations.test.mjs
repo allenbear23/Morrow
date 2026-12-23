@@ -788,4 +788,12 @@ describe('presentations & D1 chunked slide storage routes', () => {
     );
     assert.equal(afterRevoke.status, 401);
   });
+
+  it('redirects short desk paths /d and /desk to /slides/desk/', async () => {
+    for (const shortPath of ['/d', '/desk']) {
+      const res = await app.fetch(new Request(`https://morrow.test${shortPath}`), env);
+      assert.equal(res.status, 302);
+      assert.equal(res.headers.get('location'), '/slides/desk/');
+    }
+  });
 });
