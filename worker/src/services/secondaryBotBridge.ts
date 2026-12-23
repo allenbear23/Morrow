@@ -11,10 +11,12 @@ import {
 import { getSettings } from '../db/repositories.ts';
 import { readEnvString, type WorkerEnv } from '../env.ts';
 
+// Bridge cold starts on Render's free tier can take ~8-60s; allow a waking
+// bridge time to answer while staying well under the 15-minute cron wall limit.
 export const BRIDGE_TIMEOUTS = {
-  status: 5_000,
-  loginQr: 12_000,
-  default: 10_000,
+  status: 15_000,
+  loginQr: 20_000,
+  default: 15_000,
 } as const;
 
 /** Maximum bridge response body we are willing to buffer. */
@@ -45,7 +47,8 @@ export interface SecondaryBotConfig {
 export type BridgeErrorCode =
   | 'SECONDARY_BOT_BRIDGE_ERROR'
   | 'SECONDARY_BOT_DISABLED'
-  | 'SECONDARY_BOT_NOT_CONFIGURED';
+  | 'SECONDARY_BOT_NOT_CONFIGURED'
+  | 'SECONDARY_BOT_WAKING';
 
 export interface BridgeFailure {
   readonly ok: false;
@@ -360,8 +363,12 @@ async function callBridge<T>(
       method,
       headers,
       signal: controller.signal,
-      // Never auto-follow redirects with the bearer token, and never attach ambient cookies.
-      redirect: 'error',
+      // Workers rejects the `error` redirect mode unless the `fetch_redirect_error`
+      // compatibility flag is enabled (it throws a TypeError before sending the
+      // request). `manual` never follows redirects with the bearer token, and the
+      // 3xx guard below rejects any redirect response explicitly; never attach
+      // ambient cookies either.
+      redirect: 'manual',
       credentials: 'omit',
     };
     if (body !== undefined) {
@@ -373,12 +380,27 @@ async function callBridge<T>(
     try {
       resp = await fetch(`${config.bridgeUrl}${endpoint}`, init);
     } catch (err) {
-      const aborted = err instanceof Error && err.name === 'AbortError';
+      const aborted =
+        controller.signal.aborted || (err instanceof Error && err.name === 'AbortError');
       return bridgeError(
         aborted
           ? '副帳號橋接服務回應逾時，請稍後再試'
-          : '無法連線到副帳號橋接服務，請確認橋接服務已啟動且網址正確',
+          : '無法連線到副帳號橋接服務，請確認橋接服務已啟動且網址正確；若服務處於休眠，免費方案喚醒約需 1 分鐘，請稍後重新整理再試',
         aborted ? 'timeout' : 'network'
+      );
+    }
+
+    // Never follow or trust a redirect: with `redirect: 'manual'` the 3xx response
+    // is surfaced to us, so abort here without reading or echoing `Location`.
+    if (resp.status >= 300 && resp.status < 400) {
+      try {
+        await resp.body?.cancel();
+      } catch {
+        /* ignore cancel failures */
+      }
+      return bridgeError(
+        '副帳號橋接服務回應了重新導向，已中止連線；請確認橋接網址為正確的 https:// 網址',
+        'redirect'
       );
     }
 
@@ -409,6 +431,25 @@ async function callBridge<T>(
         return bridgeError(
           '副帳號橋接服務驗證失敗，請確認 Worker 的 SECONDARY_BOT_TOKEN 與橋接服務的 SECONDARY_BOT_BRIDGE_TOKEN 一致',
           'auth'
+        );
+      }
+      // Our bridge always reports application errors (including its own rate
+      // limiter's 429) as a JSON envelope `{success:false,error}`. Render's edge
+      // answers a hibernating free-tier service with a plain-text 429
+      // (`x-render-routing: hibernate-rate-limited`) and gateway 502/503/504
+      // with a plain-text/HTML page. Only non-envelope responses mean waking.
+      const isWakingStatus =
+        resp.status === 429 ||
+        resp.status === 502 ||
+        resp.status === 503 ||
+        resp.status === 504;
+      if (isWakingStatus && !(parsedRecord && (parsedRecord.success === false || rawError))) {
+        return bridgeError(
+          resp.status === 429
+            ? '副帳號橋接服務正在從休眠中喚醒，請稍候約 1 分鐘再試'
+            : `副帳號橋接服務暫時無法使用（HTTP ${resp.status}），可能正在休眠喚醒中，請稍後再試`,
+          'waking',
+          'SECONDARY_BOT_WAKING'
         );
       }
       if (rawError) {

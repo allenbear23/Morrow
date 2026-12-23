@@ -28,11 +28,14 @@ type BotStatus = SecondaryBotStatusResponse['data'];
 const STATUS_LABEL: Record<BotStatus['status'], { text: string; tone: string }> = {
   connected: { text: '已連線', tone: 'ok' },
   disconnected: { text: '未連線', tone: 'warn' },
+  waking: { text: '喚醒中…', tone: 'warn' },
   disabled: { text: '未啟用', tone: 'muted' },
   not_configured: { text: '尚未設定橋接', tone: 'warn' },
 };
 
 const POLL_MS = 2000;
+const WAKING_RETRY_MS = 4000;
+const WAKING_MAX_RETRIES = 15;
 const LINE_USER_ID = /^U[0-9a-f]{32}$/i;
 const DEFAULT_MENTION_MESSAGE =
   '【系統測試】這是一則由副帳號發送的 @ 標記測試訊息，收到請確認藍字標註是否正常。';
@@ -52,6 +55,7 @@ export function SecondaryBotTab() {
   const [bridgeGroups, setBridgeGroups] = useState<SecondaryBotGroup[]>([]);
   const [officialGroups, setOfficialGroups] = useState<ListGroupsResponse['data']>([]);
   const [error, setError] = useState('');
+  const [wakeRetryExhausted, setWakeRetryExhausted] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [saveNote, setSaveNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -60,21 +64,80 @@ export function SecondaryBotTab() {
   const [mentionOpen, setMentionOpen] = useState(false);
   const { confirm, sheet } = useConfirm();
 
-  const loadStatus = useCallback(async () => {
-    setError('');
-    try {
-      const r = await api<SecondaryBotStatusResponse>('/api/secondary-bot/status');
-      setStatus(r.data);
-      if (r.data.connected) {
-        const groups = await api<SecondaryBotGroupsResponse>('/api/secondary-bot/groups').catch(() => null);
-        if (groups) setBridgeGroups(groups.data);
-      }
-      return r.data;
-    } catch (e) {
-      setError((e as Error).message);
-      return null;
+  const wakeTimer = useRef<number | null>(null);
+  const wakeAttempts = useRef(0);
+  const statusSeq = useRef(0);
+  const mounted = useRef(true);
+  const loadStatusRef = useRef<
+    ((options?: { auto?: boolean }) => Promise<BotStatus | null>) | null
+  >(null);
+
+  const clearWakeTimer = useCallback(() => {
+    if (wakeTimer.current !== null) {
+      window.clearTimeout(wakeTimer.current);
+      wakeTimer.current = null;
     }
   }, []);
+
+  const loadStatus = useCallback(
+    async (options?: { auto?: boolean }): Promise<BotStatus | null> => {
+      const auto = options?.auto === true;
+      clearWakeTimer();
+      if (!auto) {
+        wakeAttempts.current = 0;
+        setWakeRetryExhausted(false);
+      }
+      const seq = ++statusSeq.current;
+      setError('');
+      try {
+        const r = await api<SecondaryBotStatusResponse>('/api/secondary-bot/status');
+        if (!mounted.current || seq !== statusSeq.current) return null;
+        setStatus(r.data);
+        if (r.data.connected) {
+          const groups = await api<SecondaryBotGroupsResponse>('/api/secondary-bot/groups').catch(() => null);
+          if (!mounted.current || seq !== statusSeq.current) return null;
+          if (groups) setBridgeGroups(groups.data);
+        }
+        if (r.data.status === 'waking') {
+          clearWakeTimer();
+          if (wakeAttempts.current < WAKING_MAX_RETRIES) {
+            wakeAttempts.current += 1;
+            setWakeRetryExhausted(false);
+            wakeTimer.current = window.setTimeout(() => {
+              wakeTimer.current = null;
+              void loadStatusRef.current?.({ auto: true });
+            }, WAKING_RETRY_MS);
+          } else {
+            setWakeRetryExhausted(true);
+          }
+        } else {
+          clearWakeTimer();
+          wakeAttempts.current = 0;
+          setWakeRetryExhausted(false);
+        }
+        return r.data;
+      } catch (e) {
+        if (!mounted.current || seq !== statusSeq.current) return null;
+        wakeAttempts.current = 0;
+        setWakeRetryExhausted(false);
+        setError((e as Error).message);
+        return null;
+      }
+    },
+    [clearWakeTimer]
+  );
+
+  useEffect(() => {
+    loadStatusRef.current = loadStatus;
+  }, [loadStatus]);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      clearWakeTimer();
+    };
+  }, [clearWakeTimer]);
 
   const loadSettings = useCallback(async () => {
     try {
@@ -196,7 +259,10 @@ export function SecondaryBotTab() {
       >
         {error ? (
           <p className="inline-error" role="alert">
-            {error}
+            <span>{error}</span>
+            <button type="button" className="link-button" onClick={() => void refresh()}>
+              <Icon name="refresh" /> {'重新整理'}
+            </button>
           </p>
         ) : !status ? (
           <p className="hint">{'正在查詢副帳號狀態…'}</p>
@@ -244,6 +310,13 @@ export function SecondaryBotTab() {
             <p className="hint" style={{ marginTop: 4 }}>
               {status.message}
             </p>
+            {status.status === 'waking' && (
+              <p className="hint" style={{ marginTop: 4 }}>
+                {wakeRetryExhausted
+                  ? '免費方案休眠後會自動喚醒（約 1 分鐘），請稍後再按「重新整理」。'
+                  : '免費方案休眠後會自動喚醒（約 1 分鐘），正在自動重試…'}
+              </p>
+            )}
           </div>
         )}
 
@@ -386,39 +459,93 @@ export function SecondaryBotTab() {
   );
 }
 
-function QrSheet({ onClose }: { onClose: () => void }) {
-  const [qr, setQr] = useState<SecondaryBotQrState>({ status: 'initializing', url: null, qrDataUrl: null, pin: null, error: null, user: null, deviceProfile: null });
-  const timer = useRef<number | null>(null);
+function emptyQrState(status: SecondaryBotQrState['status'], error: string | null = null): SecondaryBotQrState {
+  return { status, url: null, qrDataUrl: null, pin: null, error, user: null, deviceProfile: null };
+}
 
-  const request = useCallback(async (force = false) => {
-    setQr({ status: 'initializing', url: null, qrDataUrl: null, pin: null, error: null, user: null, deviceProfile: null });
-    try {
-      const r = await api<SecondaryBotQrResponse>(`/api/secondary-bot/login-qr${force ? '?force=1' : ''}`, {
-        method: 'POST',
-      });
-      setQr(r.data);
-    } catch (e) {
-      setQr({ status: 'error', url: null, qrDataUrl: null, pin: null, error: (e as Error).message, user: null, deviceProfile: null });
-    }
+function isQrPolling(status: SecondaryBotQrState['status']): boolean {
+  return (
+    status === 'idle' ||
+    status === 'initializing' ||
+    status === 'waiting_scan' ||
+    status === 'waiting_pin'
+  );
+}
+
+function QrSheet({ onClose }: { onClose: () => void }) {
+  const [qr, setQr] = useState<SecondaryBotQrState>(() => emptyQrState('initializing'));
+  const qrRef = useRef(qr);
+  const generation = useRef(0);
+  const requestInFlight = useRef(false);
+  const pollInFlight = useRef(false);
+  const mounted = useRef(true);
+
+  const applyQr = useCallback((next: SecondaryBotQrState) => {
+    qrRef.current = next;
+    setQr(next);
   }, []);
 
+  const request = useCallback(
+    async (force = false) => {
+      const gen = ++generation.current;
+      requestInFlight.current = true;
+      applyQr(emptyQrState('initializing'));
+      try {
+        const r = await api<SecondaryBotQrResponse>(
+          `/api/secondary-bot/login-qr${force ? '?force=1' : ''}`,
+          { method: 'POST' }
+        );
+        if (!mounted.current || gen !== generation.current) return;
+        applyQr(r.data);
+      } catch (e) {
+        if (!mounted.current || gen !== generation.current) return;
+        applyQr(emptyQrState('error', (e as Error).message));
+      } finally {
+        if (gen === generation.current) requestInFlight.current = false;
+      }
+    },
+    [applyQr]
+  );
+
   useEffect(() => {
+    mounted.current = true;
     void request();
-    timer.current = window.setInterval(() => {
-      api<SecondaryBotQrResponse>('/api/secondary-bot/poll-status')
-        .then((r) => {
-          setQr(r.data);
-          if (r.data.status === 'logged_in' && timer.current) {
-            window.clearInterval(timer.current);
-            timer.current = null;
-          }
-        })
-        .catch(() => undefined);
-    }, POLL_MS);
     return () => {
-      if (timer.current) window.clearInterval(timer.current);
+      mounted.current = false;
     };
   }, [request]);
+
+  const polling = isQrPolling(qr.status);
+
+  useEffect(() => {
+    if (!polling) return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      if (cancelled || pollInFlight.current || requestInFlight.current) return;
+      if (!isQrPolling(qrRef.current.status)) return;
+      const gen = generation.current;
+      pollInFlight.current = true;
+      api<SecondaryBotQrResponse>('/api/secondary-bot/poll-status')
+        .then((r) => {
+          if (cancelled || !mounted.current || gen !== generation.current) return;
+          if (!isQrPolling(qrRef.current.status)) return;
+          applyQr(r.data);
+        })
+        .catch(() => {
+          // Transient poll failures (network blip, Worker 5xx, waking bridge)
+          // keep the current QR state and polling alive so the login can still
+          // recover; a terminal app error arrives as a status:'error' payload.
+          // The next successful poll (or the bridge's own error payload) decides.
+        })
+        .finally(() => {
+          pollInFlight.current = false;
+        });
+    }, POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [polling, applyQr]);
 
   const waiting = qr.status === 'waiting_scan' || qr.status === 'waiting_pin';
   const who = qr.user?.displayName;

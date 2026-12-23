@@ -1,6 +1,7 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { createApp } from '../worker/src/index.ts';
@@ -8,6 +9,10 @@ import { createSession } from '../worker/src/security.ts';
 import { clearIsolateCache } from '../worker/src/db/cache.ts';
 import { invalidateSettingsCache, upsertLineGroupMember } from '../worker/src/db/repositories.ts';
 import { sendDailyReminder } from '../worker/src/services/reminder.ts';
+import {
+  BRIDGE_TIMEOUTS,
+  bridgeGetStatus,
+} from '../worker/src/services/secondaryBotBridge.ts';
 import {
   SecondaryBotGroupsResponseSchema,
   SecondaryBotLogoutResponseSchema,
@@ -59,6 +64,22 @@ function addDbAdmin(db, userId) {
     user_name: '',
     created_at: new Date().toISOString(),
   });
+}
+
+function bridgeConfig(overrides = {}) {
+  return {
+    enabled: true,
+    targetGroupId: 'C_SEC_GROUP',
+    configuredTargetGroupId: 'C_SEC_GROUP',
+    bridgeUrl: BRIDGE_URL,
+    bridgeUrlRaw: BRIDGE_URL,
+    bridgeUrlInvalid: false,
+    bridgeUrlEnvLocked: false,
+    token: BRIDGE_TOKEN,
+    tokenConfigured: true,
+    ready: true,
+    ...overrides,
+  };
 }
 
 async function setupBridgeConfigured(db, env, app) {
@@ -173,7 +194,7 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
     assert.equal(seen.length, 1);
     assert.equal(seen[0].url, `${BRIDGE_URL}/status`);
     assert.equal(seen[0].init.headers.Authorization, `Bearer ${BRIDGE_TOKEN}`);
-    assert.equal(seen[0].init.redirect, 'error');
+    assert.equal(seen[0].init.redirect, 'manual');
     assert.equal(seen[0].init.credentials, 'omit');
   });
 
@@ -209,7 +230,7 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
     assert.match(json.data.lastError ?? '', /過大/);
   });
 
-  it('returns 200 disconnected when bridge is unreachable or rejects the token, without leaking the token', async () => {
+  it('returns 200 waking when bridge is unreachable and disconnected when it rejects the token, without leaking the token', async () => {
     const { admin } = await setupBridgeConfigured(db, env, app);
 
     globalThis.fetch = async () => {
@@ -225,9 +246,10 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
     const unreachableText = await unreachableRes.text();
     assert.equal(unreachableText.includes(BRIDGE_TOKEN), false);
     const unreachable = SecondaryBotStatusResponseSchema.parse(JSON.parse(unreachableText));
-    assert.equal(unreachable.data.status, 'disconnected');
+    assert.equal(unreachable.data.status, 'waking');
     assert.equal(unreachable.data.connected, false);
     assert.ok(unreachable.data.lastError);
+    assert.match(unreachable.data.message, /正在喚醒或連線中/);
 
     globalThis.fetch = async () => jsonResponse({ success: false, error: 'unauthorized' }, 401);
     const authRes = await app.fetch(
@@ -242,6 +264,134 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
     const authJson = SecondaryBotStatusResponseSchema.parse(JSON.parse(authText));
     assert.equal(authJson.data.status, 'disconnected');
     assert.match(authJson.data.lastError ?? '', /驗證失敗/);
+  });
+
+  it('reports waking status for a 429 hibernating bridge and a non-JSON 503 gateway page', async () => {
+    const { admin } = await setupBridgeConfigured(db, env, app);
+
+    globalThis.fetch = async () =>
+      new Response('Too Many Requests', {
+        status: 429,
+        headers: { 'x-render-routing': 'hibernate-rate-limited' },
+      });
+    const wakingRes = await app.fetch(
+      new Request('https://morrow.test/api/secondary-bot/status', {
+        headers: authHeaders(admin.token),
+      }),
+      env
+    );
+    assert.equal(wakingRes.status, 200);
+    const wakingText = await wakingRes.text();
+    assert.equal(wakingText.includes(BRIDGE_TOKEN), false);
+    const waking = SecondaryBotStatusResponseSchema.parse(JSON.parse(wakingText));
+    assert.equal(waking.data.status, 'waking');
+    assert.equal(waking.data.connected, false);
+    assert.match(waking.data.lastError ?? '', /休眠中喚醒/);
+    assert.match(waking.data.message, /正在喚醒或連線中/);
+
+    // Our bridge's own rate limiter 429 is an application error, not hibernation.
+    globalThis.fetch = async () =>
+      jsonResponse(
+        { success: false, error: '請求過於頻繁，請稍後再試', code: 'RATE_LIMITED' },
+        429
+      );
+    const limitedRes = await app.fetch(
+      new Request('https://morrow.test/api/secondary-bot/status', {
+        headers: authHeaders(admin.token),
+      }),
+      env
+    );
+    assert.equal(limitedRes.status, 200);
+    const limited = SecondaryBotStatusResponseSchema.parse(await limitedRes.json());
+    assert.equal(limited.data.status, 'disconnected');
+    assert.equal(limited.data.connected, false);
+    assert.match(limited.data.lastError ?? '', /請求過於頻繁/);
+    assert.equal(/喚醒/.test(limited.data.message), false);
+
+    globalThis.fetch = async () =>
+      new Response('Service Unavailable', {
+        status: 503,
+        headers: { 'Content-Type': 'text/plain' },
+      });
+    const gatewayRes = await app.fetch(
+      new Request('https://morrow.test/api/secondary-bot/status', {
+        headers: authHeaders(admin.token),
+      }),
+      env
+    );
+    assert.equal(gatewayRes.status, 200);
+    const gatewayText = await gatewayRes.text();
+    assert.equal(gatewayText.includes(BRIDGE_TOKEN), false);
+    const gateway = SecondaryBotStatusResponseSchema.parse(JSON.parse(gatewayText));
+    assert.equal(gateway.data.status, 'waking');
+    assert.equal(gateway.data.connected, false);
+    assert.match(gateway.data.lastError ?? '', /HTTP 503/);
+  });
+
+  it('reports waking status when the bridge status call times out', async () => {
+    const { admin } = await setupBridgeConfigured(db, env, app);
+    globalThis.fetch = async () => {
+      const err = new Error('aborted');
+      err.name = 'AbortError';
+      throw err;
+    };
+    const res = await app.fetch(
+      new Request('https://morrow.test/api/secondary-bot/status', {
+        headers: authHeaders(admin.token),
+      }),
+      env
+    );
+    assert.equal(res.status, 200);
+    const json = SecondaryBotStatusResponseSchema.parse(await res.json());
+    assert.equal(json.data.status, 'waking');
+    assert.equal(json.data.connected, false);
+    assert.equal(json.data.lastError, '副帳號橋接服務回應逾時，請稍後再試');
+    assert.match(json.data.message, /正在喚醒或連線中/);
+  });
+
+  it('keeps 3xx bridge redirects out of the success path at the route level', async () => {
+    const { admin } = await setupBridgeConfigured(db, env, app);
+    let fetchCalls = 0;
+    globalThis.fetch = async () => {
+      fetchCalls += 1;
+      return new Response(null, {
+        status: 302,
+        headers: { location: `https://evil.example/steal?token=${BRIDGE_TOKEN}` },
+      });
+    };
+    const res = await app.fetch(
+      new Request('https://morrow.test/api/secondary-bot/status', {
+        headers: authHeaders(admin.token),
+      }),
+      env
+    );
+    assert.equal(res.status, 200);
+    const text = await res.text();
+    assert.equal(text.includes('evil.example'), false);
+    assert.equal(text.includes(BRIDGE_TOKEN), false);
+    const json = SecondaryBotStatusResponseSchema.parse(JSON.parse(text));
+    assert.equal(json.data.status, 'disconnected');
+    assert.equal(json.data.connected, false);
+    assert.match(json.data.lastError ?? '', /重新導向/);
+    assert.equal(fetchCalls, 1);
+  });
+
+  it('maps SECONDARY_BOT_WAKING bridge failures to HTTP 503', async () => {
+    const { admin } = await setupBridgeConfigured(db, env, app);
+    globalThis.fetch = async () => new Response('Too Many Requests', { status: 429 });
+    const res = await app.fetch(
+      new Request('https://morrow.test/api/secondary-bot/groups', {
+        headers: authHeaders(admin.token),
+      }),
+      env
+    );
+    assert.equal(res.status, 503);
+    const text = await res.text();
+    assert.equal(text.includes(BRIDGE_TOKEN), false);
+    const json = JSON.parse(text);
+    assert.equal(json.success, false);
+    assert.equal(json.code, 'SECONDARY_BOT_WAKING');
+    assert.match(json.error, /休眠中喚醒/);
   });
 
   it('PATCH settings validates bridge URL and persists values; settings exposes env token flag', async () => {
@@ -847,6 +997,158 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
     assert.equal(json.success, true);
     assert.equal(calls.some((u) => u.startsWith(BRIDGE_URL)), false);
     assert.equal(calls.filter((u) => u.includes('api.line.me/v2/bot/message/push')).length, 1);
+  });
+});
+
+describe('secondary bot bridge client (unit)', () => {
+  const origFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  it('never uses redirect:"error" and explains the Workers compat flag', () => {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const src = readFileSync(
+      path.join(here, '..', 'worker', 'src', 'services', 'secondaryBotBridge.ts'),
+      'utf8'
+    );
+    assert.equal(
+      /redirect\s*:\s*['"]error['"]/.test(src),
+      false,
+      'Workers throws TypeError for redirect:"error"; use "manual" instead'
+    );
+    assert.match(src, /redirect:\s*'manual'/);
+    assert.match(src, /fetch_redirect_error/);
+  });
+
+  it('uses cold-start tolerant bridge timeouts', () => {
+    assert.deepEqual(BRIDGE_TIMEOUTS, { status: 15_000, loginQr: 20_000, default: 15_000 });
+    assert.ok(BRIDGE_TIMEOUTS.loginQr < 30_000);
+    assert.ok(BRIDGE_TIMEOUTS.default < 30_000);
+  });
+
+  it('uses manual redirects and rejects 3xx responses without leaking Location or refetching', async () => {
+    let calls = 0;
+    let seenInit = null;
+    globalThis.fetch = async (_url, init) => {
+      calls += 1;
+      seenInit = init;
+      return new Response(null, {
+        status: 302,
+        headers: { location: `https://evil.example/steal?token=${BRIDGE_TOKEN}` },
+      });
+    };
+
+    const result = await bridgeGetStatus(bridgeConfig());
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'SECONDARY_BOT_BRIDGE_ERROR');
+    assert.equal(result.reason, 'redirect');
+    assert.match(result.error, /重新導向/);
+    assert.equal(result.error.includes('evil.example'), false);
+    assert.equal(result.error.includes(BRIDGE_TOKEN), false);
+    assert.equal(calls, 1);
+    assert.equal(seenInit.redirect, 'manual');
+    assert.equal(seenInit.credentials, 'omit');
+  });
+
+  it('classifies Render 429 hibernate responses as waking', async () => {
+    globalThis.fetch = async () =>
+      new Response('Too Many Requests', {
+        status: 429,
+        headers: { 'x-render-routing': 'hibernate-rate-limited' },
+      });
+
+    const result = await bridgeGetStatus(bridgeConfig());
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'SECONDARY_BOT_WAKING');
+    assert.equal(result.reason, 'waking');
+    assert.match(result.error, /休眠中喚醒/);
+    assert.equal(result.error.includes(BRIDGE_TOKEN), false);
+  });
+
+  it('keeps the bridge JSON rate-limit message for our own JSON 429 responses', async () => {
+    globalThis.fetch = async () =>
+      jsonResponse(
+        { success: false, error: '請求過於頻繁，請稍後再試', code: 'RATE_LIMITED' },
+        429
+      );
+
+    const result = await bridgeGetStatus(bridgeConfig());
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'SECONDARY_BOT_BRIDGE_ERROR');
+    assert.equal(result.reason, 'http');
+    assert.match(result.error, /請求過於頻繁/);
+    assert.equal(/休眠|喚醒/.test(result.error), false);
+  });
+
+  it('classifies non-JSON 502/503/504 gateway pages as waking', async () => {
+    for (const status of [502, 503, 504]) {
+      globalThis.fetch = async () =>
+        new Response('<html><body>Service Unavailable</body></html>', {
+          status,
+          headers: { 'Content-Type': 'text/html' },
+        });
+      const result = await bridgeGetStatus(bridgeConfig());
+      assert.equal(result.ok, false, `HTTP ${status}`);
+      assert.equal(result.code, 'SECONDARY_BOT_WAKING', `HTTP ${status}`);
+      assert.equal(result.reason, 'waking', `HTTP ${status}`);
+      assert.match(result.error, new RegExp(`HTTP ${status}`));
+      assert.match(result.error, /休眠喚醒中/);
+    }
+  });
+
+  it('keeps the bridge JSON error message for JSON 503 responses', async () => {
+    globalThis.fetch = async () => jsonResponse({ success: false, error: '忙碌中' }, 503);
+    const result = await bridgeGetStatus(bridgeConfig());
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'SECONDARY_BOT_BRIDGE_ERROR');
+    assert.equal(result.reason, 'http');
+    assert.match(result.error, /副帳號橋接服務回傳錯誤：忙碌中/);
+  });
+
+  it('redacts a bearer token echoed in a bridge JSON error', async () => {
+    globalThis.fetch = async () =>
+      jsonResponse({ success: false, error: `boom token=${BRIDGE_TOKEN}` }, 500);
+    const result = await bridgeGetStatus(bridgeConfig());
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, 'http');
+    assert.equal(result.error.includes(BRIDGE_TOKEN), false);
+    assert.match(result.error, /\[redacted\]/);
+  });
+
+  it('adds a free-tier wake hint to network failures and catches synchronous fetch throws', async () => {
+    globalThis.fetch = async () => {
+      throw new TypeError('network down');
+    };
+    const rejected = await bridgeGetStatus(bridgeConfig());
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.code, 'SECONDARY_BOT_BRIDGE_ERROR');
+    assert.equal(rejected.reason, 'network');
+    assert.match(rejected.error, /無法連線到副帳號橋接服務/);
+    assert.match(rejected.error, /休眠/);
+    assert.match(rejected.error, /喚醒/);
+
+    // Workers runtime can throw synchronously for rejected init values; the
+    // try/catch around fetch must turn that into a failure result, not a throw.
+    globalThis.fetch = () => {
+      throw new TypeError('Invalid redirect value');
+    };
+    const threwSync = await bridgeGetStatus(bridgeConfig());
+    assert.equal(threwSync.ok, false);
+    assert.equal(threwSync.reason, 'network');
+  });
+
+  it('classifies AbortError aborts as timeouts', async () => {
+    globalThis.fetch = async () => {
+      const err = new Error('aborted');
+      err.name = 'AbortError';
+      throw err;
+    };
+    const result = await bridgeGetStatus(bridgeConfig());
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, 'timeout');
+    assert.equal(result.error, '副帳號橋接服務回應逾時，請稍後再試');
   });
 });
 
