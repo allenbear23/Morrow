@@ -9,6 +9,7 @@ const TABS: { href: string; label: string; icon: AnyIconName }[] = [
   { href: '/', label: '課表', icon: 'calendar' },
   { href: '/mo/', label: 'Mo 助理', icon: 'chat' },
   { href: '/slides/', label: '簡報', icon: 'slides' },
+  { href: '/music/', label: '點歌', icon: 'music' },
   { href: '/me/', label: '我的', icon: 'user' },
 ];
 

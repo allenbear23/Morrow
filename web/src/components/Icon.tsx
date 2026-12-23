@@ -13,7 +13,9 @@ export type ExtraIconName =
   | 'external'
   | 'play'
   | 'key'
-  | 'lock';
+  | 'lock'
+  | 'music'
+  | 'skip';
 export type AnyIconName = IconName | ExtraIconName;
 
 const EXTRA_ICONS: Record<ExtraIconName, string[]> = {
@@ -66,6 +68,15 @@ const EXTRA_ICONS: Record<ExtraIconName, string[]> = {
   lock: [
     'M5.5 9.2h9a1.2 1.2 0 0 1 1.2 1.2v5a1.2 1.2 0 0 1-1.2 1.2h-9a1.2 1.2 0 0 1-1.2-1.2v-5a1.2 1.2 0 0 1 1.2-1.2Z',
     'M7.2 9.2V6.8a2.8 2.8 0 0 1 5.6 0v2.4',
+  ],
+  music: [
+    'M7.5 14.2a2.1 2.1 0 1 1-4.2 0 2.1 2.1 0 0 1 4.2 0Z',
+    'M16.5 12.6a2.1 2.1 0 1 1-4.2 0 2.1 2.1 0 0 1 4.2 0Z',
+    'M7.5 14.2V5.3l9-1.8v9.1',
+  ],
+  skip: [
+    'M4.5 5.4 11.7 10l-7.2 4.6V5.4Z',
+    'M14.5 5.2v9.6',
   ],
 };
 

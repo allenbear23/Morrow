@@ -9,6 +9,7 @@ export interface WorkerEnv {
   readonly LINE_LIFF_ID?: string;
   readonly LINE_GROUP_ID?: string;
   readonly GEMINI_API_KEY?: string;
+  readonly YT_API_KEY?: string;
   readonly ADMIN_KEY?: string;
   readonly ADMIN_USER_IDS?: string;
   readonly SESSION_SECRET?: string;
@@ -32,6 +33,7 @@ export const ENV_ONLY_SETTING_KEYS: ReadonlySet<string> = new Set([
   'line_channel_secret',
   'line_liff_id',
   'gemini_api_key',
+  'yt_api_key',
   'admin_key',
   'session_secret',
   'cloudflare_turnstile_secret_key',
