@@ -5,11 +5,18 @@ import { createSession } from '../worker/src/security.ts';
 import { invalidateSettingsCache, upsertLineGroupMember } from '../worker/src/db/repositories.ts';
 import { clearIsolateCache } from '../worker/src/db/cache.ts';
 import {
+  ClassroomDeskOverviewResponseSchema,
+  ClassroomDeskUnlockResponseSchema,
+  ClassroomKeyListResponseSchema,
+  CreateClassroomKeyResponseSchema,
   PresentationListResponseSchema,
   PresentationSingleResponseSchema,
   PresentationStorageResponseSchema,
   PresentationSubmissionListResponseSchema,
   PresentationSubmissionSingleResponseSchema,
+  QuickSlideAdminListResponseSchema,
+  QuickSlideListResponseSchema,
+  QuickSlideSingleResponseSchema,
   SLIDE_CHUNK_BYTES,
 } from '../shared/contracts.ts';
 import { buildZipBlob } from '../web/src/lib/zip.ts';
@@ -494,5 +501,291 @@ describe('presentations & D1 chunked slide storage routes', () => {
     assert.equal(view.getUint32(buf.length - 22, true), 0x06054b50);
     // Entry count = 2
     assert.equal(view.getUint16(buf.length - 12, true), 2);
+  });
+
+  it('supports direct (quick) slide uploads without a presentation session, sorted strictly by upload order with IDOR protection', async () => {
+    const admin = await createAdmin();
+    const alice = await createStudent({ userId: 'U_Q_ALICE', displayName: '王小明', seatNumber: 12 });
+    const bob = await createStudent({ userId: 'U_Q_BOB', displayName: '李小華', seatNumber: 3 });
+
+    // Bob (seat 3) uploads first via PDF file
+    const pdfBytes = makePdfBytes(1024);
+    const fd1 = new FormData();
+    fd1.append('file', new File([pdfBytes], 'bob_report.pdf', { type: 'application/pdf' }));
+    fd1.append('title', '第一個上傳');
+    const up1 = await app.fetch(
+      new Request('https://morrow.test/api/quick-slides', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${bob.token}` },
+        body: fd1,
+      }),
+      env
+    );
+    assert.equal(up1.status, 201);
+    const slide1 = QuickSlideSingleResponseSchema.parse(await up1.json()).data;
+    assert.equal(slide1.seatNumber, 3);
+    assert.equal(slide1.hasFile, true);
+
+    // Alice (seat 12) uploads second via Canva link
+    const up2 = await app.fetch(
+      new Request('https://morrow.test/api/quick-slides', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${alice.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: '第二個上傳',
+          linkUrl: 'https://www.canva.com/design/DAGquick123/view',
+        }),
+      }),
+      env
+    );
+    assert.equal(up2.status, 201);
+    const slide2 = QuickSlideSingleResponseSchema.parse(await up2.json()).data;
+
+    // Bob uploads a third slide (multiple direct uploads allowed per student)
+    const pptxBytes = makePptxBytes(2048);
+    const fd3 = new FormData();
+    fd3.append('file', new File([pptxBytes], 'bob_second.pptx', { type: 'application/octet-stream' }));
+    fd3.append('title', '第三個上傳');
+    const up3 = await app.fetch(
+      new Request('https://morrow.test/api/quick-slides', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${bob.token}` },
+        body: fd3,
+      }),
+      env
+    );
+    assert.equal(up3.status, 201);
+    const slide3 = QuickSlideSingleResponseSchema.parse(await up3.json()).data;
+
+    // Student list only shows their own quick slides (IDOR guard)
+    const aliceOwn = QuickSlideListResponseSchema.parse(
+      await (
+        await app.fetch(new Request('https://morrow.test/api/quick-slides', {
+          headers: { Authorization: `Bearer ${alice.token}` },
+        }), env)
+      ).json()
+    ).data;
+    assert.equal(aliceOwn.length, 1);
+    assert.equal(aliceOwn[0].id, slide2.id);
+
+    // Alice cannot download or delete Bob's quick slide
+    const aliceDownloadBob = await app.fetch(
+      new Request(`https://morrow.test/api/quick-slides/${slide1.id}/file`, {
+        headers: { Authorization: `Bearer ${alice.token}` },
+      }),
+      env
+    );
+    assert.equal(aliceDownloadBob.status, 403);
+
+    const aliceDeleteBob = await app.fetch(
+      new Request(`https://morrow.test/api/quick-slides/${slide1.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${alice.token}` },
+      }),
+      env
+    );
+    assert.equal(aliceDeleteBob.status, 403);
+
+    // Admin sees ALL quick slides strictly in upload order (#1 slide1, #2 slide2, #3 slide3)
+    const adminAll = QuickSlideAdminListResponseSchema.parse(
+      await (
+        await app.fetch(new Request('https://morrow.test/api/quick-slides/all', {
+          headers: { Authorization: `Bearer ${admin.token}` },
+        }), env)
+      ).json()
+    ).data;
+    assert.deepEqual(
+      adminAll.slides.map((s) => s.id),
+      [slide1.id, slide2.id, slide3.id]
+    );
+    assert.equal(adminAll.storage.usedBytes, 1024 + 2048);
+    assert.equal(adminAll.storage.fileCount, 2);
+
+    // Admin clears quick slide binary files while retaining records
+    const clearRes = await app.fetch(
+      new Request('https://morrow.test/api/quick-slides/clear-files', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${admin.token}` },
+      }),
+      env
+    );
+    assert.equal(clearRes.status, 200);
+    const clearJson = await clearRes.json();
+    assert.equal(clearJson.data.clearedCount, 2);
+    assert.equal(clearJson.data.freedBytes, 3072);
+    assert.equal(clearJson.data.storage.usedBytes, 0);
+  });
+
+  it('generates time-limited classroom desk passkeys, unlocks desk console, enforces least privilege, and revokes immediately', async () => {
+    const admin = await createAdmin();
+    const student = await createStudent({ userId: 'U_DESK_STU', displayName: '陳小美', seatNumber: 8 });
+
+    // Student uploads a direct slide + admin creates a presentation
+    const pdfBytes = makePdfBytes(512);
+    const fd = new FormData();
+    fd.append('file', new File([pdfBytes], 'classroom_demo.pdf', { type: 'application/pdf' }));
+    fd.append('title', '地理課報告');
+    const upRes = await app.fetch(
+      new Request('https://morrow.test/api/quick-slides', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${student.token}` },
+        body: fd,
+      }),
+      env
+    );
+    const quickSlide = QuickSlideSingleResponseSchema.parse(await upRes.json()).data;
+
+    // Non-admin cannot create or list classroom keys
+    const stuKeyRes = await app.fetch(
+      new Request('https://morrow.test/api/presentations/classroom-keys', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${student.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ label: '偷建金鑰', ttlMinutes: 60 }),
+      }),
+      env
+    );
+    assert.equal(stuKeyRes.status, 403);
+
+    // Unauthenticated classroom desk overview is rejected
+    const lockedOverview = await app.fetch(
+      new Request('https://morrow.test/api/classroom-desk/overview'),
+      env
+    );
+    assert.equal(lockedOverview.status, 401);
+
+    // Admin generates a time-limited key (60 min)
+    const createKeyRes = await app.fetch(
+      new Request('https://morrow.test/api/presentations/classroom-keys', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${admin.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ label: '第 3 節地理課', ttlMinutes: 60 }),
+      }),
+      env
+    );
+    assert.equal(createKeyRes.status, 201);
+    const { key, code } = CreateClassroomKeyResponseSchema.parse(await createKeyRes.json()).data;
+    assert.match(code, /^[A-Z2-9]{3}-[A-Z2-9]{3}$/);
+    assert.equal(key.isActive, true);
+    assert.equal(key.label, '第 3 節地理課');
+
+    // Stored key is hashed (never plaintext)
+    const storedRow = db.tables.classroom_access_keys[0];
+    assert.ok(storedRow);
+    assert.notEqual(storedRow.key_hash, code);
+    assert.notEqual(storedRow.key_hash, code.replace('-', ''));
+
+    // Wrong code fails with 401
+    const badUnlock = await app.fetch(
+      new Request('https://morrow.test/api/classroom-desk/unlock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: 'ZZZ-999' }),
+      }),
+      env
+    );
+    assert.equal(badUnlock.status, 401);
+
+    // Valid code (lowercase without dash) unlocks and sets HttpOnly Secure cookie
+    const unlockRes = await app.fetch(
+      new Request('https://morrow.test/api/classroom-desk/unlock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: code.toLowerCase().replace('-', '') }),
+      }),
+      env
+    );
+    assert.equal(unlockRes.status, 200);
+    const unlockData = ClassroomDeskUnlockResponseSchema.parse(await unlockRes.json()).data;
+    assert.equal(unlockData.mode, 'key');
+    assert.equal(unlockData.label, '第 3 節地理課');
+
+    const setCookie = unlockRes.headers.get('set-cookie') ?? '';
+    assert.ok(setCookie.includes('morrow_classroom_desk='), 'sets classroom desk cookie');
+    assert.ok(setCookie.includes('HttpOnly') && setCookie.includes('Secure'));
+    const deskCookie = setCookie.split(';')[0];
+
+    // Classroom desk cookie can view overview with quick slides in upload order
+    const deskOverviewRes = await app.fetch(
+      new Request('https://morrow.test/api/classroom-desk/overview', {
+        headers: { Cookie: deskCookie },
+      }),
+      env
+    );
+    assert.equal(deskOverviewRes.status, 200);
+    const overview = ClassroomDeskOverviewResponseSchema.parse(await deskOverviewRes.json()).data;
+    assert.equal(overview.access.mode, 'key');
+    assert.equal(overview.quickSlides.length, 1);
+    assert.equal(overview.quickSlides[0].id, quickSlide.id);
+
+    // Classroom desk cookie can inline-preview PDF slide file
+    const fileRes = await app.fetch(
+      new Request(`https://morrow.test/api/classroom-desk/quick-slides/${quickSlide.id}/file?inline=1`, {
+        headers: { Cookie: deskCookie },
+      }),
+      env
+    );
+    assert.equal(fileRes.status, 200);
+    assert.equal(fileRes.headers.get('content-type'), 'application/pdf');
+    assert.ok((fileRes.headers.get('content-disposition') ?? '').startsWith('inline;'));
+    const downloaded = new Uint8Array(await fileRes.arrayBuffer());
+    assert.deepEqual(downloaded, pdfBytes);
+
+    // Classroom desk cookie can mark quick slide as presented
+    const markRes = await app.fetch(
+      new Request(`https://morrow.test/api/classroom-desk/quick-slides/${quickSlide.id}`, {
+        method: 'PATCH',
+        headers: {
+          Cookie: deskCookie,
+          'Content-Type': 'application/json',
+          Origin: 'https://morrow.test',
+        },
+        body: JSON.stringify({ presented: true }),
+      }),
+      env
+    );
+    assert.equal(markRes.status, 200);
+    assert.equal(QuickSlideSingleResponseSchema.parse(await markRes.json()).data.presented, true);
+
+    // Least privilege: classroom desk cookie CANNOT access full admin routes
+    const adminAttempt = await app.fetch(
+      new Request('https://morrow.test/api/presentations', {
+        method: 'POST',
+        headers: {
+          Cookie: deskCookie,
+          'Content-Type': 'application/json',
+          Origin: 'https://morrow.test',
+        },
+        body: JSON.stringify({ title: '嘗試越權' }),
+      }),
+      env
+    );
+    assert.equal(adminAttempt.status, 401);
+
+    // Admin lists keys and revokes the active key -> classroom desk cookie fails immediately
+    const listKeysRes = await app.fetch(
+      new Request('https://morrow.test/api/presentations/classroom-keys', {
+        headers: { Authorization: `Bearer ${admin.token}` },
+      }),
+      env
+    );
+    const keyList = ClassroomKeyListResponseSchema.parse(await listKeysRes.json()).data;
+    assert.equal(keyList.length, 1);
+
+    const revokeRes = await app.fetch(
+      new Request(`https://morrow.test/api/presentations/classroom-keys/${key.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${admin.token}` },
+      }),
+      env
+    );
+    assert.equal(revokeRes.status, 200);
+
+    const afterRevoke = await app.fetch(
+      new Request('https://morrow.test/api/classroom-desk/overview', {
+        headers: { Cookie: deskCookie },
+      }),
+      env
+    );
+    assert.equal(afterRevoke.status, 401);
   });
 });

@@ -1,6 +1,9 @@
 'use client';
 
 import type {
+  ClassroomAccessKey,
+  ClassroomKeyListResponse,
+  CreateClassroomKeyResponse,
   ListUsersResponse,
   PresentationListResponse,
   PresentationMode,
@@ -12,6 +15,9 @@ import type {
   PresentationSubmission,
   PresentationSubmissionListResponse,
   PresentationSubmissionSingleResponse,
+  QuickSlide,
+  QuickSlideAdminListResponse,
+  QuickSlideSingleResponse,
   UserRecord,
 } from '@shared/contracts';
 import Link from 'next/link';
@@ -25,12 +31,17 @@ import { api } from '../../../lib/api';
 import { loginWithAdminKey, publicConfig } from '../../../lib/auth';
 import {
   buildBatchZipEntryName,
+  buildQuickSlideZipEntryName,
   detectLinkProvider,
   formatBytes,
   formatDateKeyShort,
   formatDateTimeTaipei,
+  formatRemainingTime,
+  formatTimestampTaipei,
   isoToTaipeiInput,
   isPastDue,
+  quickSlideDisplayWho,
+  quickSlideFileUrl,
   slideFileUrl,
   SUBJECT_PRESETS,
   submissionDisplayWho,
@@ -42,6 +53,7 @@ import { buildZipBlob, type ZipEntryInput } from '../../../lib/zip';
 
 type FilterTab = 'all' | 'pending' | 'presented' | 'missing';
 type SortMode = 'seat' | 'updated' | 'group';
+type AdminSelection = 'quick' | number | null;
 
 export default function SlidesAdminPage() {
   const app = useApp();
@@ -52,7 +64,9 @@ export default function SlidesAdminPage() {
   const turnstile = useSlidesAdminTurnstile(!app.isAdmin && app.sessionReady);
 
   const [presentations, setPresentations] = useState<PresentationSession[] | null>(null);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [quickSlides, setQuickSlides] = useState<QuickSlide[]>([]);
+  const [classroomKeys, setClassroomKeys] = useState<ClassroomAccessKey[]>([]);
+  const [selectedTarget, setSelectedTarget] = useState<AdminSelection>('quick');
   const [submissions, setSubmissions] = useState<PresentationSubmission[]>([]);
   const [storage, setStorage] = useState<PresentationStorageStats | null>(null);
   const [classUsers, setClassUsers] = useState<UserRecord[] | null>(null);
@@ -63,10 +77,12 @@ export default function SlidesAdminPage() {
 
   const [filter, setFilter] = useState<FilterTab>('all');
   const [sortMode, setSortMode] = useState<SortMode>('seat');
+  const [quickOrder, setQuickOrder] = useState<'asc' | 'desc'>('asc');
   const [query, setQuery] = useState('');
   const [editorMode, setEditorMode] = useState<'create' | 'edit' | null>(null);
   const [zipProgress, setZipProgress] = useState<string>('');
   const [busySubId, setBusySubId] = useState<number | null>(null);
+  const [busyQuickId, setBusyQuickId] = useState<number | null>(null);
   const [copiedMissing, setCopiedMissing] = useState(false);
 
   const { confirm, sheet } = useConfirm();
@@ -91,20 +107,46 @@ export default function SlidesAdminPage() {
     }
   };
 
+  const loadClassroomKeys = useCallback(async () => {
+    if (!app.isAdmin) return;
+    try {
+      const res = await api<ClassroomKeyListResponse>('/api/presentations/classroom-keys');
+      setClassroomKeys(res.data);
+    } catch {
+      // Ignore transient key fetch failure; main console still works.
+    }
+  }, [app.isAdmin]);
+
+  const loadQuickSlides = useCallback(async () => {
+    if (!app.isAdmin) return;
+    try {
+      const res = await api<QuickSlideAdminListResponse>('/api/quick-slides/all');
+      setQuickSlides(res.data.slides);
+      setStorage(res.data.storage);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, [app.isAdmin]);
+
   const loadPresentations = useCallback(async () => {
     if (!app.isAdmin) return;
     setLoadingList(true);
     setError('');
     try {
-      const [presRes, storageRes] = await Promise.all([
+      const [presRes, storageRes, quickRes, keysRes] = await Promise.all([
         api<PresentationListResponse>('/api/presentations'),
         api<PresentationStorageResponse>('/api/presentations/storage'),
+        api<QuickSlideAdminListResponse>('/api/quick-slides/all').catch(() => null),
+        api<ClassroomKeyListResponse>('/api/presentations/classroom-keys').catch(() => null),
       ]);
       setPresentations(presRes.data);
-      setStorage(storageRes.data);
-      setSelectedId((prev) => {
-        if (prev && presRes.data.some((p) => p.id === prev)) return prev;
-        return presRes.data[0]?.id ?? null;
+      setStorage(quickRes?.data.storage ?? storageRes.data);
+      if (quickRes) setQuickSlides(quickRes.data.slides);
+      if (keysRes) setClassroomKeys(keysRes.data);
+      setSelectedTarget((prev) => {
+        if (prev === 'quick') return 'quick';
+        if (typeof prev === 'number' && presRes.data.some((p) => p.id === prev)) return prev;
+        return 'quick';
       });
     } catch (e) {
       setError((e as Error).message);
@@ -147,16 +189,19 @@ export default function SlidesAdminPage() {
   }, [app.sessionReady, app.isAdmin, loadPresentations]);
 
   useEffect(() => {
-    if (!app.isAdmin || !selectedId) {
+    if (!app.isAdmin || typeof selectedTarget !== 'number') {
       setSubmissions([]);
       return;
     }
-    void loadDetail(selectedId);
-  }, [app.isAdmin, selectedId, loadDetail]);
+    void loadDetail(selectedTarget);
+  }, [app.isAdmin, selectedTarget, loadDetail]);
 
   const selected = useMemo(
-    () => (presentations ?? []).find((p) => p.id === selectedId) ?? null,
-    [presentations, selectedId]
+    () =>
+      typeof selectedTarget === 'number'
+        ? (presentations ?? []).find((p) => p.id === selectedTarget) ?? null
+        : null,
+    [presentations, selectedTarget]
   );
 
   useEffect(() => {
@@ -348,10 +393,161 @@ export default function SlidesAdminPage() {
     try {
       await api(`/api/presentations/${selected.id}`, { method: 'DELETE' });
       setActionNote({ ok: true, text: `已刪除「${selected.title}」。` });
-      setSelectedId(null);
+      setSelectedTarget('quick');
       await loadPresentations();
     } catch (e) {
       setActionNote({ ok: false, text: (e as Error).message });
+    }
+  };
+
+  const quickWithOrder = useMemo(
+    () => quickSlides.map((slide, idx) => ({ slide, order: idx + 1 })),
+    [quickSlides]
+  );
+
+  const filteredQuickSlides = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = quickWithOrder.filter(({ slide }) => {
+      if (filter === 'pending' && slide.presented) return false;
+      if (filter === 'presented' && !slide.presented) return false;
+      if (!q) return true;
+      const hay = [
+        slide.seatNumber ? `${slide.seatNumber}號` : '',
+        slide.displayName,
+        slide.title,
+        slide.fileName,
+        slide.linkUrl,
+        slide.note,
+      ]
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+    return quickOrder === 'desc' ? [...list].reverse() : list;
+  }, [quickWithOrder, filter, query, quickOrder]);
+
+  const downloadableQuickFiles = useMemo(
+    () => quickSlides.filter((s) => s.submissionType === 'file' && s.hasFile),
+    [quickSlides]
+  );
+
+  const quickPresentedCount = useMemo(
+    () => quickSlides.filter((s) => s.presented).length,
+    [quickSlides]
+  );
+
+  const quickTotalFileBytes = useMemo(
+    () =>
+      quickSlides.reduce(
+        (sum, s) => sum + (s.submissionType === 'file' && s.hasFile ? s.fileSize : 0),
+        0
+      ),
+    [quickSlides]
+  );
+
+  const toggleQuickPresented = async (slide: QuickSlide) => {
+    if (busyQuickId === slide.id) return;
+    setBusyQuickId(slide.id);
+    setActionNote(null);
+    try {
+      const res = await api<QuickSlideSingleResponse>(`/api/quick-slides/${slide.id}`, {
+        method: 'PATCH',
+        body: { presented: !slide.presented },
+      });
+      setQuickSlides((prev) => prev.map((s) => (s.id === slide.id ? res.data : s)));
+    } catch (e) {
+      setActionNote({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusyQuickId(null);
+    }
+  };
+
+  const removeQuickSlide = async (slide: QuickSlide) => {
+    const who = quickSlideDisplayWho(slide);
+    if (
+      !(await confirm(
+        `刪除 ${who} 的直接上傳簡報？`,
+        '會移除該筆紀錄與實體檔案，班級電腦上將不再顯示。',
+        '確認刪除',
+        true
+      ))
+    ) {
+      return;
+    }
+    setActionNote(null);
+    try {
+      await api(`/api/quick-slides/${slide.id}`, { method: 'DELETE' });
+      setActionNote({ ok: true, text: `已刪除 ${who} 的簡報。` });
+      await loadQuickSlides();
+    } catch (e) {
+      setActionNote({ ok: false, text: (e as Error).message });
+    }
+  };
+
+  const clearQuickSlideFiles = async () => {
+    if (quickTotalFileBytes <= 0) return;
+    if (
+      !(await confirm(
+        '清理所有「直接上傳」的簡報檔案？',
+        `將刪除直接上傳區共 ${formatBytes(quickTotalFileBytes)} 的實體檔案以釋放 D1 空間；紀錄與雲端連結都會保留。`,
+        '清理檔案',
+        true
+      ))
+    ) {
+      return;
+    }
+    setActionNote(null);
+    try {
+      const res = await api<{
+        success: true;
+        data: { clearedCount: number; freedBytes: number; storage: PresentationStorageStats };
+      }>('/api/quick-slides/clear-files', { method: 'POST' });
+      setStorage(res.data.storage);
+      setActionNote({
+        ok: true,
+        text: `已清理 ${res.data.clearedCount} 份直接上傳檔案，釋放 ${formatBytes(res.data.freedBytes)} 資料庫空間。`,
+      });
+      await loadQuickSlides();
+    } catch (e) {
+      setActionNote({ ok: false, text: (e as Error).message });
+    }
+  };
+
+  const downloadAllQuickSlidesAsZip = async () => {
+    if (downloadableQuickFiles.length === 0 || zipProgress) return;
+    setActionNote(null);
+    const entries: ZipEntryInput[] = [];
+    try {
+      for (let i = 0; i < downloadableQuickFiles.length; i += 1) {
+        const slide = downloadableQuickFiles[i]!;
+        setZipProgress(`正在打包 ${i + 1} / ${downloadableQuickFiles.length}…`);
+        const url = quickSlideFileUrl(slide.id);
+        const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+        if (!res.ok) {
+          throw new Error(`下載「${slide.fileName}」失敗（HTTP ${res.status}）`);
+        }
+        const buf = await res.arrayBuffer();
+        entries.push({
+          name: buildQuickSlideZipEntryName(slide, i),
+          data: new Uint8Array(buf),
+          modified: new Date(slide.createdAt || Date.now()),
+        });
+      }
+      setZipProgress('正在產生壓縮檔…');
+      const blob = buildZipBlob(entries);
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = '直接上傳_全部簡報.zip';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 10_000);
+      setActionNote({ ok: true, text: `已依上傳順序打包下載 ${entries.length} 份簡報檔案！` });
+    } catch (e) {
+      setActionNote({ ok: false, text: `打包失敗：${(e as Error).message}` });
+    } finally {
+      setZipProgress('');
     }
   };
 
@@ -419,8 +615,8 @@ export default function SlidesAdminPage() {
         title="班級簡報管理台"
         sub={
           app.isAdmin
-            ? '設定每一次報告場次，並在教室電腦直接開啟、下載與追蹤報告進度'
-            : '限管理員存取（班級電腦請輸入管理員金鑰登入）'
+            ? '管理直接上傳與報告場次，並可產生班級電腦專用的限時金鑰'
+            : '限管理員存取（若僅有班級電腦限時金鑰，請前往班級簡報台）'
         }
         actions={
           app.isAdmin ? (
@@ -433,6 +629,9 @@ export default function SlidesAdminPage() {
                 <Icon name="plus" />
                 <span>{'新增報告'}</span>
               </button>
+              <Link className="icon-button glass" href="/slides/desk/" aria-label="前往班級電腦簡報台" title="班級電腦簡報台">
+                <Icon name="key" />
+              </Link>
               <Link className="icon-button glass" href="/slides/" aria-label="前往學生上傳頁" title="學生上傳頁">
                 <Icon name="slides" />
               </Link>
@@ -441,9 +640,15 @@ export default function SlidesAdminPage() {
               </Link>
             </>
           ) : (
-            <Link className="icon-button glass" href="/slides/" aria-label="回到簡報上傳">
-              <Icon name="close" />
-            </Link>
+            <>
+              <Link className="pill-link glass" href="/slides/desk/">
+                <Icon name="key" />
+                <span>{'限時金鑰台'}</span>
+              </Link>
+              <Link className="icon-button glass" href="/slides/" aria-label="回到簡報上傳">
+                <Icon name="close" />
+              </Link>
+            </>
           )
         }
       />
@@ -456,11 +661,17 @@ export default function SlidesAdminPage() {
         ) : !app.isAdmin ? (
           <div className="panel glass" style={{ maxWidth: 480 }}>
             <div className="panel-head">
-              <h2>{'管理員登入（班級電腦專用）'}</h2>
+              <h2>{'管理員登入'}</h2>
             </div>
             <p className="hint">
-              {'此頁面僅供管理員開啟。在教室電腦上可直接輸入管理員金鑰登入管理全班簡報，不需登入個人 LINE 帳號。'}
+              {'若只需在教室電腦快速打開同學的簡報，建議改用管理員產生的 6 碼限時金鑰前往「班級電腦簡報台」，不需輸入主管理員金鑰。'}
             </p>
+            <div className="button-row" style={{ marginBottom: 14 }}>
+              <Link href="/slides/desk/" className="button wide">
+                <Icon name="key" />
+                <span>{'前往班級電腦簡報台（輸入限時金鑰）'}</span>
+              </Link>
+            </div>
             <form
               className="admin-form"
               onSubmit={(e) => {
@@ -508,6 +719,12 @@ export default function SlidesAdminPage() {
 
             <div className="slides-admin-layout">
               <div className="slides-admin-rail">
+                <ClassroomKeyPanel
+                  keys={classroomKeys}
+                  onChanged={() => void loadClassroomKeys()}
+                  onNotify={(n) => setActionNote(n)}
+                />
+
                 {storage && (
                   <section className="panel glass">
                     <div className="panel-head">
@@ -525,7 +742,7 @@ export default function SlidesAdminPage() {
                         <span style={{ width: `${storagePct}%` }} />
                       </div>
                       <p className="hint">
-                        {`共 ${storage.fileCount} 份實體簡報檔案。報告結束後可「清理本場檔案」釋放 D1 空間。`}
+                        {`共 ${storage.fileCount} 份實體簡報檔案。報告結束後可清理檔案釋放 D1 空間。`}
                       </p>
                     </div>
                   </section>
@@ -533,37 +750,44 @@ export default function SlidesAdminPage() {
 
                 <section className="panel glass">
                   <div className="panel-head">
-                    <h2>{'報告場次'}</h2>
+                    <h2>{'簡報來源'}</h2>
                     <button
                       type="button"
                       className="icon-button small"
                       onClick={() => void loadPresentations()}
                       disabled={loadingList}
-                      aria-label="重新整理場次"
+                      aria-label="重新整理列表"
                       title="重新整理"
                     >
                       <Icon name="undo" />
                     </button>
                   </div>
 
-                  {loadingList && !presentations ? (
-                    <p className="hint">{'載入中…'}</p>
-                  ) : !presentations || presentations.length === 0 ? (
-                    <div className="slides-empty-inline">
-                      <p className="hint">{'尚未建立任何報告場次。'}</p>
+                  <ul className="slides-session-nav">
+                    <li>
                       <button
                         type="button"
-                        className="button primary wide"
-                        onClick={() => setEditorMode('create')}
+                        className="slides-session-btn"
+                        aria-selected={selectedTarget === 'quick'}
+                        onClick={() => {
+                          setSelectedTarget('quick');
+                          setFilter('all');
+                          setActionNote(null);
+                        }}
                       >
-                        <Icon name="plus" />
-                        <span>{'建立第一場報告'}</span>
+                        <span className="slides-session-top">
+                          <span className="slides-session-title">{'直接上傳（免指定報告）'}</span>
+                          <span className="badge tone-ok">{`${quickSlides.length}`}</span>
+                        </span>
+                        <span className="slides-session-sub">
+                          {`依上傳順序排序 · 已報 ${quickPresentedCount} / ${quickSlides.length}`}
+                        </span>
                       </button>
-                    </div>
-                  ) : (
-                    <ul className="slides-session-nav">
-                      {presentations.map((p) => {
-                        const active = p.id === selectedId;
+                    </li>
+
+                    {presentations &&
+                      presentations.map((p) => {
+                        const active = selectedTarget === p.id;
                         return (
                           <li key={p.id}>
                             <button
@@ -571,7 +795,8 @@ export default function SlidesAdminPage() {
                               className="slides-session-btn"
                               aria-selected={active}
                               onClick={() => {
-                                setSelectedId(p.id);
+                                setSelectedTarget(p.id);
+                                setFilter('all');
                                 setActionNote(null);
                               }}
                             >
@@ -597,18 +822,250 @@ export default function SlidesAdminPage() {
                           </li>
                         );
                       })}
-                    </ul>
-                  )}
+                  </ul>
                 </section>
               </div>
 
               <div className="slides-admin-main">
-                {!selected ? (
+                {selectedTarget === 'quick' ? (
+                  <>
+                    <section className="panel glass">
+                      <div className="slides-console-head">
+                        <div className="slides-console-info">
+                          <div className="slide-badges">
+                            <span className="badge tone-ok">{'免指定報告'}</span>
+                            <span className="badge tone-muted">{'依上傳順序排序'}</span>
+                          </div>
+                          <h2 className="slides-console-title">{'直接上傳簡報區'}</h2>
+                          <p className="slide-workspace-desc">
+                            {'同學在「簡報」頁直接上傳的檔案與連結會依照上傳時間先後（#1、#2、#3…）即時顯示在這裡與班級電腦簡報台。'}
+                          </p>
+                          <p className="hint">
+                            {`目前檔案佔用：${formatBytes(quickTotalFileBytes)}`}
+                          </p>
+                        </div>
+
+                        <div className="slides-console-actions">
+                          {downloadableQuickFiles.length > 0 && (
+                            <button
+                              type="button"
+                              className="button primary small-button"
+                              disabled={Boolean(zipProgress)}
+                              onClick={() => void downloadAllQuickSlidesAsZip()}
+                            >
+                              <Icon name="download" />
+                              <span>{zipProgress || `打包下載全部 (${downloadableQuickFiles.length})`}</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="button small-button"
+                            onClick={() => void loadQuickSlides()}
+                            disabled={loadingList}
+                          >
+                            <Icon name="undo" />
+                            <span>{'重新整理'}</span>
+                          </button>
+                          {quickTotalFileBytes > 0 && (
+                            <button
+                              type="button"
+                              className="button danger small-button"
+                              onClick={() => void clearQuickSlideFiles()}
+                            >
+                              <Icon name="trash" />
+                              <span>{'清理直接上傳檔案'}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="slides-metrics">
+                        <div className="slides-metric glass-inset">
+                          <span className="hint">{'全部上傳'}</span>
+                          <strong>{quickSlides.length}</strong>
+                        </div>
+                        <div className="slides-metric glass-inset">
+                          <span className="hint">{'已報告'}</span>
+                          <strong>{quickPresentedCount}</strong>
+                        </div>
+                        <div className="slides-metric glass-inset">
+                          <span className="hint">{'待報告'}</span>
+                          <strong>{Math.max(0, quickSlides.length - quickPresentedCount)}</strong>
+                        </div>
+                      </div>
+                    </section>
+
+                    <section className="panel glass">
+                      <div className="slides-toolbar">
+                        <div className="segmented" role="tablist" aria-label="篩選直接上傳">
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={filter === 'all'}
+                            onClick={() => setFilter('all')}
+                          >
+                            {`全部 (${quickSlides.length})`}
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={filter === 'pending'}
+                            onClick={() => setFilter('pending')}
+                          >
+                            {`待報告 (${Math.max(0, quickSlides.length - quickPresentedCount)})`}
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={filter === 'presented'}
+                            onClick={() => setFilter('presented')}
+                          >
+                            {`已報告 (${quickPresentedCount})`}
+                          </button>
+                        </div>
+
+                        <div className="slides-search-row">
+                          <input
+                            className="input"
+                            type="search"
+                            value={query}
+                            onChange={(e) => setQuery(e.target.value)}
+                            placeholder="搜尋座號、姓名、標題或檔名…"
+                            aria-label="搜尋直接上傳簡報"
+                          />
+                          <select
+                            className="input slides-sort-select"
+                            value={quickOrder}
+                            onChange={(e) => setQuickOrder(e.target.value as 'asc' | 'desc')}
+                            aria-label="排序方式"
+                          >
+                            <option value="asc">{'依上傳順序（先傳在前）'}</option>
+                            <option value="desc">{'最新上傳優先'}</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      {filteredQuickSlides.length === 0 ? (
+                        <p className="empty">
+                          {quickSlides.length === 0
+                            ? '目前還沒有同學直接上傳簡報。'
+                            : '沒有符合目前篩選條件的簡報。'}
+                        </p>
+                      ) : (
+                        <ul className="slides-sub-list">
+                          {filteredQuickSlides.map(({ slide, order }) => {
+                            const isPdf = slide.fileMime === 'application/pdf';
+                            return (
+                              <li
+                                key={slide.id}
+                                className={`slides-sub-row${slide.presented ? ' is-presented' : ''}`}
+                              >
+                                <div className="slides-sub-main">
+                                  <div className="slides-sub-who">
+                                    <span className="slide-order-badge">{`#${order}`}</span>
+                                    {slide.seatNumber && (
+                                      <span className="badge">{`${String(slide.seatNumber).padStart(2, '0')} 號`}</span>
+                                    )}
+                                    <strong>{slide.displayName || '未具名'}</strong>
+                                    {slide.presented && (
+                                      <span className="badge tone-ok">{'已報告'}</span>
+                                    )}
+                                  </div>
+
+                                  {slide.title && <p className="slides-sub-title">{slide.title}</p>}
+
+                                  <div className="slides-sub-meta">
+                                    {slide.submissionType === 'link' ? (
+                                      <>
+                                        <Icon name="link" />
+                                        <span>{detectLinkProvider(slide.linkUrl)}</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Icon name="file" />
+                                        <span>
+                                          {slide.fileCleared
+                                            ? `${slide.fileName}（檔案已清理）`
+                                            : `${slide.fileName} · ${formatBytes(slide.fileSize)}`}
+                                        </span>
+                                      </>
+                                    )}
+                                    <span>{'·'}</span>
+                                    <span>{`上傳於 ${formatDateTimeTaipei(slide.createdAt)}`}</span>
+                                  </div>
+
+                                  {slide.note && (
+                                    <p className="slides-sub-note">{`備註：${slide.note}`}</p>
+                                  )}
+                                </div>
+
+                                <div className="slides-sub-actions">
+                                  {slide.submissionType === 'link' ? (
+                                    <a
+                                      href={slide.linkUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="button primary small-button"
+                                    >
+                                      <Icon name="external" />
+                                      <span>{'開啟簡報'}</span>
+                                    </a>
+                                  ) : slide.hasFile ? (
+                                    <>
+                                      {isPdf && (
+                                        <a
+                                          href={quickSlideFileUrl(slide.id, { inline: true })}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="button primary small-button"
+                                        >
+                                          <Icon name="play" />
+                                          <span>{'放映預覽'}</span>
+                                        </a>
+                                      )}
+                                      <a
+                                        href={quickSlideFileUrl(slide.id)}
+                                        className={`button small-button${isPdf ? '' : ' primary'}`}
+                                      >
+                                        <Icon name="download" />
+                                        <span>{'下載簡報'}</span>
+                                      </a>
+                                    </>
+                                  ) : (
+                                    <span className="badge tone-muted">{'檔案已清理'}</span>
+                                  )}
+
+                                  <button
+                                    type="button"
+                                    className="button small-button"
+                                    disabled={busyQuickId === slide.id}
+                                    onClick={() => void toggleQuickPresented(slide)}
+                                  >
+                                    <Icon name="check" />
+                                    <span>{slide.presented ? '取消已報告' : '標記已報告'}</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    className="icon-button small"
+                                    onClick={() => void removeQuickSlide(slide)}
+                                    aria-label={`刪除 ${quickSlideDisplayWho(slide)} 的簡報`}
+                                    title="刪除"
+                                  >
+                                    <Icon name="trash" />
+                                  </button>
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </section>
+                  </>
+                ) : !selected ? (
                   <section className="panel glass">
                     <p className="empty">
-                      {presentations && presentations.length > 0
-                        ? '從左側選擇一場報告檢視全班簡報。'
-                        : '點選右上角「新增報告」，就能讓同學在 Mo 的「簡報」頁面開始上傳！'}
+                      {'從左側選擇「直接上傳」或任一場報告檢視全班簡報。'}
                     </p>
                   </section>
                 ) : (
@@ -967,7 +1424,7 @@ export default function SlidesAdminPage() {
           onClose={() => setEditorMode(null)}
           onSaved={(saved) => {
             setEditorMode(null);
-            setSelectedId(saved.id);
+            setSelectedTarget(saved.id);
             setActionNote({
               ok: true,
               text: editorMode === 'edit' ? `已更新「${saved.title}」。` : `已建立報告「${saved.title}」！`,
@@ -1297,3 +1754,209 @@ function useSlidesAdminTurnstile(active: boolean) {
 
   return { siteKey, widgetRef, token, hint, reset, retry };
 }
+
+const KEY_TTL_OPTIONS = [
+  { minutes: 30, label: '30 分鐘' },
+  { minutes: 60, label: '1 小時' },
+  { minutes: 120, label: '2 小時（預設）' },
+  { minutes: 240, label: '4 小時' },
+  { minutes: 480, label: '8 小時' },
+  { minutes: 720, label: '12 小時' },
+] as const;
+
+function ClassroomKeyPanel({
+  keys,
+  onChanged,
+  onNotify,
+}: {
+  keys: ClassroomAccessKey[];
+  onChanged: () => void;
+  onNotify: (note: { ok: boolean; text: string }) => void;
+}) {
+  const [label, setLabel] = useState('');
+  const [ttlMinutes, setTtlMinutes] = useState<number>(120);
+  const [creating, setCreating] = useState(false);
+  const [revokingId, setRevokingId] = useState<number | null>(null);
+  const [freshCode, setFreshCode] = useState<{ code: string; expiresAt: number; label: string } | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+
+  const activeKeys = useMemo(() => keys.filter((k) => k.isActive), [keys]);
+
+  const handleGenerate = async () => {
+    if (creating) return;
+    setCreating(true);
+    try {
+      const res = await api<CreateClassroomKeyResponse>('/api/presentations/classroom-keys', {
+        method: 'POST',
+        body: {
+          label: label.trim(),
+          ttlMinutes,
+        },
+      });
+      setFreshCode({
+        code: res.data.code,
+        expiresAt: res.data.key.expiresAt,
+        label: res.data.key.label,
+      });
+      setLabel('');
+      onNotify({
+        ok: true,
+        text: `已產生班級電腦限時金鑰 ${res.data.code}（有效至 ${formatTimestampTaipei(res.data.key.expiresAt)}）。`,
+      });
+      onChanged();
+    } catch (e) {
+      onNotify({ ok: false, text: (e as Error).message });
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleRevoke = async (keyId: number) => {
+    if (revokingId !== null) return;
+    setRevokingId(keyId);
+    try {
+      await api(`/api/presentations/classroom-keys/${keyId}`, { method: 'DELETE' });
+      onNotify({ ok: true, text: '已立即停用該組班級電腦金鑰。' });
+      onChanged();
+    } catch (e) {
+      onNotify({ ok: false, text: (e as Error).message });
+    } finally {
+      setRevokingId(null);
+    }
+  };
+
+  const copyCode = async () => {
+    if (!freshCode) return;
+    try {
+      await navigator.clipboard.writeText(freshCode.code);
+      setCopiedCode(true);
+      setTimeout(() => setCopiedCode(false), 2000);
+    } catch {
+      onNotify({ ok: false, text: '無法寫入剪貼簿，請手動複製金鑰。' });
+    }
+  };
+
+  const copyDeskUrl = async () => {
+    const url =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}/slides/desk/`
+        : '/slides/desk/';
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedUrl(true);
+      setTimeout(() => setCopiedUrl(false), 2000);
+    } catch {
+      onNotify({ ok: false, text: '無法寫入剪貼簿，請手動複製網址。' });
+    }
+  };
+
+  return (
+    <section className="panel glass">
+      <div className="panel-head">
+        <h2>{'班級電腦限時金鑰'}</h2>
+        <span className={`badge ${activeKeys.length > 0 ? 'tone-ok' : 'tone-muted'}`}>
+          {`${activeKeys.length} 組有效`}
+        </span>
+      </div>
+
+      <p className="hint">
+        {'產生一組 6 碼限時密碼，在教室電腦打開 '}
+        <Link href="/slides/desk/" className="slides-inline-link">
+          {'/slides/desk/'}
+        </Link>
+        {' 輸入即可開啟全班簡報，不需登入帳號。'}
+      </p>
+
+      <form
+        className="admin-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void handleGenerate();
+        }}
+      >
+        <label className="field">
+          <span className="field-label">{'有效時間'}</span>
+          <select
+            className="input"
+            value={ttlMinutes}
+            onChange={(e) => setTtlMinutes(Number(e.target.value))}
+          >
+            {KEY_TTL_OPTIONS.map((opt) => (
+              <option key={opt.minutes} value={opt.minutes}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="field">
+          <span className="field-label">{'備註（選填）'}</span>
+          <input
+            className="input"
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            placeholder="例如：第 3 節國文報告"
+            maxLength={60}
+          />
+        </label>
+
+        <button type="submit" className="button primary wide" disabled={creating}>
+          <Icon name="key" />
+          <span>{creating ? '產生中…' : '產生限時金鑰'}</span>
+        </button>
+      </form>
+
+      {freshCode && (
+        <div className="desk-key-callout" role="status">
+          <div className="panel-head">
+            <span className="badge tone-ok">{'新金鑰（僅顯示這一次）'}</span>
+            <span className="hint">{formatRemainingTime(freshCode.expiresAt)}</span>
+          </div>
+          <p className="desk-key-code">{freshCode.code}</p>
+          <p className="hint" style={{ textAlign: 'center' }}>
+            {`有效至 ${formatTimestampTaipei(freshCode.expiresAt)}`}
+            {freshCode.label ? ` · ${freshCode.label}` : ''}
+          </p>
+          <div className="button-row">
+            <button type="button" className="button small-button" onClick={() => void copyCode()}>
+              <Icon name="check" />
+              <span>{copiedCode ? '已複製金鑰' : '複製金鑰'}</span>
+            </button>
+            <button type="button" className="button small-button" onClick={() => void copyDeskUrl()}>
+              <Icon name="link" />
+              <span>{copiedUrl ? '已複製網址' : '複製班級台網址'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {activeKeys.length > 0 && (
+        <ul className="desk-key-list">
+          {activeKeys.map((k) => (
+            <li key={k.id} className="desk-key-item glass-inset">
+              <div className="desk-key-meta">
+                <span className="desk-key-hint">
+                  {k.keyHint}
+                  {k.label ? ` · ${k.label}` : ''}
+                </span>
+                <span className="hint">
+                  {`至 ${formatTimestampTaipei(k.expiresAt)}（${formatRemainingTime(k.expiresAt)}）`}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="button danger small-button"
+                disabled={revokingId === k.id}
+                onClick={() => void handleRevoke(k.id)}
+              >
+                {revokingId === k.id ? '停用中…' : '停用'}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+

@@ -11,7 +11,9 @@ export type ExtraIconName =
   | 'download'
   | 'link'
   | 'external'
-  | 'play';
+  | 'play'
+  | 'key'
+  | 'lock';
 export type AnyIconName = IconName | ExtraIconName;
 
 const EXTRA_ICONS: Record<ExtraIconName, string[]> = {
@@ -56,6 +58,14 @@ const EXTRA_ICONS: Record<ExtraIconName, string[]> = {
   ],
   play: [
     'M7.2 5.4 14.8 10l-7.6 4.6V5.4Z',
+  ],
+  key: [
+    'M7.2 13.2a3.6 3.6 0 1 1 2.6-6.1l6.7 0v2.4h-2v2h-2v-2H9.8a3.6 3.6 0 0 1-2.6 3.7Z',
+    'M6.6 9.6h.1',
+  ],
+  lock: [
+    'M5.5 9.2h9a1.2 1.2 0 0 1 1.2 1.2v5a1.2 1.2 0 0 1-1.2 1.2h-9a1.2 1.2 0 0 1-1.2-1.2v-5a1.2 1.2 0 0 1 1.2-1.2Z',
+    'M7.2 9.2V6.8a2.8 2.8 0 0 1 5.6 0v2.4',
   ],
 };
 

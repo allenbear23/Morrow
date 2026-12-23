@@ -5,14 +5,17 @@ import {
   SLIDE_CHUNK_BYTES,
   SLIDE_TOTAL_STORAGE_LIMIT_BYTES,
   type AdminUpdateSubmissionRequest,
+  type ClassroomAccessKey,
   type CreatePresentationRequest,
   type PresentationMode,
   type PresentationSession,
   type PresentationStatus,
   type PresentationStorageStats,
   type PresentationSubmission,
+  type QuickSlide,
   type SlideSubmissionType,
   type UpdatePresentationRequest,
+  type UpdateQuickSlideRequest,
 } from '../../../shared/contracts.ts';
 import type { WorkerEnv } from '../env.ts';
 
@@ -52,6 +55,37 @@ interface RawSubmissionRow {
   presented_order: number | null;
   created_at: string;
   updated_at: string;
+}
+
+interface RawQuickSlideRow {
+  id: number;
+  user_id: string;
+  display_name: string | null;
+  seat_number: number | null;
+  title: string | null;
+  note: string | null;
+  submission_type: string;
+  link_url: string | null;
+  file_name: string | null;
+  file_mime: string | null;
+  file_size: number | null;
+  chunk_count: number | null;
+  file_cleared: number | null;
+  presented: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface RawClassroomAccessKeyRow {
+  id: number;
+  key_hash: string;
+  key_hint: string | null;
+  label: string | null;
+  created_by_user_id: string | null;
+  expires_at: number;
+  revoked_at: number | null;
+  last_used_at: number | null;
+  created_at: string;
 }
 
 interface RawAggregateRow {
@@ -134,6 +168,48 @@ function mapSubmissionRow(r: RawSubmissionRow): PresentationSubmission {
   };
 }
 
+function mapQuickSlideRow(r: RawQuickSlideRow): QuickSlide {
+  const submissionType = normalizeSubmissionType(r.submission_type);
+  const chunkCount = Number(r.chunk_count ?? 0);
+  const fileSize = Number(r.file_size ?? 0);
+  const fileCleared = Number(r.file_cleared ?? 0) === 1;
+  return {
+    id: Number(r.id),
+    userId: r.user_id,
+    displayName: r.display_name ?? '',
+    seatNumber: r.seat_number === null || r.seat_number === undefined ? null : Number(r.seat_number),
+    title: r.title ?? '',
+    note: r.note ?? '',
+    submissionType,
+    linkUrl: r.link_url ?? '',
+    fileName: r.file_name ?? '',
+    fileMime: r.file_mime ?? '',
+    fileSize,
+    hasFile: submissionType === 'file' && chunkCount > 0 && !fileCleared,
+    fileCleared,
+    presented: Number(r.presented ?? 0) === 1,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+function mapClassroomKeyRow(r: RawClassroomAccessKeyRow, nowMs: number = Date.now()): ClassroomAccessKey {
+  const expiresAt = Number(r.expires_at);
+  const revokedAt = r.revoked_at === null || r.revoked_at === undefined ? null : Number(r.revoked_at);
+  const lastUsedAt = r.last_used_at === null || r.last_used_at === undefined ? null : Number(r.last_used_at);
+  return {
+    id: Number(r.id),
+    keyHint: r.key_hint ?? '',
+    label: r.label ?? '',
+    createdByUserId: r.created_by_user_id ?? '',
+    expiresAt,
+    revokedAt,
+    lastUsedAt,
+    createdAt: r.created_at,
+    isActive: revokedAt === null && expiresAt > nowMs,
+  };
+}
+
 function mapPresentationRow(
   r: RawPresentationRow,
   agg: RawAggregateRow | undefined,
@@ -162,19 +238,30 @@ function mapPresentationRow(
 export async function getPresentationStorageStats(
   env: WorkerEnv
 ): Promise<PresentationStorageStats> {
-  const row = await env.DB.prepare(
-    `SELECT
-       COALESCE(SUM(CASE WHEN submission_type = 'file' AND file_cleared = 0 AND chunk_count > 0 THEN file_size ELSE 0 END), 0) AS used_bytes,
-       COALESCE(SUM(CASE WHEN submission_type = 'file' AND file_cleared = 0 AND chunk_count > 0 THEN 1 ELSE 0 END), 0) AS file_count,
-       COALESCE(SUM(CASE WHEN submission_type = 'file' AND file_cleared = 0 THEN chunk_count ELSE 0 END), 0) AS chunk_count
-     FROM presentation_submissions`
-  ).first<RawStorageStatsRow>();
+  const [presRow, quickRow] = await Promise.all([
+    env.DB.prepare(
+      `SELECT
+         COALESCE(SUM(CASE WHEN submission_type = 'file' AND file_cleared = 0 AND chunk_count > 0 THEN file_size ELSE 0 END), 0) AS used_bytes,
+         COALESCE(SUM(CASE WHEN submission_type = 'file' AND file_cleared = 0 AND chunk_count > 0 THEN 1 ELSE 0 END), 0) AS file_count,
+         COALESCE(SUM(CASE WHEN submission_type = 'file' AND file_cleared = 0 THEN chunk_count ELSE 0 END), 0) AS chunk_count
+       FROM presentation_submissions`
+    ).first<RawStorageStatsRow>(),
+    env.DB.prepare(
+      `SELECT
+         COALESCE(SUM(CASE WHEN submission_type = 'file' AND file_cleared = 0 AND chunk_count > 0 THEN file_size ELSE 0 END), 0) AS used_bytes,
+         COALESCE(SUM(CASE WHEN submission_type = 'file' AND file_cleared = 0 AND chunk_count > 0 THEN 1 ELSE 0 END), 0) AS file_count,
+         COALESCE(SUM(CASE WHEN submission_type = 'file' AND file_cleared = 0 THEN chunk_count ELSE 0 END), 0) AS chunk_count
+       FROM quick_slides`
+    )
+      .first<RawStorageStatsRow>()
+      .catch(() => null),
+  ]);
 
   return {
-    usedBytes: Number(row?.used_bytes ?? 0),
+    usedBytes: Number(presRow?.used_bytes ?? 0) + Number(quickRow?.used_bytes ?? 0),
     limitBytes: SLIDE_TOTAL_STORAGE_LIMIT_BYTES,
-    fileCount: Number(row?.file_count ?? 0),
-    chunkCount: Number(row?.chunk_count ?? 0),
+    fileCount: Number(presRow?.file_count ?? 0) + Number(quickRow?.file_count ?? 0),
+    chunkCount: Number(presRow?.chunk_count ?? 0) + Number(quickRow?.chunk_count ?? 0),
   };
 }
 
@@ -664,3 +751,318 @@ export async function getSubmissionChunkCount(
     .first<{ chunk_count: number | null }>();
   return Number(row?.chunk_count ?? 0);
 }
+
+// ---------------------------------------------------------------------------
+// Quick Slides (Unassigned direct uploads, ordered by upload time ASC)
+// ---------------------------------------------------------------------------
+
+export async function listQuickSlides(
+  env: WorkerEnv,
+  filterUserId?: string
+): Promise<QuickSlide[]> {
+  if (filterUserId) {
+    const res = await env.DB.prepare(
+      `SELECT * FROM quick_slides
+       WHERE user_id = ?
+       ORDER BY created_at ASC, id ASC`
+    )
+      .bind(filterUserId)
+      .all<RawQuickSlideRow>();
+    return (res.results ?? []).map(mapQuickSlideRow);
+  }
+  const res = await env.DB.prepare(
+    `SELECT * FROM quick_slides
+     ORDER BY created_at ASC, id ASC`
+  ).all<RawQuickSlideRow>();
+  return (res.results ?? []).map(mapQuickSlideRow);
+}
+
+export async function getQuickSlideById(
+  env: WorkerEnv,
+  slideId: number
+): Promise<QuickSlide | null> {
+  const row = await env.DB.prepare('SELECT * FROM quick_slides WHERE id = ?')
+    .bind(slideId)
+    .first<RawQuickSlideRow>();
+  return row ? mapQuickSlideRow(row) : null;
+}
+
+export interface CreateQuickSlideParams {
+  userId: string;
+  displayName: string;
+  seatNumber: number | null;
+  title: string;
+  note: string;
+  submissionType: SlideSubmissionType;
+  linkUrl: string;
+  fileName: string;
+  fileMime: string;
+  fileBytes: Uint8Array | null;
+}
+
+export async function createQuickSlide(
+  env: WorkerEnv,
+  params: CreateQuickSlideParams
+): Promise<QuickSlide> {
+  const chunks: string[] = [];
+  let fileSize = 0;
+
+  if (params.submissionType === 'file' && params.fileBytes) {
+    fileSize = params.fileBytes.byteLength;
+    for (let offset = 0; offset < fileSize; offset += SLIDE_CHUNK_BYTES) {
+      const slice = params.fileBytes.subarray(
+        offset,
+        Math.min(offset + SLIDE_CHUNK_BYTES, fileSize)
+      );
+      chunks.push(uint8ArrayToBase64(slice));
+    }
+  }
+
+  const insertRes = await env.DB.prepare(
+    `INSERT INTO quick_slides
+       (user_id, display_name, seat_number, title, note,
+        submission_type, link_url, file_name, file_mime, file_size, chunk_count, file_cleared,
+        presented, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+  )
+    .bind(
+      params.userId,
+      params.displayName,
+      params.seatNumber,
+      params.title,
+      params.note,
+      params.submissionType,
+      params.submissionType === 'link' ? params.linkUrl : '',
+      params.submissionType === 'file' ? params.fileName : '',
+      params.submissionType === 'file' ? params.fileMime : '',
+      fileSize,
+      chunks.length
+    )
+    .run();
+
+  const slideId = Number(insertRes.meta?.last_row_id ?? 0);
+  if (chunks.length > 0) {
+    try {
+      const chunkStmts = chunks.map((data, i) =>
+        env.DB.prepare(
+          'INSERT INTO quick_slide_chunks (slide_id, chunk_index, data) VALUES (?, ?, ?)'
+        ).bind(slideId, i, data)
+      );
+      await env.DB.batch(chunkStmts);
+    } catch (err) {
+      await env.DB.batch([
+        env.DB.prepare('DELETE FROM quick_slide_chunks WHERE slide_id = ?').bind(slideId),
+        env.DB.prepare('DELETE FROM quick_slides WHERE id = ?').bind(slideId),
+      ]).catch(() => undefined);
+      throw err;
+    }
+  }
+
+  const saved = await getQuickSlideById(env, slideId);
+  if (!saved) {
+    throw new Error('Failed to load created quick slide');
+  }
+  return saved;
+}
+
+export async function updateQuickSlide(
+  env: WorkerEnv,
+  slideId: number,
+  input: UpdateQuickSlideRequest
+): Promise<QuickSlide | null> {
+  const existing = await env.DB.prepare('SELECT * FROM quick_slides WHERE id = ?')
+    .bind(slideId)
+    .first<RawQuickSlideRow>();
+  if (!existing) return null;
+
+  await env.DB.prepare(
+    `UPDATE quick_slides
+     SET presented = ?,
+         title = ?,
+         note = ?,
+         updated_at = CURRENT_TIMESTAMP
+     WHERE id = ?`
+  )
+    .bind(
+      input.presented !== undefined ? (input.presented ? 1 : 0) : Number(existing.presented ?? 0),
+      input.title !== undefined ? input.title : (existing.title ?? ''),
+      input.note !== undefined ? input.note : (existing.note ?? ''),
+      slideId
+    )
+    .run();
+
+  return getQuickSlideById(env, slideId);
+}
+
+export async function deleteQuickSlide(env: WorkerEnv, slideId: number): Promise<boolean> {
+  const existing = await env.DB.prepare('SELECT id FROM quick_slides WHERE id = ?')
+    .bind(slideId)
+    .first<{ id: number }>();
+  if (!existing) return false;
+
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM quick_slide_chunks WHERE slide_id = ?').bind(slideId),
+    env.DB.prepare('DELETE FROM quick_slides WHERE id = ?').bind(slideId),
+  ]);
+  return true;
+}
+
+export async function clearAllQuickSlideFiles(
+  env: WorkerEnv
+): Promise<{ clearedCount: number; freedBytes: number }> {
+  const stats = await env.DB.prepare(
+    `SELECT COUNT(*) AS file_count,
+            COALESCE(SUM(file_size), 0) AS used_bytes
+     FROM quick_slides
+     WHERE submission_type = 'file' AND file_cleared = 0 AND chunk_count > 0`
+  ).first<{ file_count: number; used_bytes: number }>();
+
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM quick_slide_chunks'),
+    env.DB.prepare(
+      `UPDATE quick_slides
+       SET chunk_count = 0,
+           file_cleared = CASE WHEN submission_type = 'file' THEN 1 ELSE file_cleared END,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE submission_type = 'file'`
+    ),
+  ]);
+
+  return {
+    clearedCount: Number(stats?.file_count ?? 0),
+    freedBytes: Number(stats?.used_bytes ?? 0),
+  };
+}
+
+export async function readQuickSlideChunksRange(
+  env: WorkerEnv,
+  slideId: number,
+  startIndex: number,
+  endIndexExclusive: number
+): Promise<Array<{ chunkIndex: number; data: string }>> {
+  const res = await env.DB.prepare(
+    `SELECT chunk_index, data
+     FROM quick_slide_chunks
+     WHERE slide_id = ? AND chunk_index >= ? AND chunk_index < ?
+     ORDER BY chunk_index ASC`
+  )
+    .bind(slideId, startIndex, endIndexExclusive)
+    .all<{ chunk_index: number; data: string }>();
+
+  return (res.results ?? []).map((r) => ({
+    chunkIndex: Number(r.chunk_index),
+    data: String(r.data ?? ''),
+  }));
+}
+
+export async function getQuickSlideChunkCount(env: WorkerEnv, slideId: number): Promise<number> {
+  const row = await env.DB.prepare('SELECT chunk_count FROM quick_slides WHERE id = ?')
+    .bind(slideId)
+    .first<{ chunk_count: number | null }>();
+  return Number(row?.chunk_count ?? 0);
+}
+
+// ---------------------------------------------------------------------------
+// Classroom Desk Time-Limited Access Keys
+// ---------------------------------------------------------------------------
+
+export async function createClassroomAccessKey(
+  env: WorkerEnv,
+  params: {
+    keyHash: string;
+    keyHint: string;
+    label: string;
+    createdByUserId: string;
+    expiresAt: number;
+  }
+): Promise<ClassroomAccessKey> {
+  const res = await env.DB.prepare(
+    `INSERT INTO classroom_access_keys
+       (key_hash, key_hint, label, created_by_user_id, expires_at, revoked_at, last_used_at, created_at)
+     VALUES (?, ?, ?, ?, ?, NULL, NULL, CURRENT_TIMESTAMP)`
+  )
+    .bind(
+      params.keyHash,
+      params.keyHint,
+      params.label,
+      params.createdByUserId,
+      params.expiresAt
+    )
+    .run();
+
+  const id = Number(res.meta?.last_row_id ?? 0);
+  const created = await getClassroomAccessKeyById(env, id);
+  if (!created) {
+    throw new Error('Failed to load created classroom access key');
+  }
+  return created;
+}
+
+export async function getClassroomAccessKeyById(
+  env: WorkerEnv,
+  id: number
+): Promise<ClassroomAccessKey | null> {
+  const row = await env.DB.prepare('SELECT * FROM classroom_access_keys WHERE id = ?')
+    .bind(id)
+    .first<RawClassroomAccessKeyRow>();
+  return row ? mapClassroomKeyRow(row) : null;
+}
+
+export async function listClassroomAccessKeys(
+  env: WorkerEnv,
+  limit = 20
+): Promise<ClassroomAccessKey[]> {
+  const res = await env.DB.prepare(
+    `SELECT * FROM classroom_access_keys
+     ORDER BY id DESC
+     LIMIT ?`
+  )
+    .bind(limit)
+    .all<RawClassroomAccessKeyRow>();
+  const now = Date.now();
+  return (res.results ?? []).map((r) => mapClassroomKeyRow(r, now));
+}
+
+export async function findActiveClassroomAccessKeyByHash(
+  env: WorkerEnv,
+  keyHash: string,
+  nowMs: number = Date.now()
+): Promise<ClassroomAccessKey | null> {
+  const row = await env.DB.prepare(
+    `SELECT * FROM classroom_access_keys
+     WHERE key_hash = ? AND revoked_at IS NULL AND expires_at > ?`
+  )
+    .bind(keyHash, nowMs)
+    .first<RawClassroomAccessKeyRow>();
+  return row ? mapClassroomKeyRow(row, nowMs) : null;
+}
+
+export async function touchClassroomAccessKeyLastUsed(
+  env: WorkerEnv,
+  id: number,
+  nowMs: number = Date.now()
+): Promise<void> {
+  await env.DB.prepare(
+    'UPDATE classroom_access_keys SET last_used_at = ? WHERE id = ?'
+  )
+    .bind(nowMs, id)
+    .run();
+}
+
+export async function revokeClassroomAccessKey(
+  env: WorkerEnv,
+  id: number,
+  nowMs: number = Date.now()
+): Promise<boolean> {
+  const existing = await env.DB.prepare('SELECT id FROM classroom_access_keys WHERE id = ?')
+    .bind(id)
+    .first<{ id: number }>();
+  if (!existing) return false;
+  await env.DB.prepare(
+    'UPDATE classroom_access_keys SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?'
+  )
+    .bind(nowMs, id)
+    .run();
+  return true;
+}
+

@@ -184,3 +184,92 @@ export function buildBatchZipEntryName(
     .slice(0, 100);
   return `${base || stem || `slide_${submission.id}`}${ext}`;
 }
+
+export function quickSlideFileUrl(
+  slideId: number,
+  options: { inline?: boolean; raw?: boolean } = {}
+): string {
+  const qs = new URLSearchParams();
+  if (options.inline) qs.set('inline', '1');
+  if (options.raw) qs.set('raw', '1');
+  const query = qs.toString();
+  return `${API_BASE}/api/quick-slides/${slideId}/file${query ? `?${query}` : ''}`;
+}
+
+export function deskQuickSlideFileUrl(
+  slideId: number,
+  options: { inline?: boolean; raw?: boolean } = {}
+): string {
+  const qs = new URLSearchParams();
+  if (options.inline) qs.set('inline', '1');
+  if (options.raw) qs.set('raw', '1');
+  const query = qs.toString();
+  return `${API_BASE}/api/classroom-desk/quick-slides/${slideId}/file${query ? `?${query}` : ''}`;
+}
+
+export function deskSubmissionFileUrl(
+  presentationId: number,
+  submissionId: number,
+  options: { inline?: boolean; raw?: boolean } = {}
+): string {
+  const qs = new URLSearchParams();
+  if (options.inline) qs.set('inline', '1');
+  if (options.raw) qs.set('raw', '1');
+  const query = qs.toString();
+  return `${API_BASE}/api/classroom-desk/presentations/${presentationId}/submissions/${submissionId}/file${query ? `?${query}` : ''}`;
+}
+
+export function quickSlideDisplayWho(slide: {
+  seatNumber: number | null;
+  displayName: string;
+}): string {
+  const seat = slide.seatNumber ? `${slide.seatNumber} 號` : '';
+  return [seat, slide.displayName].filter(Boolean).join(' ') || '未具名同學';
+}
+
+export function buildQuickSlideZipEntryName(
+  slide: {
+    id: number;
+    seatNumber: number | null;
+    displayName: string;
+    title: string;
+    fileName: string;
+  },
+  orderIndex: number
+): string {
+  const raw = (slide.fileName || 'slides.pptx').replace(/[\\/:*?"<>|]+/g, '_');
+  const dot = raw.lastIndexOf('.');
+  const ext = dot >= 0 ? raw.slice(dot) : '.pptx';
+  const stem = dot >= 0 ? raw.slice(0, dot) : raw;
+
+  const parts: string[] = [String(orderIndex + 1).padStart(2, '0')];
+  if (slide.seatNumber) parts.push(`${String(slide.seatNumber).padStart(2, '0')}號`);
+  if (slide.displayName.trim()) parts.push(slide.displayName.trim());
+  if (slide.title.trim()) parts.push(slide.title.trim());
+  else if (stem) parts.push(stem);
+
+  const base = parts
+    .join('_')
+    .replace(/[\\/:*?"<>|]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 100);
+  return `${base || stem || `quick_${slide.id}`}${ext}`;
+}
+
+export function formatRemainingTime(expiresAtMs: number | null | undefined, nowMs = Date.now()): string {
+  if (!expiresAtMs) return '';
+  const diffMs = expiresAtMs - nowMs;
+  if (diffMs <= 0) return '已過期';
+  const totalMin = Math.ceil(diffMs / 60_000);
+  if (totalMin < 60) return `剩餘 ${totalMin} 分鐘`;
+  const hours = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  return mins > 0 ? `剩餘 ${hours} 小時 ${mins} 分` : `剩餘 ${hours} 小時`;
+}
+
+export function formatTimestampTaipei(ms: number | null | undefined): string {
+  if (!ms) return '';
+  return formatDateTimeTaipei(new Date(ms).toISOString());
+}
+

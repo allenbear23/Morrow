@@ -37,6 +37,9 @@ export class InMemoryD1Database {
       presentations: [],
       presentation_submissions: [],
       presentation_file_chunks: [],
+      quick_slides: [],
+      quick_slide_chunks: [],
+      classroom_access_keys: [],
     };
     this.autoInc = {
       schedules: 1,
@@ -46,6 +49,8 @@ export class InMemoryD1Database {
       audit_logs: 1,
       presentations: 1,
       presentation_submissions: 1,
+      quick_slides: 1,
+      classroom_access_keys: 1,
     };
   }
 
@@ -1168,6 +1173,241 @@ export class InMemoryD1Database {
         .sort((a, b) => a.chunk_index - b.chunk_index)
         .map((r) => ({ chunk_index: r.chunk_index, data: r.data }));
       return this._ok(rows);
+    }
+
+    // --- QUICK SLIDES ---
+    if (/^SELECT COALESCE\(SUM\(CASE WHEN submission_type = 'file' AND file_cleared = 0 AND chunk_count > 0 THEN file_size ELSE 0 END\), 0\) AS used_bytes.*FROM quick_slides$/i.test(sql)) {
+      this.reads += 1;
+      let usedBytes = 0;
+      let fileCount = 0;
+      let chunkCount = 0;
+      for (const s of this.tables.quick_slides) {
+        if (s.submission_type === 'file' && s.file_cleared === 0) {
+          chunkCount += s.chunk_count;
+          if (s.chunk_count > 0) {
+            usedBytes += s.file_size;
+            fileCount += 1;
+          }
+        }
+      }
+      return this._ok([{ used_bytes: usedBytes, file_count: fileCount, chunk_count: chunkCount }]);
+    }
+
+    if (/^SELECT \* FROM quick_slides WHERE user_id = \? ORDER BY created_at ASC, id ASC$/i.test(sql)) {
+      this.reads += 1;
+      const uid = String(params[0]);
+      const rows = this.tables.quick_slides
+        .filter((s) => s.user_id === uid)
+        .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id - b.id)
+        .map((r) => ({ ...r }));
+      return this._ok(rows);
+    }
+
+    if (/^SELECT \* FROM quick_slides ORDER BY created_at ASC, id ASC$/i.test(sql)) {
+      this.reads += 1;
+      const rows = [...this.tables.quick_slides]
+        .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id - b.id)
+        .map((r) => ({ ...r }));
+      return this._ok(rows);
+    }
+
+    if (/^SELECT \* FROM quick_slides WHERE id = \?$/i.test(sql)) {
+      this.reads += 1;
+      const id = Number(params[0]);
+      const found = this.tables.quick_slides.find((s) => s.id === id);
+      return this._ok(found ? [{ ...found }] : []);
+    }
+
+    if (/^SELECT id FROM quick_slides WHERE id = \?$/i.test(sql)) {
+      this.reads += 1;
+      const id = Number(params[0]);
+      const found = this.tables.quick_slides.find((s) => s.id === id);
+      return this._ok(found ? [{ id: found.id }] : []);
+    }
+
+    if (/^SELECT chunk_count FROM quick_slides WHERE id = \?$/i.test(sql)) {
+      this.reads += 1;
+      const id = Number(params[0]);
+      const found = this.tables.quick_slides.find((s) => s.id === id);
+      return this._ok(found ? [{ chunk_count: found.chunk_count }] : []);
+    }
+
+    if (/^SELECT COUNT\(\*\) AS file_count, COALESCE\(SUM\(file_size\), 0\) AS used_bytes FROM quick_slides WHERE submission_type = 'file' AND file_cleared = 0 AND chunk_count > 0$/i.test(sql)) {
+      this.reads += 1;
+      let fileCount = 0;
+      let usedBytes = 0;
+      for (const s of this.tables.quick_slides) {
+        if (s.submission_type === 'file' && s.file_cleared === 0 && s.chunk_count > 0) {
+          fileCount += 1;
+          usedBytes += s.file_size;
+        }
+      }
+      return this._ok([{ file_count: fileCount, used_bytes: usedBytes }]);
+    }
+
+    if (/^INSERT INTO quick_slides \(user_id, display_name/i.test(sql)) {
+      this.writes += 1;
+      const id = this.autoInc.quick_slides++;
+      this.tables.quick_slides.push({
+        id,
+        user_id: String(params[0]),
+        display_name: String(params[1] ?? ''),
+        seat_number: params[2] === null || params[2] === undefined ? null : Number(params[2]),
+        title: String(params[3] ?? ''),
+        note: String(params[4] ?? ''),
+        submission_type: String(params[5] ?? 'file'),
+        link_url: String(params[6] ?? ''),
+        file_name: String(params[7] ?? ''),
+        file_mime: String(params[8] ?? ''),
+        file_size: Number(params[9] ?? 0),
+        chunk_count: Number(params[10] ?? 0),
+        file_cleared: 0,
+        presented: 0,
+        created_at: nowIso,
+        updated_at: nowIso,
+      });
+      return this._ok([], 1, id);
+    }
+
+    if (/^UPDATE quick_slides SET presented = \?/i.test(sql)) {
+      this.writes += 1;
+      const id = Number(params[3]);
+      const found = this.tables.quick_slides.find((s) => s.id === id);
+      if (!found) return this._ok([], 0);
+      found.presented = Number(params[0]);
+      found.title = String(params[1] ?? '');
+      found.note = String(params[2] ?? '');
+      found.updated_at = nowIso;
+      return this._ok([], 1);
+    }
+
+    if (/^UPDATE quick_slides SET chunk_count = 0/i.test(sql)) {
+      this.writes += 1;
+      let changes = 0;
+      for (const s of this.tables.quick_slides) {
+        if (s.submission_type === 'file') {
+          s.chunk_count = 0;
+          s.file_cleared = 1;
+          s.updated_at = nowIso;
+          changes += 1;
+        }
+      }
+      return this._ok([], changes);
+    }
+
+    if (/^DELETE FROM quick_slides WHERE id = \?$/i.test(sql)) {
+      this.writes += 1;
+      const id = Number(params[0]);
+      const before = this.tables.quick_slides.length;
+      this.tables.quick_slides = this.tables.quick_slides.filter((s) => s.id !== id);
+      return this._ok([], before - this.tables.quick_slides.length);
+    }
+
+    if (/^DELETE FROM quick_slide_chunks$/i.test(sql)) {
+      this.writes += 1;
+      const before = this.tables.quick_slide_chunks.length;
+      this.tables.quick_slide_chunks = [];
+      return this._ok([], before);
+    }
+
+    if (/^DELETE FROM quick_slide_chunks WHERE slide_id = \?$/i.test(sql)) {
+      this.writes += 1;
+      const id = Number(params[0]);
+      const before = this.tables.quick_slide_chunks.length;
+      this.tables.quick_slide_chunks = this.tables.quick_slide_chunks.filter((c) => c.slide_id !== id);
+      return this._ok([], before - this.tables.quick_slide_chunks.length);
+    }
+
+    if (/^INSERT INTO quick_slide_chunks \(slide_id, chunk_index, data\) VALUES/i.test(sql)) {
+      this.writes += 1;
+      this.tables.quick_slide_chunks.push({
+        slide_id: Number(params[0]),
+        chunk_index: Number(params[1]),
+        data: String(params[2] ?? ''),
+      });
+      return this._ok([], 1);
+    }
+
+    if (/^SELECT chunk_index, data FROM quick_slide_chunks WHERE slide_id = \? AND chunk_index >= \? AND chunk_index < \? ORDER BY chunk_index ASC$/i.test(sql)) {
+      this.reads += 1;
+      const slideId = Number(params[0]);
+      const start = Number(params[1]);
+      const end = Number(params[2]);
+      const rows = this.tables.quick_slide_chunks
+        .filter((c) => c.slide_id === slideId && c.chunk_index >= start && c.chunk_index < end)
+        .sort((a, b) => a.chunk_index - b.chunk_index)
+        .map((r) => ({ chunk_index: r.chunk_index, data: r.data }));
+      return this._ok(rows);
+    }
+
+    // --- CLASSROOM ACCESS KEYS ---
+    if (/^INSERT INTO classroom_access_keys \(key_hash, key_hint, label, created_by_user_id, expires_at/i.test(sql)) {
+      this.writes += 1;
+      const id = this.autoInc.classroom_access_keys++;
+      this.tables.classroom_access_keys.push({
+        id,
+        key_hash: String(params[0]),
+        key_hint: String(params[1] ?? ''),
+        label: String(params[2] ?? ''),
+        created_by_user_id: String(params[3] ?? ''),
+        expires_at: Number(params[4]),
+        revoked_at: null,
+        last_used_at: null,
+        created_at: nowIso,
+      });
+      return this._ok([], 1, id);
+    }
+
+    if (/^SELECT \* FROM classroom_access_keys WHERE id = \?$/i.test(sql)) {
+      this.reads += 1;
+      const id = Number(params[0]);
+      const found = this.tables.classroom_access_keys.find((k) => k.id === id);
+      return this._ok(found ? [{ ...found }] : []);
+    }
+
+    if (/^SELECT id FROM classroom_access_keys WHERE id = \?$/i.test(sql)) {
+      this.reads += 1;
+      const id = Number(params[0]);
+      const found = this.tables.classroom_access_keys.find((k) => k.id === id);
+      return this._ok(found ? [{ id: found.id }] : []);
+    }
+
+    if (/^SELECT \* FROM classroom_access_keys ORDER BY id DESC LIMIT \?$/i.test(sql)) {
+      this.reads += 1;
+      const limit = Number(params[0] ?? 20);
+      const rows = [...this.tables.classroom_access_keys]
+        .sort((a, b) => b.id - a.id)
+        .slice(0, limit)
+        .map((r) => ({ ...r }));
+      return this._ok(rows);
+    }
+
+    if (/^SELECT \* FROM classroom_access_keys WHERE key_hash = \? AND revoked_at IS NULL AND expires_at > \?$/i.test(sql)) {
+      this.reads += 1;
+      const hash = String(params[0]);
+      const nowMs = Number(params[1]);
+      const found = this.tables.classroom_access_keys.find(
+        (k) => k.key_hash === hash && k.revoked_at === null && k.expires_at > nowMs
+      );
+      return this._ok(found ? [{ ...found }] : []);
+    }
+
+    if (/^UPDATE classroom_access_keys SET last_used_at = \? WHERE id = \?$/i.test(sql)) {
+      this.writes += 1;
+      const id = Number(params[1]);
+      const found = this.tables.classroom_access_keys.find((k) => k.id === id);
+      if (!found) return this._ok([], 0);
+      found.last_used_at = Number(params[0]);
+      return this._ok([], 1);
+    }
+
+    if (/^UPDATE classroom_access_keys SET revoked_at = COALESCE\(revoked_at, \?\) WHERE id = \?$/i.test(sql)) {
+      this.writes += 1;
+      const id = Number(params[1]);
+      const found = this.tables.classroom_access_keys.find((k) => k.id === id);
+      if (!found) return this._ok([], 0);
+      if (found.revoked_at === null) found.revoked_at = Number(params[0]);
+      return this._ok([], 1);
     }
 
     throw new Error(`Unsupported mock D1 SQL: ${sql}`);
