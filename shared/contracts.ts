@@ -912,3 +912,328 @@ export const SecondaryBotUnsendResponseSchema = z
   })
   .strict();
 export type SecondaryBotUnsendResponse = z.infer<typeof SecondaryBotUnsendResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// Presentations & Slide Submissions (D1-only chunked storage)
+// ---------------------------------------------------------------------------
+
+/** Max single slide file size in bytes (15 MiB -> at most 20 chunks of 750 KiB). */
+export const SLIDE_MAX_FILE_BYTES = 15 * 1024 * 1024;
+/** Raw byte size per D1 chunk (750 KiB raw -> ~1 MiB base64, well below D1's 2 MB row limit). */
+export const SLIDE_CHUNK_BYTES = 750 * 1024;
+/** Soft/hard cap for total raw slide bytes across D1 (300 MiB raw ~= 400 MB base64, safe inside D1 Free 500 MB). */
+export const SLIDE_TOTAL_STORAGE_LIMIT_BYTES = 300 * 1024 * 1024;
+
+export const ALLOWED_SLIDE_EXTENSIONS = ['.pptx', '.ppt', '.pdf', '.key', '.odp'] as const;
+export type AllowedSlideExtension = (typeof ALLOWED_SLIDE_EXTENSIONS)[number];
+
+export const PresentationModeSchema = z.enum(['individual', 'group']);
+export type PresentationMode = z.infer<typeof PresentationModeSchema>;
+
+export const PresentationStatusSchema = z.enum(['open', 'closed']);
+export type PresentationStatus = z.infer<typeof PresentationStatusSchema>;
+
+export const SlideSubmissionTypeSchema = z.enum(['file', 'link']);
+export type SlideSubmissionType = z.infer<typeof SlideSubmissionTypeSchema>;
+
+export const PresentationSubmissionSchema = z.object({
+  id: z.number().int().positive(),
+  presentationId: z.number().int().positive(),
+  userId: z.string().min(1),
+  displayName: z.string(),
+  seatNumber: z.number().int().min(1).max(99).nullable(),
+  groupLabel: z.string(),
+  membersText: z.string(),
+  title: z.string(),
+  note: z.string(),
+  submissionType: SlideSubmissionTypeSchema,
+  linkUrl: z.string(),
+  fileName: z.string(),
+  fileMime: z.string(),
+  fileSize: z.number().int().min(0),
+  hasFile: z.boolean(),
+  fileCleared: z.boolean(),
+  presented: z.boolean(),
+  presentedOrder: z.number().int().min(1).max(999).nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type PresentationSubmission = z.infer<typeof PresentationSubmissionSchema>;
+
+export const PresentationSessionSchema = z.object({
+  id: z.number().int().positive(),
+  title: z.string().min(1).max(120),
+  subject: z.string().max(60),
+  description: z.string().max(1000),
+  mode: PresentationModeSchema,
+  presentationDate: DateKeySchema.nullable(),
+  dueAt: z.string().nullable(),
+  allowLate: z.boolean(),
+  status: PresentationStatusSchema,
+  createdByUserId: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  submissionCount: z.number().int().min(0),
+  presentedCount: z.number().int().min(0),
+  totalFileBytes: z.number().int().min(0),
+  mySubmission: PresentationSubmissionSchema.nullable(),
+});
+export type PresentationSession = z.infer<typeof PresentationSessionSchema>;
+
+const OptionalDueAtSchema = z
+  .string()
+  .trim()
+  .refine(
+    (v) => v === '' || !Number.isNaN(Date.parse(v)),
+    '截止時間必須為有效的日期時間格式'
+  )
+  .transform((v) => (v === '' ? null : new Date(v).toISOString()))
+  .nullable()
+  .optional();
+
+const OptionalPresentationDateSchema = z
+  .union([DateKeySchema, z.literal(''), z.null()])
+  .transform((v) => (v === '' ? null : v))
+  .optional();
+
+export const CreatePresentationRequestSchema = z.object({
+  title: z.string().trim().min(1, '請輸入報告名稱').max(120),
+  subject: z.string().trim().max(60).optional().default(''),
+  description: z.string().trim().max(1000).optional().default(''),
+  mode: PresentationModeSchema.optional().default('individual'),
+  presentationDate: OptionalPresentationDateSchema,
+  dueAt: OptionalDueAtSchema,
+  allowLate: z.boolean().optional().default(true),
+  status: PresentationStatusSchema.optional().default('open'),
+});
+export type CreatePresentationRequest = z.infer<typeof CreatePresentationRequestSchema>;
+
+export const UpdatePresentationRequestSchema = z.object({
+  title: z.string().trim().min(1, '請輸入報告名稱').max(120).optional(),
+  subject: z.string().trim().max(60).optional(),
+  description: z.string().trim().max(1000).optional(),
+  mode: PresentationModeSchema.optional(),
+  presentationDate: OptionalPresentationDateSchema,
+  dueAt: OptionalDueAtSchema,
+  allowLate: z.boolean().optional(),
+  status: PresentationStatusSchema.optional(),
+});
+export type UpdatePresentationRequest = z.infer<typeof UpdatePresentationRequestSchema>;
+
+export const LinkSlideSubmissionRequestSchema = z.object({
+  title: z.string().trim().max(120).optional().default(''),
+  groupLabel: z.string().trim().max(40).optional().default(''),
+  membersText: z.string().trim().max(200).optional().default(''),
+  note: z.string().trim().max(500).optional().default(''),
+  linkUrl: z
+    .string()
+    .trim()
+    .min(1, '請貼上簡報連結')
+    .max(1024, '連結過長')
+    .refine((v) => isPublicHttpsUrl(v), '請輸入有效的公開 https:// 簡報連結'),
+});
+export type LinkSlideSubmissionRequest = z.infer<typeof LinkSlideSubmissionRequestSchema>;
+
+export const AdminUpdateSubmissionRequestSchema = z.object({
+  presented: z.boolean().optional(),
+  presentedOrder: z.number().int().min(1).max(999).nullable().optional(),
+  groupLabel: z.string().trim().max(40).optional(),
+  membersText: z.string().trim().max(200).optional(),
+  title: z.string().trim().max(120).optional(),
+  note: z.string().trim().max(500).optional(),
+});
+export type AdminUpdateSubmissionRequest = z.infer<typeof AdminUpdateSubmissionRequestSchema>;
+
+export const PresentationStorageStatsSchema = z.object({
+  usedBytes: z.number().int().min(0),
+  limitBytes: z.number().int().positive(),
+  fileCount: z.number().int().min(0),
+  chunkCount: z.number().int().min(0),
+});
+export type PresentationStorageStats = z.infer<typeof PresentationStorageStatsSchema>;
+
+export const PresentationListResponseSchema = z.object({
+  success: z.literal(true),
+  data: z.array(PresentationSessionSchema),
+});
+export type PresentationListResponse = z.infer<typeof PresentationListResponseSchema>;
+
+export const PresentationSingleResponseSchema = z.object({
+  success: z.literal(true),
+  data: PresentationSessionSchema,
+});
+export type PresentationSingleResponse = z.infer<typeof PresentationSingleResponseSchema>;
+
+export const PresentationSubmissionListResponseSchema = z.object({
+  success: z.literal(true),
+  data: z.object({
+    presentation: PresentationSessionSchema,
+    submissions: z.array(PresentationSubmissionSchema),
+    storage: PresentationStorageStatsSchema,
+  }),
+});
+export type PresentationSubmissionListResponse = z.infer<typeof PresentationSubmissionListResponseSchema>;
+
+export const PresentationSubmissionSingleResponseSchema = z.object({
+  success: z.literal(true),
+  data: PresentationSubmissionSchema,
+});
+export type PresentationSubmissionSingleResponse = z.infer<typeof PresentationSubmissionSingleResponseSchema>;
+
+export const PresentationStorageResponseSchema = z.object({
+  success: z.literal(true),
+  data: PresentationStorageStatsSchema,
+});
+export type PresentationStorageResponse = z.infer<typeof PresentationStorageResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// Quick Slides (Direct upload without selecting a presentation session)
+// ---------------------------------------------------------------------------
+
+export const QuickSlideSchema = z.object({
+  id: z.number().int().positive(),
+  userId: z.string().min(1),
+  displayName: z.string(),
+  seatNumber: z.number().int().min(1).max(99).nullable(),
+  title: z.string(),
+  note: z.string(),
+  submissionType: SlideSubmissionTypeSchema,
+  linkUrl: z.string(),
+  fileName: z.string(),
+  fileMime: z.string(),
+  fileSize: z.number().int().min(0),
+  hasFile: z.boolean(),
+  fileCleared: z.boolean(),
+  presented: z.boolean(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type QuickSlide = z.infer<typeof QuickSlideSchema>;
+
+export const LinkQuickSlideRequestSchema = z.object({
+  title: z.string().trim().max(120).optional().default(''),
+  note: z.string().trim().max(500).optional().default(''),
+  linkUrl: z
+    .string()
+    .trim()
+    .min(1, '請貼上簡報連結')
+    .max(1024, '連結過長')
+    .refine((v) => isPublicHttpsUrl(v), '請輸入有效的公開 https:// 簡報連結'),
+});
+export type LinkQuickSlideRequest = z.infer<typeof LinkQuickSlideRequestSchema>;
+
+export const UpdateQuickSlideRequestSchema = z.object({
+  presented: z.boolean().optional(),
+  title: z.string().trim().max(120).optional(),
+  note: z.string().trim().max(500).optional(),
+});
+export type UpdateQuickSlideRequest = z.infer<typeof UpdateQuickSlideRequestSchema>;
+
+export const QuickSlideListResponseSchema = z.object({
+  success: z.literal(true),
+  data: z.array(QuickSlideSchema),
+});
+export type QuickSlideListResponse = z.infer<typeof QuickSlideListResponseSchema>;
+
+export const QuickSlideAdminListResponseSchema = z.object({
+  success: z.literal(true),
+  data: z.object({
+    slides: z.array(QuickSlideSchema),
+    storage: PresentationStorageStatsSchema,
+  }),
+});
+export type QuickSlideAdminListResponse = z.infer<typeof QuickSlideAdminListResponseSchema>;
+
+export const QuickSlideSingleResponseSchema = z.object({
+  success: z.literal(true),
+  data: QuickSlideSchema,
+});
+export type QuickSlideSingleResponse = z.infer<typeof QuickSlideSingleResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// Classroom Desk Time-Limited Passkeys (No LINE login needed on classroom PC)
+// ---------------------------------------------------------------------------
+
+export const CLASSROOM_KEY_MIN_TTL_MINUTES = 5;
+export const CLASSROOM_KEY_MAX_TTL_MINUTES = 1440;
+export const CLASSROOM_KEY_DEFAULT_TTL_MINUTES = 120;
+
+export const ClassroomAccessKeySchema = z.object({
+  id: z.number().int().positive(),
+  keyHint: z.string(),
+  label: z.string(),
+  createdByUserId: z.string(),
+  expiresAt: z.number().int().positive(),
+  revokedAt: z.number().int().positive().nullable(),
+  lastUsedAt: z.number().int().positive().nullable(),
+  createdAt: z.string(),
+  isActive: z.boolean(),
+});
+export type ClassroomAccessKey = z.infer<typeof ClassroomAccessKeySchema>;
+
+export const CreateClassroomKeyRequestSchema = z.object({
+  label: z.string().trim().max(60).optional().default(''),
+  ttlMinutes: z
+    .number()
+    .int()
+    .min(CLASSROOM_KEY_MIN_TTL_MINUTES, '有效時間至少需 5 分鐘')
+    .max(CLASSROOM_KEY_MAX_TTL_MINUTES, '有效時間最長為 24 小時')
+    .optional()
+    .default(CLASSROOM_KEY_DEFAULT_TTL_MINUTES),
+});
+export type CreateClassroomKeyRequest = z.infer<typeof CreateClassroomKeyRequestSchema>;
+
+export const CreateClassroomKeyResponseSchema = z.object({
+  success: z.literal(true),
+  data: z.object({
+    key: ClassroomAccessKeySchema,
+    code: z.string().min(6),
+  }),
+});
+export type CreateClassroomKeyResponse = z.infer<typeof CreateClassroomKeyResponseSchema>;
+
+export const ClassroomKeyListResponseSchema = z.object({
+  success: z.literal(true),
+  data: z.array(ClassroomAccessKeySchema),
+});
+export type ClassroomKeyListResponse = z.infer<typeof ClassroomKeyListResponseSchema>;
+
+export const ClassroomDeskUnlockRequestSchema = z.object({
+  code: z.string().trim().min(4, '請輸入限時金鑰').max(32, '金鑰格式不正確'),
+});
+export type ClassroomDeskUnlockRequest = z.infer<typeof ClassroomDeskUnlockRequestSchema>;
+
+export const ClassroomDeskAccessInfoSchema = z.object({
+  mode: z.enum(['key', 'admin']),
+  label: z.string(),
+  keyHint: z.string(),
+  expiresAt: z.number().int().positive().nullable(),
+});
+export type ClassroomDeskAccessInfo = z.infer<typeof ClassroomDeskAccessInfoSchema>;
+
+export const ClassroomDeskUnlockResponseSchema = z.object({
+  success: z.literal(true),
+  data: ClassroomDeskAccessInfoSchema,
+});
+export type ClassroomDeskUnlockResponse = z.infer<typeof ClassroomDeskUnlockResponseSchema>;
+
+export const ClassroomDeskOverviewResponseSchema = z.object({
+  success: z.literal(true),
+  data: z.object({
+    access: ClassroomDeskAccessInfoSchema,
+    quickSlides: z.array(QuickSlideSchema),
+    presentations: z.array(PresentationSessionSchema),
+  }),
+});
+export type ClassroomDeskOverviewResponse = z.infer<typeof ClassroomDeskOverviewResponseSchema>;
+
+export const ClassroomDeskSubmissionsResponseSchema = z.object({
+  success: z.literal(true),
+  data: z.object({
+    presentation: PresentationSessionSchema,
+    submissions: z.array(PresentationSubmissionSchema),
+  }),
+});
+export type ClassroomDeskSubmissionsResponse = z.infer<typeof ClassroomDeskSubmissionsResponseSchema>;
+
+

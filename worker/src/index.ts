@@ -16,6 +16,7 @@ import { createSeatReminderRoutes } from './routes/seatReminders.ts';
 import { createAdminRoutes } from './routes/admin.ts';
 import { createSecondaryBotRoutes } from './routes/secondaryBot.ts';
 import { createBridgeSettingsRoutes } from './routes/bridgeSettings.ts';
+import { createPresentationRoutes } from './routes/presentations.ts';
 import { createWebhookRoutes } from './routes/webhook.ts';
 import { runScheduledCron } from './services/cron.ts';
 import { BRIDGE_KEEPALIVE_CRON, pingBridgeHealth } from './services/bridgeKeepAlive.ts';
@@ -49,10 +50,13 @@ export function createApp(): Hono<AppEnv> {
   app.route('/', createSeatReminderRoutes());
   app.route('/', createAdminRoutes());
   app.route('/', createSecondaryBotRoutes());
+  app.route('/', createPresentationRoutes());
   app.route('/', createWebhookRoutes());
 
   app.get('/tutorial', (c) => c.redirect('/guide/', 301));
   app.get('/tutorial/*', (c) => c.redirect('/guide/', 301));
+  app.get('/d', (c) => c.redirect('/slides/desk/', 302));
+  app.get('/desk', (c) => c.redirect('/slides/desk/', 302));
 
   app.all('/api/*', (c) =>
     c.json(

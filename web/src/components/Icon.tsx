@@ -1,6 +1,19 @@
 import { ICONS, type IconName } from './iconPaths';
 
-export type ExtraIconName = 'sun' | 'moon' | 'monitor' | 'file' | 'chevronUp';
+export type ExtraIconName =
+  | 'sun'
+  | 'moon'
+  | 'monitor'
+  | 'file'
+  | 'chevronUp'
+  | 'slides'
+  | 'upload'
+  | 'download'
+  | 'link'
+  | 'external'
+  | 'play'
+  | 'key'
+  | 'lock';
 export type AnyIconName = IconName | ExtraIconName;
 
 const EXTRA_ICONS: Record<ExtraIconName, string[]> = {
@@ -21,6 +34,38 @@ const EXTRA_ICONS: Record<ExtraIconName, string[]> = {
   ],
   chevronUp: [
     'M5.5 12.2 10 7.7l4.5 4.5',
+  ],
+  slides: [
+    'M2.8 4.2h14.4M3.8 4.2v8.2a1.3 1.3 0 0 0 1.3 1.3h9.8a1.3 1.3 0 0 0 1.3-1.3V4.2',
+    'M10 13.7v3.1M7.2 16.8h5.6M7.2 8.2h5.6M7.2 10.7h3.5',
+  ],
+  upload: [
+    'M10 12.8V4.2M6.8 7.4 10 4.2l3.2 3.2',
+    'M4 13.2v2a1.3 1.3 0 0 0 1.3 1.3h9.4A1.3 1.3 0 0 0 16 15.2v-2',
+  ],
+  download: [
+    'M10 4.2v8.6M6.8 9.6 10 12.8l3.2-3.2',
+    'M4 13.2v2a1.3 1.3 0 0 0 1.3 1.3h9.4A1.3 1.3 0 0 0 16 15.2v-2',
+  ],
+  link: [
+    'M8.5 11.5 11.5 8.5',
+    'M7.4 12.6a2.8 2.8 0 0 1-4-4l2.1-2.1a2.8 2.8 0 0 1 4 0',
+    'M12.6 7.4a2.8 2.8 0 0 1 4 4l-2.1 2.1a2.8 2.8 0 0 1-4 0',
+  ],
+  external: [
+    'M11.5 4.2h4.3v4.3M15.8 4.2l-6.2 6.2',
+    'M14.5 11.5v3.2a1.1 1.1 0 0 1-1.1 1.1H5.3a1.1 1.1 0 0 1-1.1-1.1V6.6a1.1 1.1 0 0 1 1.1-1.1h3.2',
+  ],
+  play: [
+    'M7.2 5.4 14.8 10l-7.6 4.6V5.4Z',
+  ],
+  key: [
+    'M7.2 13.2a3.6 3.6 0 1 1 2.6-6.1l6.7 0v2.4h-2v2h-2v-2H9.8a3.6 3.6 0 0 1-2.6 3.7Z',
+    'M6.6 9.6h.1',
+  ],
+  lock: [
+    'M5.5 9.2h9a1.2 1.2 0 0 1 1.2 1.2v5a1.2 1.2 0 0 1-1.2 1.2h-9a1.2 1.2 0 0 1-1.2-1.2v-5a1.2 1.2 0 0 1 1.2-1.2Z',
+    'M7.2 9.2V6.8a2.8 2.8 0 0 1 5.6 0v2.4',
   ],
 };
 

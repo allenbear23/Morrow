@@ -73,9 +73,17 @@ export default function AdminPage() {
         title="管理後台"
         sub={app.isAdmin ? app.user?.displayName || '管理員' : '請先完成管理員驗證'}
         actions={
-          <Link className="icon-button glass" href="/me/" aria-label="回到我的">
-            <Icon name="close" />
-          </Link>
+          <>
+            {app.isAdmin && (
+              <Link className="pill-link glass" href="/slides/admin/">
+                <Icon name="monitor" />
+                <span>{'簡報管理台'}</span>
+              </Link>
+            )}
+            <Link className="icon-button glass" href="/me/" aria-label="回到我的">
+              <Icon name="close" />
+            </Link>
+          </>
         }
       />
 

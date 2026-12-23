@@ -315,7 +315,7 @@ export function extractBearerOrCookieToken(c: Context<AppEnv>): string | null {
  * Cookie-authenticated mutations must be same-origin. Reject explicit
  * cross-site Origins and, when no Origin is sent, cross-site fetch metadata.
  */
-function isCrossSiteCookieMutation(c: Context<AppEnv>): boolean {
+export function isCrossSiteCookieMutation(c: Context<AppEnv>): boolean {
   const method = c.req.method.toUpperCase();
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
 
@@ -340,6 +340,125 @@ export function buildAdminCookieHeader(token: string | null): string {
   }
   const maxAge = Math.floor(SESSION_TTL_MS / 1000);
   return `${ADMIN_SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
+}
+
+// ---------------------------------------------------------------------------
+// Classroom Desk Time-Limited Passkeys & Scoped Cookie
+// ---------------------------------------------------------------------------
+
+export const CLASSROOM_DESK_COOKIE = 'morrow_classroom_desk';
+
+// Unambiguous Crockford-like 32-char alphabet (excludes 0/O/1/I).
+const CLASSROOM_KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const CLASSROOM_KEY_LENGTH = 6;
+
+export function normalizeClassroomKeyCode(raw: string): string {
+  return raw.replace(/[\s\-_]+/g, '').toUpperCase();
+}
+
+export function generateClassroomKeyCode(): {
+  raw: string;
+  formatted: string;
+  hint: string;
+} {
+  const bytes = new Uint8Array(CLASSROOM_KEY_LENGTH);
+  crypto.getRandomValues(bytes);
+  let raw = '';
+  for (let i = 0; i < CLASSROOM_KEY_LENGTH; i += 1) {
+    // 256 is an exact multiple of 32, so modulo 32 has zero bias.
+    raw += CLASSROOM_KEY_ALPHABET[bytes[i]! & 31]!;
+  }
+  const formatted = `${raw.slice(0, 3)}-${raw.slice(3)}`;
+  const hint = `${raw.slice(0, 2)}•••${raw.slice(-1)}`;
+  return { raw, formatted, hint };
+}
+
+export async function hashClassroomKeyCode(env: WorkerEnv, rawCode: string): Promise<string> {
+  const normalized = normalizeClassroomKeyCode(rawCode);
+  const sig = await signHmac(getSessionSecret(env), `classroom_desk_key:${normalized}`);
+  return bytesToBase64Url(sig);
+}
+
+interface ClassroomDeskTokenPayload {
+  kind: 'classroom_desk';
+  keyId: number;
+  exp: number;
+  nonce: string;
+}
+
+export async function signClassroomDeskToken(
+  env: WorkerEnv,
+  keyId: number,
+  expiresAt: number
+): Promise<string> {
+  const payload: ClassroomDeskTokenPayload = {
+    kind: 'classroom_desk',
+    keyId,
+    exp: expiresAt,
+    nonce: randomHex(8),
+  };
+  const b64 = bytesToBase64Url(textEncoder.encode(JSON.stringify(payload)));
+  const sig = await signHmac(getSessionSecret(env), `classroom_desk_cookie:${b64}`);
+  return `${b64}.${bytesToBase64Url(sig)}`;
+}
+
+export async function verifyClassroomDeskToken(
+  env: WorkerEnv,
+  token: string
+): Promise<{ keyId: number; exp: number } | null> {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const b64 = parts[0]!;
+  const sig = parts[1]!;
+  try {
+    const expectedSig = bytesToBase64Url(
+      await signHmac(getSessionSecret(env), `classroom_desk_cookie:${b64}`)
+    );
+    if (!timingSafeEqualStrings(sig, expectedSig)) return null;
+    const payload = JSON.parse(
+      textDecoder.decode(base64UrlToBytes(b64))
+    ) as ClassroomDeskTokenPayload;
+    if (
+      !payload ||
+      payload.kind !== 'classroom_desk' ||
+      !Number.isInteger(payload.keyId) ||
+      payload.keyId <= 0 ||
+      !Number.isFinite(payload.exp) ||
+      Date.now() > payload.exp
+    ) {
+      return null;
+    }
+    return { keyId: payload.keyId, exp: payload.exp };
+  } catch {
+    return null;
+  }
+}
+
+export function extractClassroomDeskCookie(c: Context<AppEnv>): string | null {
+  const rawCookie = c.req.header('cookie') ?? '';
+  if (!rawCookie) return null;
+  const match = rawCookie.match(new RegExp(`(?:^|;\\s*)${CLASSROOM_DESK_COOKIE}=([^;]+)`));
+  if (!match?.[1]) return null;
+  try {
+    return decodeURIComponent(match[1].trim());
+  } catch {
+    return match[1].trim();
+  }
+}
+
+export function buildClassroomDeskCookieHeader(
+  token: string | null,
+  expiresAtMs?: number
+): string {
+  if (!token) {
+    return `${CLASSROOM_DESK_COOKIE}=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=Lax`;
+  }
+  const maxAge = Math.max(
+    1,
+    Math.floor(((expiresAtMs ?? Date.now() + 2 * 60 * 60 * 1000) - Date.now()) / 1000)
+  );
+  return `${CLASSROOM_DESK_COOKIE}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
 }
 
 export const authenticateMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
@@ -439,7 +558,9 @@ export const securityHeadersMiddleware: MiddlewareHandler<AppEnv> = async (c, ne
   c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
   c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-  c.header('Content-Security-Policy', CSP_HEADER);
+  if (!c.res.headers.has('Content-Security-Policy')) {
+    c.header('Content-Security-Policy', CSP_HEADER);
+  }
 };
 
 // ---------------------------------------------------------------------------

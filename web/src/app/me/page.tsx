@@ -121,16 +121,28 @@ export default function MePage() {
               </li>
             )}
             {app.isAdmin ? (
-              <li>
-                <Link className="row" href="/admin/">
-                  <Icon name="settings" />
-                  <span className="row-main">
-                    <span className="row-title">{'管理後台'}</span>
-                    <span className="row-sub">{'推播與課表、值日提醒、成員管理、副帳號'}</span>
-                  </span>
-                  <Icon name="chevronRight" />
-                </Link>
-              </li>
+              <>
+                <li>
+                  <Link className="row" href="/slides/admin/">
+                    <Icon name="monitor" />
+                    <span className="row-main">
+                      <span className="row-title">{'班級簡報管理台'}</span>
+                      <span className="row-sub">{'設定各次報告場次，並在班級電腦管理與下載簡報'}</span>
+                    </span>
+                    <Icon name="chevronRight" />
+                  </Link>
+                </li>
+                <li>
+                  <Link className="row" href="/admin/">
+                    <Icon name="settings" />
+                    <span className="row-main">
+                      <span className="row-title">{'管理後台'}</span>
+                      <span className="row-sub">{'推播與課表、值日提醒、成員管理、副帳號'}</span>
+                    </span>
+                    <Icon name="chevronRight" />
+                  </Link>
+                </li>
+              </>
             ) : (
               <li>
                 <button type="button" className="row" onClick={() => setAdminKeyOpen(true)}>

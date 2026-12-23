@@ -52,8 +52,9 @@ export async function api<T = unknown>(
   path: string,
   { method = 'GET', body, auth = true, signal }: Options = {}
 ): Promise<T> {
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
   const headers: Record<string, string> = {};
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (body !== undefined && !isFormData) headers['Content-Type'] = 'application/json';
 
   const url = API_BASE + path;
 
@@ -65,7 +66,7 @@ export async function api<T = unknown>(
       signal,
       cache: 'no-store',
       credentials: API_BASE ? 'include' : 'same-origin',
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : isFormData ? body : JSON.stringify(body),
     });
   } catch {
     throw new ApiError('連不上伺服器，請檢查網路。', 0, 'OFFLINE');

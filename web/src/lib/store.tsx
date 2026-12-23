@@ -222,7 +222,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
         } else {
           setUser(null, false);
-          if (loginReason && !/^\/admin(?:\/|$)/.test(window.location.pathname)) {
+          if (loginReason && !/^\/admin(?:\/|$)/.test(window.location.pathname) && !/^\/slides\/admin(?:\/|$)/.test(window.location.pathname)) {
             if (typeof document !== 'undefined' && isIntroBlocking(document.documentElement.dataset.intro)) {
               // The intro overlay sits above native top-layer dialogs; wait for
               // it to finish before surfacing the failed LINE sign-in reason.
@@ -305,7 +305,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       autoLoginPrompted.current = true;
       return;
     }
-    if (typeof window !== 'undefined' && /^\/admin(?:\/|$)/.test(window.location.pathname)) {
+    if (typeof window !== 'undefined' && /^\/(?:admin|slides\/admin)(?:\/|$)/.test(window.location.pathname)) {
       autoLoginPrompted.current = true;
       return;
     }
