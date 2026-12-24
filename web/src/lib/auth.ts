@@ -147,8 +147,13 @@ export async function refreshSession(): Promise<{ user: User; isAdmin: boolean }
     return { user: normalized, isAdmin };
   } catch (e) {
     const status = (e as { status?: number }).status;
-    if (status === 401) clearSession();
-    return null;
+    if (status === 401) {
+      clearSession();
+      return null;
+    }
+    // No answer is not a sign-out. The server still decides what this person may read.
+    const user = cachedUser();
+    return user && { user, isAdmin: cachedAdmin() };
   }
 }
 

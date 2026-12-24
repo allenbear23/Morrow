@@ -102,7 +102,8 @@ export function createAuthRoutes(): Hono<AppEnv> {
     });
   });
 
-  router.get('/api/auth/session', authLimiter, async (c) => {
+  // Not under the sign-in limit: a whole class opens Morrow from one school address, and this only reads who is signed in.
+  router.get('/api/auth/session', async (c) => {
     const sessionBearer = c.get('sessionToken');
     if (!sessionBearer) {
       return c.json(
