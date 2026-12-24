@@ -294,7 +294,7 @@ function AiPlanner({ onDone }: { onDone: () => void }) {
           rows={2}
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="例如：排平日值日生每天2人，從5號開始輪流，排除3號和18號，早上07:30提醒"
+          placeholder="想怎麼排？"
           aria-label="自然語言值日規則"
         />
         <div className="examples">
@@ -443,7 +443,6 @@ function ReminderForm({
             className="input"
             value={f.title}
             onChange={(e) => set('title', e.target.value)}
-            placeholder="例如：值日生、環境打掃"
             required
           />
         </label>
@@ -453,7 +452,6 @@ function ReminderForm({
             className="input"
             value={f.content}
             onChange={(e) => set('content', e.target.value)}
-            placeholder="例如：擦黑板、放學前確認門窗"
           />
         </label>
 
@@ -571,7 +569,6 @@ function ReminderForm({
                 className="input"
                 value={f.exclude}
                 onChange={(e) => set('exclude', e.target.value)}
-                placeholder="例如：3, 18"
               />
             </label>
           </>

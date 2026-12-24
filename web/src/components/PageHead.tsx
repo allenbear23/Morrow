@@ -1,14 +1,7 @@
 import type { ReactNode } from 'react';
+import { Scene } from './Scene';
 
-/** Large page title with an optional line under it and buttons on the right. */
-export function PageHead({ title, sub, actions }: { title: string; sub?: ReactNode; actions?: ReactNode }) {
-  return (
-    <header className="page-head">
-      <div className="page-head-text">
-        <h1>{title}</h1>
-        {sub && <p className="page-sub">{sub}</p>}
-      </div>
-      {actions && <div className="page-actions">{actions}</div>}
-    </header>
-  );
+/** The scene at the top of the pages that still have their own layout below it. */
+export function PageHead({ title, say, actions }: { title: string; say: ReactNode; actions?: ReactNode }) {
+  return <Scene title={title} say={say} below={actions && <div className="page-actions">{actions}</div>} />;
 }

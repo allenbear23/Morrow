@@ -2,11 +2,11 @@
    Loaded last. Pages that have not moved to it yet keep the older styles in app.css. */
 
 :root {
-  --sky-lessons: #cfe6fb; --sky-after: #ffd8c4; --ground: #ffffff;
+  --sky-lessons: #cfe6fb; --sky-after: #ffdcc2; --ground: #ffffff;
   --ink: #1b1a19; --ink-soft: #5b5854; --horizon: #1b1a19;
-  --mo-body: #d97757; --mo-ray: #1b1a19;
+  --mo-body: #ff8c42; --mo-ray: #1b1a19;
   --face: #efedea; --edge: #d3cec7; --face-off: #f7f6f4;
-  --main: #bf4f29; --main-edge: #8a3516;
+  --main: #cf430b; --main-edge: #8f2d06; --main-ink: #ac3808;
   --sky-face: rgb(255 255 255 / 72%); --sky-edge: rgb(27 26 25 / 14%);
   --exam: #ffd9d6; --exam-edge: #eda39c; --exam-ink: #8f1d16;
   --homework: #ffe7b3; --homework-edge: #e5bd68; --homework-ink: #6b4200;
@@ -26,9 +26,9 @@
   :root:not([data-theme="light"]) {
     --sky-lessons: #274868; --sky-after: #33345c; --ground: #13151c;
     --ink: #f1f1f6; --ink-soft: #adb1c0; --horizon: #13151c;
-    --mo-body: #ec8a65; --mo-ray: #f6b592;
+    --mo-body: #ff9a55; --mo-ray: #ffc79a;
     --face: #282c38; --edge: #1b1e27; --face-off: #1c1f29;
-    --main-edge: #7d3218;
+    --main-edge: #7f2a08; --main-ink: #ffb98a;
     --sky-face: rgb(255 255 255 / 14%); --sky-edge: rgb(0 0 0 / 30%);
     --exam: #672c39; --exam-edge: #431b25; --exam-ink: #ffd2d6;
     --homework: #574823; --homework-edge: #382e15; --homework-ink: #ffe3a8;
@@ -44,9 +44,9 @@
 :root[data-theme="dark"] {
   --sky-lessons: #274868; --sky-after: #33345c; --ground: #13151c;
   --ink: #f1f1f6; --ink-soft: #adb1c0; --horizon: #13151c;
-  --mo-body: #ec8a65; --mo-ray: #f6b592;
+  --mo-body: #ff9a55; --mo-ray: #ffc79a;
   --face: #282c38; --edge: #1b1e27; --face-off: #1c1f29;
-  --main-edge: #7d3218;
+  --main-edge: #7f2a08; --main-ink: #ffb98a;
   --sky-face: rgb(255 255 255 / 14%); --sky-edge: rgb(0 0 0 / 30%);
   --exam: #672c39; --exam-edge: #431b25; --exam-ink: #ffd2d6;
   --homework: #574823; --homework-edge: #382e15; --homework-ink: #ffe3a8;
@@ -100,12 +100,86 @@
 
 .tag { flex: none; padding: 3px 10px; border-radius: 9px; background: var(--key-face); color: var(--key-ink); font-size: 14px; line-height: 1.5; font-weight: 700; }
 
+/* ---------- Older pages ---------- */
+
+/* Their controls take the shape of a key and their panels lie flat, until each page gets its own scene. */
+.button, .pill-link {
+  min-height: 48px; border-radius: 16px; background: var(--face); color: var(--ink);
+  box-shadow: 0 var(--key-depth) 0 var(--edge); font-weight: 700; transition: transform 0.09s;
+}
+.pill-link { min-height: 44px; border-radius: 14px; }
+.button:active:not(:disabled), .pill-link:active { background: var(--face); box-shadow: none; transform: translateY(var(--key-depth)); }
+.button.primary, .button.primary:active:not(:disabled) { background: var(--main); color: #ffffff; font-weight: 700; }
+.button.primary:not(:active) { box-shadow: 0 var(--key-depth) 0 var(--main-edge); }
+.button.danger-fill { background: var(--exam); color: var(--exam-ink); box-shadow: 0 var(--key-depth) 0 var(--exam-edge); }
+.segmented { padding: 4px; border-radius: 16px; background: var(--face); box-shadow: none; }
+.segmented > button { min-height: 44px; font-size: 16px; border-radius: 12px; color: var(--ink-soft); font-weight: 700; }
+.segmented > [aria-selected="true"], .segmented > [aria-checked="true"] { background: var(--ink); color: var(--ground); box-shadow: none; }
+.input { border: 0; border-radius: 16px; background: var(--face); box-shadow: none; color: var(--ink); }
+/* The grey of the arrow is readable on the light and the dark face. */
+select.input, .sheet select.input {
+  padding-right: 44px; background: var(--face) no-repeat right 14px center / 20px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23858a99' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+.input::placeholder { color: var(--ink-soft); opacity: 1; }
+
+.page-foot a { display: inline-flex; align-items: center; min-height: 44px; }
+.music-input-inline-btn { min-height: 44px; }
+@media (max-width: 699px) {
+  .tv-idle { flex-direction: column; gap: 16px; text-align: center; }
+  .tv-idle-copy { justify-items: center; }
+}
+
+/* A long word, a wide picture or a row of keys may never make the page wider than the screen. */
+:where(:is(.page-body, .sheet) :is(fieldset, div, section, form, ul, ol, li, label, header, footer, p, h2, h3, input, select, textarea, img)) { min-width: 0; }
+.page-body, .sheet :is(form, .field-pair > .field) { grid-template-columns: minmax(0, 1fr); }
+/* A label never breaks onto a second line by itself: shorten the words instead. */
+.key, .button, .pill-link, .segmented > button, .badge, .tag, .field-label, .sidebar-link { white-space: nowrap; }
+.segmented > button { min-width: 0; padding-inline: 6px; }
+.slides-session-btn, .slides-session-btn > * { min-width: 0; }
+.slides-session-btn { grid-template-columns: minmax(0, 1fr); }
+.page-body img { max-width: 100%; }
+/* The keys of a waiting song get their own row, so its name has the whole width. */
+.tv-track-actions { flex: 1 0 100%; justify-content: flex-end; }
+@media (max-width: 379px) { .segmented > button { padding: 0 4px; font-size: 14px; } }
+.slide-order-badge { background: var(--main); color: #ffffff; }
+.slides-toolbar-right { display: flex; flex-wrap: wrap; gap: 10px; }
+.slides-toolbar-right .slides-search { flex: 1 1 200px; width: auto; }
+.slides-toolbar-right .slides-sort { flex: 0 1 auto; width: auto; }
+.slides-sub-list { display: grid; gap: 10px; }
+.slides-sub-list > li + li { border-top: 0; }
+.slides-sub-row { padding: 14px; }
+/* A box inside a panel is as light as the page, so a key on it still looks like a key. */
+.glass-inset, .music-vote-box, .mo-answer-card { background: var(--ground); box-shadow: none; }
+.slides-sub-row.is-focused { box-shadow: inset 0 0 0 2px var(--main); }
+.slides-metrics { grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); }
+.music-now-art-wrap { box-shadow: none; }
+.desk-source-pill { text-align: left; }
+textarea.input { min-height: 112px; }
+.member { width: 100%; min-height: 60px; padding: 0; display: flex; align-items: center; gap: 12px; border: 0; background: none; color: inherit; font-size: 17px; font-weight: 700; text-align: left; }
+.member-seat { flex: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 13px; background: var(--other); color: var(--other-ink); }
+.member-seat.is-empty { background: var(--face); color: var(--ink-soft); }
+.member-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.member .icon { flex: none; width: 20px; height: 20px; color: var(--ink-soft); }
+.article-body a { display: inline-block; padding: 8px 0; margin: -8px 0; }
+
+/* Mo is already in the sky. */
+.app-shell:has(.scene) .page-body .mo-face { display: none; }
+.quota-figure strong { white-space: nowrap; }
+.scene .page-actions { justify-content: center; }
+.scene .page-actions :is(.pill-link, .button, .icon-button) {
+  min-height: 40px; border-radius: 14px; background: var(--sky-face); color: inherit; box-shadow: 0 var(--key-depth) 0 var(--sky-edge);
+}
+.scene .page-actions .icon-button { width: 44px; height: 40px; }
+.page-body { max-width: var(--page-width); margin: 0 auto; padding: 20px var(--page-side) calc(112px + env(safe-area-inset-bottom)); }
+
 /* ---------- Page ---------- */
 
 .page { min-height: 100dvh; background: var(--ground); color: var(--ink); }
-.page :focus-visible, .sheet :focus-visible, .dock :focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+/* Drawn inside the control, so a sheet or a week that clips its content cannot cut the ring off. */
+.app-shell :focus-visible, .sheet :focus-visible, .dock :focus-visible { outline: 3px solid var(--ink); outline-offset: -3px; }
 
-.app-shell:has(.page) { max-width: none; padding: 0; }
+.app-shell:has(.scene) { max-width: none; padding: 0; }
 
 .scene {
   position: relative; height: calc(236px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top);
@@ -207,17 +281,22 @@
 
 .sheet {
   --backdrop: rgb(0 0 0 / 16%);
-  inset: auto 8px calc(8px + env(safe-area-inset-bottom)); margin: 0 auto; width: auto; max-width: 480px;
-  border-radius: 40px; background: var(--sheet); color: var(--ink);
+  inset: 0 0 var(--keyboard, 0px); margin: auto; width: calc(100% - 32px); max-width: 420px; height: fit-content;
+  max-height: calc(100dvh - var(--keyboard, 0px) - 32px); border-radius: 32px; background: var(--sheet); color: var(--ink);
   -webkit-backdrop-filter: blur(30px) saturate(1.8); backdrop-filter: blur(30px) saturate(1.8);
   box-shadow: 0 0 0 1px var(--rim), 0 16px 50px rgb(0 0 0 / 28%);
 }
-.sheet-inner { padding: 8px 16px 0; }
+.sheet[open] { animation-name: sheet-in-dialog-chrome; }
+.sheet.is-closing { animation-name: sheet-out-dialog-chrome; }
+.sheet-inner { padding: 16px 16px 0; max-height: inherit; }
+.sheet-head { cursor: default; touch-action: auto; }
 .sheet-head { display: grid; grid-template-columns: 44px 1fr 44px; min-height: 44px; }
 .sheet-head h2 { grid-area: 1 / 2; font-size: 20px; line-height: 1.2; font-weight: 700; text-align: center; }
 .sheet-head .icon-button { grid-area: 1 / 1; width: 44px; height: 44px; border-radius: 50%; background: var(--face); color: var(--ink); }
 /* The bottom padding is inside what scrolls, so the edge of the last key is never cut off. */
 .sheet-body { gap: 20px; padding: 16px 0 25px; }
+/* The corners of the sheet are round, so its keys stop well above them. */
+.sheet-actions { gap: 12px; padding: 4px 0 calc(25px + env(safe-area-inset-bottom)); }
 .sheet-body p { margin: 0; }
 .sheet .button-row > .key { flex: 1; }
 
@@ -226,10 +305,13 @@
 .slot-other { justify-self: center; min-height: 44px; padding: 0 12px; border: 0; background: none; color: var(--ink); font-weight: 700; }
 .categories { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .categories .key { padding: 0; font-size: 16px; font-weight: 500; }
-.categories .key.is-down { font-weight: 700; }
+/* The chosen one stands level with the others: its colour says it is chosen. */
+.categories .key.is-down { font-weight: 700; transform: none; box-shadow: 0 var(--key-depth) 0 var(--key-edge); }
+.categories .key.is-down:active { transform: translateY(var(--key-depth)); box-shadow: none; }
 .add-line { display: grid; grid-template-columns: 1fr 56px; gap: 12px; }
 .add-key { padding: 0; min-height: 56px; }
 .sheet .input { min-height: 56px; padding: 0 18px; border: 0; border-radius: 16px; background: var(--face); box-shadow: none; color: var(--ink); font-size: 17px; }
+.sheet .seat-input { min-height: 72px; font-size: 32px; font-weight: 700; text-align: center; }
 .sheet textarea.input { padding: 15px 18px; }
 .sheet .input::placeholder { color: var(--ink-soft); opacity: 1; }
 
@@ -253,13 +335,24 @@
 body:has(.sheet[open]) .toast { top: calc(12px + env(safe-area-inset-top)); bottom: auto; }
 .toast .link-button, .toast .icon-button { color: inherit; background: none; font-weight: 700; box-shadow: none; }
 
+/* A question that needs only a yes or a no. */
+.alert {
+  inset: 0; margin: auto; width: min(340px, calc(100% - 40px)); height: fit-content; padding: 28px 20px 25px; border: 0; border-radius: 30px;
+  background: var(--sheet); color: var(--ink); text-align: center; box-shadow: 0 0 0 1px var(--rim), 0 18px 50px rgb(0 0 0 / 24%);
+  -webkit-backdrop-filter: blur(30px); backdrop-filter: blur(30px);
+}
+.alert::backdrop { background: rgb(0 0 0 / 30%); }
+.alert h2 { margin: 0 0 8px; font-size: 20px; line-height: 1.3; overflow-wrap: anywhere; }
+.alert p { margin: 0 0 22px; white-space: pre-line; font-size: 16px; line-height: 1.5; text-wrap: pretty; }
+.alert-keys { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
 /* ---------- Desktop ---------- */
 
 @media (min-width: 900px) {
   .app-shell { display: block; max-width: none; padding: 0 0 0 var(--side-width); }
-  .app-shell:has(.page) { padding: 0 0 0 var(--side-width); }
+  .app-shell:has(.scene) { padding: 0 0 0 var(--side-width); }
   .app-shell--stage { padding: 0; }
-  .app-main:not(:has(.page)) { max-width: 1120px; margin: 0 auto; padding: 20px 24px; }
+  .page-body { max-width: 1120px; padding-bottom: 48px; }
   .dock { display: none; }
   .sidebar {
     position: fixed; inset: 0 auto 0 0; width: var(--side-width); min-height: 0; padding: 24px 16px; border-radius: 0; overflow-y: auto;
@@ -272,7 +365,6 @@ body:has(.sheet[open]) .toast { top: calc(12px + env(safe-area-inset-top)); bott
   .sidebar-link .icon { width: 27px; height: 27px; }
   .sidebar-link[aria-current="page"] { background: var(--main); color: #ffffff; font-weight: 700; box-shadow: 0 4px 0 var(--main-edge); }
   .ground { padding-top: 24px; padding-bottom: 48px; }
-  .sheet { inset: 0; margin: auto; width: 420px; height: fit-content; }
   .sheet-inner { padding: 20px 20px 0; }
   .toast { left: calc(50% + var(--side-width) / 2); bottom: 32px; }
 }
@@ -280,6 +372,8 @@ body:has(.sheet[open]) .toast { top: calc(12px + env(safe-area-inset-top)); bott
 /* ---------- Motion ---------- */
 
 @media (prefers-reduced-motion: no-preference) {
+  .alert[open] { animation: alert-in 0.25s var(--slide); }
+  @keyframes alert-in { from { opacity: 0; transform: scale(0.94); } }
   .scene-mo.is-rising { animation: mo-rise 0.8s var(--slide); }
   .mo-eyes { transform-origin: 500px 575px; animation: mo-blink 5s infinite; }
   @keyframes mo-rise { from { transform: translateY(100%); } }

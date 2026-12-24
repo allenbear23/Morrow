@@ -121,8 +121,8 @@ export default function SlidesPage() {
   return (
     <main>
       <PageHead
-        title="簡報上傳"
-        sub="可直接上傳簡報，或選擇老師／股長建立的指定報告場次"
+        title="簡報"
+        say="要交什麼？"
         actions={
           <>
             <Link className="pill-link glass" href="/slides/desk/">
@@ -706,7 +706,6 @@ function StudentSubmissionPanel({
                   className="input"
                   value={groupLabel}
                   onChange={(e) => setGroupLabel(e.target.value)}
-                  placeholder="例如：第 3 組"
                   maxLength={40}
                   required
                 />
@@ -717,7 +716,6 @@ function StudentSubmissionPanel({
                   className="input"
                   value={membersText}
                   onChange={(e) => setMembersText(e.target.value)}
-                  placeholder="例如：05 王小明、12 李小華"
                   maxLength={200}
                 />
               </label>
@@ -730,7 +728,6 @@ function StudentSubmissionPanel({
               className="input"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="例如：再生能源與台灣電網轉型"
               maxLength={120}
             />
           </label>
@@ -804,7 +801,7 @@ function StudentSubmissionPanel({
                 type="url"
                 value={linkUrl}
                 onChange={(e) => setLinkUrl(e.target.value)}
-                placeholder="https://www.canva.com/design/... 或 https://docs.google.com/presentation/..."
+                placeholder="貼上連結"
                 maxLength={1024}
                 required
               />
@@ -818,7 +815,6 @@ function StudentSubmissionPanel({
               className="input"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="例如：第 4 頁有聲音，或使用特別字體建議開 PDF"
               maxLength={500}
             />
           </label>
@@ -1038,7 +1034,6 @@ function QuickSlideUploadPanel({
             className="input"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="例如：第 2 組 歷史報告、臨時分享簡報"
             maxLength={120}
           />
         </label>
@@ -1110,7 +1105,7 @@ function QuickSlideUploadPanel({
               type="url"
               value={linkUrl}
               onChange={(e) => setLinkUrl(e.target.value)}
-              placeholder="https://www.canva.com/design/... 或 https://docs.google.com/presentation/..."
+              placeholder="貼上連結"
               maxLength={1024}
               required
             />
@@ -1124,7 +1119,6 @@ function QuickSlideUploadPanel({
             className="input"
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            placeholder="例如：第 3 頁有影片"
             maxLength={500}
           />
         </label>

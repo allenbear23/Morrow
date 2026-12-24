@@ -831,20 +831,19 @@ export default function MusicPlayPage() {
       <div className={`tv-body${theater ? ' is-theater' : ''}`}>
         <section className="tv-hero-col" aria-label="主播放畫面">
           <div className="tv-video-area">
-            <div className="tv-video-frame">
+            <div className={`tv-video-frame${current ? '' : ' is-idle'}`}>
               {current ? (
                 <div ref={stageElRef} className="tv-yt-mount" />
               ) : (
                 <div className="tv-idle">
                   <div className="tv-idle-qr">
-                    <QrCode value={requestUrl} size={220} label="掃碼前往 Morrow 點歌頁" />
+                    <QrCode value={requestUrl} label="掃碼前往 Morrow 點歌頁" />
                   </div>
-                  <h2>{'等待點播'}</h2>
-                  <p>{'手機掃描 QR Code 免登入即可點歌'}</p>
-                  {qrCountdownText && (
-                    <span className="tv-qr-timer">{qrCountdownText}</span>
-                  )}
-                  <span className="tv-idle-url">{displayHostUrl}</span>
+                  <div className="tv-idle-copy">
+                    <h2>{'掃一下，點首歌'}</h2>
+                    <span className="tv-idle-url">{displayHostUrl}</span>
+                    {qrCountdownText && <span className="tv-qr-timer">{qrCountdownText}</span>}
+                  </div>
                 </div>
               )}
             </div>
@@ -861,7 +860,7 @@ export default function MusicPlayPage() {
                 {current ? current.title : '目前沒有播放中的歌曲'}
               </p>
               <p className="tv-now-meta">
-                {current ? metaParts.join(' · ') : displayHostUrl}
+                {current ? metaParts.join(' · ') : '等同學點第一首'}
               </p>
             </div>
 
@@ -999,18 +998,20 @@ export default function MusicPlayPage() {
               </div>
             )}
 
-            <footer className="tv-rail-foot tv-rail-qr-foot">
-              <div className="tv-rail-qr-box">
-                <QrCode value={requestUrl} size={128} label="掃碼點歌" />
-              </div>
-              <div className="tv-rail-qr-copy">
-                <span className="tv-rail-qr-title">{'掃碼免登入點歌'}</span>
-                {qrCountdownText && (
-                  <span className="tv-qr-timer">{qrCountdownText}</span>
-                )}
-                <code>{displayHostUrl}</code>
-              </div>
-            </footer>
+            {current && (
+              <footer className="tv-rail-foot tv-rail-qr-foot">
+                <div className="tv-rail-qr-box">
+                  <QrCode value={requestUrl} size={128} label="掃碼點歌" />
+                </div>
+                <div className="tv-rail-qr-copy">
+                  <span className="tv-rail-qr-title">{'掃碼免登入點歌'}</span>
+                  {qrCountdownText && (
+                    <span className="tv-qr-timer">{qrCountdownText}</span>
+                  )}
+                  <code>{displayHostUrl}</code>
+                </div>
+              </footer>
+            )}
           </aside>
         )}
       </div>

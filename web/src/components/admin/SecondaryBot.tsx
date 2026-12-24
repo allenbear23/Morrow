@@ -409,7 +409,7 @@ export function SecondaryBotTab() {
                 className="input"
                 type="url"
                 inputMode="url"
-                placeholder="https://your-secondary-bridge.example.com"
+                placeholder="https://"
                 value={form.bridgeUrl}
                 disabled={status?.bridgeUrlEnvLocked === true}
                 onChange={(e) => setForm({ ...form, bridgeUrl: e.target.value })}
@@ -771,7 +771,7 @@ function MentionSheet({
                 className="input"
                 value={mid}
                 onChange={(e) => setMid(e.target.value)}
-                placeholder="U 開頭的 33 碼"
+                placeholder="U 開頭"
               />
             </label>
             <label className="field">

@@ -2,7 +2,7 @@
 
 How every Morrow screen looks and behaves. Change this file in the same commit as a change to the design.
 
-Status: approved on 2026-12-24 as a sample. The timetable, the navigation and the sheets have this design; the other pages still have the previous one and move page by page. The styles are in `web/src/styles/scene.css`, and the sentence in the sky comes from `shared/scene.ts`.
+Status: approved on 2026-12-24 as a sample. Every page has the colours, the sky and the keys. The timetable, the navigation and the cards also have their new layout; the other pages get theirs one by one. The styles are in `web/src/styles/scene.css`, and the sentence in the sky comes from `shared/scene.ts`.
 
 ## The scene
 
@@ -26,20 +26,20 @@ Light and dark follow the system. The switch on the old settings page goes when 
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| `--sky-after` | `#ffd8c4` | `#33345c` | sky after school |
+| `--sky-after` | `#ffdcc2` | `#33345c` | sky after school |
 | `--sky-lessons` | `#cfe6fb` | `#274868` | sky during lessons |
 | `--ground` | `#ffffff` | `#13151c` | page |
 | `--ink` | `#1b1a19` | `#f1f1f6` | text |
 | `--ink-soft` | `#5b5854` | `#adb1c0` | quieter text |
 | `--horizon` | `#1b1a19` | `#13151c` | horizon, Mo's outline |
 | `--face` / `--edge` | `#efedea` / `#d3cec7` | `#282c38` / `#1b1e27` | a key and its edge |
-| `--main` / `--main-edge` | `#bf4f29` / `#8a3516` | `#bf4f29` / `#7d3218` | the main action, with white text |
+| `--main` / `--main-edge` | `#cf430b` / `#8f2d06` | `#cf430b` / `#7f2a08` | the main action, with white text |
 | `--exam` / `--exam-edge` / `--exam-ink` | `#ffd9d6` / `#eda39c` / `#8f1d16` | `#672c39` / `#431b25` / `#ffd2d6` | exam: face, edge, text |
 | `--homework` / `--homework-edge` / `--homework-ink` | `#ffe7b3` / `#e5bd68` / `#6b4200` | `#574823` / `#382e15` / `#ffe3a8` | homework |
 | `--bring` / `--bring-edge` / `--bring-ink` | `#d6f0c6` / `#a0cd85` / `#2a5a12` | `#275242` / `#183429` / `#c6f3dd` | something to bring |
 | `--other` / `--other-edge` / `--other-ink` | `#d9e6f7` / `#a5bfe0` / `#1c4a80` | `#24405f` / `#14263a` / `#c8dffa` | anything else |
 
-Text has a contrast of at least 4.5 to 1 against what it stands on. The lowest pair now is white on `--main`, at 4.8.
+Text has a contrast of at least 4.5 to 1 against what it stands on. The lowest pair now is white on `--main`, at 4.7.
 
 ## Type
 
@@ -68,7 +68,7 @@ Everything that can be pressed is the same key: a face with a 5 px edge below it
 
 - Phone: a floating bar. Only the current tab is a key and shows its name; the others are icons. The key slides to the tab that was chosen.
 - Computer, from 900 px: the same five tabs in a column on the left.
-- A sheet is inset from the edges of the screen with large corners, as in iOS 26, has a round close key at its top left, and leaves by a tap outside it.
+- Every pop-up card stands in the exact middle of the screen, both ways, and in the middle of what is left above the keyboard. It has a round close key at its top left and leaves by a tap outside it. A yes-or-no question has only its two keys.
 - Adding an item starts from tapping a lesson. There is no "+" on the timetable.
 
 ## Pages
@@ -85,6 +85,14 @@ Everything that can be pressed is the same key: a face with a 5 px edge below it
 
 The big screen fits one screen without scrolling, and its text can be read from the back of a classroom. The video keeps YouTube's 16:9 and takes all the room the side column (220 to 320 px) and the controls leave: 992 × 558 on a 1280 × 720 screen, 1564 × 880 on 1920 × 1080. Tapping a queued song offers 插播, 上移, 下移 and 移除. Tapping a song under 播過的 puts it back in the queue.
 
+## Focus
+
+The focused control gets a 3 px ink ring drawn inside its edge, so nothing that clips its content can cut the ring off.
+
+## Seat number
+
+A member without a seat number is asked 你是幾號？ in a sheet when the timetable opens. Closing the sheet skips it until the app is opened again. A number another member has is refused, and an administrator can change it. Administrators are not asked.
+
 ## States
 
 - **Loading**: the page's own shapes, empty, with no spinner.
@@ -96,9 +104,5 @@ The big screen fits one screen without scrolling, and its text can be read from 
 ## Motion
 
 - Only `transform` and `opacity` move, so nothing is laid out again while it runs.
-- Curve `cubic-bezier(.32, .72, 0, 1)`; 0.3 s for a page, 0.4 s for a sheet and the tab key, 0.5 s for Mo.
+- Curve `cubic-bezier(.32, .72, 0, 1)`; 0.3 s for a page, 0.24 s for a card, 0.4 s for the tab key, 0.5 s for Mo.
 - With reduced motion on, everything changes at once.
-
-## Second mascot
-
-A cartoon teacher. The design is not chosen yet.

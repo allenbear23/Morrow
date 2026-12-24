@@ -12,26 +12,27 @@ import {
 import type { AiParsedTask, DutyEntry, TodoItem } from '../../../shared/contracts.ts';
 import type { DetailedWeatherForecast } from './weather.ts';
 
-// Vega Design System light palette for LINE Flex cards
+// The light colours of design.md. LINE shows one version of a card, whatever the phone is set to.
 export const VEGA_CARD = {
-  ink: '#141413',
-  inkSoft: '#3d3d3a',
-  muted: '#52514e',
-  faint: '#898781',
-  line: '#e8e2d8',
-  panel: '#f5f1ea',
-  background: '#faf9f5',
-  clay: '#c6613f',
-  clayBg: '#f6e7df',
-  clayLine: '#ecc9b8',
-  exam: '#b53333',
-  examBg: '#f7e4e1',
-  examLine: '#ebc4bf',
-  homework: '#875a08',
-  homeworkBg: '#f5ecd9',
-  bring: '#2f7613',
-  bringBg: '#e4efdc',
-  rain: '#2c6fb0',
+  ink: '#1b1a19',
+  inkSoft: '#3d3a37',
+  muted: '#5b5854',
+  faint: '#6f6b66',
+  line: '#e6e2dc',
+  panel: '#f7f6f4',
+  background: '#ffffff',
+  sky: '#ffdcc2',
+  clay: '#cf430b',
+  clayBg: '#ffdcc2',
+  clayLine: '#f7b98f',
+  exam: '#8f1d16',
+  examBg: '#ffd9d6',
+  examLine: '#eda39c',
+  homework: '#6b4200',
+  homeworkBg: '#ffe7b3',
+  bring: '#2a5a12',
+  bringBg: '#d6f0c6',
+  rain: '#1c4a80',
 } as const;
 
 interface CategoryStyle {
@@ -878,14 +879,14 @@ export function createGroupWelcomeCard(
       header: {
         type: 'box',
         layout: 'vertical',
-        backgroundColor: '#0F172A',
+        backgroundColor: VEGA_CARD.sky,
         paddingAll: 'lg',
         contents: [
           {
             type: 'text',
             text: '高二10 · 班級課業智慧助理',
             size: 'xxs',
-            color: '#38BDF8',
+            color: VEGA_CARD.clay,
             weight: 'bold',
           },
           {
@@ -893,14 +894,14 @@ export function createGroupWelcomeCard(
             text: 'Morrow 班級智慧課表',
             weight: 'bold',
             size: 'xl',
-            color: '#FFFFFF',
+            color: VEGA_CARD.ink,
             margin: 'sm',
           },
           {
             type: 'text',
             text: '已成功加入本群組並就緒',
             size: 'xs',
-            color: '#94A3B8',
+            color: VEGA_CARD.muted,
             margin: 'xs',
             wrap: true,
           },
@@ -915,7 +916,7 @@ export function createGroupWelcomeCard(
           {
             type: 'box',
             layout: 'vertical',
-            backgroundColor: '#F1F5F9',
+            backgroundColor: VEGA_CARD.panel,
             cornerRadius: 'sm',
             paddingAll: 'md',
             contents: [
@@ -923,14 +924,14 @@ export function createGroupWelcomeCard(
                 type: 'text',
                 text: `推播設定：每日 ${remindTime || '18:00'} 自動向本群組推播`,
                 size: 'xs',
-                color: '#334155',
+                color: VEGA_CARD.inkSoft,
                 weight: 'bold',
               },
               {
                 type: 'text',
                 text: `群組識別碼：${groupId}`,
                 size: 'xxs',
-                color: '#64748B',
+                color: VEGA_CARD.muted,
                 wrap: true,
                 margin: 'xs',
               },
@@ -947,14 +948,14 @@ export function createGroupWelcomeCard(
           {
             type: 'button',
             style: 'primary',
-            color: '#0F172A',
+            color: VEGA_CARD.clay,
             height: 'sm',
             action: { type: 'uri', label: '開啟班級課表網站', uri: cleanSiteUrl },
           },
           {
             type: 'button',
             style: 'secondary',
-            color: '#E2E8F0',
+            color: VEGA_CARD.line,
             height: 'sm',
             action: { type: 'uri', label: '查看使用說明', uri: `${cleanSiteUrl}/guide` },
           },
@@ -977,20 +978,20 @@ export function createGroupBindCard(groupId: string, siteUrl: string): Record<st
         layout: 'vertical',
         paddingAll: 'xl',
         contents: [
-          { type: 'text', text: '群組綁定成功', weight: 'bold', size: 'xl', color: '#0F172A' },
+          { type: 'text', text: '群組綁定成功', weight: 'bold', size: 'xl', color: VEGA_CARD.ink },
           {
             type: 'text',
             text: '本群組已設為每日提醒推播目標',
             size: 'xs',
-            color: '#64748B',
+            color: VEGA_CARD.muted,
             margin: 'xs',
           },
-          { type: 'separator', margin: 'md', color: '#0F172A' },
+          { type: 'separator', margin: 'md', color: VEGA_CARD.line },
           {
             type: 'text',
             text: `群組識別碼：${groupId}`,
             size: 'xxs',
-            color: '#94A3B8',
+            color: VEGA_CARD.muted,
             margin: 'lg',
             wrap: true,
           },
@@ -1005,7 +1006,7 @@ export function createGroupBindCard(groupId: string, siteUrl: string): Record<st
             type: 'button',
             action: { type: 'uri', label: '開啟課表與待辦事項', uri: cleanSiteUrl },
             style: 'primary',
-            color: '#0F172A',
+            color: VEGA_CARD.clay,
             height: 'sm',
           },
         ],
@@ -1031,21 +1032,21 @@ export function createGroupInfoCard(
         layout: 'vertical',
         paddingAll: 'xl',
         contents: [
-          { type: 'text', text: '群組識別資訊', weight: 'bold', size: 'xl', color: '#0F172A' },
+          { type: 'text', text: '群組識別資訊', weight: 'bold', size: 'xl', color: VEGA_CARD.ink },
           {
             type: 'text',
             text: isCurrentPushTarget ? '目前推播目標' : '未設為推播目標',
             size: 'xs',
-            color: isCurrentPushTarget ? '#059669' : '#64748B',
+            color: isCurrentPushTarget ? VEGA_CARD.bring : VEGA_CARD.muted,
             weight: 'bold',
             margin: 'xs',
           },
-          { type: 'separator', margin: 'md', color: '#0F172A' },
+          { type: 'separator', margin: 'md', color: VEGA_CARD.line },
           {
             type: 'text',
             text: `群組 Group ID：${groupId || '未知'}`,
             size: 'xs',
-            color: '#64748B',
+            color: VEGA_CARD.muted,
             wrap: true,
             margin: 'lg',
           },
@@ -1060,7 +1061,7 @@ export function createGroupInfoCard(
             type: 'button',
             action: { type: 'uri', label: '開啟班級課表網站', uri: cleanSiteUrl },
             style: 'primary',
-            color: '#0F172A',
+            color: VEGA_CARD.clay,
             height: 'sm',
           },
         ],
@@ -1082,13 +1083,13 @@ export function createUserProfileCard(userId: string, siteUrl: string): Record<s
         layout: 'vertical',
         paddingAll: 'xl',
         contents: [
-          { type: 'text', text: '使用者識別資訊', weight: 'bold', size: 'xl', color: '#0F172A' },
-          { type: 'separator', margin: 'md', color: '#0F172A' },
+          { type: 'text', text: '使用者識別資訊', weight: 'bold', size: 'xl', color: VEGA_CARD.ink },
+          { type: 'separator', margin: 'md', color: VEGA_CARD.line },
           {
             type: 'text',
             text: `個人 User ID：${userId || '未知'}`,
             size: 'xs',
-            color: '#64748B',
+            color: VEGA_CARD.muted,
             wrap: true,
             margin: 'lg',
           },
@@ -1103,7 +1104,7 @@ export function createUserProfileCard(userId: string, siteUrl: string): Record<s
             type: 'button',
             action: { type: 'uri', label: '開啟課表與待辦事項', uri: cleanSiteUrl },
             style: 'primary',
-            color: '#0F172A',
+            color: VEGA_CARD.clay,
             height: 'sm',
           },
         ],
@@ -1122,14 +1123,14 @@ export function createAiTaskConfirmationCard(
     const isExam = t.category === 'exam';
     const isHw = t.category === 'homework';
     const isBring = t.category === 'bring';
-    const badgeBg = isExam ? '#FEE2E2' : isHw ? '#FEF3C7' : isBring ? '#D1FAE5' : '#F1F5F9';
-    const badgeColor = isExam ? '#DC2626' : isHw ? '#D97706' : isBring ? '#059669' : '#475569';
+    const badgeBg = isExam ? VEGA_CARD.examBg : isHw ? VEGA_CARD.homeworkBg : isBring ? VEGA_CARD.bringBg : VEGA_CARD.panel;
+    const badgeColor = isExam ? VEGA_CARD.exam : isHw ? VEGA_CARD.homework : isBring ? VEGA_CARD.bring : VEGA_CARD.muted;
     const label = isExam ? '考試' : isHw ? '作業' : isBring ? '帶東西' : '事項';
 
     return {
       type: 'box',
       layout: 'vertical',
-      backgroundColor: '#F8FAFC',
+      backgroundColor: VEGA_CARD.panel,
       cornerRadius: 'md',
       paddingAll: 'md',
       margin: 'md',
@@ -1144,7 +1145,7 @@ export function createAiTaskConfirmationCard(
               type: 'text',
               text: `第${t.week ?? 1}週 ${t.day_name} ${t.period_name}`,
               size: 'xs',
-              color: '#64748B',
+              color: VEGA_CARD.muted,
               weight: 'bold',
             },
             {
@@ -1167,7 +1168,7 @@ export function createAiTaskConfirmationCard(
           text: `${t.subject}：${t.content}`,
           size: 'sm',
           weight: 'bold',
-          color: '#0F172A',
+          color: VEGA_CARD.ink,
           wrap: true,
           margin: 'sm',
         },
@@ -1184,16 +1185,16 @@ export function createAiTaskConfirmationCard(
       header: {
         type: 'box',
         layout: 'vertical',
-        backgroundColor: '#0F172A',
+        backgroundColor: VEGA_CARD.sky,
         paddingAll: 'lg',
         contents: [
-          { type: 'text', text: 'AI 課堂事項已登記', color: '#FFFFFF', weight: 'bold', size: 'md' },
+          { type: 'text', text: 'AI 課堂事項已登記', color: VEGA_CARD.ink, weight: 'bold', size: 'md' },
           {
             type: 'text',
             text: authorName
               ? `已由「${authorName}」登記以下事項至課表：`
               : '已辨識並登記以下事項至課表：',
-            color: '#94A3B8',
+            color: VEGA_CARD.muted,
             size: 'xs',
             margin: 'xs',
             wrap: true,
@@ -1209,7 +1210,7 @@ export function createAiTaskConfirmationCard(
           {
             type: 'button',
             style: 'primary',
-            color: '#0F172A',
+            color: VEGA_CARD.clay,
             height: 'sm',
             action: { type: 'uri', label: '查看新增的事項', uri: cleanSiteUrl },
           },
@@ -1236,7 +1237,7 @@ export function createAiTaskDeletionCard(
     return {
       type: 'box',
       layout: 'vertical',
-      backgroundColor: '#FEF2F2',
+      backgroundColor: VEGA_CARD.examBg,
       cornerRadius: 'md',
       paddingAll: 'md',
       margin: 'md',
@@ -1251,14 +1252,14 @@ export function createAiTaskDeletionCard(
               type: 'text',
               text: timeText || '課表事項',
               size: 'xs',
-              color: '#991B1B',
+              color: VEGA_CARD.exam,
               weight: 'bold',
             },
             {
               type: 'text',
               text: '已刪除',
               size: 'xxs',
-              color: '#DC2626',
+              color: VEGA_CARD.exam,
               weight: 'bold',
             },
           ],
@@ -1268,7 +1269,7 @@ export function createAiTaskDeletionCard(
           text: it.subject ? `${it.subject}：${cleanText}` : cleanText,
           size: 'sm',
           weight: 'bold',
-          color: '#1E293B',
+          color: VEGA_CARD.ink,
           wrap: true,
           margin: 'sm',
         },
@@ -1285,16 +1286,16 @@ export function createAiTaskDeletionCard(
       header: {
         type: 'box',
         layout: 'vertical',
-        backgroundColor: '#0F172A',
+        backgroundColor: VEGA_CARD.sky,
         paddingAll: 'lg',
         contents: [
-          { type: 'text', text: 'AI 課堂事項已刪除', color: '#FFFFFF', weight: 'bold', size: 'md' },
+          { type: 'text', text: 'AI 課堂事項已刪除', color: VEGA_CARD.ink, weight: 'bold', size: 'md' },
           {
             type: 'text',
             text: authorName
               ? `已由「${authorName}」自課表移除以下事項：`
               : '已自課表成功移除以下事項：',
-            color: '#94A3B8',
+            color: VEGA_CARD.muted,
             size: 'xs',
             margin: 'xs',
             wrap: true,
@@ -1310,7 +1311,7 @@ export function createAiTaskDeletionCard(
           {
             type: 'button',
             style: 'primary',
-            color: '#0F172A',
+            color: VEGA_CARD.clay,
             height: 'sm',
             action: { type: 'uri', label: '查看課表與待辦事項', uri: cleanSiteUrl },
           },
@@ -1342,7 +1343,7 @@ export function createPromptInjectionWarningCard(siteUrl: string): Record<string
               {
                 type: 'box',
                 layout: 'vertical',
-                backgroundColor: '#DC2626',
+                backgroundColor: VEGA_CARD.exam,
                 cornerRadius: 'xs',
                 paddingTop: 'xs',
                 paddingBottom: 'xs',
@@ -1357,7 +1358,7 @@ export function createPromptInjectionWarningCard(siteUrl: string): Record<string
                 text: '偵測到異常控制指令',
                 weight: 'bold',
                 size: 'md',
-                color: '#0F172A',
+                color: VEGA_CARD.ink,
                 margin: 'md',
                 flex: 1,
               },
@@ -1367,16 +1368,16 @@ export function createPromptInjectionWarningCard(siteUrl: string): Record<string
             type: 'text',
             text: '系統已自動阻斷並拒絕執行該要求',
             size: 'xs',
-            color: '#64748B',
+            color: VEGA_CARD.muted,
             margin: 'sm',
           },
-          { type: 'separator', margin: 'md', color: '#E2E8F0' },
+          { type: 'separator', margin: 'md', color: VEGA_CARD.line },
           {
             type: 'box',
             layout: 'vertical',
             margin: 'md',
             spacing: 'sm',
-            backgroundColor: '#F8FAFC',
+            backgroundColor: VEGA_CARD.panel,
             cornerRadius: 'md',
             paddingAll: 'md',
             contents: [
@@ -1384,14 +1385,14 @@ export function createPromptInjectionWarningCard(siteUrl: string): Record<string
                 type: 'text',
                 text: '攔截原因：輸入內容包含指令覆蓋、系統提示詞探測或非授權之控制語法。',
                 size: 'xs',
-                color: '#334155',
+                color: VEGA_CARD.inkSoft,
                 wrap: true,
               },
               {
                 type: 'text',
                 text: '服務規範：Mo 僅限查詢與管理高二10班課表、小考與作業事項。',
                 size: 'xs',
-                color: '#64748B',
+                color: VEGA_CARD.muted,
                 wrap: true,
               },
             ],
@@ -1409,7 +1410,7 @@ export function createPromptInjectionWarningCard(siteUrl: string): Record<string
             action: { type: 'uri', label: '開啟課表系統', uri: cleanSiteUrl },
             style: 'secondary',
             height: 'sm',
-            color: '#0F172A',
+            color: VEGA_CARD.line,
           },
         ],
       },

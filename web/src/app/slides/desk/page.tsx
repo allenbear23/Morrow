@@ -366,12 +366,8 @@ export default function ClassroomDeskPage() {
   return (
     <main>
       <PageHead
-        title="班級電腦簡報台"
-        sub={
-          access
-            ? '快速檢視並開啟同學上傳的簡報（免登入 LINE）'
-            : '輸入管理員產生的限時金鑰，即可在教室電腦直接開啟全班簡報'
-        }
+        title="班級電腦"
+        say={access ? '今天要報告的' : '輸入限時金鑰'}
         actions={
           <>
             <Link className="pill-link glass" href="/slides/">
@@ -563,7 +559,7 @@ export default function ClassroomDeskPage() {
                     type="search"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="搜尋座號、姓名、標題或檔名…"
+                    placeholder="搜尋"
                     aria-label="搜尋簡報"
                   />
                   {source === 'quick' && (

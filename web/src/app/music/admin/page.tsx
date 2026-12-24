@@ -134,7 +134,7 @@ export default function MusicAdminPage() {
   if (!app.isAdmin) {
     return (
       <main>
-        <PageHead title="點歌管理" sub="僅限班級管理員操作" />
+        <PageHead title="點歌管理" say="這裡要管理員" />
         <div className="page-body">
           <section className="signin-gate glass">
             <span className="signin-gate-icon" aria-hidden="true">
@@ -172,7 +172,7 @@ export default function MusicAdminPage() {
     <main>
       <PageHead
         title="點歌管理"
-        sub="播放設定、違禁詞與停權名單"
+        say="歌要怎麼放？"
         actions={
           <>
             <Link href="/music/play/" className="pill-link glass">
@@ -259,7 +259,7 @@ export default function MusicAdminPage() {
                 className="input"
                 value={newWord}
                 onChange={(e) => setNewWord(e.target.value)}
-                placeholder="輸入要封鎖的歌名關鍵字…"
+                placeholder="歌名關鍵字"
                 maxLength={40}
               />
               <button type="submit" className="button primary small-button" disabled={!newWord.trim()}>

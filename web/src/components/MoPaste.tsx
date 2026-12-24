@@ -429,7 +429,7 @@ export function MoPaste({
                 void addFiles(pastedFiles);
               }
             }}
-            placeholder="貼上公告文字（或直接按 Cmd/Ctrl + V 貼上截圖），也可以問「下週二有什麼課？」"
+            placeholder="貼上公告，或直接問"
           />
         </label>
 
