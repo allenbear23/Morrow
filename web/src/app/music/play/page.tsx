@@ -837,7 +837,7 @@ export default function MusicPlayPage() {
               ) : (
                 <div className="tv-idle">
                   <div className="tv-idle-qr">
-                    <QrCode value={requestUrl} size={132} label="掃碼前往 Morrow 點歌頁" />
+                    <QrCode value={requestUrl} size={220} label="掃碼前往 Morrow 點歌頁" />
                   </div>
                   <h2>{'等待點播'}</h2>
                   <p>{'手機掃描 QR Code 免登入即可點歌'}</p>
@@ -1001,7 +1001,7 @@ export default function MusicPlayPage() {
 
             <footer className="tv-rail-foot tv-rail-qr-foot">
               <div className="tv-rail-qr-box">
-                <QrCode value={requestUrl} size={64} label="掃碼點歌" />
+                <QrCode value={requestUrl} size={128} label="掃碼點歌" />
               </div>
               <div className="tv-rail-qr-copy">
                 <span className="tv-rail-qr-title">{'掃碼免登入點歌'}</span>
