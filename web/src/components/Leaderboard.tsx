@@ -4,7 +4,6 @@ import type { LeaderboardEntry, LeaderboardResponse } from '@shared/contracts';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { InlineError } from './Controls';
-import { Icon } from './Icon';
 import { ListSkeleton } from './Skeleton';
 
 const COLLAPSED_SHOWN = 3;
@@ -28,18 +27,13 @@ export function Leaderboard({ me }: { me?: string }) {
 
   const current = boards[range];
   const list = current?.data ?? [];
-  const rules = current?.rules ?? { exam: 3, homework: 2, bring: 2, other: 1 };
+  const most = Math.max(1, ...list.map((r) => r.points));
   const mine = me ? list.find((r) => r.userId === me) : undefined;
   const hasMore = list.length > COLLAPSED_SHOWN;
   const shown = expanded ? list : list.slice(0, COLLAPSED_SHOWN);
-  const hintText = `計分方式：考試 +${rules.exam} 分、作業 +${rules.homework} 分、帶東西 +${rules.bring} 分、其他 +${rules.other} 分；刪除事項會扣回。`;
 
   return (
-    <section className="section" aria-labelledby="board-title">
-      <h2 id="board-title" className="section-title">
-        {'班級貢獻排行榜'}
-      </h2>
-
+    <section className="board" aria-label="班級貢獻排行榜">
       <div className="segmented" role="tablist" aria-label="排行榜範圍">
         <button type="button" role="tab" aria-selected={range === 'week'} onClick={() => setRange('week')}>
           {'本週'}
@@ -54,48 +48,36 @@ export function Leaderboard({ me }: { me?: string }) {
       ) : !current ? (
         <ListSkeleton rows={3} />
       ) : (
-        <ol className="rows glass board">
+        <ol className="list">
           {shown.length === 0 && (
-            <li className="row-empty">{range === 'week' ? '這週還沒有人登記事項。' : '還沒有人登記事項。'}</li>
+            <li className="board-empty">{'還沒有人上榜'}</li>
           )}
           {shown.map((r) => (
-            <BoardRow key={r.userId} row={r} mine={r.userId === me} />
+            <BoardRow key={r.userId} row={r} mine={r.userId === me} most={most} />
           ))}
-          {!expanded && mine && !shown.some((r) => r.userId === mine.userId) && <BoardRow row={mine} mine />}
+          {!expanded && mine && !shown.some((r) => r.userId === mine.userId) && <BoardRow row={mine} mine most={most} />}
           {hasMore && (
-            <li className="expand-row">
-              <button
-                type="button"
-                className="link-button"
-                aria-expanded={expanded}
-                onClick={() => setExpanded((v) => !v)}
-              >
-                <Icon name={expanded ? 'chevronUp' : 'chevronDown'} />
-                <span>{expanded ? '收合排行榜' : `展開完整排行榜（共 ${list.length} 人）`}</span>
+            <li>
+              <button type="button" className="board-more" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+                {expanded ? '收起來' : `看全部 ${list.length} 人`}
               </button>
             </li>
           )}
         </ol>
       )}
-
-      <p className="hint">{hintText}</p>
     </section>
   );
 }
 
-function BoardRow({ row, mine }: { row: LeaderboardEntry; mine: boolean }) {
-  const titleText = `${row.displayName}${mine ? '（你）' : ''}`;
+function BoardRow({ row, mine, most }: { row: LeaderboardEntry; mine: boolean; most: number }) {
   return (
-    <li className={`row board-row${mine ? ' is-me' : ''}`}>
-      <span className={`board-rank${row.rank <= 3 ? ' top' : ''}`}>{row.rank}</span>
-      <span className="row-main">
-        <span className="row-title">{titleText}</span>
-        {row.seatNumber != null && <span className="row-sub">{`${row.seatNumber} 號・共 ${row.count} 件`}</span>}
+    <li className={`board-row${mine ? ' is-me' : ''}`} aria-current={mine || undefined}>
+      <span className="board-rank">{row.rank}</span>
+      <span className="board-name">{row.displayName}</span>
+      <span className="board-meter" aria-hidden="true">
+        <i style={{ transform: `scaleX(${Math.max(0, row.points) / most})` }} />
       </span>
-      <span className="row-end">
-        <strong>{row.points}</strong>
-        <span>{'分'}</span>
-      </span>
+      <strong>{row.points}</strong>
     </li>
   );
 }

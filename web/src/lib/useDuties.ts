@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import type { DutyEntry, TodayDutiesResponse } from '@shared/contracts';
+import type { DutyEntry, NextDutyResponse, TodayDutiesResponse } from '@shared/contracts';
 import { api } from './api';
 
 export type Duty = DutyEntry;
@@ -25,4 +25,25 @@ export function useDuties(userId: string | null, dateKey: string | null): Duty[]
   }, [wanted, dateKey]);
 
   return loaded && loaded.for === wanted ? loaded.duties : [];
+}
+
+/** The day this member is on duty next. Null until it is known, and when there is none to tell. */
+export function useNextDuty(userId: string | null, seat: number | null): string | null {
+  const [loaded, setLoaded] = useState<{ for: string; dateKey: string | null } | null>(null);
+  const wanted = userId && seat ? `${userId} ${seat}` : null;
+
+  useEffect(() => {
+    if (!wanted) return;
+    let cancelled = false;
+    api<NextDutyResponse>('/api/duties/next')
+      .then((response) => {
+        if (!cancelled) setLoaded({ for: wanted, dateKey: response.dateKey });
+      })
+      .catch(() => null);
+    return () => {
+      cancelled = true;
+    };
+  }, [wanted]);
+
+  return loaded && loaded.for === wanted ? loaded.dateKey : null;
 }

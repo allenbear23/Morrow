@@ -10,9 +10,10 @@ import {
 import {
   SHEET_EXIT_MS,
   prefersReducedMotion,
+  SHEET_REDUCED_EXIT_MS,
+  SHEET_REDUCED_FADE_OUT_MS,
   sheetExitDelay,
 } from '../web/src/lib/motion.ts';
-import { SHEET_REDUCED_EXIT_MS, SHEET_REDUCED_FADE_OUT_MS } from '../web/src/lib/sheetMotion.ts';
 
 const REPO_ROOT = resolve(import.meta.dirname, '..');
 const foundationCss = readFileSync(resolve(REPO_ROOT, 'web/src/styles/foundation.css'), 'utf8');
@@ -141,8 +142,6 @@ describe('motion CSS audit', () => {
       'route-chrome-fade',
       'sheet-in-chrome',
       'sheet-out-chrome',
-      'sheet-in-dialog-chrome',
-      'sheet-out-dialog-chrome',
       'toast-in-chrome',
       'toast-chrome-fade',
     ]) {
@@ -172,16 +171,8 @@ describe('motion CSS audit', () => {
     assert.ok(!/@keyframes\s+(?:sheet-in|sheet-out|sheet-in-desktop|sheet-out-desktop)\b/.test(appCss), 'no legacy sheet keyframes in app.css');
     assert.ok(!/animation(?:-name)?:\s*(?:sheet-in|sheet-out|sheet-in-desktop|sheet-out-desktop)\b/.test(appCss), 'no legacy sheet animation in app.css');
     assert.ok(!/\.sheet\.is-closing\s*\{[^}]*pointer-events:\s*none/.test(appCss), 'closing sheet keeps swallowing taps');
-    assert.match(cssBlock(chromeCss, '.sheet {'), /--sheet-dismiss-duration:\s*200ms;/);
-    assert.match(cssBlock(chromeCss, '.sheet[open] {'), /animation:\s*sheet-in-chrome\s+var\(--chrome-sheet-present-duration\)\s+var\(--chrome-ease-drawer\)\s+both/);
-    assert.match(cssBlock(chromeCss, '.sheet.is-closing {'), /animation:\s*sheet-out-chrome\s+var\(--chrome-sheet-dismiss-duration\)\s+var\(--chrome-ease-drawer\)\s+both/);
-    const mobileIn = cssBlock(chromeCss, '@keyframes sheet-in-chrome');
-    assert.match(mobileIn, /from \{ transform: translateY\(100%\); \}/);
-    assert.match(mobileIn, /to \{ transform: translateY\(0\); \}/);
-    const mobileOut = cssBlock(chromeCss, '@keyframes sheet-out-chrome');
-    assert.match(mobileOut, /from \{ transform: translateY\(0\); \}/);
-    assert.match(mobileOut, /to \{ transform: translateY\(100%\); \}/);
-
+    assert.match(cssBlock(chromeCss, '.sheet[open] {'), /animation:\s*sheet-in-chrome\s+var\(--chrome-sheet-present-duration\)\s+var\(--chrome-ease-out\)\s+both/);
+    assert.match(cssBlock(chromeCss, '.sheet.is-closing {'), /animation:\s*sheet-out-chrome\s+var\(--chrome-sheet-dismiss-duration\)\s+var\(--chrome-ease-out\)\s+both/);
     assert.match(chromeCss, /\.sheet\[open\]::backdrop\s*\{\s*animation:\s*sheet-backdrop-in/);
     assert.match(chromeCss, /\.sheet\.is-closing::backdrop\s*\{\s*animation:\s*sheet-backdrop-out/);
   });
@@ -261,10 +252,6 @@ describe('motion CSS audit', () => {
   });
 
   it('gives press feedback without animating layout', () => {
-    const button = cssBlock(appCss, '.button');
-    assert.match(button, /transition:\s*transform\s+var\(--spring-press-duration\)\s+var\(--spring-press\)/);
-    assert.match(cssBlock(appCss, '.button:active:not(:disabled)'), /transform:\s*scale\(0\.975\)/);
-
     const iconButton = cssBlock(appCss, '.icon-button');
     assert.match(iconButton, /transition:\s*transform\s+var\(--spring-press-duration\)\s+var\(--spring-press\)/);
     assert.match(cssBlock(appCss, '.icon-button:active:not(:disabled)'), /transform:\s*scale\(0\.96\)/);
@@ -294,19 +281,11 @@ describe('motion CSS audit', () => {
     assert.match(cssBlock(appCss, '@keyframes pulse'), /opacity:\s*0\.55/);
   });
 
-  it('swaps the sheet animation for a scale/fade dialog on desktop instead of sliding', () => {
-    assert.ok(!appCss.includes('sheet-in-desktop'), 'old desktop sheet animation removed from app.css');
-    assert.match(
-      chromeCss,
-      /@media \(min-width: 900px\) \{\s*\.sheet\[open\] \{\s*animation:\s*sheet-in-dialog-chrome/
-    );
-    assert.match(
-      chromeCss,
-      /@media \(min-width: 900px\) \{\s*\.sheet\.is-closing \{\s*animation:\s*sheet-out-dialog-chrome/
-    );
-    const dialogIn = cssBlock(chromeCss, '@keyframes sheet-in-dialog-chrome');
-    assert.match(dialogIn, /opacity:\s*0/);
-    assert.match(dialogIn, /transform:\s*scale\(0\.96\)/);
+  it('grows the card in at its own place instead of sliding it', () => {
+    const cardIn = cssBlock(chromeCss, '@keyframes sheet-in-chrome');
+    assert.match(cardIn, /opacity:\s*0/);
+    assert.match(cardIn, /transform:\s*scale\(0\.96\)/);
+    assert.doesNotMatch(chromeCss, /translateY\(100%\)/);
   });
 
   it('replaces transform motion under reduced motion', () => {
@@ -317,12 +296,7 @@ describe('motion CSS audit', () => {
     assert.match(reduced, /\*,\s*\*::before,\s*\*::after\s*\{[^}]*animation-duration:\s*\.01ms\s*!important/);
     assert.match(reduced, /transition-duration:\s*\.01ms\s*!important/);
     assert.match(reduced, /\.skeleton-line\s*\{\s*animation:\s*none\s*!important/);
-    for (const selector of [
-      '.button:active:not(:disabled)',
-      '.icon-button:active:not(:disabled)',
-    ]) {
-      assert.ok(reduced.includes(selector), `reduced motion disables press transform for ${selector}`);
-    }
+    assert.ok(reduced.includes('.icon-button:active:not(:disabled)'), 'reduced motion disables the press transform');
     assert.ok(!reduced.includes('.sheet[open]'), 'sheet reduced-motion fades live in chrome-motion.css');
     assert.ok(!reduced.includes('.route-stage'), 'route reduced-motion fade lives in chrome-motion.css');
 
@@ -421,9 +395,7 @@ describe('component motion wiring (source regression)', () => {
     assert.match(requestClose, /setTimeout\(\(\) => \{[\s\S]*?onClose\(\);[\s\S]*?\}, delay\)/);
 
     assert.match(sheetSource, /clearTimeout\(closeTimer\.current\)/);
-    assert.match(sheetSource, /const dragDismissing = closing && dragDismiss\.current;/);
-    assert.match(sheetSource, /closing && 'is-closing'/);
-    assert.match(sheetSource, /className=\{sheetClass\}/);
+    assert.match(sheetSource, /closing \? ' is-closing' : ''/);
   });
 
   it('routes every close affordance through the guarded requestClose', () => {

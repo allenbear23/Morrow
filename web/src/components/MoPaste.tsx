@@ -14,10 +14,7 @@ import { OTHER_PERIOD, pointsForCategory } from '../lib/school';
 import { useApp, type Slot } from '../lib/store';
 import { InlineError } from './Controls';
 import { Icon } from './Icon';
-import { MoFace } from './MoFace';
 import { TaskReview, toReviewRows, type ReviewRow } from './TaskReview';
-
-const MO_FACE_SIZE = 44;
 
 const MAX_CHARS = 500;
 const MAX_FILES = 3;
@@ -58,11 +55,12 @@ function explain(e: unknown): string {
 export function MoPaste({
   slot: propSlot,
   onFallback,
-  standalone = false,
+  onSay,
 }: {
   slot?: Slot;
   onFallback?: (text: string) => void;
-  standalone?: boolean;
+  /** Tells the page what to say in the sky; inside a card there is none. */
+  onSay?: (words: string) => void;
 }) {
   const app = useApp();
   const fallbackSlot = useMemo<Slot>(() => {
@@ -97,6 +95,9 @@ export function MoPaste({
   const [added, setAdded] = useState(0);
   const widget = useRef<HTMLDivElement>(null);
   const widgetId = useRef<string | null>(null);
+
+  const words = busy ? '我看一下' : rows ? `找到 ${rows.length} 件` : added > 0 ? `加好 ${added} 件了` : '老師說了什麼？';
+  useEffect(() => onSay?.(words), [onSay, words]);
 
   const userId = app.user?.userId ?? '';
   const widgetVisible = Boolean(userId && siteKey && !rows && added === 0);
@@ -347,133 +348,96 @@ export function MoPaste({
 
   if (added > 0 && !rows) {
     return (
-      <div className={standalone ? 'mo-workspace glass' : 'mo'}>
-        <div className="done-note">
-          <Icon name="checkCircle" filled />
-          <p>{`已將 ${added} 件事項加入課表。`}</p>
-        </div>
-        <div className="button-row">
-          <button type="button" className="button" onClick={() => setAdded(0)}>
-            {'再整理一則'}
-          </button>
-          {standalone && (
-            <Link href="/" className="button primary">
-              {'去課表看看'}
-            </Link>
-          )}
-        </div>
+      <div className="key-list">
+        {onSay ? (
+          <Link href="/" className="key is-main is-big">
+            {'看課表'}
+          </Link>
+        ) : (
+          <p className="fact">{words}</p>
+        )}
+        <button type="button" className="key is-big" onClick={() => setAdded(0)}>
+          {'再貼一則'}
+        </button>
       </div>
     );
   }
 
   if (rows) {
     return (
-      <div className={standalone ? 'mo-workspace glass' : undefined}>
-        <TaskReview
-          initialRows={rows}
-          fallbackSlot={fallbackSlot}
-          backLabel="回到貼上的內容"
-          onBack={() => setRows(null)}
-          onSubmit={addSelected}
-          busy={saving}
-          disabled={!app.online}
-          error={saveError}
-        />
-      </div>
+      <TaskReview
+        initialRows={rows}
+        fallbackSlot={fallbackSlot}
+        backLabel="重新貼"
+        onBack={() => setRows(null)}
+        onSubmit={addSelected}
+        busy={saving}
+        disabled={!app.online}
+        error={saveError}
+      />
     );
   }
 
   const tooLong = text.length > MAX_CHARS;
-  let blockedLabel = '請先完成上面的驗證';
-  if (configFailed) blockedLabel = '人機驗證設定載入失敗';
-  else if (configPending) blockedLabel = '正在載入人機驗證…';
-  else if (widgetFailed) blockedLabel = '人機驗證發生錯誤';
-  else if (turnstileLoading) blockedLabel = '人機驗證載入中…';
+  let blockedLabel = '先完成驗證';
+  if (configFailed) blockedLabel = '驗證載入失敗';
+  else if (configPending) blockedLabel = '載入驗證…';
+  else if (widgetFailed) blockedLabel = '驗證沒過';
+  else if (turnstileLoading) blockedLabel = '載入驗證…';
 
   return (
-    <div className={standalone ? 'mo-workspace glass' : 'mo'}>
-      <p className="mo-intro">
-        <MoFace size={MO_FACE_SIZE} />
-        <span>{'貼上老師公告、截圖或 PDF 聯絡簿，也能直接向 Mo 問課表問題。'}</span>
-      </p>
-
-      <div
-        className={`mo-dropzone${dragging ? ' is-drag' : ''}`}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragging(true);
+    <form
+      className={`mo-form${dragging ? ' is-drag' : ''}`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        void parse();
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragging(false);
+        void addFiles(e.dataTransfer.files);
+      }}
+    >
+      <textarea
+        className="input"
+        rows={5}
+        aria-label="老師的公告或問題"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onPaste={(e) => {
+          const pastedFiles = Array.from(e.clipboardData?.files ?? []);
+          if (pastedFiles.length > 0) {
+            e.preventDefault();
+            void addFiles(pastedFiles);
+          }
         }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDragging(false);
-          void addFiles(e.dataTransfer.files);
-        }}
-      >
-        <label className="field">
-          <span className="field-label">
-            <span>{'文字公告或問題'}</span>
-            <span className={`field-count${tooLong ? ' is-over' : ''}`}>
-              {`${text.length} / ${MAX_CHARS}`}
-            </span>
-          </span>
-          <textarea
-            className="input"
-            rows={standalone ? 6 : 5}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onPaste={(e) => {
-              const pastedFiles = Array.from(e.clipboardData?.files ?? []);
-              if (pastedFiles.length > 0) {
-                e.preventDefault();
-                void addFiles(pastedFiles);
-              }
-            }}
-            placeholder="貼上公告，或直接問"
-          />
-        </label>
-
-        <div className="attachments">
+        placeholder="貼上公告，或問我課表"
+      />
+      {tooLong && <p className="inline-error">{`太長了，請刪掉 ${text.length - MAX_CHARS} 個字。`}</p>}
+      {files.length > 0 && (
+        <ul className="list">
           {files.map((f, i) => (
-            <span key={i} className="attachment">
+            <li key={i}>
               <Icon name={f.mimeType === 'application/pdf' ? 'file' : 'image'} />
-              <span>{f.name}</span>
+              <span className="board-name">{f.name}</span>
               <button
                 type="button"
-                className="icon-button small"
+                className="list-tool"
                 onClick={() => setFiles(files.filter((_, j) => j !== i))}
                 aria-label={`拿掉 ${f.name}`}
               >
                 <Icon name="close" />
               </button>
-            </span>
+            </li>
           ))}
-          {files.length < MAX_FILES && (
-            <label className="button">
-              <Icon name="image" />
-              <span>{'加照片或 PDF'}</span>
-              <input
-                type="file"
-                accept="image/*,application/pdf"
-                multiple
-                className="visually-hidden"
-                onChange={(e) => {
-                  void addFiles(e.target.files);
-                  e.target.value = '';
-                }}
-              />
-            </label>
-          )}
-        </div>
-        <p className="hint">{'支援拖曳或剪貼簿貼上圖片、PDF（最多 3 個檔案，單檔 5 MB 以內）。'}</p>
-      </div>
-
-      {fileError && <p className="inline-error">{fileError}</p>}
-      {userId && turnstileLoading && (
-        <p className="hint" role="status">
-          {'正在載入人機驗證…'}
-        </p>
+        </ul>
       )}
+      {fileError && <p className="inline-error">{fileError}</p>}
       {userId && siteKey && (
         <div ref={widget} className="turnstile" />
       )}
@@ -496,17 +460,33 @@ export function MoPaste({
         </div>
       )}
 
-      <button
-        type="button"
-        className="button primary wide"
-        disabled={busy || tooLong || (!text.trim() && files.length === 0) || !app.online || verificationBlocked}
-        onClick={() => void parse()}
-      >
-        {busy ? 'Mo 整理中…' : verificationBlocked ? blockedLabel : '請 Mo 整理'}
-      </button>
+      <div className="add-line">
+        <button
+          type="submit"
+          className="key is-main is-big"
+          disabled={busy || tooLong || (!text.trim() && files.length === 0) || !app.online || verificationBlocked}
+        >
+          {busy ? '整理中…' : verificationBlocked ? blockedLabel : '交給 Mo'}
+        </button>
+        <label className={`key add-key${files.length >= MAX_FILES ? ' is-over' : ''}`}>
+          <Icon name="image" />
+          <span className="visually-hidden">{'加照片或 PDF'}</span>
+          <input
+            type="file"
+            accept="image/*,application/pdf"
+            multiple
+            className="visually-hidden"
+            disabled={files.length >= MAX_FILES}
+            onChange={(e) => {
+              void addFiles(e.target.files);
+              e.target.value = '';
+            }}
+          />
+        </label>
+      </div>
 
       {answer && (
-        <div className="mo-answer-card" role="status">
+        <div className="answer" role="status">
           <strong>{answer.title}</strong>
           <p>{answer.body}</p>
         </div>
@@ -523,6 +503,6 @@ export function MoPaste({
           )}
         </div>
       )}
-    </div>
+    </form>
   );
 }

@@ -305,6 +305,13 @@ export const TodayDutiesResponseSchema = z.object({
 });
 export type TodayDutiesResponse = z.infer<typeof TodayDutiesResponseSchema>;
 
+/** The day the signed-in member is on duty next; null when there is none to tell. */
+export const NextDutyResponseSchema = z.object({
+  success: z.literal(true),
+  dateKey: DateKeySchema.nullable(),
+});
+export type NextDutyResponse = z.infer<typeof NextDutyResponseSchema>;
+
 // ---------------------------------------------------------------------------
 // Leaderboard & Contributions
 // ---------------------------------------------------------------------------

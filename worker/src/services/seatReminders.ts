@@ -8,7 +8,7 @@ import { readEnvString, type WorkerEnv } from '../env.ts';
 import { getSetting, getSettings, recordLinePushLog } from '../db/repositories.ts';
 import { GEMINI_MODEL } from './geminiModels.ts';
 import { sendLinePushMessage, VEGA_CARD } from './line.ts';
-import { dayOfWeekOfKey, formatDateKey, getTaipeiNowParts, isHoliday } from '../../../shared/dates.ts';
+import { addDaysToKey, dayOfWeekOfKey, formatDateKey, getTaipeiNowParts, isHoliday } from '../../../shared/dates.ts';
 import { FULL_DAY_NAMES } from '../../../shared/school.ts';
 import type {
   CreateSeatReminderRequest,
@@ -1107,6 +1107,45 @@ export async function getScheduledDutiesForDate(
   }
 
   return duties;
+}
+
+/** Far enough for a class of 45 with one seat on duty once a week. */
+const NEXT_DUTY_HORIZON_DAYS = 400;
+
+/** The next day a seat is on duty, today included. Null when it is not on any list, or a draw decides it. */
+export async function getNextDutyDate(env: WorkerEnv, seat: number, fromKey: string): Promise<string | null> {
+  const reminders = (await getAllSeatReminders(env, fromKey)).filter((r) => r.is_active);
+  let nearest: string | null = null;
+  for (const reminder of reminders) {
+    const date = nextDateOfSeat(reminder, seat, fromKey);
+    if (date && (!nearest || date < nearest)) nearest = date;
+  }
+  return nearest;
+}
+
+function nextDateOfSeat(reminder: SeatReminderWithPreview, seat: number, fromKey: string): string | null {
+  const days = reminder.schedule_days.split(',').map((s) => parseInt(s.trim(), 10));
+  const includeWeekend = days.includes(0) || days.includes(6);
+  const pool = getSeatPool(reminder.seat_min, reminder.seat_max, reminder.exclude_seats);
+  let state = reminder.current_state;
+
+  for (let i = 0; i < NEXT_DUTY_HORIZON_DAYS; i += 1) {
+    const dateKey = addDaysToKey(fromKey, i);
+    if (!days.includes(dayOfWeekOfKey(dateKey))) continue;
+    if (!includeWeekend && isHoliday(dateKey)) continue;
+
+    let seats: number[] = [];
+    if (reminder.mode === 'fixed_groups') {
+      seats = getFixedGroupSeatsForDate(state, dateKey);
+    } else if (i === 0 && reminder.today_assigned) {
+      seats = reminder.today_assigned;
+    } else if (reminder.mode === 'order') {
+      seats = getOrderBatchSeats(reminder.count_per_time, pool, state);
+      state = { last_seat: seats.at(-1) };
+    }
+    if (seats.includes(seat)) return dateKey;
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------

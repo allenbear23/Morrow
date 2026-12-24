@@ -8,14 +8,14 @@ import { useApp } from '../lib/store';
 
 const HIGHEST_SEAT = 99;
 
-/** Asks a member who has no seat number for it. Closing it is how to skip. */
+/** Asks a member for the seat number. Closing it is how to skip. An empty field gives the number up. */
 export function SeatSheet({ user, onClose }: { user: User; onClose: () => void }) {
   const app = useApp();
-  const [seat, setSeat] = useState('');
+  const [seat, setSeat] = useState(user.seatNumber ? String(user.seatNumber) : '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const number = Number(seat);
-  const valid = number >= 1 && number <= HIGHEST_SEAT;
+  const number = seat === '' ? null : Number(seat);
+  const valid = number === null ? user.seatNumber != null : number >= 1 && number <= HIGHEST_SEAT;
 
   const save = async () => {
     if (!valid || busy) return;

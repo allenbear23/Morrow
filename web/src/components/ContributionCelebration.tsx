@@ -7,7 +7,7 @@ import {
   contributionCopy,
   type ContributionDetail,
 } from '../lib/celebration';
-import { MoFace } from './MoFace';
+import { Mo } from './Scene';
 
 type Burst = ContributionDetail & { id: number };
 
@@ -83,7 +83,7 @@ export function ContributionCelebration() {
         <span className="contribution-mo">
           <span className="contribution-halo" />
           <span className="contribution-mo-drift">
-            <MoFace size={72} />
+            <Mo />
           </span>
           <span className="contribution-spark s1" />
           <span className="contribution-spark s2" />

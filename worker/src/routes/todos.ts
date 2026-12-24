@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import {
   GetTodosResponseSchema,
+  NextDutyResponseSchema,
   SaveTodosRequestSchema,
   SaveTodosResponseSchema,
   TodayDutiesResponseSchema,
@@ -21,7 +22,7 @@ import {
   todosCacheKey,
   trackDutiesCacheDateKey,
 } from '../services/edgeCache.ts';
-import { getScheduledDutiesForDate } from '../services/seatReminders.ts';
+import { getNextDutyDate, getScheduledDutiesForDate } from '../services/seatReminders.ts';
 import { parseJsonBody } from './validate.ts';
 
 const MAX_TODOS_JSON_BYTES = 500_000;
@@ -84,6 +85,14 @@ export function createTodoRoutes(): Hono<AppEnv> {
         );
       },
     });
+  });
+
+  router.get('/api/duties/next', requireAuth, async (c) => {
+    const member = await getUser(c.env, c.get('user')!.userId);
+    const seat = member?.seatNumber;
+    const dateKey = seat ? await getNextDutyDate(c.env, seat, getTaipeiNowParts().dateKey) : null;
+    c.header('Cache-Control', 'no-store');
+    return c.json(NextDutyResponseSchema.parse({ success: true, dateKey }));
   });
 
   router.get('/api/todos', requireAuth, async (c) => {
