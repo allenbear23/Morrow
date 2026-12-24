@@ -613,12 +613,8 @@ export default function SlidesAdminPage() {
   return (
     <main>
       <PageHead
-        title="班級簡報管理台"
-        sub={
-          app.isAdmin
-            ? '管理直接上傳與報告場次，並可產生班級電腦專用的限時金鑰'
-            : '限管理員存取（若僅有班級電腦限時金鑰，請前往班級簡報台）'
-        }
+        title={'簡報管理'}
+        say={app.isAdmin ? '報告都在這裡' : '這裡要管理員'}
         actions={
           app.isAdmin ? (
             <>
@@ -931,7 +927,7 @@ export default function SlidesAdminPage() {
                             type="search"
                             value={query}
                             onChange={(e) => setQuery(e.target.value)}
-                            placeholder="搜尋座號、姓名、標題或檔名…"
+                            placeholder={'搜尋'}
                             aria-label="搜尋直接上傳簡報"
                           />
                           <select
@@ -1233,7 +1229,7 @@ export default function SlidesAdminPage() {
                               type="search"
                               value={query}
                               onChange={(e) => setQuery(e.target.value)}
-                              placeholder="搜尋座號、姓名、組別、主題或檔名…"
+                              placeholder={'搜尋'}
                               aria-label="搜尋簡報"
                             />
                             <select
@@ -1507,7 +1503,6 @@ function PresentationEditorSheet({
             className="input"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="例如：公民科期末分組專題報告"
             maxLength={120}
             autoFocus
             required
@@ -1520,7 +1515,6 @@ function PresentationEditorSheet({
             className="input"
             value={subject}
             onChange={(e) => setSubject(e.target.value)}
-            placeholder="例如：公民、物理、國文"
             maxLength={60}
             list="slide-subject-presets"
           />
@@ -1540,7 +1534,7 @@ function PresentationEditorSheet({
               aria-checked={mode === 'individual'}
               onClick={() => setMode('individual')}
             >
-              {'個人（自動帶座號）'}
+              {'個人'}
             </button>
             <button
               type="button"
@@ -1548,7 +1542,7 @@ function PresentationEditorSheet({
               aria-checked={mode === 'group'}
               onClick={() => setMode('group')}
             >
-              {'分組（填組別／組員）'}
+              {'分組'}
             </button>
           </div>
         </div>
@@ -1614,7 +1608,6 @@ function PresentationEditorSheet({
             rows={3}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="例如：每人報告 5 分鐘，建議同時轉成 PDF 避免跑版"
             maxLength={1000}
           />
         </label>
@@ -1912,7 +1905,6 @@ function ClassroomKeyPanel({
             className="input"
             value={label}
             onChange={(e) => setLabel(e.target.value)}
-            placeholder="例如：第 3 節國文報告"
             maxLength={60}
           />
         </label>

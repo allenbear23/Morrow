@@ -52,7 +52,7 @@ function translateYOf(dialog: HTMLDialogElement): number {
   }
 }
 
-/** A bottom sheet built on the native dialog, so focus and Escape work without extra code. */
+/** A card in the middle of the screen, built on the native dialog, so focus and Escape work without extra code. */
 export function Sheet({ title, onClose, children, actions }: { title: ReactNode; onClose: () => void; children: ReactNode; actions?: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   const closeRequested = useRef(false);
@@ -321,11 +321,9 @@ export function Sheet({ title, onClose, children, actions }: { title: ReactNode;
       event.stopPropagation();
     };
 
-    dialog.addEventListener('pointerdown', onPointerDown);
     dialog.addEventListener('pointermove', onPointerMove);
     dialog.addEventListener('pointerup', endDrag);
     dialog.addEventListener('pointercancel', cancelDrag);
-    dialog.addEventListener('touchstart', onTouchStart, { passive: true });
     dialog.addEventListener('touchmove', onTouchMove, { passive: false });
     dialog.addEventListener('click', onClickCapture, true);
 
@@ -411,6 +409,18 @@ export function Sheet({ title, onClose, children, actions }: { title: ReactNode;
     closeRef.current = requestClose;
   });
 
+  // The card stays in the middle of what is left above the on-screen keyboard.
+  useEffect(() => {
+    const view = window.visualViewport;
+    if (!view) return;
+    const place = () => {
+      ref.current?.style.setProperty('--keyboard', `${Math.max(0, window.innerHeight - view.height)}px`);
+    };
+    place();
+    view.addEventListener('resize', place);
+    return () => view.removeEventListener('resize', place);
+  }, []);
+
   // `closing` re-renders the dialog, so React rewrites its className and drops
   // the imperative drag classes. Re-apply the ones a velocity drag-dismiss
   // still needs, otherwise the closing keyframes snap the sheet back to 0
@@ -435,7 +445,6 @@ export function Sheet({ title, onClose, children, actions }: { title: ReactNode;
     >
       <SheetCloseContext.Provider value={requestClose}>
         <div className="sheet-inner">
-          <div className="sheet-grip" aria-hidden="true" />
           <header className="sheet-head">
             <h2 id="sheet-title">{title}</h2>
             <button type="button" className="icon-button" onClick={requestClose} aria-label="關閉">

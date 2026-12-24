@@ -133,7 +133,7 @@ export default function ConfirmTaskPage() {
 
   return (
     <main>
-      <PageHead title="核對任務" sub="確認從 LINE 卡片傳過來的事項內容與節次" />
+      <PageHead title="核對" say="這樣對嗎？" />
       <div className="page-body">
         {loading ? (
           <ListSkeleton rows={4} />

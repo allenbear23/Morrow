@@ -434,7 +434,7 @@ export default function MusicPage() {
     <main>
       <PageHead
         title="點歌"
-        sub="班級 YouTube 點歌清單與排行榜"
+        say="你想聽什麼？"
         actions={
           <>
             <Link href="/music/play/" className="pill-link glass">
@@ -470,8 +470,8 @@ export default function MusicPage() {
                     }}
                     placeholder={
                       searchConfigured
-                        ? '貼上 YouTube 網址，或輸入歌名搜尋…'
-                        : '貼上 YouTube 網址／ID，或搜尋點過的歌…'
+                        ? '網址或歌名'
+                        : '網址或點過的歌'
                     }
                     aria-label="YouTube 網址或關鍵字"
                     maxLength={300}

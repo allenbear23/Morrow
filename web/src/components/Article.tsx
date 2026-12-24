@@ -1,8 +1,9 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { Icon } from './Icon';
+import { Scene } from './Scene';
 
-/** A reading page: back link, title, date line, then the text in one glass card. */
+/** A reading page: the scene with a way back, then the text. */
 export function Article({ title, dates, children, next }: {
   title: string;
   dates?: string;
@@ -10,14 +11,17 @@ export function Article({ title, dates, children, next }: {
   next?: { href: string; label: string };
 }) {
   return (
-    <main className="article">
-      <Link href="/me/" className="back-link"><Icon name="chevronLeft" />我的</Link>
-      <header className="article-head">
-        <h1>{title}</h1>
-        {dates && <p>{dates}</p>}
-      </header>
-      <div className="article-body glass">{children}</div>
-      {next && <p className="article-next"><Link href={next.href}>{next.label}</Link></p>}
+    <main>
+      <Scene
+        title="Morrow"
+        say={title}
+        left={<Link href="/me/" className="key is-square is-sky" aria-label="回到我的"><Icon name="chevronLeft" /></Link>}
+      />
+      <div className="article-body">
+        {dates && <p className="article-dates">{dates}</p>}
+        {children}
+        {next && <p className="article-next"><Link href={next.href}>{next.label}</Link></p>}
+      </div>
     </main>
   );
 }

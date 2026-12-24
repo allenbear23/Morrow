@@ -4,6 +4,7 @@ import type { ListUsersResponse, UserRecord } from '@shared/contracts';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../lib/api';
 import { Note, useConfirm } from '../Confirm';
+import { Icon } from '../Icon';
 import { Sheet } from '../Sheet';
 import { Panel } from './Panel';
 
@@ -105,7 +106,7 @@ export function UsersTab() {
             className="input"
             value={bindId}
             onChange={(e) => setBindId(e.target.value)}
-            placeholder="U 開頭的 LINE User ID"
+            placeholder="U 開頭"
             aria-label="LINE User ID"
           />
           <button type="submit" className="button primary" disabled={!bindId.trim()}>
@@ -125,27 +126,14 @@ export function UsersTab() {
         ) : (
           <ul className="admin-list">
             {users.map((u) => (
-              <li key={u.user_id} className="admin-row">
-                <span className="row-main">
-                  <span className="row-title">
-                    <span>{u.display_name || '未命名'}</span>
-                    {u.is_admin && <span className="badge">{'管理員'}</span>}
-                    {u.is_env_admin && <span className="badge tone-muted">{'環境管理員'}</span>}
+              <li key={u.user_id}>
+                <button type="button" className="member" onClick={() => setEditingUser(u)}>
+                  <span className={`member-seat${u.seat_number == null ? ' is-empty' : ''}`} aria-label={u.seat_number == null ? '沒有座號' : `${u.seat_number} 號`}>
+                    {u.seat_number ?? '?'}
                   </span>
-                  <span className="row-sub">
-                    {u.seat_number != null ? `${u.seat_number} 號` : '尚未設定座號'}
-                  </span>
-                </span>
-                <button type="button" className="button small-button" onClick={() => setEditingUser(u)}>
-                  {'改座號'}
-                </button>
-                {!u.is_env_admin && (
-                  <button type="button" className="button small-button" onClick={() => void toggleAdmin(u)}>
-                    {u.is_admin ? '取消管理員' : '設為管理員'}
-                  </button>
-                )}
-                <button type="button" className="button small-button danger" onClick={() => void remove(u)}>
-                  {'刪除'}
+                  <span className="member-name">{u.display_name || '未命名'}</span>
+                  {(u.is_admin || u.is_env_admin) && <span className="badge">{'管理員'}</span>}
+                  <Icon name="chevronRight" />
                 </button>
               </li>
             ))}
@@ -154,8 +142,16 @@ export function UsersTab() {
       </Panel>
 
       {editingUser && (
-        <EditSeatSheet
+        <MemberSheet
           user={editingUser}
+          onToggleAdmin={() => {
+            setEditingUser(null);
+            void toggleAdmin(editingUser);
+          }}
+          onRemove={() => {
+            setEditingUser(null);
+            void remove(editingUser);
+          }}
           onClose={() => setEditingUser(null)}
           onSaved={() => {
             setEditingUser(null);
@@ -168,12 +164,17 @@ export function UsersTab() {
   );
 }
 
-function EditSeatSheet({
+/** Everything an administrator can change about one member. */
+function MemberSheet({
   user,
+  onToggleAdmin,
+  onRemove,
   onClose,
   onSaved,
 }: {
   user: UserRecord;
+  onToggleAdmin: () => void;
+  onRemove: () => void;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -201,7 +202,7 @@ function EditSeatSheet({
   };
 
   return (
-    <Sheet title={`調整 ${user.display_name || '成員'} 的座號`} onClose={onClose}>
+    <Sheet title={user.display_name || '未命名'} onClose={onClose}>
       <form
         className="admin-form"
         onSubmit={(e) => {
@@ -210,14 +211,14 @@ function EditSeatSheet({
         }}
       >
         <label className="field">
-          <span className="field-label">{'座號（1–99，留白可清除）'}</span>
+          <span className="field-label">{'座號'}</span>
           <input
             className="input"
             inputMode="numeric"
             pattern="[0-9]*"
             value={seat}
             onChange={(e) => setSeat(e.target.value.replace(/\D/g, ''))}
-            autoFocus
+            maxLength={2}
             aria-invalid={!valid}
           />
         </label>
@@ -227,6 +228,16 @@ function EditSeatSheet({
         </button>
         {error && <p className="inline-error">{error}</p>}
       </form>
+      <div className="button-row">
+        {!user.is_env_admin && (
+          <button type="button" className="button" onClick={onToggleAdmin}>
+            {user.is_admin ? '取消管理員' : '設為管理員'}
+          </button>
+        )}
+        <button type="button" className="button danger-fill" onClick={onRemove}>
+          {'刪除成員'}
+        </button>
+      </div>
     </Sheet>
   );
 }

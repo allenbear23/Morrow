@@ -42,7 +42,7 @@ export default function MePage() {
 
   return (
     <main>
-      <PageHead title="我的" />
+      <PageHead title="我的" say={app.user ? app.user.displayName : '還沒登入'} />
       <div className="page-body">
         {app.user ? (
           <Profile user={app.user} isAdmin={app.isAdmin} />

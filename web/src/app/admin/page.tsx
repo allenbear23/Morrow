@@ -17,7 +17,7 @@ import { loadTurnstileSdk, turnstileSdkFailureMessage } from '../../lib/turnstil
 type Section = 'push' | 'seats' | 'people' | 'secondary';
 
 const SECTIONS: { id: Section; label: string; icon: AnyIconName }[] = [
-  { id: 'push', label: '推播與課表', icon: 'bell' },
+  { id: 'push', label: '推播', icon: 'bell' },
   { id: 'seats', label: '值日提醒', icon: 'clock' },
   { id: 'people', label: '成員管理', icon: 'users' },
   { id: 'secondary', label: '副帳號', icon: 'key' },
@@ -70,8 +70,8 @@ export default function AdminPage() {
   return (
     <main>
       <PageHead
-        title="管理後台"
-        sub={app.isAdmin ? app.user?.displayName || '管理員' : '請先完成管理員驗證'}
+        title="管理"
+        say={app.isAdmin ? '要調整什麼？' : '這裡要管理員'}
         actions={
           <>
             {app.isAdmin && (
