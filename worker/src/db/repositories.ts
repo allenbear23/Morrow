@@ -504,6 +504,21 @@ export async function recordUser(
   return true;
 }
 
+/**
+ * Gives a member the seat number they chose, unless another member has it. The check and the
+ * write are one statement, so two members choosing the same number at once cannot both get it.
+ */
+export async function claimSeat(env: WorkerEnv, userId: string, seatNumber: number): Promise<boolean> {
+  const result = await env.DB.prepare(
+    `UPDATE users SET seat_number = ?1
+     WHERE user_id = ?2
+       AND (seat_number = ?1 OR NOT EXISTS (SELECT 1 FROM users WHERE seat_number = ?1 AND user_id <> ?2))`
+  )
+    .bind(seatNumber, userId)
+    .run();
+  return result.meta.changes > 0;
+}
+
 export async function touchUserLastSeen(
   env: WorkerEnv,
   userId: string,

@@ -1,24 +1,21 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { api } from '../lib/api';
 import { celebrateContribution } from '../lib/celebration';
-import { dateOf, fullKey } from '../lib/dates';
+import { fullKey } from '../lib/dates';
 import { CATEGORY_LABEL, categoryOf, cleanText, guessCategory, storedText, type Category, type Item } from '../lib/items';
 import {
-  ALL_PERIODS,
   DAY_SHORT,
-  DAYS,
   OTHER_PERIOD,
   PERIOD_RANGE,
   pointsForCategory,
   subjectFor,
-  type Period,
 } from '../lib/school';
 import { useApp, type Slot } from '../lib/store';
 import { CategoryPicker, InlineError } from './Controls';
 import { Icon } from './Icon';
-import { Chip } from './Mark';
+import { Tag } from './Mark';
 import { MoPaste } from './MoPaste';
 import { Sheet } from './Sheet';
 
@@ -28,52 +25,25 @@ function sameItem(a: Item, b: Item): boolean {
   return (a.createdAt ?? '') === (b.createdAt ?? '') && a.text === b.text && (a.category ?? '') === (b.category ?? '');
 }
 
-export function slotTitle(slot: Slot): string {
-  if (slot.period === OTHER_PERIOD) return `星期${DAY_SHORT[slot.day]}・其他事項`;
-  return `星期${DAY_SHORT[slot.day]} 第 ${slot.period} 節・${subjectFor(slot.week, slot.day, slot.period).full}`;
+function slotTitle(slot: Slot): string {
+  if (slot.period === OTHER_PERIOD) return `週${DAY_SHORT[slot.day]} 其他`;
+  return `週${DAY_SHORT[slot.day]}第 ${slot.period} 節 ${subjectFor(slot.week, slot.day, slot.period).full}`;
 }
 
-export function SlotBody({
-  slot: initial,
-  picking,
-  mode: initialMode = 'manual',
-}: {
-  slot: Slot;
-  picking: boolean;
-  mode?: Mode;
-}) {
+function SlotBody({ slot, mode: initialMode }: { slot: Slot; mode: Mode }) {
   const app = useApp();
-  const [slot, setSlot] = useState(initial);
   const [mode, setMode] = useState<Mode>(initialMode);
   const [manualDraft, setManualDraft] = useState('');
 
-  useEffect(() => {
-    setSlot(initial);
-  }, [initial]);
-
   const key = fullKey(slot.week, slot.period, slot.day);
   const list = app.items[key] ?? [];
-  const date = dateOf(slot.week, slot.day);
   const timeRange = PERIOD_RANGE[slot.period];
-  const rangePart = timeRange ? `・${timeRange}` : '';
-  const subText = `${date.getMonth() + 1} 月 ${date.getDate()} 日・第 ${slot.week} 週${rangePart}`;
 
   return (
     <div className="slot-body">
-      {!picking && <p className="sheet-sub">{subText}</p>}
+      {timeRange && <p className="slot-time">{timeRange}</p>}
 
-      {picking && <SlotPicker slot={slot} onChange={setSlot} />}
-
-      {!picking && <ItemList slotKey={key} list={list} />}
-
-      <div className="segmented" role="tablist" aria-label="新增方式">
-        <button type="button" role="tab" aria-selected={mode === 'manual'} onClick={() => setMode('manual')}>
-          {'自己輸入'}
-        </button>
-        <button type="button" role="tab" aria-selected={mode === 'mo'} onClick={() => setMode('mo')}>
-          {'貼公告給 Mo'}
-        </button>
-      </div>
+      <ItemList slotKey={key} list={list} />
 
       {mode === 'manual' ? (
         <AddForm slot={slot} slotKey={key} existing={list} draft={manualDraft} setDraft={setManualDraft} />
@@ -86,58 +56,20 @@ export function SlotBody({
           }}
         />
       )}
+
+      <button type="button" className="slot-other" onClick={() => setMode(mode === 'manual' ? 'mo' : 'manual')}>
+        {mode === 'manual' ? '貼公告給 Mo' : '自己輸入'}
+      </button>
     </div>
   );
 }
 
-export function SlotSheet({
-  slot: initial,
-  picking,
-  mode: initialMode = 'manual',
-}: {
-  slot: Slot;
-  picking: boolean;
-  mode?: Mode;
-}) {
+export function SlotSheet({ slot, mode = 'manual' }: { slot: Slot; mode?: Mode }) {
   const app = useApp();
   return (
-    <Sheet title={picking ? '新增事項' : slotTitle(initial)} onClose={() => app.openSheet(null)}>
-      <SlotBody slot={initial} picking={picking} mode={initialMode} />
+    <Sheet title={slotTitle(slot)} onClose={() => app.openSheet(null)}>
+      <SlotBody slot={slot} mode={mode} />
     </Sheet>
-  );
-}
-
-function SlotPicker({ slot, onChange }: { slot: Slot; onChange: (s: Slot) => void }) {
-  return (
-    <div className="picker">
-      <div className="segmented" role="radiogroup" aria-label="星期">
-        {DAYS.map((d) => (
-          <button
-            key={d}
-            type="button"
-            role="radio"
-            aria-checked={slot.day === d}
-            onClick={() => onChange({ ...slot, day: d })}
-          >
-            {DAY_SHORT[d]}
-          </button>
-        ))}
-      </div>
-      <label className="field">
-        <span className="field-label">{'節次'}</span>
-        <select
-          className="input"
-          value={slot.period}
-          onChange={(e) => onChange({ ...slot, period: Number(e.target.value) as Period })}
-        >
-          {ALL_PERIODS.map((p) => (
-            <option key={p} value={p}>
-              {p === OTHER_PERIOD ? '其他事項' : `第 ${p} 節・${subjectFor(slot.week, slot.day, p).full}`}
-            </option>
-          ))}
-        </select>
-      </label>
-    </div>
   );
 }
 
@@ -202,13 +134,11 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
     void go();
   };
 
-  if (list.length === 0) {
-    return <p className="empty">{'這一節還沒有事項。可以在下面自己輸入，或把老師的公告貼給 Mo 整理。'}</p>;
-  }
+  if (list.length === 0) return null;
 
   return (
     <>
-      <ul className="items" aria-label="這一節的事項">
+      <ul className="list" aria-label="這一節的事項">
         {list.map((item, i) => {
           const category = categoryOf(item);
           if (editing && sameItem(editing, item)) {
@@ -219,29 +149,26 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
             );
           }
           return (
-            <li key={i} className={`item${item.done ? ' is-done' : ''}`}>
+            <li key={i} className={item.done ? 'is-done' : undefined}>
               <label className="check">
                 <input type="checkbox" checked={!!item.done} disabled={!writable} onChange={() => toggle(item)} />
                 <span className="visually-hidden">{item.done ? '標成未完成' : '標成已完成'}</span>
               </label>
-              <span className="item-main">
-                <span className="item-text">{cleanText(item.text) || item.text}</span>
-                <Chip category={category} />
-              </span>
               <button
                 type="button"
-                className="icon-button"
+                className="list-main"
                 disabled={!writable}
                 onClick={() => {
                   if (!app.needLogin('修改要先用 LINE 登入。')) setEditing(item);
                 }}
-                aria-label="修改"
+                aria-label={`修改「${cleanText(item.text) || item.text}」`}
               >
-                <Icon name="edit" />
+                {cleanText(item.text) || item.text}
               </button>
+              <Tag category={category} />
               <button
                 type="button"
-                className="icon-button"
+                className="list-tool"
                 disabled={!writable}
                 onClick={() => remove(item)}
                 aria-label="刪除"
@@ -252,7 +179,6 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
           );
         })}
       </ul>
-      <p className="hint">{'勾完成是全班共用的，一個人勾了，大家都看到已完成。'}</p>
       {error && <InlineError message={error.message} onRetry={error.retry} />}
     </>
   );
@@ -287,10 +213,10 @@ function EditItem({
       />
       <CategoryPicker value={category} onChange={setCategory} />
       <div className="button-row">
-        <button type="button" className="button" onClick={onCancel}>
+        <button type="button" className="key" onClick={onCancel}>
           {'取消'}
         </button>
-        <button type="submit" className="button primary" disabled={!words.trim()}>
+        <button type="submit" className="key is-main" disabled={!words.trim()}>
           {'儲存'}
         </button>
       </div>
@@ -351,24 +277,29 @@ function AddForm({
         void add();
       }}
     >
-      <label className="field">
-        <span className="visually-hidden">{'事項內容'}</span>
+      <CategoryPicker value={chosen} onChange={setCategory} />
+      <div className="add-line">
         <input
           className="input"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          placeholder="例如：第三章小考、交講義第 12 頁"
+          aria-label="事項內容"
+          placeholder="寫下內容"
           maxLength={200}
           enterKeyHint="done"
         />
-      </label>
-      <CategoryPicker value={chosen} onChange={setCategory} />
+        <button
+          type="submit"
+          className="key is-main add-key"
+          aria-label={busy ? '加入中' : '加入'}
+          disabled={!draft.trim() || busy || !app.online}
+        >
+          <Icon name="plus" />
+        </button>
+      </div>
       {existing.length > 0 && draft.trim() && existing.some((it) => cleanText(it.text) === cleanText(draft)) && (
         <p className="hint">{'這一節已經有一樣的事項了。'}</p>
       )}
-      <button type="submit" className="button primary wide" disabled={!draft.trim() || busy || !app.online}>
-        {busy ? '加入中…' : '加入'}
-      </button>
       {error && <InlineError message={error} onRetry={() => void add()} />}
     </form>
   );

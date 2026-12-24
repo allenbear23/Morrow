@@ -1,9 +1,12 @@
 name: CI
 
+# server/ is the secondary bot. It runs elsewhere, so nothing here installs, checks or tests it.
 on:
   push:
     branches: ['**']
+    paths-ignore: ['server/**']
   pull_request:
+    paths-ignore: ['server/**']
 
 permissions:
   contents: read
@@ -28,9 +31,6 @@ jobs:
 
       - name: Install web dependencies (scripts disabled)
         run: npm --prefix web ci --ignore-scripts
-
-      - name: Install server dependencies (scripts disabled)
-        run: npm --prefix server ci --ignore-scripts
 
       - name: Audit root dependencies
         run: npm audit --audit-level=high

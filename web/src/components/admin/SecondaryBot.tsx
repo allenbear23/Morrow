@@ -19,18 +19,19 @@ import type {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../lib/api';
 import { Note, useConfirm } from '../Confirm';
-import { Icon } from '../Icon';
+import { InlineError } from '../Controls';
+import { Facts, Group, SetRow, Switch } from '../Group';
 import { Sheet } from '../Sheet';
-import { Panel } from './Panel';
+import { ListSkeleton } from '../Skeleton';
 
 type BotStatus = SecondaryBotStatusResponse['data'];
 
-const STATUS_LABEL: Record<BotStatus['status'], { text: string; tone: string }> = {
-  connected: { text: '已連線', tone: 'ok' },
-  disconnected: { text: '未連線', tone: 'warn' },
-  waking: { text: '喚醒中…', tone: 'warn' },
-  disabled: { text: '未啟用', tone: 'muted' },
-  not_configured: { text: '尚未設定橋接', tone: 'warn' },
+const STATUS_LABEL: Record<BotStatus['status'], string> = {
+  connected: '連上了',
+  disconnected: '沒連上',
+  waking: '叫醒中…',
+  disabled: '關著',
+  not_configured: '還沒設定',
 };
 
 const POLL_MS = 2000;
@@ -183,7 +184,7 @@ export function SecondaryBotTab() {
       }
       await api('/api/secondary-bot/settings', { method: 'PATCH', body: payload });
       setLoadedBridgeUrl(bridgeUrl);
-      setSaveNote({ ok: true, text: '副帳號設定已儲存。' });
+      setSaveNote({ ok: true, text: '存好了。' });
       await loadStatus();
     } catch (e) {
       setSaveNote({ ok: false, text: `沒有儲存：${(e as Error).message}` });
@@ -192,7 +193,7 @@ export function SecondaryBotTab() {
     }
   };
 
-  const badge = status ? STATUS_LABEL[status.status] : { text: '查詢中…', tone: 'muted' };
+  const badge = status ? STATUS_LABEL[status.status] : '查詢中…';
   const ready = Boolean(status?.connected);
   const groupOptions =
     bridgeGroups.length > 0
@@ -250,191 +251,100 @@ export function SecondaryBotTab() {
 
   return (
     <>
-      <Panel
-        title="副帳號模組"
-        note="副帳號由外部橋接服務操作；Cloudflare Worker 只透過加密權杖呼叫橋接服務，不會執行 LINE 輪詢或掃碼登入。"
-        actions={
-          <span className={`badge tone-${badge.tone}`}>{badge.text}</span>
-        }
-      >
-        {error ? (
-          <p className="inline-error" role="alert">
-            <span>{error}</span>
-            <button type="button" className="link-button" onClick={() => void refresh()}>
-              <Icon name="refresh" /> {'重新整理'}
+      <Group title="副帳號" tool={<span className={`tag${ready ? ' cat-bring' : ''}`}>{badge}</span>}>
+        <div className="edit">
+          {error ? (
+            <InlineError message={error} onRetry={() => void refresh()} />
+          ) : !status ? (
+            <ListSkeleton rows={3} />
+          ) : (
+            <>
+              <Facts
+                rows={[
+                  ['帳號', status.user?.displayName || '還沒登入'],
+                  ['發到', status.targetGroupId ? groupNameOf(status.targetGroupId) : '跟推播一樣'],
+                  status.loginStatus ? ['登入階段', status.loginStatus] : null,
+                  status.deviceProfile ? ['裝置', status.deviceProfile] : null,
+                  ['橋接網址', status.bridgeUrlConfigured ? '設定好了' : '還沒設定'],
+                  ['橋接權杖', status.tokenConfigured ? '設定好了' : '還沒設定'],
+                ]}
+              />
+              {status.lastError && <InlineError message={status.lastError} />}
+              {status.message && <p>{status.message}</p>}
+              {status.status === 'waking' && (
+                <p>{wakeRetryExhausted ? '大約要一分鐘，等等再按「重新整理」。' : '正在叫醒它，大約要一分鐘…'}</p>
+              )}
+            </>
+          )}
+          <div className="keys-by-two">
+            <button type="button" className="key is-main" onClick={() => setQrOpen(true)}>
+              {'掃碼登入'}
             </button>
-          </p>
-        ) : !status ? (
-          <p className="hint">{'正在查詢副帳號狀態…'}</p>
-        ) : (
-          <div className="reserved-card">
-            <div className="reserved-kv">
-              <span>{'連線狀態'}</span>
-              <span className={`badge tone-${badge.tone}`}>{badge.text}</span>
-            </div>
-            <div className="reserved-kv">
-              <span>{'登入帳號'}</span>
-              <span>{status.user?.displayName || '尚未登入'}</span>
-            </div>
-            <div className="reserved-kv">
-              <span>{'登入階段'}</span>
-              <span>{status.loginStatus || '—'}</span>
-            </div>
-            <div className="reserved-kv">
-              <span>{'裝置設定'}</span>
-              <span>{status.deviceProfile || '—'}</span>
-            </div>
-            <div className="reserved-kv">
-              <span>{'推播目標群組'}</span>
-              <span>{status.targetGroupId ? groupNameOf(status.targetGroupId) : '跟隨主推播群組'}</span>
-            </div>
-            <div className="reserved-kv">
-              <span>{'橋接網址'}</span>
-              <span>
-                {status.bridgeUrlConfigured
-                  ? status.bridgeUrlEnvLocked
-                    ? '已設定（環境變數鎖定）'
-                    : '已設定'
-                  : '尚未設定'}
-              </span>
-            </div>
-            <div className="reserved-kv">
-              <span>{'橋接權杖'}</span>
-              <span>{status.tokenConfigured ? '已設定' : '尚未設定'}</span>
-            </div>
-            {status.lastError && (
-              <p className="inline-error" role="alert">
-                {status.lastError}
-              </p>
-            )}
-            <p className="hint" style={{ marginTop: 4 }}>
-              {status.message}
-            </p>
-            {status.status === 'waking' && (
-              <p className="hint" style={{ marginTop: 4 }}>
-                {wakeRetryExhausted
-                  ? '免費方案休眠後會自動喚醒（約 1 分鐘），請稍後再按「重新整理」。'
-                  : '免費方案休眠後會自動喚醒（約 1 分鐘），正在自動重試…'}
-              </p>
-            )}
+            <button type="button" className="key" onClick={() => void refresh()} disabled={!status}>
+              {'重新整理'}
+            </button>
+            <button type="button" className="key" onClick={() => void trigger()} disabled={!ready || busyAction === 'trigger'}>
+              {busyAction === 'trigger' ? '發送中…' : '試發課表'}
+            </button>
+            <button type="button" className="key" onClick={() => setMentionOpen(true)} disabled={!ready}>
+              {'試標人'}
+            </button>
           </div>
-        )}
-
-        <div className="button-row">
-          <button
-            type="button"
-            className="button"
-            onClick={() => void refresh()}
-            disabled={!status}
-          >
-            <Icon name="refresh" /> {'重新整理'}
-          </button>
-          <button type="button" className="button" onClick={() => setQrOpen(true)}>
-            {'掃碼登入'}
-          </button>
-          <button
-            type="button"
-            className="button"
-            onClick={() => void trigger()}
-            disabled={!ready || busyAction === 'trigger'}
-          >
-            {busyAction === 'trigger' ? '發送中…' : '測試發課表'}
-          </button>
-          <button
-            type="button"
-            className="button"
-            onClick={() => setMentionOpen(true)}
-            disabled={!ready}
-          >
-            {'測試 @標記'}
-          </button>
-          <button
-            type="button"
-            className="button danger"
-            onClick={() => void logout()}
-            disabled={!ready || busyAction === 'logout'}
-          >
-            {busyAction === 'logout' ? '登出中…' : '登出'}
-          </button>
+          {ready && (
+            <button type="button" className="key cat-exam is-big" onClick={() => void logout()} disabled={busyAction === 'logout'}>
+              {busyAction === 'logout' ? '登出中…' : '登出副帳號'}
+            </button>
+          )}
+          <Note note={note} />
         </div>
-        <Note note={note} />
-      </Panel>
+      </Group>
 
-      <Panel title="副帳號設定" note="修改後請儲存。橋接權杖只能以環境變數設定，不會顯示或儲存在資料庫。">
+      <Group title="設定">
         {!form ? (
-          <p className="hint">{'載入中…'}</p>
+          saveNote ? <Note note={saveNote} /> : <ListSkeleton rows={3} />
         ) : (
           <form
-            className="admin-form"
             onSubmit={(e) => {
               e.preventDefault();
               void save();
             }}
           >
-            <div className="field-pair">
-              <label className="field">
-                <span className="field-label">{'副帳號功能'}</span>
-                <select
+            <SetRow name="開著">
+              <Switch on={form.enabled} onChange={(on) => setForm({ ...form, enabled: on })} />
+            </SetRow>
+            <SetRow name="發到">
+              <select className="input" value={form.targetGroupId} onChange={(e) => setForm({ ...form, targetGroupId: e.target.value })}>
+                <option value="">{'跟推播一樣'}</option>
+                {groupOptions.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+                {form.targetGroupId && !groupOptions.some((g) => g.id === form.targetGroupId) && (
+                  <option value={form.targetGroupId}>{form.targetGroupId}</option>
+                )}
+              </select>
+            </SetRow>
+            {status?.bridgeUrlEnvLocked !== true && (
+              <SetRow name="橋接網址">
+                <input
                   className="input"
-                  value={form.enabled ? '1' : '0'}
-                  onChange={(e) => setForm({ ...form, enabled: e.target.value === '1' })}
-                >
-                  <option value="1">{'開啟'}</option>
-                  <option value="0">{'關閉'}</option>
-                </select>
-              </label>
-              <label className="field">
-                <span className="field-label">{'推播目標群組'}</span>
-                <select
-                  className="input"
-                  value={form.targetGroupId}
-                  onChange={(e) => setForm({ ...form, targetGroupId: e.target.value })}
-                >
-                  <option value="">{'跟隨主推播群組'}</option>
-                  {groupOptions.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name}
-                    </option>
-                  ))}
-                  {form.targetGroupId && !groupOptions.some((g) => g.id === form.targetGroupId) && (
-                    <option value={form.targetGroupId}>{form.targetGroupId}</option>
-                  )}
-                </select>
-              </label>
-            </div>
-
-            <label className="field">
-              <span className="field-label">{'橋接服務網址'}</span>
-              <input
-                className="input"
-                type="url"
-                inputMode="url"
-                placeholder="https://your-secondary-bridge.example.com"
-                value={form.bridgeUrl}
-                disabled={status?.bridgeUrlEnvLocked === true}
-                onChange={(e) => setForm({ ...form, bridgeUrl: e.target.value })}
-              />
-              <span className="hint">
-                {status?.bridgeUrlEnvLocked === true
-                  ? '已由環境變數 SECONDARY_BOT_URL 鎖定，無法在後台修改。'
-                  : '留空時改用環境變數 SECONDARY_BOT_URL。網址需為不含帳密的公開 https:// 位址。'}
-              </span>
-            </label>
-
-            <div className="reserved-kv">
-              <span>{'橋接權杖狀態'}</span>
-              <span className={`badge tone-${hasBridgeToken ? 'ok' : 'warn'}`}>
-                {hasBridgeToken ? '已由環境變數設定' : '尚未設定 SECONDARY_BOT_TOKEN'}
-              </span>
-            </div>
-
-            <button type="submit" className="button primary wide" disabled={saving}>
-              {saving ? '儲存中…' : '儲存副帳號設定'}
+                  type="url"
+                  inputMode="url"
+                  placeholder="https://"
+                  value={form.bridgeUrl}
+                  onChange={(e) => setForm({ ...form, bridgeUrl: e.target.value })}
+                />
+              </SetRow>
+            )}
+            {!hasBridgeToken && <InlineError message="伺服器還沒有 SECONDARY_BOT_TOKEN。" />}
+            <button type="submit" className="key is-main is-big" disabled={saving}>
+              {saving ? '儲存中…' : '存好'}
             </button>
             <Note note={saveNote} />
           </form>
         )}
-      </Panel>
+      </Group>
 
       {qrOpen && (
         <QrSheet
@@ -551,44 +461,27 @@ function QrSheet({ onClose }: { onClose: () => void }) {
   const who = qr.user?.displayName;
 
   return (
-    <Sheet title="副帳號掃碼登入" onClose={onClose}>
-      {(qr.status === 'initializing' || qr.status === 'idle') && (
-        <p className="sheet-sub">{'正在產生登入碼…'}</p>
-      )}
-      {qr.status === 'logged_in' && (
-        <p className="done-note">{who ? `已登入：${who}` : '登入完成。'}</p>
-      )}
-      {waiting && (
-        <div className="qr">
-          <p className="sheet-sub">
-            {qr.status === 'waiting_pin'
-              ? '請在手機上輸入下方驗證碼完成登入。'
-              : '請用副帳號的 LINE 掃描這個 QR Code。'}
-          </p>
-          {qr.qrDataUrl && (
-            <img src={qr.qrDataUrl} alt="LINE 登入 QR Code" width={220} height={220} />
-          )}
-          {qr.url && (
-            <a className="button" href={qr.url} target="_blank" rel="noopener noreferrer">
-              {'在手機上直接開啟'}
-            </a>
-          )}
-          {qr.pin && (
-            <p className="qr-pin">
-              {'手機上要輸入的碼：'}
-              <strong>{qr.pin}</strong>
-            </p>
-          )}
-        </div>
-      )}
-      {qr.status === 'error' && (
-        <p className="inline-error" role="alert">
-          {qr.error || '登入碼產生失敗，請再試一次。'}
-        </p>
-      )}
-      <button type="button" className="button wide" onClick={() => void request(true)}>
-        {'重新產生登入碼'}
-      </button>
+    <Sheet title="掃碼登入副帳號" onClose={onClose}>
+      <div className="edit">
+        {(qr.status === 'initializing' || qr.status === 'idle') && <p className="is-centred-text">{'正在產生登入碼…'}</p>}
+        {qr.status === 'logged_in' && <p className="done-note">{who ? `登入好了：${who}` : '登入好了。'}</p>}
+        {waiting && (
+          <div className="login-code">
+            <p>{qr.status === 'waiting_pin' ? '在手機上輸入這個碼。' : '用副帳號的 LINE 掃這個。'}</p>
+            {qr.qrDataUrl && <img src={qr.qrDataUrl} alt="LINE 登入 QR Code" width={220} height={220} />}
+            {qr.pin && <strong className="login-pin">{qr.pin}</strong>}
+            {qr.url && (
+              <a className="key is-big" href={qr.url} target="_blank" rel="noopener noreferrer">
+                {'在這支手機打開'}
+              </a>
+            )}
+          </div>
+        )}
+        {qr.status === 'error' && <InlineError message={qr.error || '沒有拿到登入碼，再試一次。'} />}
+        <button type="button" className="key is-big" onClick={() => void request(true)}>
+          {'換一個碼'}
+        </button>
+      </div>
     </Sheet>
   );
 }
@@ -677,143 +570,86 @@ function MentionSheet({
   };
 
   return (
-    <Sheet title="測試 @標記" onClose={onClose}>
+    <Sheet title="試標人" onClose={onClose}>
       <form
-        className="admin-form"
+        className="edit"
         onSubmit={(e) => {
           e.preventDefault();
           void send();
         }}
       >
-        <p className="hint">{'這則訊息會真的發到群組，群組裡的人都看得到。'}</p>
-        <label className="field">
-          <span className="field-label">{'發到哪個群組'}</span>
-          {groupOptions.length > 0 ? (
-            <select
-              className="input"
-              value={target}
-              onChange={(e) => setTarget(e.target.value)}
-              required
-            >
-              <option value="">{'請選擇群組'}</option>
-              {groupOptions.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name}
-                </option>
-              ))}
-              {target && !groupOptions.some((g) => g.id === target) && (
-                <option value={target}>{target}</option>
-              )}
-            </select>
-          ) : (
-            <input
-              className="input"
-              value={target}
-              onChange={(e) => setTarget(e.target.value)}
-              placeholder="群組 ID"
-              required
-            />
-          )}
-        </label>
-
+        <p>{'這則會真的發到群組，大家都看得到。'}</p>
         <div className="segmented" role="radiogroup" aria-label="標記誰">
-          <button
-            type="button"
-            role="radio"
-            aria-checked={kind === 'all'}
-            onClick={() => setKind('all')}
-          >
+          <button type="button" role="radio" aria-checked={kind === 'all'} onClick={() => setKind('all')}>
             {'全體'}
           </button>
-          <button
-            type="button"
-            role="radio"
-            aria-checked={kind === 'student'}
-            onClick={() => setKind('student')}
-          >
-            {'班上同學'}
+          <button type="button" role="radio" aria-checked={kind === 'student'} onClick={() => setKind('student')}>
+            {'同學'}
           </button>
-          <button
-            type="button"
-            role="radio"
-            aria-checked={kind === 'custom'}
-            onClick={() => setKind('custom')}
-          >
-            {'自己輸入'}
+          <button type="button" role="radio" aria-checked={kind === 'custom'} onClick={() => setKind('custom')}>
+            {'自己填'}
           </button>
         </div>
-
-        {kind === 'student' && (
-          <label className="field">
-            <span className="field-label">{'同學'}</span>
-            <select
-              className="input"
-              value={student}
-              onChange={(e) => setStudent(e.target.value)}
-            >
-              <option value="">{'請選擇'}</option>
-              {users.map((u) => (
-                <option key={u.user_id} value={u.user_id}>
-                  {u.seat_number != null ? `${u.seat_number} 號 ` : ''}
-                  {u.display_name || '未命名'}
-                  {LINE_USER_ID.test(u.user_id) ? '' : '（只能文字標記）'}
-                </option>
-              ))}
+        <div>
+          <SetRow name="發到">
+            {groupOptions.length > 0 ? (
+              <select className="input" value={target} onChange={(e) => setTarget(e.target.value)} required>
+                <option value="">{'選群組'}</option>
+                {groupOptions.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+                {target && !groupOptions.some((g) => g.id === target) && <option value={target}>{target}</option>}
+              </select>
+            ) : (
+              <input className="input" value={target} onChange={(e) => setTarget(e.target.value)} placeholder="群組 ID" required />
+            )}
+          </SetRow>
+          {kind === 'student' && (
+            <SetRow name="標記">
+              <select className="input" value={student} onChange={(e) => setStudent(e.target.value)}>
+                <option value="">{'選同學'}</option>
+                {users.map((u) => (
+                  <option key={u.user_id} value={u.user_id}>
+                    {u.seat_number != null ? `${u.seat_number} 號 ` : ''}
+                    {u.display_name || '沒有名字'}
+                    {LINE_USER_ID.test(u.user_id) ? '' : '（只有文字）'}
+                  </option>
+                ))}
+              </select>
+            </SetRow>
+          )}
+          {kind === 'custom' && (
+            <>
+              <SetRow name="LINE ID">
+                <input className="input" value={mid} onChange={(e) => setMid(e.target.value)} placeholder="U 開頭" />
+              </SetRow>
+              <SetRow name="名字">
+                <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="同學" />
+              </SetRow>
+            </>
+          )}
+          <SetRow name="自動收回">
+            <select className="input" value={unsend} onChange={(e) => setUnsend(e.target.value)}>
+              <option value="0">{'不收回'}</option>
+              <option value="3000">{'3 秒後'}</option>
+              <option value="5000">{'5 秒後'}</option>
+              <option value="10000">{'10 秒後'}</option>
             </select>
-          </label>
-        )}
-
-        {kind === 'custom' && (
-          <div className="field-pair">
-            <label className="field">
-              <span className="field-label">{'LINE User ID'}</span>
-              <input
-                className="input"
-                value={mid}
-                onChange={(e) => setMid(e.target.value)}
-                placeholder="U 開頭的 33 碼"
-              />
-            </label>
-            <label className="field">
-              <span className="field-label">{'顯示名字'}</span>
-              <input
-                className="input"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="同學"
-              />
-            </label>
-          </div>
-        )}
-
-        <label className="field">
-          <span className="field-label">{'訊息內容'}</span>
-          <textarea
-            className="input"
-            rows={3}
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            maxLength={2000}
-            required
-          />
-        </label>
-
-        <label className="field">
-          <span className="field-label">{'發出後收回'}</span>
-          <select className="input" value={unsend} onChange={(e) => setUnsend(e.target.value)}>
-            <option value="0">{'不收回'}</option>
-            <option value="3000">{'3 秒後'}</option>
-            <option value="5000">{'5 秒後'}</option>
-            <option value="10000">{'10 秒後'}</option>
-          </select>
-        </label>
-
-        <button
-          type="submit"
-          className="button primary wide"
-          disabled={busy || !target.trim()}
-        >
-          {busy ? '發送中…' : '發送'}
+          </SetRow>
+        </div>
+        <textarea
+          className="input"
+          aria-label="訊息"
+          rows={3}
+          value={message}
+          onChange={(e) => setMessage(e.target.value)}
+          maxLength={2000}
+          required
+        />
+        <button type="submit" className="key is-main is-big" disabled={busy || !target.trim()}>
+          {busy ? '發送中…' : '發出去'}
         </button>
         <Note note={note} />
       </form>

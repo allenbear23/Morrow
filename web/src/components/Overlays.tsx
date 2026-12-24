@@ -1,8 +1,6 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { nextSchoolDay, schoolDayOf, weekOf } from '../lib/dates';
-import { OTHER_PERIOD, type Day } from '../lib/school';
 import { useApp } from '../lib/store';
 import { Icon } from './Icon';
 import { Sheet, useSheetClose } from './Sheet';
@@ -12,7 +10,7 @@ import { SlotSheet } from './SlotSheet';
 function SheetDismissButton({ children }: { children: string }) {
   const close = useSheetClose();
   return (
-    <button type="button" className="button" onClick={close}>
+    <button type="button" className="key" onClick={close}>
       {children}
     </button>
   );
@@ -26,12 +24,11 @@ export function Sheets() {
 
   if (sheet.kind === 'login') {
     return (
-      <Sheet title={sheet.auto ? '用 LINE 登入 Morrow' : '先登入 LINE'} onClose={() => app.openSheet(null)}>
-        <p className="sheet-sub">{sheet.reason}</p>
-        <p className="hint">{'班級課表、事項與值日資料只開放給班級 LINE 群組成員；非群組成員無法登入或查看資料。'}</p>
+      <Sheet title="先登入" onClose={() => app.openSheet(null)}>
+        <p>{sheet.reason}</p>
         <div className="button-row">
-          <SheetDismissButton>{'稍後再說'}</SheetDismissButton>
-          <button type="button" className="button primary" onClick={app.login}>
+          <SheetDismissButton>{'等一下'}</SheetDismissButton>
+          <button type="button" className="key is-line" onClick={app.login}>
             {'用 LINE 登入'}
           </button>
         </div>
@@ -39,15 +36,8 @@ export function Sheets() {
     );
   }
 
-  if (sheet.kind === 'pick') {
-    const next = nextSchoolDay(new Date());
-    const day: Day = weekOf(next) === sheet.week ? (schoolDayOf(next) ?? 1) : 1;
-    const week = sheet.week;
-    return <SlotSheet key="pick" slot={{ week, day, period: OTHER_PERIOD }} picking mode={sheet.mode} />;
-  }
-
   const { week, day, period } = sheet.slot;
-  return <SlotSheet key={`${week}-${day}-${period}`} slot={sheet.slot} picking={false} mode={sheet.mode} />;
+  return <SlotSheet key={`${week}-${day}-${period}`} slot={sheet.slot} mode={sheet.mode} />;
 }
 
 /** How long the undo bar stays before it starts leaving. */
@@ -175,7 +165,7 @@ export function UndoBar() {
   return (
     <div
       ref={barRef}
-      className={`toast glass${leaving ? ' is-leaving' : ''}`}
+      className={`toast${leaving ? ' is-leaving' : ''}`}
       role="status"
       popover="manual"
       onPointerEnter={() => {

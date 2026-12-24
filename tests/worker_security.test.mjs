@@ -661,6 +661,15 @@ describe('worker security & access control', () => {
     assert.equal(getByCookie.headers.get('cache-control'), 'no-store');
   });
 
+  it('lets a whole class on one address read who is signed in, and still limits signing in', async () => {
+    const from = { 'CF-Connecting-IP': '203.0.113.77', 'Content-Type': 'application/json' };
+    const call = (init) => app.fetch(new Request('https://morrow.test/api/auth/session', { headers: from, ...init }), env);
+    for (let i = 0; i < 60; i += 1) assert.notEqual((await call()).status, 429, `opening ${i + 1}`);
+    let last;
+    for (let i = 0; i < 31; i += 1) last = await call({ method: 'POST', body: '{}' });
+    assert.equal(last.status, 429);
+  });
+
   it('LINE login returns cookie-only responses and refresh works via cookie or Bearer', async () => {
     const origFetch = globalThis.fetch;
     globalThis.fetch = async (url) => {

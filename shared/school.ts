@@ -139,7 +139,7 @@ const TIMETABLE: Readonly<Record<ClassPeriod, Readonly<Record<SchoolDay, Timetab
     5: subject('資料科學', '資科'),
   },
   7: {
-    1: subject('基本設計', '基設'),
+    1: subject('基本設計', '設計'),
     2: subject('數學', '數學'),
     3: subject('班會', '班會'),
     4: subject('地理', '地理'),

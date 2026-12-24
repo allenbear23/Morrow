@@ -1,12 +1,10 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Article } from '../../components/Article';
-import { MoFace } from '../../components/MoFace';
 
 export const metadata: Metadata = { title: '使用教學・Morrow' };
 
 const LINE_ADD_FRIEND = 'https://line.me/R/ti/p/@294jcxic';
-const MO_FACE_SIZE = 64;
 
 const COMMANDS = [
   { name: '/課表', who: '所有人', what: '看明天的課表和要注意的事。也可以打 /明天課表、/明日課表。' },
@@ -18,10 +16,7 @@ const COMMANDS = [
 export default function GuidePage() {
   return (
     <Article title="使用教學" next={{ href: '/', label: '回到課表' }}>
-      <div className="guide-hero">
-        <MoFace size={MO_FACE_SIZE} />
-        <p>{'Morrow 是全班一起維護的課表。考試、作業、要帶的東西，有人登記，大家就都看得到。Mo 是幫忙整理的小幫手。'}</p>
-      </div>
+      <p>{'Morrow 是全班一起維護的課表。考試、作業、要帶的東西，有人登記，大家就都看得到。Mo 是幫忙整理的小幫手。'}</p>
 
       <h2>{'一、首頁就是課表'}</h2>
       <ul>
@@ -29,20 +24,20 @@ export default function GuidePage() {
         <li>{'今天、明天、假日與段考都有標示，一眼就能看出哪一節有事。'}</li>
       </ul>
 
-      <h2>{'二、今日焦點整合在首頁'}</h2>
+      <h2>{'二、天空那句話就是重點'}</h2>
       <ul>
-        <li>{'課表上方直接顯示段考倒數、今日值日，以及可展開的「明天要注意」清單，不用再切換頁面。'}</li>
+        <li>{'課表上方那句話會告訴你接下來最重要的事。點下面的「共幾件」，可以看那天所有的事和值日生。'}</li>
         <li>{'點任何一節就能新增、編輯、打勾完成或刪除事項；加錯了可以馬上按畫面下方的「復原」。'}</li>
       </ul>
 
-      <h2>{'三、「Mo 助理」一鍵整理公告'}</h2>
+      <h2>{'三、貼給 Mo 整理公告'}</h2>
       <ul>
-        <li>{'點導覽列的「Mo 助理」，貼上老師的長篇公告、聯絡簿截圖（支援 Ctrl/Cmd+V 貼上圖片）或 PDF，Mo 會自動拆成一條條事項。'}</li>
+        <li>{'點「Mo」，貼上老師的長篇公告、聯絡簿截圖（支援 Ctrl/Cmd+V 貼上圖片）或 PDF，Mo 會自動拆成一條條事項。'}</li>
         <li>{'核對後勾選要加入的項目，週次、節次與分類都能先調整再一鍵寫入課表。'}</li>
       </ul>
 
       <h2>{'四、結束了就打勾'}</h2>
-      <p>{'點開一節，在事項前面打勾，表示這件事已經結束，例如考完了或作業交了。打勾是全班共用的，打勾的事不會再列在「明天要注意」清單裡。'}</p>
+      <p>{'點開一節，在事項前面打勾，表示這件事已經結束，例如考完了或作業交了。打勾是全班共用的，打勾的事會畫上刪除線。'}</p>
 
       <h2>{'五、在 LINE 群組找 Mo'}</h2>
       <ul>
@@ -67,11 +62,11 @@ export default function GuidePage() {
         ))}
       </dl>
 
-      <h2>{'七、貢獻排行與外觀設定'}</h2>
+      <h2>{'七、貢獻排行'}</h2>
       <p>
         {'在'}
         <Link href="/me/">{'我的'}</Link>
-        {'分頁可以切換「跟隨系統 / 淺色 / 深色」外觀，並展開完整班級貢獻排行榜（考試 +3 分、作業與帶東西 +2 分、其他 +1 分；刪掉的事項會扣回）。'}
+        {'分頁可以看班級的貢獻排行（考試 +3 分、作業與帶東西 +2 分、其他 +1 分；刪掉的事項會扣回）。'}
       </p>
     </Article>
   );

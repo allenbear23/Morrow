@@ -8,9 +8,7 @@ import type {
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { InlineError } from '../../components/Controls';
-import { Icon } from '../../components/Icon';
-import { MoFace } from '../../components/MoFace';
-import { PageHead } from '../../components/PageHead';
+import { Scene } from '../../components/Scene';
 import { ListSkeleton } from '../../components/Skeleton';
 import { reviewRowToAiTask, TaskReview, toReviewRows, type ReviewRow } from '../../components/TaskReview';
 import { api, ApiError } from '../../lib/api';
@@ -131,99 +129,54 @@ export default function ConfirmTaskPage() {
     }
   };
 
+  const say = loading
+    ? ''
+    : authRequired
+      ? '你是誰？'
+      : done
+        ? `加好 ${done.count} 件了`
+        : cancelled
+          ? '好，不加了'
+          : record && initialRows.length > 0
+            ? '這樣對嗎？'
+            : '找不到這一則';
+
   return (
-    <main>
-      <PageHead title="核對任務" sub="確認從 LINE 卡片傳過來的事項內容與節次" />
-      <div className="page-body">
+    <main className="page">
+      <Scene title="核對" say={say} />
+      <div className="ground is-narrow is-stack">
         {loading ? (
           <ListSkeleton rows={4} />
         ) : authRequired ? (
-          <div className="mo-workspace glass">
-            <p className="mo-intro">
-              <MoFace size={44} />
-              <span>{'登入後才能查看與確認這筆待處理事項。'}</span>
-            </p>
-            <div className="button-row">
-              <button type="button" className="button primary" onClick={app.login}>
-                {'用 LINE 登入'}
-              </button>
-              <Link href="/" className="button">
-                {'回到課表'}
-              </Link>
-            </div>
-          </div>
-        ) : !taskId ? (
-          <div className="mo-workspace glass">
-            <p className="mo-intro">
-              <MoFace size={44} />
-              <span>{'沒有找到待確認的任務編號。你可以直接使用 Mo 助理整理新公告。'}</span>
-            </p>
-            <div className="button-row">
-              <Link href="/mo/" className="button primary">
-                {'前往 Mo 助理'}
-              </Link>
-              <Link href="/" className="button">
-                {'回到課表'}
-              </Link>
-            </div>
-          </div>
-        ) : done ? (
-          <div className="mo-workspace glass">
-            <div className="done-note">
-              <Icon name="checkCircle" filled />
-              <p>{done.message || `已加入 ${done.count} 件事項到課表。`}</p>
-            </div>
-            <div className="button-row">
-              <Link href="/" className="button primary">
-                {'查看課表'}
-              </Link>
-            </div>
-          </div>
-        ) : cancelled ? (
-          <div className="mo-workspace glass">
-            <p className="sheet-sub">{'已取消這次的待確認任務，沒有更動課表。'}</p>
-            <div className="button-row">
-              <Link href="/" className="button primary">
-                {'回到課表'}
-              </Link>
-              <Link href="/mo/" className="button">
-                {'開啟 Mo 助理'}
-              </Link>
-            </div>
-          </div>
-        ) : error && !record ? (
-          <div className="mo-workspace glass">
-            <InlineError message={error} />
-            <div className="button-row">
-              <Link href="/mo/" className="button primary">
-                {'前往 Mo 助理'}
-              </Link>
-              <Link href="/" className="button">
-                {'回到課表'}
-              </Link>
-            </div>
-          </div>
-        ) : record ? (
-          <div className="mo-workspace glass">
-            {record.rawText && (
-              <div className="mo-answer-card">
-                <span className="field-label">{'原始訊息內容'}</span>
-                <p>{record.rawText}</p>
-              </div>
-            )}
+          <button type="button" className="key is-line is-big" onClick={app.login}>
+            {'用 LINE 登入'}
+          </button>
+        ) : record && initialRows.length > 0 && !done && !cancelled ? (
+          <>
+            {record.rawText && <div className="answer"><p>{record.rawText}</p></div>}
             <TaskReview
-              initialRows={initialRows}
-              fallbackSlot={fallbackSlot}
-              summaryText={`Mo 整理出 ${initialRows.length} 件，確認無誤後即可寫入班級課表。`}
-              submitPrefix="確認加入"
-              backLabel="取消這次登記"
-              onBack={() => void cancelTask()}
-              onSubmit={confirmTasks}
-              busy={busy}
-              error={error}
-            />
+            initialRows={initialRows}
+            fallbackSlot={fallbackSlot}
+            backLabel="不加了"
+            onBack={() => void cancelTask()}
+            onSubmit={confirmTasks}
+            busy={busy}
+            error={error}
+          />
+          </>
+        ) : (
+          <div className="key-list">
+            {error && !record && <InlineError message={error} />}
+            <Link href="/" className="key is-main is-big">
+              {'看課表'}
+            </Link>
+            {!done && (
+              <Link href="/mo/" className="key is-big">
+                {'找 Mo'}
+              </Link>
+            )}
           </div>
-        ) : null}
+        )}
       </div>
     </main>
   );

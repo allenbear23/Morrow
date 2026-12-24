@@ -18,6 +18,7 @@ import {
   getSettings,
   getUser,
   isUserAdmin,
+  claimSeat,
   recordUser,
 } from '../db/repositories.ts';
 import {
@@ -101,7 +102,8 @@ export function createAuthRoutes(): Hono<AppEnv> {
     });
   });
 
-  router.get('/api/auth/session', authLimiter, async (c) => {
+  // Not under the sign-in limit: a whole class opens Morrow from one school address, and this only reads who is signed in.
+  router.get('/api/auth/session', async (c) => {
     const sessionBearer = c.get('sessionToken');
     if (!sessionBearer) {
       return c.json(
@@ -356,17 +358,26 @@ export function createAuthRoutes(): Hono<AppEnv> {
     const sessionUser = c.get('user')!;
     const cleanName = sessionUser.displayName || '班級成員';
 
+    const { seatNumber } = parsed.data;
+    // Sign-in by admin key has no member row, so it has no seat to claim.
+    const claims = seatNumber !== null && !sessionUser.userId.startsWith('admin_');
     const ok = await recordUser(c.env, {
       userId: sessionUser.userId,
       displayName: cleanName,
       pictureUrl: sessionUser.pictureUrl,
-      seatNumber: parsed.data.seatNumber,
-      explicitSeatUpdate: true,
+      ...(claims ? {} : { seatNumber, explicitSeatUpdate: true }),
     });
     if (!ok) {
       return c.json(
         { success: false, error: '座號寫入資料庫失敗，請稍後再試', code: 'DB_WRITE_FAILED' },
         500
+      );
+    }
+
+    if (claims && !(await claimSeat(c.env, sessionUser.userId, seatNumber))) {
+      return c.json(
+        { success: false, error: `${seatNumber} 號已經有人用了，請管理員幫你改。`, code: 'SEAT_TAKEN' },
+        409
       );
     }
 

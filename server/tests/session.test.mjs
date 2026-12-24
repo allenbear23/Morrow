@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const testDir = path.dirname(fileURLToPath(import.meta.url));
-const CONFIG_PATH = path.join(testDir, '..', 'server', 'config.js');
-const BOT_PATH = path.join(testDir, '..', 'server', 'secondaryBot.js');
+const CONFIG_PATH = path.join(testDir, '..', 'config.js');
+const BOT_PATH = path.join(testDir, '..', 'secondaryBot.js');
 
 const ENV_KEYS = [
   'SECONDARY_BOT_SETTINGS_PATH',
@@ -162,7 +162,7 @@ const bot = require(${JSON.stringify(BOT_PATH)});
 })();
 `;
     const output = execFileSync(process.execPath, ['-e', script], {
-      cwd: path.join(testDir, '..'),
+      cwd: path.join(testDir, '..', '..'),
       env,
       encoding: 'utf8',
       timeout: 20000,

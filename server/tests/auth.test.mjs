@@ -63,7 +63,7 @@ describe('secondaryBot auth token sync and credential helpers', () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'morrow-secondary-auth-'));
     process.env.SECONDARY_BOT_SETTINGS_PATH = path.join(tmpDir, 'settings.json');
     process.env.SECONDARY_BOT_DB_PATH = path.join(tmpDir, 'database.sqlite');
-    bot = require('../server/secondaryBot.js');
+    bot = require('../secondaryBot.js');
   });
 
   after(() => {

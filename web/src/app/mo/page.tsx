@@ -1,19 +1,18 @@
 'use client';
 
+import { useState } from 'react';
 import { MoPaste } from '../../components/MoPaste';
 import { StatusLine } from '../../components/Overlays';
-import { PageHead } from '../../components/PageHead';
+import { Scene } from '../../components/Scene';
 
 export default function MoPage() {
+  const [say, setSay] = useState('老師說了什麼？');
   return (
-    <main>
-      <PageHead
-        title="Mo 助理"
-        sub="貼上老師公告、截圖或 PDF 聯絡簿，自動整理成課表事項"
-      />
-      <div className="page-body">
+    <main className="page">
+      <Scene title="Mo" say={say} />
+      <div className="ground is-narrow is-stack">
         <StatusLine />
-        <MoPaste standalone />
+        <MoPaste onSay={setSay} />
       </div>
     </main>
   );

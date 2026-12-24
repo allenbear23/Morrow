@@ -3,46 +3,26 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useApp } from '../lib/store';
-import { useTheme, type ThemePreference } from '../lib/theme';
 import { Icon, type AnyIconName } from './Icon';
-import { MoFace } from './MoFace';
+import { Mo } from './Scene';
 import { isTabCurrent } from './TabBar';
 
 const NAV_ITEMS: { href: string; label: string; icon: AnyIconName }[] = [
   { href: '/', label: '課表', icon: 'calendar' },
-  { href: '/mo/', label: 'Mo 助理', icon: 'chat' },
+  { href: '/mo/', label: 'Mo', icon: 'chat' },
   { href: '/slides/', label: '簡報', icon: 'slides' },
   { href: '/music/', label: '點歌', icon: 'music' },
   { href: '/me/', label: '我的', icon: 'user' },
 ];
 
-const NEXT_THEME: Record<ThemePreference, ThemePreference> = {
-  system: 'light',
-  light: 'dark',
-  dark: 'system',
-};
-
-const THEME_LABEL: Record<ThemePreference, string> = {
-  system: '外觀：跟隨系統',
-  light: '外觀：淺色',
-  dark: '外觀：深色',
-};
-
-const THEME_ICON: Record<ThemePreference, AnyIconName> = {
-  system: 'monitor',
-  light: 'sun',
-  dark: 'moon',
-};
-
 export function Sidebar() {
   const pathname = usePathname();
   const app = useApp();
-  const { theme, setTheme } = useTheme();
 
   return (
     <aside className="sidebar glass" aria-label="側邊導覽">
       <div className="sidebar-brand">
-        <MoFace size={36} />
+        <Mo />
         <div>
           <p className="sidebar-brand-title">Morrow</p>
           <p className="sidebar-brand-sub">{'高二 10 班課表'}</p>
@@ -82,17 +62,6 @@ export function Sidebar() {
       </nav>
 
       <div className="sidebar-foot">
-        <button
-          type="button"
-          className="sidebar-link"
-          style={{ border: 0, background: 'transparent', width: '100%', textAlign: 'left' }}
-          onClick={() => setTheme(NEXT_THEME[theme])}
-          aria-label={`切換外觀模式，目前為${THEME_LABEL[theme]}`}
-        >
-          <Icon name={THEME_ICON[theme]} />
-          <span>{THEME_LABEL[theme]}</span>
-        </button>
-
         {app.user ? (
           <Link href="/me/" className="sidebar-user">
             {app.user.pictureUrl ? (
@@ -110,7 +79,7 @@ export function Sidebar() {
             </span>
           </Link>
         ) : (
-          <button type="button" className="button primary wide" onClick={app.login}>
+          <button type="button" className="key is-main" onClick={app.login}>
             {'用 LINE 登入'}
           </button>
         )}

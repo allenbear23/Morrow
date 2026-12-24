@@ -19,7 +19,7 @@ import {
 } from '../lib/school';
 import type { Slot } from '../lib/store';
 import { CategoryPicker, InlineError } from './Controls';
-import { Icon } from './Icon';
+import { Sheet } from './Sheet';
 
 export interface ReviewRow {
   id: number;
@@ -78,8 +78,6 @@ const WEEK_NUMBERS = Array.from({ length: TOTAL_WEEKS }, (_, i) => i + 1);
 export function TaskReview({
   initialRows,
   fallbackSlot,
-  summaryText,
-  submitPrefix = '加入',
   backLabel,
   onBack,
   onSubmit,
@@ -90,8 +88,6 @@ export function TaskReview({
 }: {
   initialRows: ReviewRow[];
   fallbackSlot: Slot;
-  summaryText?: string;
-  submitPrefix?: string;
   backLabel?: string;
   onBack?: () => void;
   onSubmit: (chosen: ReviewRow[]) => Promise<void>;
@@ -101,125 +97,125 @@ export function TaskReview({
   onRetry?: () => void;
 }) {
   const [rows, setRows] = useState<ReviewRow[]>(initialRows);
+  const [editing, setEditing] = useState<ReviewRow | null>(null);
 
   const chosen = rows.filter((r) => r.selected && r.words.trim().length > 0);
-  const update = (id: number, patch: Partial<ReviewRow>) =>
-    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  const keep = (row: ReviewRow) =>
+    setRows((prev) => (prev.some((r) => r.id === row.id) ? prev.map((r) => (r.id === row.id ? row : r)) : [...prev, row]));
 
   return (
-    <div className="mo-review">
-      <p className="sheet-sub">
-        {summaryText || `Mo 整理出 ${rows.length} 件，勾選要加入的，內容、週次和節次都可以調整。`}
-      </p>
-      <ul className="review">
+    <div className="review">
+      <ul className="list">
         {rows.map((r) => (
-          <li key={r.id} className={`review-row glass-inset${r.selected ? '' : ' is-off'}`}>
+          <li key={r.id}>
             <label className="check">
-              <input
-                type="checkbox"
-                checked={r.selected}
-                onChange={() => update(r.id, { selected: !r.selected })}
-              />
-              <span className="visually-hidden">{'加入這一件'}</span>
+              <input type="checkbox" checked={r.selected} onChange={() => keep({ ...r, selected: !r.selected })} />
+              <span className="visually-hidden">{`加入${r.words}`}</span>
             </label>
-            <div className="review-main">
-              <input
-                className="input"
-                value={r.words}
-                onChange={(e) => update(r.id, { words: e.target.value })}
-                aria-label="事項內容"
-                maxLength={200}
-              />
-              <CategoryPicker value={r.category} onChange={(c) => update(r.id, { category: c })} />
-              <div className="review-slot">
-                <select
-                  className="input"
-                  value={r.week}
-                  onChange={(e) => update(r.id, { week: clampWeek(Number(e.target.value)) })}
-                  aria-label="週次"
-                >
-                  {WEEK_NUMBERS.map((w) => (
-                    <option key={w} value={w}>
-                      {`第 ${w} 週`}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  className="input"
-                  value={r.day}
-                  onChange={(e) => update(r.id, { day: Number(e.target.value) as Day })}
-                  aria-label="星期"
-                >
-                  {DAYS.map((d) => (
-                    <option key={d} value={d}>
-                      {`星期${DAY_SHORT[d]}`}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  className="input"
-                  value={r.period}
-                  onChange={(e) => update(r.id, { period: Number(e.target.value) as Period })}
-                  aria-label="節次"
-                >
-                  {ALL_PERIODS.map((p) => (
-                    <option key={p} value={p}>
-                      {p === OTHER_PERIOD ? '其他事項' : `第 ${p} 節・${subjectFor(r.week, r.day, p).short}`}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {r.duplicate && <p className="hint">{'這一節已經有人登記了相似事項，因此先不勾選。'}</p>}
-            </div>
-            <button
-              type="button"
-              className="icon-button"
-              onClick={() => setRows((prev) => prev.filter((x) => x.id !== r.id))}
-              aria-label="拿掉這一件"
-            >
-              <Icon name="close" />
+            <button type="button" className="list-main" onClick={() => setEditing(r)}>
+              {r.words}
+              {r.duplicate && <span className="tag">{'已經有了'}</span>}
             </button>
+            <span className={`tag cat-${r.category}`}>{placeOf(r)}</span>
           </li>
         ))}
       </ul>
+      {error && <InlineError message={error} onRetry={onRetry} />}
       <button
         type="button"
-        className="link-button"
-        onClick={() =>
-          setRows((prev) => [
-            ...prev,
-            {
-              id: Date.now() + Math.floor(Math.random() * 1000),
-              selected: true,
-              words: '',
-              category: 'other',
-              week: fallbackSlot.week,
-              day: fallbackSlot.day,
-              period: fallbackSlot.period,
-              duplicate: false,
-            },
-          ])
-        }
+        className="key is-main is-big"
+        disabled={chosen.length === 0 || busy || disabled}
+        onClick={() => void onSubmit(chosen)}
       >
-        <Icon name="plus" />
-        <span>{'再加一筆'}</span>
+        {busy ? '儲存中…' : `加入 ${chosen.length} 件`}
       </button>
       <div className="button-row">
         {onBack && backLabel && (
-          <button type="button" className="button" onClick={onBack} disabled={busy}>
+          <button type="button" className="key" onClick={onBack} disabled={busy}>
             {backLabel}
           </button>
         )}
         <button
           type="button"
-          className="button primary"
-          disabled={chosen.length === 0 || busy || disabled}
-          onClick={() => void onSubmit(chosen)}
+          className="key"
+          disabled={busy}
+          onClick={() =>
+            setEditing({ id: Date.now(), selected: true, words: '', category: 'other', ...fallbackSlot, duplicate: false })
+          }
         >
-          {busy ? '儲存中…' : `${submitPrefix} ${chosen.length} 件`}
+          {'再加一筆'}
         </button>
       </div>
-      {error && <InlineError message={error} onRetry={onRetry} />}
+      {editing && (
+        <RowSheet
+          row={editing}
+          onClose={() => setEditing(null)}
+          onSave={keep}
+          onRemove={rows.some((r) => r.id === editing.id) ? () => setRows((prev) => prev.filter((r) => r.id !== editing.id)) : undefined}
+        />
+      )}
     </div>
+  );
+}
+
+/** The day and the lesson, as short as they can be: the date and the subject. */
+function placeOf(row: ReviewRow): string {
+  const [, month, day] = dateKeyOf(row.week, row.day).split('-').map(Number);
+  return `${month}.${day} ${row.period === OTHER_PERIOD ? '其他' : subjectFor(row.week, row.day, row.period).short}`;
+}
+
+function RowSheet({ row, onClose, onSave, onRemove }: {
+  row: ReviewRow;
+  onClose: () => void;
+  onSave: (row: ReviewRow) => void;
+  onRemove?: () => void;
+}) {
+  const [draft, setDraft] = useState(row);
+  const change = (patch: Partial<ReviewRow>) => setDraft((d) => ({ ...d, ...patch }));
+
+  return (
+    <Sheet title={onRemove ? '改一下' : '再加一筆'} onClose={onClose}>
+      <div className="edit">
+        <CategoryPicker value={draft.category} onChange={(category) => change({ category })} />
+        <input
+          className="input"
+          value={draft.words}
+          onChange={(e) => change({ words: e.target.value })}
+          aria-label="事項內容"
+          placeholder="寫下內容"
+          maxLength={200}
+        />
+        <div className="review-slot">
+          <select className="input" value={draft.week} onChange={(e) => change({ week: clampWeek(Number(e.target.value)) })} aria-label="週次">
+            {WEEK_NUMBERS.map((w) => <option key={w} value={w}>{`第 ${w} 週`}</option>)}
+          </select>
+          <select className="input" value={draft.day} onChange={(e) => change({ day: Number(e.target.value) as Day })} aria-label="星期">
+            {DAYS.map((d) => <option key={d} value={d}>{`星期${DAY_SHORT[d]}`}</option>)}
+          </select>
+          <select className="input" value={draft.period} onChange={(e) => change({ period: Number(e.target.value) as Period })} aria-label="節次">
+            {ALL_PERIODS.map((p) => (
+              <option key={p} value={p}>
+                {p === OTHER_PERIOD ? '其他事項' : `第 ${p} 節 ${subjectFor(draft.week, draft.day, p).short}`}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="button-row">
+          {onRemove && (
+            <button type="button" className="key" onClick={() => { onRemove(); onClose(); }}>
+              {'拿掉'}
+            </button>
+          )}
+          <button
+            type="button"
+            className="key is-main"
+            disabled={!draft.words.trim()}
+            onClick={() => { onSave({ ...draft, duplicate: false }); onClose(); }}
+          >
+            {'存好'}
+          </button>
+        </div>
+      </div>
+    </Sheet>
   );
 }

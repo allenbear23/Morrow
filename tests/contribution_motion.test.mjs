@@ -147,8 +147,8 @@ describe('ContributionCelebration component', () => {
     assert.match(celebrationComponent, /typeof layer\.showPopover !== 'function'/);
     assert.match(celebrationComponent, /layer\.showPopover\(\)/);
     assert.match(celebrationComponent, /\}, \[burst\]\);/);
-    assert.match(celebrationComponent, /import \{ MoFace \} from '\.\/MoFace'/);
-    assert.match(celebrationComponent, /<MoFace size=\{72\} \/>/);
+    assert.match(celebrationComponent, /import \{ Mo \} from '\.\/Scene'/);
+    assert.match(celebrationComponent, /<Mo \/>/);
     assert.match(celebrationComponent, /contribution-card glass/);
     assert.match(celebrationComponent, /className="contribution-title">\{copy\.title\}/);
     assert.match(celebrationComponent, /className="contribution-subtitle">\{copy\.subtitle\}/);
@@ -169,10 +169,8 @@ describe('ContributionCelebration component', () => {
     const appAt = layoutSource.indexOf("import '../styles/app.css';");
     const chromeAt = layoutSource.indexOf("import '../styles/chrome-motion.css';");
     const celebrationAt = layoutSource.indexOf("import '../styles/celebration.css';");
-    const introAt = layoutSource.indexOf("import '../styles/redesign-intro.css';");
     assert.ok(appAt >= 0 && chromeAt > appAt, 'chrome-motion after app.css');
     assert.ok(celebrationAt > chromeAt, 'celebration.css loads after chrome-motion.css');
-    assert.ok(introAt > chromeAt, 'redesign-intro still after chrome-motion.css');
   });
 });
 
@@ -221,7 +219,7 @@ describe('add, delete and Mo paste wiring', () => {
     );
     assert.equal((body.match(/celebrateContribution\(/g) ?? []).length, 1, 'celebrates once per batch');
     assert.ok(body.includes('setAdded(chosen.length)'), 'done note state stays');
-    assert.match(moPasteSource, /已將 \$\{added\} 件事項加入課表。/, 'done note stays');
+    assert.ok(moPasteSource.includes('加好 ${added} 件了'), 'done note stays');
   });
 
   it('does not celebrate toggles, edits or undo restores', () => {
@@ -283,7 +281,7 @@ describe('celebration.css', () => {
     assert.match(celebrationCss, /var\(--spring-press\)/);
     assert.match(celebrationCss, /var\(--ease-out-quart\)/);
     assert.match(celebrationCss, /var\(--radius-xl\)/);
-    assert.match(celebrationCss, /var\(--clay\)/);
+    assert.match(celebrationCss, /var\(--mo-body\)/);
     assert.match(celebrationCss, /var\(--clay-text\)/);
     assert.match(celebrationCss, /var\(--text-secondary\)/);
 

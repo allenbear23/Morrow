@@ -62,7 +62,7 @@ describe('WeekGrid pager wiring (source regression)', () => {
   );
 
   it('drives the pager from pointer events on the viewport only', () => {
-    assert.match(source, /className="week glass"/);
+    assert.match(source, /className="week"/);
     assert.match(source, /onPointerDown=\{onPointerDown\}/);
     assert.match(source, /onPointerMove=\{onPointerMove\}/);
     assert.match(source, /onPointerUp=\{onPointerUp\}/);

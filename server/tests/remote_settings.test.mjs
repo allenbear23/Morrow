@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const testDir = path.dirname(fileURLToPath(import.meta.url));
-const CONFIG_PATH = path.join(testDir, '..', 'server', 'config.js');
+const CONFIG_PATH = path.join(testDir, '..', 'config.js');
 const REMOTE_TOKEN = 'unit-test-remote-token';
 const ENV_KEYS = [
   'BRIDGE_REMOTE_SETTINGS_URL',

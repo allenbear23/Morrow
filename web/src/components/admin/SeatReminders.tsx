@@ -9,21 +9,23 @@ import type {
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../lib/api';
 import { Note, useConfirm } from '../Confirm';
+import { InlineError } from '../Controls';
+import { Facts, SetRow, Switch } from '../Group';
 import { Icon } from '../Icon';
 import { Sheet } from '../Sheet';
-import { Panel } from './Panel';
+import { ListSkeleton } from '../Skeleton';
 
 const MODE_LABEL: Record<SeatReminderMode, string> = {
-  order: '依座號輪流',
-  fixed_groups: '固定分組，每週順延一天',
-  random_cycle: '循環抽籤，抽完一輪才重來',
-  random: '每次重新抽籤',
+  order: '照座號輪流',
+  fixed_groups: '固定分組',
+  random_cycle: '抽籤，不重複',
+  random: '每次重抽',
 };
 
 const FORMAT_LABEL: Record<SeatReminderFormat, string> = {
-  text: '純文字',
-  card: 'Flex 卡片',
-  both: '文字 + 卡片',
+  text: '文字',
+  card: '卡片',
+  both: '文字和卡片',
 };
 
 const WEEKDAYS = [
@@ -37,9 +39,9 @@ const WEEKDAYS = [
 ] as const;
 
 const AI_EXAMPLES = [
-  '幫我排平日值日生每天2人，從1號開始依序輪流，排除3號，早上 07:30 提醒',
-  '排平日放學環境打掃3人，按照座號順序輪替，放學 16:00 提醒',
-  '每週五作業抽查5人，循環抽籤不重複',
+  '平日每天 2 人值日，從 1 號輪流，早上 07:30 提醒',
+  '平日放學 3 人打掃，照座號輪流，16:00 提醒',
+  '每週五抽 5 人檢查作業，不要重複',
 ];
 
 const DEFAULT_ANCHOR = '2026-11-09';
@@ -68,6 +70,8 @@ export function SeatRemindersTab() {
   const [list, setList] = useState<ExtendedReminder[] | null>(null);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState<ExtendedReminder | 'new' | null>(null);
+  const [opened, setOpened] = useState<ExtendedReminder | null>(null);
+  const [planning, setPlanning] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const { confirm, sheet } = useConfirm();
 
@@ -88,6 +92,7 @@ export function SeatRemindersTab() {
     } as const;
     const [title, body, yes, danger] = asks[kind];
     if (!(await confirm(title, body, yes, danger))) return;
+    setOpened(null);
     setNote(null);
     try {
       if (kind === 'delete') {
@@ -120,31 +125,54 @@ export function SeatRemindersTab() {
 
   return (
     <>
-      <AiPlanner onDone={load} />
-      <Panel
-        title="座號與值日提醒"
-        actions={
-          <button type="button" className="button small-button primary" onClick={() => setEditing('new')}>
-            <Icon name="plus" />
-            <span>{'新增'}</span>
-          </button>
-        }
-      >
-        <Note note={note} />
-        {error ? (
-          <p className="inline-error">{error}</p>
-        ) : !list ? (
-          <p className="hint">{'載入中…'}</p>
-        ) : list.length === 0 ? (
-          <p className="hint">{'還沒有值日提醒。可以按「新增」，或在上方用一句話請 Mo 排。'}</p>
-        ) : (
-          <ul className="admin-list">
-            {list.map((r) => (
-              <ReminderRow key={r.id} r={r} onEdit={() => setEditing(r)} onAct={(k) => void act(r, k)} />
-            ))}
-          </ul>
-        )}
-      </Panel>
+      <div className="key-pair">
+        <button type="button" className="key is-main is-big" onClick={() => setPlanning(true)}>
+          {'請 Mo 排'}
+        </button>
+        <button type="button" className="key is-big" onClick={() => setEditing('new')}>
+          {'自己排'}
+        </button>
+      </div>
+      <Note note={note} />
+      {error ? (
+        <InlineError message={error} onRetry={load} />
+      ) : !list ? (
+        <ListSkeleton rows={3} />
+      ) : (
+        <ul className="list">
+          {list.length === 0 && <li className="board-empty">{'還沒有人要值日'}</li>}
+          {list.map((r) => (
+            <li key={r.id}>
+              <button type="button" className="list-main" onClick={() => setOpened(r)}>
+                <span className="board-name">{r.title}</span>
+              </button>
+              <span className={`tag${r.is_active ? ' cat-bring' : ''}`}>{r.is_active ? r.schedule_time : '暫停'}</span>
+              <Icon name="chevronRight" />
+            </li>
+          ))}
+        </ul>
+      )}
+      {opened && (
+        <ReminderSheet
+          r={opened}
+          onClose={() => setOpened(null)}
+          onEdit={() => {
+            setEditing(opened);
+            setOpened(null);
+          }}
+          onAct={(kind) => void act(opened, kind)}
+        />
+      )}
+      {planning && (
+        <AiPlanner
+          onClose={() => setPlanning(false)}
+          onDone={(text) => {
+            setPlanning(false);
+            setNote({ ok: true, text });
+            load();
+          }}
+        />
+      )}
       {editing && (
         <ReminderForm
           reminder={editing === 'new' ? null : editing}
@@ -160,66 +188,57 @@ export function SeatRemindersTab() {
   );
 }
 
-function ReminderRow({
-  r,
-  onEdit,
-  onAct,
-}: {
+function ReminderSheet({ r, onClose, onEdit, onAct }: {
   r: ExtendedReminder;
+  onClose: () => void;
   onEdit: () => void;
-  onAct: (k: 'trigger' | 'reset' | 'delete') => void;
+  onAct: (kind: 'trigger' | 'reset' | 'delete') => void;
 }) {
   const state = stateOf(r);
-  const nextSeat = r.next_seat ?? state.next_seat ?? r.seat_min;
-  const preview = r.preview_next_seats?.length ? formatSeats(r.preview_next_seats) : `${nextSeat} 號`;
-  let status = '';
-  if (r.today_assigned?.length) {
-    status = `今天已排定 ${formatSeats(r.today_assigned)}`;
-  } else if (r.mode === 'order') {
-    status = `下次從 ${nextSeat} 號開始（${preview}）`;
-  } else if (r.mode === 'fixed_groups') {
-    status = r.preview_next_seats?.length ? `本次分組：${preview}` : `${state.fixed_groups?.length ?? 0} 組固定輪替`;
-  }
-
+  const isGroups = r.mode === 'fixed_groups';
+  const next = r.preview_next_seats?.length
+    ? formatSeats(r.preview_next_seats)
+    : r.mode === 'order'
+      ? `${r.next_seat ?? state.next_seat ?? r.seat_min} 號`
+      : '';
   const days = r.schedule_days
     .split(',')
     .map((d) => WEEKDAYS.find(([v]) => v === d.trim())?.[1])
     .filter(Boolean)
     .join('、');
 
-  const excludePart = r.exclude_seats ? `・排除 ${r.exclude_seats}` : '';
-  const meta =
-    r.mode === 'fixed_groups'
-      ? `${state.fixed_groups?.length ?? 0} 組・${r.schedule_time}・星期${days}・${FORMAT_LABEL[r.send_format]}`
-      : `${r.seat_min}–${r.seat_max} 號・每次 ${r.count_per_time} 人・${r.schedule_time}・星期${days}${excludePart}`;
-
-  const contentPart = r.content ? `・${r.content}` : '';
-  const subtitle = `${MODE_LABEL[r.mode]}${contentPart}`;
-
   return (
-    <li className="reminder">
-      <div className="reminder-head">
-        <span className="row-title">{r.title}</span>
-        <span className={`badge${r.is_active ? ' tone-ok' : ' tone-muted'}`}>{r.is_active ? '開啟' : '暫停'}</span>
+    <Sheet title={r.title} onClose={onClose}>
+      <div className="edit">
+        {r.content && <p>{r.content}</p>}
+        <Facts
+          rows={[
+            r.today_assigned?.length ? ['今天', formatSeats(r.today_assigned)] : null,
+            next ? ['下次', next] : null,
+            ['怎麼排', MODE_LABEL[r.mode]],
+            isGroups ? ['幾組', `${state.fixed_groups?.length ?? 0} 組`] : ['一次', `${r.count_per_time} 人`],
+            isGroups ? null : ['座號', `${r.seat_min} 到 ${r.seat_max}`],
+            !isGroups && r.exclude_seats ? ['跳過', r.exclude_seats] : null,
+            ['提醒', `星期${days} ${r.schedule_time}`],
+            ['發成', FORMAT_LABEL[r.send_format]],
+          ]}
+        />
+        <div className="keys-by-two">
+          <button type="button" className="key is-main" onClick={onEdit}>
+            {'改一下'}
+          </button>
+          <button type="button" className="key" onClick={() => onAct('trigger')}>
+            {'現在發'}
+          </button>
+          <button type="button" className="key" onClick={() => onAct('reset')}>
+            {'從頭排'}
+          </button>
+          <button type="button" className="key cat-exam" onClick={() => onAct('delete')}>
+            {'刪除'}
+          </button>
+        </div>
       </div>
-      <p className="row-sub">{subtitle}</p>
-      {status && <p className="reminder-status">{status}</p>}
-      <p className="row-sub">{meta}</p>
-      <div className="button-row">
-        <button type="button" className="button small-button" onClick={onEdit}>
-          {'修改'}
-        </button>
-        <button type="button" className="button small-button" onClick={() => onAct('trigger')}>
-          {'現在推播'}
-        </button>
-        <button type="button" className="button small-button" onClick={() => onAct('reset')}>
-          {'重設進度'}
-        </button>
-        <button type="button" className="button small-button danger" onClick={() => onAct('delete')}>
-          {'刪除'}
-        </button>
-      </div>
-    </li>
+    </Sheet>
   );
 }
 
@@ -230,7 +249,7 @@ type PlanReply = {
   data?: { reminders?: CreateSeatReminderRequest[]; summary?: string };
 };
 
-function AiPlanner({ onDone }: { onDone: () => void }) {
+function AiPlanner({ onClose, onDone }: { onClose: () => void; onDone: (text: string) => void }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [planned, setPlanned] = useState<CreateSeatReminderRequest[] | null>(null);
@@ -248,10 +267,10 @@ function AiPlanner({ onDone }: { onDone: () => void }) {
       });
       const list = r.reminders ?? r.data?.reminders ?? [];
       if (list.length === 0) {
-        setNote({ ok: false, text: r.message || r.summary || 'Mo 無法從這句話拆出提醒規則，請試著寫清楚時間與人數。' });
+        setNote({ ok: false, text: r.message || r.summary || 'Mo 看不懂，寫清楚幾點、幾個人再試一次。' });
       } else {
         setPlanned(list);
-        setNote({ ok: true, text: r.summary || r.message || `Mo 幫你規劃了 ${list.length} 條規則，確認後即可套用。` });
+        setNote(null);
       }
     } catch (e) {
       setNote({ ok: false, text: `規劃失敗：${(e as Error).message}` });
@@ -269,10 +288,7 @@ function AiPlanner({ onDone }: { onDone: () => void }) {
         method: 'POST',
         body: { reminders: planned },
       });
-      setNote({ ok: true, text: r.message || `已成功套用 ${planned.length} 條值日規則。` });
-      setPlanned(null);
-      setText('');
-      onDone();
+      onDone(r.message || `排好 ${planned.length} 個值日了。`);
     } catch (e) {
       setNote({ ok: false, text: `套用失敗：${(e as Error).message}` });
     } finally {
@@ -280,10 +296,38 @@ function AiPlanner({ onDone }: { onDone: () => void }) {
     }
   };
 
+  if (planned) {
+    return (
+      <Sheet title="這樣排嗎？" onClose={onClose}>
+        <div className="edit">
+          <ul className="list">
+            {planned.map((p, i) => (
+              <li key={i}>
+                <span className="song-name">
+                  {`${p.title}，${MODE_LABEL[p.mode ?? 'order']}，一次 ${p.count_per_time ?? 1} 人`}
+                </span>
+                <span className="tag cat-bring">{p.schedule_time ?? '07:30'}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="key-pair">
+            <button type="button" className="key" onClick={() => setPlanned(null)} disabled={busy}>
+              {'重來'}
+            </button>
+            <button type="button" className="key is-main" onClick={() => void applyPlan()} disabled={busy}>
+              {busy ? '儲存中…' : '就這樣'}
+            </button>
+          </div>
+          <Note note={note} />
+        </div>
+      </Sheet>
+    );
+  }
+
   return (
-    <Panel title="AI 值日規則產生器" note="用一句話描述輪替規則、人數與提醒時間，Mo 會產生結構化設定供確認後套用。">
+    <Sheet title="想怎麼排？" onClose={onClose}>
       <form
-        className="admin-form"
+        className="edit"
         onSubmit={(e) => {
           e.preventDefault();
           void generatePlan();
@@ -291,48 +335,29 @@ function AiPlanner({ onDone }: { onDone: () => void }) {
       >
         <textarea
           className="input"
-          rows={2}
+          rows={3}
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="例如：排平日值日生每天2人，從5號開始輪流，排除3號和18號，早上07:30提醒"
-          aria-label="自然語言值日規則"
+          aria-label="想怎麼排"
+          autoFocus
         />
-        <div className="examples">
-          {AI_EXAMPLES.map((ex) => (
-            <button key={ex} type="button" className="example" onClick={() => setText(ex)}>
-              {ex}
-            </button>
-          ))}
-        </div>
-        <button type="submit" className="button primary wide" disabled={busy || !text.trim()}>
-          {busy ? '處理中…' : '請 Mo 產生規則'}
+        <button type="submit" className="key is-main is-big" disabled={busy || !text.trim()}>
+          {busy ? 'Mo 在想…' : '請 Mo 排'}
         </button>
-
-        {planned && planned.length > 0 && (
-          <div className="reserved-card">
-            <strong>{`預覽將套用的規則（${planned.length} 項）`}</strong>
-            {planned.map((p, i) => {
-              const summaryLine = `${i + 1}. ${p.title}（${MODE_LABEL[p.mode ?? 'order']}・${p.schedule_time ?? '07:30'}・每次 ${p.count_per_time ?? 1} 人）`;
-              return (
-                <div key={i} className="hint">
-                  {summaryLine}
-                </div>
-              );
-            })}
-            <div className="button-row">
-              <button type="button" className="button" onClick={() => setPlanned(null)} disabled={busy}>
-                {'捨棄'}
-              </button>
-              <button type="button" className="button primary" onClick={() => void applyPlan()} disabled={busy}>
-                {'確認套用'}
-              </button>
-            </div>
-          </div>
-        )}
-
         <Note note={note} />
+        {!text && (
+          <ul className="list">
+            {AI_EXAMPLES.map((example) => (
+              <li key={example}>
+                <button type="button" className="list-main" onClick={() => setText(example)}>
+                  {example}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </form>
-    </Panel>
+    </Sheet>
   );
 }
 
@@ -429,190 +454,106 @@ function ReminderForm({
   };
 
   return (
-    <Sheet title={reminder ? '修改值日提醒' : '新增值日提醒'} onClose={onClose}>
+    <Sheet title={reminder ? '改值日' : '新的值日'} onClose={onClose}>
       <form
-        className="admin-form"
+        className="edit"
         onSubmit={(e) => {
           e.preventDefault();
           void save();
         }}
       >
-        <label className="field">
-          <span className="field-label">{'名稱'}</span>
-          <input
-            className="input"
-            value={f.title}
-            onChange={(e) => set('title', e.target.value)}
-            placeholder="例如：值日生、環境打掃"
-            required
-          />
-        </label>
-        <label className="field">
-          <span className="field-label">{'提醒內容'}</span>
-          <input
-            className="input"
-            value={f.content}
-            onChange={(e) => set('content', e.target.value)}
-            placeholder="例如：擦黑板、放學前確認門窗"
-          />
-        </label>
-
-        <div className="field-pair">
-          <label className="field">
-            <span className="field-label">{'輪替模式'}</span>
-            <select
-              className="input"
-              value={f.mode}
-              onChange={(e) => set('mode', e.target.value as SeatReminderMode)}
-            >
+        <input className="input" aria-label="名稱" placeholder="名稱" value={f.title} onChange={(e) => set('title', e.target.value)} required />
+        <input className="input" aria-label="要做什麼" placeholder="要做什麼，可不填" value={f.content} onChange={(e) => set('content', e.target.value)} />
+        <div>
+          <SetRow name="怎麼排">
+            <select className="input" value={f.mode} onChange={(e) => set('mode', e.target.value as SeatReminderMode)}>
               {(Object.keys(MODE_LABEL) as SeatReminderMode[]).map((m) => (
                 <option key={m} value={m}>
                   {MODE_LABEL[m]}
                 </option>
               ))}
             </select>
-          </label>
-          <label className="field">
-            <span className="field-label">{'推播格式'}</span>
-            <select
-              className="input"
-              value={f.sendFormat}
-              onChange={(e) => set('sendFormat', e.target.value as SeatReminderFormat)}
-            >
+          </SetRow>
+          {f.mode === 'fixed_groups' ? (
+            <>
+              <SetRow name="從哪個星期一">
+                <input className="input" type="date" value={f.anchor} onChange={(e) => set('anchor', e.target.value)} />
+              </SetRow>
+              <div className="set-block">
+                <p>{'一行一組，第一行是星期一。每週往後一天。'}</p>
+                <textarea
+                  className="input"
+                  aria-label="每組的座號"
+                  rows={5}
+                  value={f.groups}
+                  onChange={(e) => set('groups', e.target.value)}
+                  placeholder={'3,10\n2,11\n31,28\n17,34\n20,27'}
+                />
+              </div>
+            </>
+          ) : (
+            <>
+            <SetRow name="一次幾人">
+              <input className="input is-number" type="number" inputMode="numeric" min={1} max={45} value={f.count} onChange={(e) => set('count', e.target.value)} required />
+            </SetRow>
+            <SetRow name="最小座號">
+              <input className="input is-number" type="number" inputMode="numeric" min={1} max={99} value={f.min} onChange={(e) => set('min', e.target.value)} required />
+            </SetRow>
+            <SetRow name="最大座號">
+              <input className="input is-number" type="number" inputMode="numeric" min={1} max={99} value={f.max} onChange={(e) => set('max', e.target.value)} required />
+            </SetRow>
+            {f.mode === 'order' && (
+              <SetRow name="從幾號開始">
+                <input className="input is-number" type="number" inputMode="numeric" min={1} max={99} value={f.next} onChange={(e) => set('next', e.target.value)} />
+              </SetRow>
+            )}
+            <SetRow name="跳過幾號">
+              <input className="input" value={f.exclude} onChange={(e) => set('exclude', e.target.value)} placeholder="3, 12" />
+            </SetRow>
+            </>
+          )}
+          <SetRow name="幾點提醒">
+            <input className="input" type="time" value={f.time} onChange={(e) => set('time', e.target.value)} required />
+          </SetRow>
+          <div className="set-block">
+            <div className="weekdays" role="group" aria-label="星期幾提醒">
+              {WEEKDAYS.map(([v, label]) => (
+                <button
+                  key={v}
+                  type="button"
+                  role="checkbox"
+                  aria-checked={f.days.has(v)}
+                  aria-label={`星期${label}`}
+                  className={`key${f.days.has(v) ? ' is-main' : ''}`}
+                  onClick={() => {
+                    const d = new Set(f.days);
+                    if (d.has(v)) d.delete(v);
+                    else d.add(v);
+                    set('days', d);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <SetRow name="發成">
+            <select className="input" value={f.sendFormat} onChange={(e) => set('sendFormat', e.target.value as SeatReminderFormat)}>
               {(Object.keys(FORMAT_LABEL) as SeatReminderFormat[]).map((fmt) => (
                 <option key={fmt} value={fmt}>
                   {FORMAT_LABEL[fmt]}
                 </option>
               ))}
             </select>
-          </label>
+          </SetRow>
+          <SetRow name="開著">
+            <Switch on={f.active} onChange={(on) => set('active', on)} />
+          </SetRow>
         </div>
-
-        {f.mode === 'fixed_groups' ? (
-          <>
-            <label className="field">
-              <span className="field-label">{'每組座號（一行一組，第一行對應基準週星期一）'}</span>
-              <textarea
-                className="input"
-                rows={5}
-                value={f.groups}
-                onChange={(e) => set('groups', e.target.value)}
-                placeholder={'3,10\n2,11\n31,28\n17,34\n20,27'}
-              />
-            </label>
-            <label className="field">
-              <span className="field-label">{'基準週星期一'}</span>
-              <input
-                className="input"
-                type="date"
-                value={f.anchor}
-                onChange={(e) => set('anchor', e.target.value)}
-              />
-            </label>
-          </>
-        ) : (
-          <>
-            <div className="field-pair">
-              <label className="field">
-                <span className="field-label">{'最小座號'}</span>
-                <input
-                  className="input"
-                  type="number"
-                  min={1}
-                  max={99}
-                  value={f.min}
-                  onChange={(e) => set('min', e.target.value)}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span className="field-label">{'最大座號'}</span>
-                <input
-                  className="input"
-                  type="number"
-                  min={1}
-                  max={99}
-                  value={f.max}
-                  onChange={(e) => set('max', e.target.value)}
-                  required
-                />
-              </label>
-            </div>
-            <div className="field-pair">
-              <label className="field">
-                <span className="field-label">{'每次人數'}</span>
-                <input
-                  className="input"
-                  type="number"
-                  min={1}
-                  max={45}
-                  value={f.count}
-                  onChange={(e) => set('count', e.target.value)}
-                  required
-                />
-              </label>
-              {f.mode === 'order' && (
-                <label className="field">
-                  <span className="field-label">{'下次從幾號開始'}</span>
-                  <input
-                    className="input"
-                    type="number"
-                    min={1}
-                    max={99}
-                    value={f.next}
-                    onChange={(e) => set('next', e.target.value)}
-                  />
-                </label>
-              )}
-            </div>
-            <label className="field">
-              <span className="field-label">{'排除座號（用逗號分開）'}</span>
-              <input
-                className="input"
-                value={f.exclude}
-                onChange={(e) => set('exclude', e.target.value)}
-                placeholder="例如：3, 18"
-              />
-            </label>
-          </>
-        )}
-
-        <label className="field">
-          <span className="field-label">{'提醒時間'}</span>
-          <input className="input" type="time" value={f.time} onChange={(e) => set('time', e.target.value)} required />
-        </label>
-
-        <fieldset className="field weekday-picker">
-          <legend className="field-label">{'提醒星期'}</legend>
-          <div className="segmented">
-            {WEEKDAYS.map(([v, label]) => (
-              <button
-                key={v}
-                type="button"
-                role="checkbox"
-                aria-checked={f.days.has(v)}
-                onClick={() => {
-                  const d = new Set(f.days);
-                  if (d.has(v)) d.delete(v);
-                  else d.add(v);
-                  set('days', d);
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </fieldset>
-
-        <label className="toggle">
-          <input type="checkbox" checked={f.active} onChange={(e) => set('active', e.target.checked)} />
-          <span>{'開啟這個提醒'}</span>
-        </label>
-
-        <button type="submit" className="button primary wide" disabled={busy || !f.title.trim()}>
-          {busy ? '儲存中…' : '儲存'}
+        {error && <InlineError message={error} />}
+        <button type="submit" className="key is-main is-big" disabled={busy || !f.title.trim()}>
+          {busy ? '儲存中…' : '存好'}
         </button>
-        {error && <p className="inline-error">{error}</p>}
       </form>
     </Sheet>
   );

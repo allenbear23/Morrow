@@ -7,8 +7,8 @@
 import { readEnvString, type WorkerEnv } from '../env.ts';
 import { getSetting, getSettings, recordLinePushLog } from '../db/repositories.ts';
 import { GEMINI_MODEL } from './geminiModels.ts';
-import { sendLinePushMessage } from './line.ts';
-import { dayOfWeekOfKey, formatDateKey, getTaipeiNowParts, isHoliday } from '../../../shared/dates.ts';
+import { sendLinePushMessage, VEGA_CARD } from './line.ts';
+import { addDaysToKey, dayOfWeekOfKey, formatDateKey, getTaipeiNowParts, isHoliday } from '../../../shared/dates.ts';
 import { FULL_DAY_NAMES } from '../../../shared/school.ts';
 import type {
   CreateSeatReminderRequest,
@@ -793,7 +793,7 @@ export function buildSeatReminderFlexMessage(
   const studentRows = assignedList.map((item) => ({
     type: 'box',
     layout: 'horizontal',
-    backgroundColor: '#F1F5F9',
+    backgroundColor: VEGA_CARD.panel,
     cornerRadius: 'md',
     paddingAll: 'md',
     margin: 'sm',
@@ -802,7 +802,7 @@ export function buildSeatReminderFlexMessage(
       {
         type: 'box',
         layout: 'horizontal',
-        backgroundColor: '#0F172A',
+        backgroundColor: VEGA_CARD.clay,
         cornerRadius: 'sm',
         width: '56px',
         paddingTop: 'xs',
@@ -815,7 +815,7 @@ export function buildSeatReminderFlexMessage(
             type: 'text',
             text: `${item.seatNumber} 號`,
             size: 'sm',
-            color: '#FFFFFF',
+            color: VEGA_CARD.background,
             weight: 'bold',
             align: 'center',
           },
@@ -826,7 +826,7 @@ export function buildSeatReminderFlexMessage(
         text: item.displayName ?? '（尚未登記姓名）',
         size: 'md',
         weight: 'bold',
-        color: item.displayName ? '#0F172A' : '#94A3B8',
+        color: item.displayName ? VEGA_CARD.ink : VEGA_CARD.muted,
         margin: 'md',
         flex: 1,
       },
@@ -844,13 +844,13 @@ export function buildSeatReminderFlexMessage(
           text: reminder.title,
           size: 'xl',
           weight: 'bold',
-          color: '#0F172A',
+          color: VEGA_CARD.ink,
           flex: 1,
         },
         {
           type: 'box',
           layout: 'horizontal',
-          backgroundColor: '#EEF2FF',
+          backgroundColor: VEGA_CARD.clayBg,
           cornerRadius: 'sm',
           paddingStart: 'sm',
           paddingEnd: 'sm',
@@ -862,15 +862,15 @@ export function buildSeatReminderFlexMessage(
               type: 'text',
               text: MODE_LABELS[reminder.mode],
               size: 'xxs',
-              color: '#4F46E5',
+              color: VEGA_CARD.clay,
               weight: 'bold',
             },
           ],
         },
       ],
     },
-    { type: 'text', text: dateStr, size: 'sm', color: '#64748B', margin: 'xs' },
-    { type: 'separator', margin: 'md', color: '#CBD5E1' },
+    { type: 'text', text: dateStr, size: 'sm', color: VEGA_CARD.muted, margin: 'xs' },
+    { type: 'separator', margin: 'md', color: VEGA_CARD.line },
     {
       type: 'box',
       layout: 'vertical',
@@ -881,7 +881,7 @@ export function buildSeatReminderFlexMessage(
           text: '今日排定名單：',
           size: 'sm',
           weight: 'bold',
-          color: '#334155',
+          color: VEGA_CARD.inkSoft,
           margin: 'xs',
         },
         ...studentRows,
@@ -894,16 +894,16 @@ export function buildSeatReminderFlexMessage(
       type: 'box',
       layout: 'vertical',
       margin: 'lg',
-      backgroundColor: '#FEF3C7',
+      backgroundColor: VEGA_CARD.homeworkBg,
       cornerRadius: 'md',
       paddingAll: 'md',
       contents: [
-        { type: 'text', text: '任務說明', size: 'xs', weight: 'bold', color: '#92400E' },
+        { type: 'text', text: '任務說明', size: 'xs', weight: 'bold', color: VEGA_CARD.homework },
         {
           type: 'text',
           text: reminder.content.trim(),
           size: 'sm',
-          color: '#78350F',
+          color: VEGA_CARD.homework,
           wrap: true,
           margin: 'xs',
         },
@@ -928,7 +928,7 @@ export function buildSeatReminderFlexMessage(
             type: 'button',
             action: { type: 'uri', label: '開啟智慧提醒系統', uri: siteUrl },
             style: 'primary',
-            color: '#0F172A',
+            color: VEGA_CARD.clay,
             height: 'sm',
           },
         ],
@@ -1107,6 +1107,45 @@ export async function getScheduledDutiesForDate(
   }
 
   return duties;
+}
+
+/** Far enough for a class of 45 with one seat on duty once a week. */
+const NEXT_DUTY_HORIZON_DAYS = 400;
+
+/** The next day a seat is on duty, today included. Null when it is not on any list, or a draw decides it. */
+export async function getNextDutyDate(env: WorkerEnv, seat: number, fromKey: string): Promise<string | null> {
+  const reminders = (await getAllSeatReminders(env, fromKey)).filter((r) => r.is_active);
+  let nearest: string | null = null;
+  for (const reminder of reminders) {
+    const date = nextDateOfSeat(reminder, seat, fromKey);
+    if (date && (!nearest || date < nearest)) nearest = date;
+  }
+  return nearest;
+}
+
+function nextDateOfSeat(reminder: SeatReminderWithPreview, seat: number, fromKey: string): string | null {
+  const days = reminder.schedule_days.split(',').map((s) => parseInt(s.trim(), 10));
+  const includeWeekend = days.includes(0) || days.includes(6);
+  const pool = getSeatPool(reminder.seat_min, reminder.seat_max, reminder.exclude_seats);
+  let state = reminder.current_state;
+
+  for (let i = 0; i < NEXT_DUTY_HORIZON_DAYS; i += 1) {
+    const dateKey = addDaysToKey(fromKey, i);
+    if (!days.includes(dayOfWeekOfKey(dateKey))) continue;
+    if (!includeWeekend && isHoliday(dateKey)) continue;
+
+    let seats: number[] = [];
+    if (reminder.mode === 'fixed_groups') {
+      seats = getFixedGroupSeatsForDate(state, dateKey);
+    } else if (i === 0 && reminder.today_assigned) {
+      seats = reminder.today_assigned;
+    } else if (reminder.mode === 'order') {
+      seats = getOrderBatchSeats(reminder.count_per_time, pool, state);
+      state = { last_seat: seats.at(-1) };
+    }
+    if (seats.includes(seat)) return dateKey;
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------
