@@ -14,7 +14,30 @@ export type PublicConfigData = PublicConfigResponse['data'] & {
 };
 
 const LIFF_SDK = 'https://static.line-scdn.net/liff/edge/2/sdk.js';
-const LIFF_INIT_TIMEOUT_MS = 6000;
+const LIFF_INIT_TIMEOUT_MS = 12000;
+const LOGIN_RETURN_KEY = 'morrow_login_return';
+
+export function saveLoginReturnPath(path?: string): void {
+  try {
+    const target = path ?? `${window.location.pathname}${window.location.hash}`;
+    if (target.startsWith('/') && !target.startsWith('//')) {
+      sessionStorage.setItem(LOGIN_RETURN_KEY, target);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function consumeLoginReturnPath(): string | null {
+  try {
+    const val = sessionStorage.getItem(LOGIN_RETURN_KEY);
+    if (val) sessionStorage.removeItem(LOGIN_RETURN_KEY);
+    if (val && val.startsWith('/') && !val.startsWith('//')) return val;
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
 
 type Liff = {
   init(o: { liffId: string; withLoginOnExternalBrowser?: boolean }): Promise<void>;
@@ -71,8 +94,14 @@ export function publicConfig(): Promise<PublicConfigData> {
 
 function loadScript(src: string): Promise<void> {
   return new Promise<void>((resolve, reject) => {
-    if (document.querySelector(`script[src="${src}"]`)) {
+    const existing = document.querySelector(`script[src="${src}"]`) as HTMLScriptElement | null;
+    if (existing && window.liff) {
       resolve();
+      return;
+    }
+    if (existing) {
+      existing.addEventListener('load', () => resolve(), { once: true });
+      existing.addEventListener('error', () => reject(new Error('LIFF SDK 載入失敗')), { once: true });
       return;
     }
     const s = document.createElement('script');
@@ -80,29 +109,50 @@ function loadScript(src: string): Promise<void> {
     s.async = true;
     s.charset = 'utf-8';
     s.onload = () => resolve();
-    s.onerror = () => reject(new Error('script'));
+    s.onerror = () => reject(new Error('LIFF SDK 載入失敗（請檢查網路或廣告阻擋器）'));
     document.head.appendChild(s);
   });
 }
 
 let liffPromise: Promise<Liff | null> | null = null;
+let lastLiffError: string | null = null;
+
+export function getLastLiffError(): string | null {
+  return lastLiffError;
+}
+
 export function loadLiff(): Promise<Liff | null> {
-  liffPromise ??= (async () => {
-    try {
-      const { liffId } = await publicConfig();
-      if (!liffId) return null;
-      await loadScript(LIFF_SDK);
-      const liff = window.liff;
-      if (!liff) return null;
-      await Promise.race([
-        liff.init({ liffId, withLoginOnExternalBrowser: false }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), LIFF_INIT_TIMEOUT_MS)),
-      ]);
-      return liff;
-    } catch {
-      return null;
-    }
-  })();
+  if (!liffPromise) {
+    liffPromise = (async () => {
+      try {
+        lastLiffError = null;
+        const { liffId } = await publicConfig();
+        if (!liffId) {
+          lastLiffError = '系統尚未設定 LINE_LIFF_ID';
+          liffPromise = null;
+          return null;
+        }
+        await loadScript(LIFF_SDK);
+        const liff = window.liff;
+        if (!liff) {
+          lastLiffError = 'LIFF SDK 未正確初始化';
+          liffPromise = null;
+          return null;
+        }
+        await Promise.race([
+          liff.init({ liffId, withLoginOnExternalBrowser: false }),
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error('LINE 登入初始化逾時，請重新整理後再試')), LIFF_INIT_TIMEOUT_MS)
+          ),
+        ]);
+        return liff;
+      } catch (err) {
+        lastLiffError = err instanceof Error ? err.message : String(err);
+        liffPromise = null;
+        return null;
+      }
+    })();
+  }
   return liffPromise;
 }
 
@@ -155,11 +205,35 @@ export async function refreshSession(): Promise<{ user: User; isAdmin: boolean }
 /** Exchanges an active LIFF LINE login into a Morrow session cookie. */
 export async function exchangeLiffSession(): Promise<{ user: User; isAdmin: boolean } | null> {
   if (readLocal(KEYS.loggedOut) === '1') return null;
+  const params = new URLSearchParams(window.location.search);
+  const oauthError = params.get('error');
+  if (oauthError) {
+    const desc = params.get('error_description');
+    throw new Error(desc ? `LINE 登入失敗：${desc}` : `LINE 登入已取消或失敗（${oauthError}）`);
+  }
+
+  const hasCode = params.has('code');
   const liff = await loadLiff();
-  if (!liff || !liff.isLoggedIn()) return null;
+  if (!liff) {
+    if (hasCode) {
+      throw new Error(lastLiffError || 'LINE 登入初始化失敗，請改用一般瀏覽器重新開啟或稍後再試');
+    }
+    return null;
+  }
+  if (!liff.isLoggedIn()) {
+    if (hasCode) {
+      throw new Error('瀏覽器未完成 LINE 驗證狀態（可能是隱私模式或擋掉了 Cookie／儲存空間），請重新點一次「用 LINE 登入」');
+    }
+    return null;
+  }
   const idToken = liff.getIDToken() ?? undefined;
   const accessToken = liff.getAccessToken() ?? undefined;
-  if (!idToken && !accessToken) return null;
+  if (!idToken && !accessToken) {
+    if (hasCode) {
+      throw new Error('未能取得 LINE 驗證憑證，請重新登入');
+    }
+    return null;
+  }
 
   const reply = await api<AuthSessionResponse>('/api/auth/session', {
     method: 'POST',
@@ -173,6 +247,7 @@ export async function exchangeLiffSession(): Promise<{ user: User; isAdmin: bool
 /** Starts LINE login via LIFF and returns to the current page. */
 export async function startLogin(): Promise<void> {
   writeLocal(KEYS.loggedOut, null);
+  saveLoginReturnPath();
   const config = await publicConfig().catch(() => null);
   const liff = await loadLiff();
   const liffId = config?.liffId ?? '';
@@ -188,7 +263,11 @@ export async function startLogin(): Promise<void> {
       // Fall through to universal LIFF URL.
     }
   }
-  if (liffId) window.location.href = `https://liff.line.me/${liffId}`;
+  if (liffId) {
+    window.location.href = `https://liff.line.me/${liffId}`;
+    return;
+  }
+  throw new Error(lastLiffError || '無法啟動 LINE 登入，請稍後再試');
 }
 
 export function clearSession(): void {

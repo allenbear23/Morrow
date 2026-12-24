@@ -325,6 +325,43 @@ export async function popFirstQueueItemToHistory(
   return latest ? mapHistoryRow(latest) : null;
 }
 
+export async function popQueueItemIfVideoMatches(
+  env: WorkerEnv,
+  videoId: string
+): Promise<{ status: 'empty' | 'mismatch' } | { status: 'popped'; item: MusicHistoryItem | null }> {
+  const first = await env.DB.prepare(
+    'SELECT * FROM music_queue ORDER BY sort_order ASC, id ASC LIMIT 1'
+  ).first<MusicQueueRow>();
+  if (!first) return { status: 'empty' };
+  if (first.video_id !== videoId) return { status: 'mismatch' };
+
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO music_history (video_id, title, channel, thumbnail, requester_id, requester_name, played_at)
+       VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`
+    ).bind(
+      first.video_id,
+      first.title,
+      first.channel ?? '',
+      first.thumbnail ?? '',
+      first.requester_id ?? '',
+      first.requester_name ?? ''
+    ),
+    env.DB.prepare('DELETE FROM music_queue WHERE id = ?').bind(first.id),
+    env.DB.prepare(
+      'DELETE FROM music_history WHERE id NOT IN (SELECT id FROM music_history ORDER BY id DESC LIMIT 100)'
+    ),
+    env.DB.prepare(
+      'UPDATE music_settings SET version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = 1'
+    ),
+  ]);
+
+  const latest = await env.DB.prepare(
+    'SELECT * FROM music_history ORDER BY id DESC LIMIT 1'
+  ).first<MusicHistoryRow>();
+  return { status: 'popped', item: latest ? mapHistoryRow(latest) : null };
+}
+
 export async function deleteQueueItemById(env: WorkerEnv, id: number): Promise<boolean> {
   const existing = await env.DB.prepare('SELECT id FROM music_queue WHERE id = ?')
     .bind(id)

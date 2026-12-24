@@ -33,6 +33,7 @@ import {
   listMusicHistory,
   listMusicQueue,
   popFirstQueueItemToHistory,
+  popQueueItemIfVideoMatches,
   removeMusicBannedWord,
   reorderMusicQueue,
   searchLocalMusicSongs,
@@ -470,11 +471,54 @@ export function createMusicRoutes(): Hono<AppEnv> {
     return { ok: true as const, isAdmin: access.isAdmin };
   };
 
-  router.post('/api/music/finish', async (c) => {
-    const auth = await ensureControl(c);
-    if (!auth.ok) return auth.resp;
-    const popped = await popFirstQueueItemToHistory(c.env);
-    return c.json({ success: true, data: popped });
+  const autoAdvanceLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 15,
+    message: '自動切歌請求過於頻繁，請稍後再試',
+  });
+
+  router.post('/api/music/finish', autoAdvanceLimiter, async (c) => {
+    const access = await hasMusicControlAccess(c);
+    if (access.csrfFailed) {
+      return c.json(
+        { success: false, error: '跨站請求已被拒絕', code: 'CSRF_ORIGIN_MISMATCH' },
+        403
+      );
+    }
+    if (access.ok) {
+      const popped = await popFirstQueueItemToHistory(c.env);
+      return c.json({ success: true, data: popped });
+    }
+
+    // Unlocked display fallback: allow the classroom player page to advance
+    // the queue idempotently when the currently playing video finishes or errors,
+    // strictly guarded by same-origin check + exact head videoId match.
+    if (isCrossSiteCookieMutation(c)) {
+      return c.json(
+        { success: false, error: '跨站請求已被拒絕', code: 'CSRF_ORIGIN_MISMATCH' },
+        403
+      );
+    }
+    let videoId = '';
+    try {
+      const body = (await c.req.json()) as { videoId?: unknown };
+      if (typeof body?.videoId === 'string') {
+        videoId = body.videoId.trim();
+      }
+    } catch {
+      // handled below
+    }
+    if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
+      return c.json(
+        { success: false, error: '缺少有效的 videoId', code: 'VALIDATION_ERROR' },
+        400
+      );
+    }
+    const result = await popQueueItemIfVideoMatches(c.env, videoId);
+    if (result.status !== 'popped') {
+      return c.json({ success: true, data: null, alreadyAdvanced: true });
+    }
+    return c.json({ success: true, data: result.item });
   });
 
   router.post('/api/music/skip', async (c) => {

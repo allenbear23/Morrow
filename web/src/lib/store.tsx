@@ -4,7 +4,7 @@ import type { DutyEntry, GetTodosResponse, TodayDutiesResponse } from '@shared/c
 import type { Period, SchoolDay } from '@shared/school';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, hasSessionHint, KEYS, readLocal, writeLocal } from './api';
-import { clearSession, exchangeLiffSession, isInLine, refreshSession, startLogin, type User } from './auth';
+import { clearSession, consumeLoginReturnPath, exchangeLiffSession, isInLine, refreshSession, startLogin, type User } from './auth';
 import { sanitizeStore, type Item, type ItemStore } from './items';
 import { isIntroBlocking, REDESIGN_INTRO_EVENT } from './redesignIntro';
 
@@ -184,7 +184,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     void (async () => {
       try {
         const params = new URLSearchParams(window.location.search);
-        const returningFromLine = params.has('code') || params.has('liff.state');
+        const returningFromLine = params.has('code') || params.has('liff.state') || params.has('error');
         let session = await refreshSession();
         let loginReason = '';
         if (!session && (returningFromLine || isInLine())) {
@@ -199,6 +199,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
           setUser(session.user, session.isAdmin);
           // A successful sign-in replaces any stale sign-in prompt or error sheet.
           setSheet((current) => (current?.kind === 'login' ? null : current));
+          const returnPath = consumeLoginReturnPath();
+          const liffState = params.get('liff.state');
+          const safeReturn =
+            (liffState && liffState.startsWith('/') && !liffState.startsWith('//') ? liffState : null) ??
+            returnPath;
+          if (returningFromLine && safeReturn && safeReturn !== `${window.location.pathname}${window.location.hash}` && window.location.pathname === '/') {
+            window.location.replace(safeReturn);
+            return;
+          }
           const pending = readLocal(KEYS.pendingSlot);
           if (pending) {
             try {
@@ -222,7 +231,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
         } else {
           setUser(null, false);
-          if (loginReason && !/^\/(?:admin|slides\/admin|slides\/desk|music)(?:\/|$)/.test(window.location.pathname)) {
+          if (loginReason && !/^\/(?:admin|slides\/admin|slides\/desk)(?:\/|$)/.test(window.location.pathname)) {
             if (typeof document !== 'undefined' && isIntroBlocking(document.documentElement.dataset.intro)) {
               // The intro overlay sits above native top-layer dialogs; wait for
               // it to finish before surfacing the failed LINE sign-in reason.
@@ -234,7 +243,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
             }
           }
         }
-        if (returningFromLine) window.history.replaceState(null, '', window.location.pathname);
+        if (returningFromLine && (session || loginReason || !params.has('liff.state'))) {
+          window.history.replaceState(null, '', window.location.pathname);
+        }
       } finally {
         if (!cancelled) setSessionReady(true);
       }

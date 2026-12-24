@@ -121,6 +121,8 @@ export default function MusicPlayPage() {
   const playerRef = useRef<YTPlayer | null>(null);
   const stageElRef = useRef<HTMLDivElement | null>(null);
   const currentVideoRef = useRef<string | null>(null);
+  const currentItemIdRef = useRef<number | null>(null);
+  const currentQueueItemRef = useRef<{ id: number; videoId: string } | null>(null);
   const versionRef = useRef(0);
   const finishingRef = useRef(false);
   const canControlRef = useRef(false);
@@ -128,6 +130,8 @@ export default function MusicPlayPage() {
   const lastServerVolRef = useRef<number | null>(null);
   const volSaveTimerRef = useRef<number | null>(null);
   const autoplayTimerRef = useRef<number | null>(null);
+  const errorSkipTimerRef = useRef<number | null>(null);
+  const siteOriginRef = useRef('https://morrow.allenwesu.workers.dev');
 
   useEffect(() => {
     canControlRef.current = canControl;
@@ -140,6 +144,7 @@ export default function MusicPlayPage() {
   useEffect(() => {
     if (typeof window !== 'undefined' && window.location.origin) {
       setSiteOrigin(window.location.origin);
+      siteOriginRef.current = window.location.origin;
     }
   }, []);
 
@@ -211,18 +216,32 @@ export default function MusicPlayPage() {
     }
   }, []);
 
-  const advanceSong = useCallback(async () => {
-    if (!canControlRef.current || finishingRef.current) return;
-    finishingRef.current = true;
-    try {
-      await api('/api/music/finish', { method: 'POST', auth: false });
-      await fetchState(true);
-    } catch {
-      // ignore
-    } finally {
-      finishingRef.current = false;
-    }
-  }, [fetchState]);
+  const advanceSong = useCallback(
+    async (reason: 'ended' | 'error' = 'ended', endedVideoId?: string | null) => {
+      if (finishingRef.current) return;
+      const targetVideoId = endedVideoId ?? currentQueueItemRef.current?.videoId ?? null;
+      if (!targetVideoId && !canControlRef.current) return;
+
+      finishingRef.current = true;
+      try {
+        await api('/api/music/finish', {
+          method: 'POST',
+          auth: false,
+          body: targetVideoId ? { videoId: targetVideoId, reason } : undefined,
+        });
+        await fetchState(true);
+      } catch (err) {
+        if (err instanceof ApiError && err.status !== 401) {
+          showNotice(err.message || '無法自動切換至下一首');
+        }
+        // Always refresh queue state in case another display already advanced it
+        await fetchState(true);
+      } finally {
+        finishingRef.current = false;
+      }
+    },
+    [fetchState, showNotice]
+  );
 
   // Lazy-load YouTube IFrame API only on /music/play/
   useEffect(() => {
@@ -270,15 +289,27 @@ export default function MusicPlayPage() {
   const current = queue[0] ?? null;
   const waiting = queue.slice(1);
   const currentVideoId = current?.videoId ?? null;
+  const currentItemId = current?.id ?? null;
+
+  useEffect(() => {
+    currentQueueItemRef.current =
+      currentItemId !== null && currentVideoId
+        ? { id: currentItemId, videoId: currentVideoId }
+        : null;
+  }, [currentItemId, currentVideoId]);
 
   useEffect(() => {
     if (autoplayTimerRef.current !== null) {
       window.clearTimeout(autoplayTimerRef.current);
       autoplayTimerRef.current = null;
     }
+    if (errorSkipTimerRef.current !== null) {
+      window.clearTimeout(errorSkipTimerRef.current);
+      errorSkipTimerRef.current = null;
+    }
     setAutoplayBlocked(false);
 
-    if (!currentVideoId) {
+    if (!currentVideoId || currentItemId === null) {
       if (playerRef.current) {
         try {
           playerRef.current.destroy();
@@ -288,13 +319,21 @@ export default function MusicPlayPage() {
         playerRef.current = null;
       }
       currentVideoRef.current = null;
+      currentItemIdRef.current = null;
       setIsPlaying(false);
       return;
     }
 
     if (!ytReady || !stageElRef.current) return;
-    if (currentVideoRef.current === currentVideoId && playerRef.current) return;
+    if (
+      currentItemIdRef.current === currentItemId &&
+      currentVideoRef.current === currentVideoId &&
+      playerRef.current
+    ) {
+      return;
+    }
 
+    currentItemIdRef.current = currentItemId;
     currentVideoRef.current = currentVideoId;
     const armAutoplayCheck = () => {
       if (autoplayTimerRef.current !== null) window.clearTimeout(autoplayTimerRef.current);
@@ -324,6 +363,8 @@ export default function MusicPlayPage() {
       videoId: currentVideoId,
       playerVars: {
         autoplay: 1,
+        enablejsapi: 1,
+        origin: siteOriginRef.current,
         rel: 0,
         modestbranding: 1,
         playsinline: 1,
@@ -338,28 +379,40 @@ export default function MusicPlayPage() {
               window.clearTimeout(autoplayTimerRef.current);
               autoplayTimerRef.current = null;
             }
+            if (errorSkipTimerRef.current !== null) {
+              window.clearTimeout(errorSkipTimerRef.current);
+              errorSkipTimerRef.current = null;
+            }
             setAutoplayBlocked(false);
             if (e.data === 1) setIsPlaying(true);
           } else if (e.data === 2 || e.data === -1) {
             setIsPlaying(false);
           } else if (e.data === 0) {
             setIsPlaying(false);
-            void advanceSong();
+            const active = currentQueueItemRef.current;
+            void advanceSong('ended', active?.videoId ?? null);
           }
         },
         onError: () => {
           setIsPlaying(false);
-          void advanceSong();
+          const active = currentQueueItemRef.current;
+          showNotice('此影片無法播放，即將自動跳下一首');
+          if (errorSkipTimerRef.current !== null) window.clearTimeout(errorSkipTimerRef.current);
+          errorSkipTimerRef.current = window.setTimeout(() => {
+            errorSkipTimerRef.current = null;
+            void advanceSong('error', active?.videoId ?? null);
+          }, 1500);
         },
       },
     });
-  }, [ytReady, currentVideoId, advanceSong]);
+  }, [ytReady, currentVideoId, currentItemId, advanceSong, showNotice]);
 
   useEffect(() => {
     return () => {
       if (volSaveTimerRef.current !== null) window.clearTimeout(volSaveTimerRef.current);
       if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
       if (autoplayTimerRef.current !== null) window.clearTimeout(autoplayTimerRef.current);
+      if (errorSkipTimerRef.current !== null) window.clearTimeout(errorSkipTimerRef.current);
       if (playerRef.current) {
         try {
           playerRef.current.destroy();
