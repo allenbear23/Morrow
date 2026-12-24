@@ -80,9 +80,9 @@ Everything that can be pressed is the same key: a face with a 5 px edge below it
 | 點歌 | the song playing, with the vote to skip | a search field, then queue, history and ranking |
 | 我的 | the person's name and seat | the next duty as a full date (2026.12.28), then the ranking |
 | 班級電腦 | 今天要報告的 | the reports, each with a key to open it |
-| 大螢幕點歌 | the video, a QR code and the next three songs | play, next, title, volume, clock, more |
+| 大螢幕點歌 | the video, a QR code, and three songs under 接下來 or 播過的 | play, next, title, volume, clock, more |
 
-The big screen fits one screen without scrolling, and its text can be read from the back of a classroom. Tapping a queued song offers 插播, 上移, 下移 and 移除.
+The big screen fits one screen without scrolling, and its text can be read from the back of a classroom. The video keeps YouTube's 16:9 and takes all the room the side column (220 to 320 px) and the controls leave: 992 × 558 on a 1280 × 720 screen, 1564 × 880 on 1920 × 1080. Tapping a queued song offers 插播, 上移, 下移 and 移除. Tapping a song under 播過的 puts it back in the queue.
 
 ## States
 
