@@ -24,6 +24,8 @@
   will-change: auto;
 }
 
+.week-track.is-still { transform: none; }
+
 .week-track > .week-page {
   flex: 0 0 100%;
   width: 100%;

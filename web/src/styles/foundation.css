@@ -19,7 +19,6 @@
   --danger: #b53333;
 
   --font-sans: "Google Sans", "Noto Sans TC", system-ui, -apple-system, sans-serif;
-  --font-mono: "Google Sans Code", ui-monospace, monospace;
 
   /* Motion: Apple HIG Motion + WWDC23 "Animate with springs" presets (mass 1).
      Start at bounce 0; keep bounce <= 0.15, no gratuitous bounce.

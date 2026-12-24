@@ -89,7 +89,7 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
       else delete store[slotKey];
       return store;
     });
-    if (!ok) setError({ message: `${label}沒有成功：${app.itemsError || '請再試一次。'}`, retry });
+    if (!ok) setError({ message: app.itemsError ? `${label}沒有成功：${app.itemsError}` : `${label}沒有成功`, retry });
     return ok;
   }
 

@@ -3,8 +3,9 @@
 
 import { z } from 'zod';
 import { ALLOWED_ATTACHMENT_MIMES, TODO_CATEGORIES } from './school.ts';
+import { ALLOWED_SLIDE_EXTENSIONS, SLIDE_MAX_FILE_BYTES } from './slideFiles.ts';
 
-export { ALLOWED_ATTACHMENT_MIMES };
+export { ALLOWED_ATTACHMENT_MIMES, ALLOWED_SLIDE_EXTENSIONS, SLIDE_MAX_FILE_BYTES };
 
 // ---------------------------------------------------------------------------
 // Primitives & Envelopes
@@ -925,14 +926,11 @@ export type SecondaryBotUnsendResponse = z.infer<typeof SecondaryBotUnsendRespon
 // Presentations & Slide Submissions (D1-only chunked storage)
 // ---------------------------------------------------------------------------
 
-/** Max single slide file size in bytes (15 MiB -> at most 20 chunks of 750 KiB). */
-export const SLIDE_MAX_FILE_BYTES = 15 * 1024 * 1024;
 /** Raw byte size per D1 chunk (750 KiB raw -> ~1 MiB base64, well below D1's 2 MB row limit). */
 export const SLIDE_CHUNK_BYTES = 750 * 1024;
 /** Soft/hard cap for total raw slide bytes across D1 (300 MiB raw ~= 400 MB base64, safe inside D1 Free 500 MB). */
 export const SLIDE_TOTAL_STORAGE_LIMIT_BYTES = 300 * 1024 * 1024;
 
-export const ALLOWED_SLIDE_EXTENSIONS = ['.pptx', '.ppt', '.pdf', '.key', '.odp'] as const;
 export type AllowedSlideExtension = (typeof ALLOWED_SLIDE_EXTENSIONS)[number];
 
 export const PresentationModeSchema = z.enum(['individual', 'group']);

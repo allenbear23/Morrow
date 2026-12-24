@@ -519,6 +519,12 @@ export async function claimSeat(env: WorkerEnv, userId: string, seatNumber: numb
   return result.meta.changes > 0;
 }
 
+/** Whether a visit is worth writing down: at most once an hour. */
+export function lastSeenIsOld(lastSeen: string | null, nowMs = Date.now()): boolean {
+  const lastSeenMs = parseSqlTimestampMs(lastSeen);
+  return lastSeenMs === null || nowMs - lastSeenMs >= LAST_SEEN_THROTTLE_MS;
+}
+
 export async function touchUserLastSeen(
   env: WorkerEnv,
   userId: string,
@@ -530,10 +536,7 @@ export async function touchUserLastSeen(
     .bind(uid)
     .first<{ last_seen: string | null }>();
   if (!row) return false;
-  const lastSeenMs = parseSqlTimestampMs(row.last_seen);
-  if (lastSeenMs !== null && nowMs - lastSeenMs < LAST_SEEN_THROTTLE_MS) {
-    return false;
-  }
+  if (!lastSeenIsOld(row.last_seen, nowMs)) return false;
   await env.DB.prepare('UPDATE users SET last_seen = ? WHERE user_id = ?')
     .bind(new Date(nowMs).toISOString(), uid)
     .run();
@@ -720,6 +723,7 @@ export interface SessionRow {
   readonly seat_number: number | null;
   readonly picture_url: string | null;
   readonly is_env_admin: number | null;
+  readonly last_seen: string | null;
 }
 
 export async function createSessionRecord(
@@ -755,7 +759,7 @@ export async function getSessionRecord(
 ): Promise<SessionRow | null> {
   return env.DB.prepare(
     `SELECT s.user_id, s.display_name, s.is_admin, s.expires_at,
-            u.seat_number, u.picture_url, u.is_env_admin
+            u.seat_number, u.picture_url, u.is_env_admin, u.last_seen
      FROM sessions s
      LEFT JOIN users u ON s.user_id = u.user_id
      WHERE s.token = ?`

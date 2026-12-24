@@ -17,9 +17,9 @@ import { Icon } from '../../components/Icon';
 import { StatusLine } from '../../components/Overlays';
 import { Scene } from '../../components/Scene';
 import { Sheet } from '../../components/Sheet';
-import { ListSkeleton } from '../../components/Skeleton';
+import { BlankKey, GroupSkeleton, useLikelySignedIn, useRowMemory } from '../../components/Skeleton';
 import { HandedIn, nameOf, type HandedInItem } from '../../components/slides/HandedIn';
-import { api, apiUpload } from '../../lib/api';
+import { api, apiUpload, preload } from '../../lib/api';
 import {
   canStudentSubmit,
   formatBytes,
@@ -43,6 +43,7 @@ type Panel =
 
 export default function SlidesPage() {
   const app = useApp();
+  const likelySignedIn = useLikelySignedIn();
   const [reports, setReports] = useState<PresentationSession[] | null>(null);
   const [slides, setSlides] = useState<QuickSlide[]>([]);
   const [error, setError] = useState('');
@@ -63,6 +64,10 @@ export default function SlidesPage() {
   }, []);
 
   useEffect(() => {
+    if (!app.sessionReady) preload('/api/presentations', '/api/quick-slides');
+  }, [app.sessionReady]);
+
+  useEffect(() => {
     if (!app.sessionReady) return;
     if (app.user) {
       void load();
@@ -74,6 +79,7 @@ export default function SlidesPage() {
   }, [app.sessionReady, app.user, load]);
 
   const open = (reports ?? []).filter((p) => p.status === 'open');
+  useRowMemory('reports', reports && open.length);
   const closed = (reports ?? []).filter((p) => p.status === 'closed');
   const missing = open.filter((p) => !p.mySubmission && canStudentSubmit(p).ok).length;
   const report = panel?.show === 'report' ? (reports ?? []).find((p) => p.id === panel.id) : undefined;
@@ -115,7 +121,15 @@ export default function SlidesPage() {
       >
         <StatusLine />
         {!app.sessionReady ? (
-          <ListSkeleton rows={3} />
+          <>
+            {likelySignedIn && (
+              <div className="key-pair">
+                <BlankKey />
+                <BlankKey />
+              </div>
+            )}
+            <GroupSkeleton name="reports" />
+          </>
         ) : !app.user ? (
           <button type="button" className="key is-line is-big" onClick={app.login}>
             {'用 LINE 登入'}
@@ -138,7 +152,7 @@ export default function SlidesPage() {
             </div>
 
             {error && <InlineError message={error} onRetry={() => void load()} />}
-            {!reports && !error && <ListSkeleton rows={3} />}
+            {!reports && !error && <GroupSkeleton name="reports" />}
 
             {open.length > 0 && (
               <Group title="指定報告">

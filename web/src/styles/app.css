@@ -86,16 +86,18 @@ body {
 }
 
 /* Skeletons. */
-.skeleton { border-radius: var(--radius-xl); }
+/* What is still loading keeps the size of what will stand there, and breathes. */
 .skeleton-line {
-  height: 12px;
-  border-radius: var(--radius-full);
-  background: var(--glass-divider);
+  flex: 1; max-width: 62%; height: 16px; border-radius: 8px; background: var(--face);
   animation: pulse var(--duration-skeleton) var(--ease-in-out-quart) infinite alternate;
 }
-.skeleton-list { padding: 16px; display: grid; gap: 16px; }
-.skeleton-line.short { width: 40%; }
-.skeleton-line.mid { width: 70%; }
+.skeleton-line.is-title { flex: none; width: 96px; height: 20px; }
+.list.is-blank li:nth-child(even) .skeleton-line { max-width: 44%; }
+.board .list.is-blank.is-low > li { min-height: 56px; }
+.key.is-blank, .say-blank { animation: pulse var(--duration-skeleton) var(--ease-in-out-quart) infinite alternate; }
+.key.is-blank { pointer-events: none; }
+.say-blank { display: inline-block; width: 220px; height: 30px; border-radius: 10px; background: var(--sky-face); }
+.key.is-small.is-blank { width: 88px; }
 @keyframes pulse { from { opacity: 1; } to { opacity: 0.55; } }
 
 .icon { width: 20px; height: 20px; flex: none; }
@@ -115,10 +117,11 @@ body {
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
 
+/* Browsers give these a font of their own. */
+code { font: inherit; }
 button, input, select, textarea { font: inherit; font-family: inherit; color: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: 0.5; }
-code { font-family: var(--font-mono); }
 :where(button, a, input, select, textarea, summary):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
 .status-line {
@@ -197,7 +200,7 @@ code { font-family: var(--font-mono); }
   font-size: var(--subtitle-size);
   white-space: pre-line;
 }
-.inline-error .link-button { margin-left: auto; color: var(--danger); min-height: 32px; }
+.inline-error .link-button { flex: none; margin-left: auto; white-space: nowrap; color: var(--danger); min-height: 32px; }
 .done-note {
   margin: 0;
   display: flex;
@@ -504,9 +507,8 @@ select.input { appearance: none; padding-right: 32px; }
      stylesheets. HIG: replace slides/scales with a short opacity-only fade
      (see chrome-motion.css) or none. Do not override transform globally:
      .tabbar and .toast use it for centering. */
-  .skeleton-line {
-    animation: none !important;
-  }
+  .skeleton-line { animation: none !important; }
+  .key.is-blank, .say-blank { animation: none !important; }
   .icon-button:active:not(:disabled) {
     transform: none !important;
   }

@@ -105,20 +105,16 @@ export function createAuthRoutes(): Hono<AppEnv> {
 
   // Not under the sign-in limit: a whole class opens Morrow from one school address, and this only reads who is signed in.
   router.get('/api/auth/session', async (c) => {
+    // The middleware has just verified this session.
     const sessionBearer = c.get('sessionToken');
-    if (!sessionBearer) {
+    const user = c.get('user');
+    if (!sessionBearer || !user) {
       return c.json(
         { success: false, error: '登入狀態已失效，請重新登入', code: 'UNAUTHORIZED' },
         401
       );
     }
-    const verified = await verifySession(c.env, sessionBearer);
-    if (!verified) {
-      return c.json(
-        { success: false, error: '登入狀態已失效，請重新登入', code: 'UNAUTHORIZED' },
-        401
-      );
-    }
+    const verified = { user, expiresAt: c.get('sessionExpiresAt') };
     // The person is signed in either way, so a failure here is not theirs to see.
     const renewed = await renewSession(c.env, sessionBearer, verified).catch(() => null);
     c.header('Cache-Control', 'no-store');

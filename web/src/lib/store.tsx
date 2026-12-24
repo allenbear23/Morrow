@@ -3,7 +3,7 @@
 import type { GetTodosResponse } from '@shared/contracts';
 import type { Period, SchoolDay } from '@shared/school';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, ApiError, hasSessionHint, KEYS, readLocal, writeLocal } from './api';
+import { api, ApiError, hasSessionHint, KEYS, readLocal, writeLocal, preload } from './api';
 import { clearSession, exchangeLiffSession, finishBrowserLogin, isInLine, refreshSession, startLogin, type User } from './auth';
 import { sanitizeStore, type Item, type ItemStore } from './items';
 
@@ -66,10 +66,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const autoLoginPrompted = useRef(false);
   const wasOnline = useRef(true);
   const authEpoch = useRef(0);
+  /** The newest list the server is known to hold; the screen can be ahead of it while a change is being saved. */
+  const known = useRef<ItemStore>({});
+  const saving = useRef(0);
+  const lastSave = useRef<Promise<unknown>>(Promise.resolve());
   const signedOut = useRef(false);
 
   const clearPrivateData = useCallback(() => {
     authEpoch.current += 1;
+    known.current = {};
     setItems({});
     setItemsState('ready');
     setItemsError('');
@@ -94,6 +99,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const reply = await api<GetTodosResponse>('/api/todos');
       if (epoch !== authEpoch.current) return;
       const store = sanitizeStore(reply.data);
+      // A change still being saved is not in this reply yet; the save reads the list again when it is done.
+      if (saving.current > 0) return;
+      known.current = store;
       setItems(store);
       writeLocal(KEYS.items, JSON.stringify(store));
       hadData.current = true;
@@ -107,28 +115,45 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [clearPrivateData]);
 
+  /**
+   * Shows a change at once and saves it behind the screen. What is saved starts from the newest list on the server,
+   * never from this screen, so nobody else's change is lost. Changes are saved one after another.
+   */
   const changeItems = useCallback(
-    async (change: (s: ItemStore) => ItemStore) => {
-      if (!hasSessionHint()) return false;
+    (change: (s: ItemStore) => ItemStore) => {
+      if (!hasSessionHint()) return Promise.resolve(false);
       const epoch = authEpoch.current;
-      try {
-        const latest = sanitizeStore((await api<GetTodosResponse>('/api/todos')).data);
-        if (epoch !== authEpoch.current) return false;
-        const next = change(structuredClone(latest));
-        setItems(next);
-        await api('/api/todos', { method: 'POST', body: { todos: next } });
-        if (epoch !== authEpoch.current) return false;
-        writeLocal(KEYS.items, JSON.stringify(next));
-        setItemsError('');
-        void reloadItems();
-        return true;
-      } catch (e) {
-        if (epoch === authEpoch.current) {
-          setItemsError((e as Error).message);
-          await reloadItems();
+      const isCurrent = () => epoch === authEpoch.current;
+      saving.current += 1;
+      setItems((shown) => change(structuredClone(shown)));
+
+      const save = async () => {
+        try {
+          if (!isCurrent()) return false;
+          const latest = sanitizeStore((await api<GetTodosResponse>('/api/todos')).data);
+          if (!isCurrent()) return false;
+          const next = change(latest);
+          await api('/api/todos', { method: 'POST', body: { todos: next } });
+          if (!isCurrent()) return false;
+          known.current = next;
+          writeLocal(KEYS.items, JSON.stringify(next));
+          setItemsError('');
+          return true;
+        } catch (e) {
+          if (isCurrent()) setItemsError((e as Error).message);
+          return false;
+        } finally {
+          saving.current -= 1;
+          if (saving.current === 0 && isCurrent()) {
+            // Back to what the server is known to hold, which also takes away a change that was not saved.
+            setItems(known.current);
+            void reloadItems();
+          }
         }
-        return false;
-      }
+      };
+      const result = lastSave.current.then(save);
+      lastSave.current = result;
+      return result;
     },
     [reloadItems]
   );
@@ -164,6 +189,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
+    preload('/api/todos');
     void (async () => {
       try {
         const params = new URLSearchParams(window.location.search);
@@ -260,6 +286,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!hadData.current) {
       const cached = cachedItems();
       if (Object.keys(cached).length > 0) {
+        known.current = cached;
         setItems(cached);
         hadData.current = true;
       }

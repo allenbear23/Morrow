@@ -362,9 +362,8 @@ a.list-main { text-decoration: none; }
   writing-mode: vertical-rl; letter-spacing: 0.3em;
 }
 
-.week-shape { display: grid; grid-template-columns: repeat(5, 1fr); gap: var(--row-gap) var(--cell-gap); padding: 40px 0 0 calc(var(--period-width) + var(--cell-gap)); }
-.week-shape span { height: var(--cell-height); border-radius: 13px; background: var(--face-off); }
-.week-shape span:nth-child(5n + 3) { background: var(--face); }
+.week-cell .skeleton-line { flex: none; width: 34px; background: var(--face); }
+.week-cell.key .skeleton-line { background: var(--edge); }
 
 /* ---------- Tabs ---------- */
 

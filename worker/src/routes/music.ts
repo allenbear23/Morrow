@@ -374,8 +374,8 @@ export function createMusicRoutes(): Hono<AppEnv> {
   router.get('/api/music/state', async (c) => {
     c.header('Cache-Control', 'no-store');
     const settings = await getMusicSettings(c.env);
-    await expireCurrentVoteIfNeeded(c.env, settings);
-    const freshSettings = await getMusicSettings(c.env);
+    // Only an expired vote changes the settings, so they are read again only then.
+    const freshSettings = (await expireCurrentVoteIfNeeded(c.env, settings)) ? await getMusicSettings(c.env) : settings;
     const sinceParam = Number(c.req.query('since') ?? '');
     const user = c.get('user');
     const qrClientId = sanitizeQrClientId(c.req.header('X-Music-Client-Id'));

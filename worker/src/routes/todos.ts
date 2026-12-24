@@ -88,8 +88,7 @@ export function createTodoRoutes(): Hono<AppEnv> {
   });
 
   router.get('/api/duties/next', requireAuth, async (c) => {
-    const member = await getUser(c.env, c.get('user')!.userId);
-    const seat = member?.seatNumber;
+    const seat = c.get('user')!.seatNumber;
     const dateKey = seat ? await getNextDutyDate(c.env, seat, getTaipeiNowParts().dateKey) : null;
     c.header('Cache-Control', 'no-store');
     return c.json(NextDutyResponseSchema.parse({ success: true, dateKey }));
@@ -129,8 +128,8 @@ export function createTodoRoutes(): Hono<AppEnv> {
     }
 
     const incoming = parsed.data.todos;
-    const existing = await getAllTodos(c.env);
     const user = c.get('user')!;
+    const [existing, dbUser] = await Promise.all([getAllTodos(c.env), getUser(c.env, user.userId)]);
 
     // Prevent accidental empty wipe unless explicitly forced by an admin
     if (
@@ -146,7 +145,6 @@ export function createTodoRoutes(): Hono<AppEnv> {
       );
     }
 
-    const dbUser = await getUser(c.env, user.userId);
     const authenticatedAuthor: TodoAuthor = {
       userId: user.userId,
       name: dbUser?.displayName || user.displayName || '班級成員',

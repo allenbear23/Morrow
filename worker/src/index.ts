@@ -36,7 +36,8 @@ export function createApp(): Hono<AppEnv> {
 
   const generalApiLimiter = createRateLimiter({
     windowMs: 60_000,
-    maxRequests: 300,
+    // A whole class shares one school address, and an open song page alone asks 10 times a minute.
+    maxRequests: 1200,
     message: '請求過於頻繁，請稍後再試',
   });
   app.use('/api/*', generalApiLimiter);

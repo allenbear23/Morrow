@@ -18,6 +18,7 @@ import {
   getSettings,
   isActiveGroupMember,
   isUserAdmin,
+  lastSeenIsOld,
   recordUser,
   touchUserLastSeen,
 } from './db/repositories.ts';
@@ -141,6 +142,7 @@ export function parseSeatNumber(
 export interface AuthContextVariables {
   user: SessionUser | null;
   sessionToken: string | null;
+  sessionExpiresAt: number;
 }
 
 export type AppEnv = {
@@ -214,7 +216,7 @@ export async function createSession(
 export async function verifySession(
   env: WorkerEnv,
   token: string
-): Promise<{ user: SessionUser; expiresAt: number } | null> {
+): Promise<{ user: SessionUser; expiresAt: number; lastSeen: string | null } | null> {
   if (!token || typeof token !== 'string') return null;
   const parts = token.split('.');
   if (parts.length !== 2) return null;
@@ -245,30 +247,28 @@ export async function verifySession(
     // Admin status is resolved live on every request. Never trust the
     // sessions.is_admin or users.is_env_admin snapshots for normal users.
     let isAdmin: boolean;
+    let isMember = false;
     if (row.user_id.startsWith('admin_')) {
       // Admin-key sessions have no users/admin_users row; the session row is
       // the only record of their privileged status.
       isAdmin = Number(row.is_admin) === 1;
     } else {
-      isAdmin = isEnvAdmin || (await isUserAdmin(env, row.user_id, true));
+      // Both are asked at once: each question is a trip to the database.
+      const groupId = ((await getSettings(env)).line_group_id ?? '').trim();
+      [isAdmin, isMember] = await Promise.all([
+        isEnvAdmin || isUserAdmin(env, row.user_id, true),
+        !isEnvAdmin && groupId !== '' && isActiveGroupMember(env, groupId, row.user_id),
+      ]);
     }
 
     // Non-admin sessions stay valid only while the LINE user is an active
     // member of the configured class group. Without a configured group no
     // membership can be established, so fail closed as well.
-    if (!isAdmin) {
-      const settings = await getSettings(env);
-      const groupId = (settings.line_group_id ?? '').trim();
-      if (!groupId || !(await isActiveGroupMember(env, groupId, row.user_id))) {
-        return null;
-      }
-    }
-
-    // Hourly throttled last_seen update on verified requests
-    await touchUserLastSeen(env, row.user_id).catch(() => false);
+    if (!isAdmin && !isMember) return null;
 
     return {
       expiresAt: Number(row.expires_at),
+      lastSeen: row.last_seen ?? null,
       user: {
         userId: row.user_id,
         displayName: row.display_name,
@@ -481,6 +481,18 @@ export function buildClassroomDeskCookieHeader(
   return `${CLASSROOM_DESK_COOKIE}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
 }
 
+/** Lets work finish after the reply is sent; without an execution context, as in tests, it is waited for. */
+async function afterReply(c: Context<AppEnv>, work: Promise<unknown>): Promise<void> {
+  let context: Pick<ExecutionContext, 'waitUntil'> | null = null;
+  try {
+    context = c.executionCtx;
+  } catch {
+    // Hono throws when there is none.
+  }
+  if (context) context.waitUntil(work);
+  else await work;
+}
+
 export const authenticateMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
   c.set('user', null);
   c.set('sessionToken', null);
@@ -505,6 +517,11 @@ export const authenticateMiddleware: MiddlewareHandler<AppEnv> = async (c, next)
       }
       c.set('user', verified.user);
       c.set('sessionToken', sessionToken);
+      c.set('sessionExpiresAt', verified.expiresAt);
+      // The reply does not wait for this note of the visit.
+      if (lastSeenIsOld(verified.lastSeen)) {
+        await afterReply(c, touchUserLastSeen(c.env, verified.user.userId).catch(() => false));
+      }
     }
   }
 
