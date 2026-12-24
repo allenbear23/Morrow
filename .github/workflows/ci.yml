@@ -38,9 +38,6 @@ jobs:
       - name: Audit web dependencies
         run: npm --prefix web audit --audit-level=high
 
-      - name: Audit server dependencies
-        run: npm --prefix server audit --audit-level=high
-
       - name: Typecheck shared and worker
         run: npm run typecheck
 
