@@ -20,6 +20,23 @@ import type {
 type Tab = 'queue' | 'history' | 'leaderboard';
 
 const PENDING_MUSIC_KEY = 'morrow_pending_music';
+const QR_TOKEN_KEY = 'morrow_music_qr_key';
+const QR_CLIENT_KEY = 'morrow_music_client_id';
+const QR_NICK_KEY = 'morrow_music_nickname';
+
+function getOrCreateClientId(): string {
+  try {
+    const existing = localStorage.getItem(QR_CLIENT_KEY);
+    if (existing && /^[A-Za-z0-9_-]{8,48}$/.test(existing)) return existing;
+    const bytes = new Uint8Array(9);
+    crypto.getRandomValues(bytes);
+    const id = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    localStorage.setItem(QR_CLIENT_KEY, id);
+    return id;
+  } catch {
+    return '';
+  }
+}
 
 function extractYouTubeId(input: string): string | null {
   const s = input.trim();
@@ -82,6 +99,9 @@ export default function MusicPage() {
   const [history, setHistory] = useState<MusicHistoryItem[] | null>(null);
   const [leaders, setLeaders] = useState<{ users: MusicUserLeader[]; songs: MusicSongLeader[] } | null>(null);
   const [busyId, setBusyId] = useState<number | string | null>(null);
+  const [qrToken, setQrToken] = useState('');
+  const [clientId, setClientId] = useState('');
+  const [nickname, setNickname] = useState('');
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const noteTimerRef = useRef<number | null>(null);
   const showNote = useCallback((text: string, ok = true) => {
@@ -90,13 +110,80 @@ export default function MusicPage() {
     noteTimerRef.current = window.setTimeout(() => setNote(null), 4200);
   }, []);
 
+  const qrTokenRef = useRef('');
+  const clientIdRef = useRef('');
+  useEffect(() => {
+    qrTokenRef.current = qrToken;
+  }, [qrToken]);
+  useEffect(() => {
+    clientIdRef.current = clientId;
+  }, [clientId]);
+
+  const buildMusicHeaders = useCallback((): Record<string, string> => {
+    const h: Record<string, string> = {};
+    if (qrTokenRef.current) h['X-Music-Qr-Token'] = qrTokenRef.current;
+    if (clientIdRef.current) h['X-Music-Client-Id'] = clientIdRef.current;
+    return h;
+  }, []);
+
+  const clearExpiredQr = useCallback(() => {
+    setQrToken('');
+    qrTokenRef.current = '';
+    try {
+      sessionStorage.removeItem(QR_TOKEN_KEY);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Capture ?k=<rotating-token> from scanned classroom QR code
+  useEffect(() => {
+    const cid = getOrCreateClientId();
+    setClientId(cid);
+    clientIdRef.current = cid;
+    try {
+      const savedNick = localStorage.getItem(QR_NICK_KEY);
+      if (savedNick) setNickname(savedNick);
+    } catch {
+      // ignore
+    }
+    const params = new URLSearchParams(window.location.search);
+    const k = params.get('k')?.trim() ?? '';
+    if (k) {
+      setQrToken(k);
+      qrTokenRef.current = k;
+      try {
+        sessionStorage.setItem(QR_TOKEN_KEY, k);
+      } catch {
+        // ignore
+      }
+      params.delete('k');
+      const nextQs = params.toString();
+      window.history.replaceState(null, '', nextQs ? `${window.location.pathname}?${nextQs}` : window.location.pathname);
+      showNote('已驗證教室 QR Code，可直接免登入點歌！', true);
+      return;
+    }
+    try {
+      const stored = sessionStorage.getItem(QR_TOKEN_KEY);
+      if (stored) {
+        setQrToken(stored);
+        qrTokenRef.current = stored;
+      }
+    } catch {
+      // ignore
+    }
+  }, [showNote]);
+
   const versionRef = useRef(0);
   const pollTimerRef = useRef<number | null>(null);
 
   const fetchState = useCallback(async (force = false) => {
     try {
       const qs = !force && versionRef.current > 0 ? `?since=${versionRef.current}` : '';
-      const res = await api<StateResp>(`/api/music/state${qs}`, { auth: false });
+      const res = await api<StateResp>(`/api/music/state${qs}`, {
+        auth: false,
+        headers: buildMusicHeaders(),
+      });
       versionRef.current = res.data.version;
       setSettings(res.data.settings);
       if (res.data.searchConfigured !== undefined) {
@@ -110,7 +197,7 @@ export default function MusicPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [buildMusicHeaders]);
 
   const loadHistory = useCallback(async () => {
     try {
@@ -230,35 +317,35 @@ export default function MusicPage() {
 
   const submitSong = useCallback(
     async (urlOrId: string) => {
-      if (!app.user) {
-        try {
-          sessionStorage.setItem(
-            PENDING_MUSIC_KEY,
-            JSON.stringify({ type: 'request', url: urlOrId.trim() })
-          );
-        } catch {
-          // ignore
-        }
-        showNote('請先用 LINE 登入再點歌（登入後會自動保留這首歌）', false);
+      if (!app.user && !qrTokenRef.current) {
+        showNote('請先掃描大螢幕上的最新 QR Code，即可免登入點歌', false);
         return;
       }
       setSubmitting(true);
       try {
         await api('/api/music/request', {
           method: 'POST',
-          body: { url: urlOrId.trim() },
+          auth: false,
+          headers: buildMusicHeaders(),
+          body: {
+            url: urlOrId.trim(),
+            requesterName: !app.user && nickname.trim() ? nickname.trim() : undefined,
+          },
         });
         setQuery('');
         setSearchResults(null);
         showNote('已加入班級點歌清單！', true);
         await fetchState(true);
       } catch (err) {
+        if (err instanceof ApiError && err.code === 'QR_TOKEN_REQUIRED_OR_EXPIRED') {
+          clearExpiredQr();
+        }
         showNote(err instanceof ApiError ? err.message : '點歌失敗，請稍後再試', false);
       } finally {
         setSubmitting(false);
       }
     },
-    [app.user, fetchState, showNote]
+    [app.user, buildMusicHeaders, clearExpiredQr, fetchState, nickname, showNote]
   );
 
   const handleFormSubmit = async (e: FormEvent) => {
@@ -296,10 +383,17 @@ export default function MusicPage() {
     if (!ok) return;
     setBusyId(item.id);
     try {
-      await api(`/api/music/queue/${item.id}`, { method: 'DELETE' });
+      await api(`/api/music/queue/${item.id}`, {
+        method: 'DELETE',
+        auth: false,
+        headers: buildMusicHeaders(),
+      });
       showNote('已撤回點歌', true);
       await fetchState(true);
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'QR_TOKEN_REQUIRED_OR_EXPIRED') {
+        clearExpiredQr();
+      }
       showNote(err instanceof ApiError ? err.message : '撤回失敗', false);
     } finally {
       setBusyId(null);
@@ -307,23 +401,23 @@ export default function MusicPage() {
   };
 
   const handleVoteSkip = async () => {
-    if (!app.user) {
-      try {
-        sessionStorage.setItem(PENDING_MUSIC_KEY, JSON.stringify({ type: 'vote' }));
-      } catch {
-        // ignore
-      }
-      showNote('請先用 LINE 登入再投票切歌', false);
+    if (!app.user && !qrTokenRef.current) {
+      showNote('請先掃描大螢幕上的最新 QR Code，即可免登入投票切歌', false);
       return;
     }
     setBusyId('vote');
     try {
       const res = await api<{ success: true; message: string }>('/api/music/vote-skip', {
         method: 'POST',
+        auth: false,
+        headers: buildMusicHeaders(),
       });
       showNote(res.message, true);
       await fetchState(true);
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'QR_TOKEN_REQUIRED_OR_EXPIRED') {
+        clearExpiredQr();
+      }
       showNote(err instanceof ApiError ? err.message : '投票失敗', false);
     } finally {
       setBusyId(null);
@@ -442,21 +536,51 @@ export default function MusicPage() {
               <Note note={note} />
 
               {!app.user && (
-                <p className="hint" style={{ margin: 0 }}>
-                  {'瀏覽清單免登入；要點歌或投票切歌請先 '}
-                  <button
-                    type="button"
-                    className="link-button"
-                    style={{ minHeight: 0, padding: 0, fontSize: 'inherit', verticalAlign: 'baseline' }}
-                    onClick={() =>
-                      parsedVideoId
-                        ? savePendingAndLogin({ type: 'request', url: query.trim() })
-                        : app.login()
-                    }
-                  >
-                    {'用 LINE 登入'}
-                  </button>
-                </p>
+                qrToken ? (
+                  <div className="music-nick-row">
+                    <span className="music-qr-pill">
+                      <Icon name="check" />
+                      <span>{'已掃碼・免登入點歌'}</span>
+                    </span>
+                    <label className="music-nick-field">
+                      <span>{'暱稱／座號'}</span>
+                      <input
+                        type="text"
+                        className="input"
+                        value={nickname}
+                        maxLength={20}
+                        placeholder="選填（預設同學）"
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setNickname(v);
+                          try {
+                            if (v.trim()) localStorage.setItem(QR_NICK_KEY, v.trim());
+                            else localStorage.removeItem(QR_NICK_KEY);
+                          } catch {
+                            // ignore
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+                ) : (
+                  <p className="hint" style={{ margin: 0 }}>
+                    {'請掃描大螢幕上的最新 QR Code 即可免登入點歌（'}
+                    <button
+                      type="button"
+                      className="link-button"
+                      style={{ minHeight: 0, padding: 0, fontSize: 'inherit', verticalAlign: 'baseline' }}
+                      onClick={() =>
+                        parsedVideoId
+                          ? savePendingAndLogin({ type: 'request', url: query.trim() })
+                          : app.login()
+                      }
+                    >
+                      {'或用 LINE 登入'}
+                    </button>
+                    {'）。'}
+                  </p>
+                )
               )}
 
               {searchResults && (
@@ -565,7 +689,8 @@ export default function MusicPage() {
                 ) : (
                   <ul className="rows glass">
                     {waiting.map((item, idx) => {
-                      const isMine = Boolean(app.user && item.requesterId === app.user.userId);
+                      const myId = app.user?.userId ?? (clientId ? `qr:${clientId}` : '');
+                      const isMine = Boolean(myId && item.requesterId === myId);
                       const mineNote = idx === 0 ? '我點的 · 下一首播放' : `我點的 · 前面還有 ${idx} 首`;
                       return (
                         <li key={item.id}>

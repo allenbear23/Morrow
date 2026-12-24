@@ -46,14 +46,20 @@ export class ApiError extends Error {
   }
 }
 
-type Options = { method?: string; body?: unknown; auth?: boolean; signal?: AbortSignal };
+type Options = {
+  method?: string;
+  body?: unknown;
+  auth?: boolean;
+  signal?: AbortSignal;
+  headers?: Record<string, string>;
+};
 
 export async function api<T = unknown>(
   path: string,
-  { method = 'GET', body, auth = true, signal }: Options = {}
+  { method = 'GET', body, auth = true, signal, headers: extraHeaders }: Options = {}
 ): Promise<T> {
   const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { ...(extraHeaders ?? {}) };
   if (body !== undefined && !isFormData) headers['Content-Type'] = 'application/json';
 
   const url = API_BASE + path;

@@ -108,6 +108,9 @@ export default function MusicPlayPage() {
   const [busy, setBusy] = useState(false);
   const [offline, setOffline] = useState(false);
   const [siteOrigin, setSiteOrigin] = useState('https://morrow.allenwesu.workers.dev');
+  const [qrToken, setQrToken] = useState<string>('');
+  const [qrExpiresAt, setQrExpiresAt] = useState<number>(0);
+  const [qrRemainingSec, setQrRemainingSec] = useState<number>(0);
 
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
@@ -184,6 +187,50 @@ export default function MusicPlayPage() {
     document.addEventListener('fullscreenchange', syncFs);
     return () => document.removeEventListener('fullscreenchange', syncFs);
   }, []);
+
+  const fetchQrToken = useCallback(async () => {
+    try {
+      const res = await api<{
+        success: true;
+        data: { token: string; expiresAt: number; rotateSec: number };
+      }>('/api/music/qr', { auth: false });
+      setQrToken(res.data.token);
+      setQrExpiresAt(res.data.expiresAt);
+      setQrRemainingSec(Math.max(0, Math.ceil((res.data.expiresAt - Date.now()) / 1000)));
+    } catch {
+      // keep previous token on transient network error
+    }
+  }, []);
+
+  // Fetch rotating QR code on mount & refresh immediately on reconnect / visibility
+  useEffect(() => {
+    void fetchQrToken();
+    const onOnline = () => void fetchQrToken();
+    const onVis = () => {
+      if (document.visibilityState === 'visible') void fetchQrToken();
+    };
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [fetchQrToken]);
+
+  // 1-second countdown and automatic rotation when expired
+  useEffect(() => {
+    if (!qrExpiresAt) return;
+    const tick = () => {
+      const rem = Math.max(0, Math.ceil((qrExpiresAt - Date.now()) / 1000));
+      setQrRemainingSec(rem);
+      if (rem <= 0) {
+        void fetchQrToken();
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [qrExpiresAt, fetchQrToken]);
 
   const fetchState = useCallback(async (force = false) => {
     try {
@@ -608,7 +655,13 @@ export default function MusicPlayPage() {
     }, 250);
   };
 
-  const requestUrl = `${siteOrigin}/music`;
+  const requestUrl = qrToken
+    ? `${siteOrigin}/music/?k=${encodeURIComponent(qrToken)}`
+    : `${siteOrigin}/music/`;
+  const qrCountdownText =
+    qrRemainingSec > 0
+      ? `${String(Math.floor(qrRemainingSec / 60)).padStart(2, '0')}:${String(qrRemainingSec % 60).padStart(2, '0')} 後更新`
+      : '';
   const displayHostUrl = `${siteOrigin.replace(/^https?:\/\//, '')}/music`;
   const votePct = current
     ? Math.min(100, Math.round((current.votes / Math.max(1, settings.skipThreshold)) * 100))
@@ -787,7 +840,10 @@ export default function MusicPlayPage() {
                     <QrCode value={requestUrl} size={132} label="掃碼前往 Morrow 點歌頁" />
                   </div>
                   <h2>{'等待點播'}</h2>
-                  <p>{'手機掃描 QR Code 或開啟點歌頁加入 YouTube 歌曲'}</p>
+                  <p>{'手機掃描 QR Code 免登入即可點歌'}</p>
+                  {qrCountdownText && (
+                    <span className="tv-qr-timer">{qrCountdownText}</span>
+                  )}
                   <span className="tv-idle-url">{displayHostUrl}</span>
                 </div>
               )}
@@ -948,7 +1004,10 @@ export default function MusicPlayPage() {
                 <QrCode value={requestUrl} size={64} label="掃碼點歌" />
               </div>
               <div className="tv-rail-qr-copy">
-                <span className="tv-rail-qr-title">{'掃碼點歌'}</span>
+                <span className="tv-rail-qr-title">{'掃碼免登入點歌'}</span>
+                {qrCountdownText && (
+                  <span className="tv-qr-timer">{qrCountdownText}</span>
+                )}
                 <code>{displayHostUrl}</code>
               </div>
             </footer>

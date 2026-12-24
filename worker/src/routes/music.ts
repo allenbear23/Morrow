@@ -49,7 +49,7 @@ import {
   extractClassroomDeskCookie,
   isCrossSiteCookieMutation,
   requireAdmin,
-  requireAuth,
+  timingSafeEqualStrings,
   verifyClassroomDeskToken,
   type AppEnv,
 } from '../security.ts';
@@ -191,6 +191,149 @@ async function hasMusicControlAccess(
   return { ok: false, isAdmin: false };
 }
 
+const MUSIC_QR_ROTATE_SEC = 180; // Rotate every 3 minutes
+const QR_CLIENT_ID_RE = /^[A-Za-z0-9_-]{8,48}$/;
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    bin += String.fromCharCode(bytes[i]!);
+  }
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function getMusicQrSecret(env: WorkerEnv): string {
+  return (
+    readEnvString(env, 'SESSION_SECRET') ||
+    readEnvString(env, 'LINE_CHANNEL_SECRET') ||
+    readEnvString(env, 'ADMIN_KEY') ||
+    'morrow-music-qr-dev-secret'
+  );
+}
+
+async function signMusicQrBucket(env: WorkerEnv, bucket: number): Promise<string> {
+  const keyMat = new TextEncoder().encode(`music-qr:v1:${getMusicQrSecret(env)}`);
+  const cryptoKey = await crypto.subtle.importKey(
+    'raw',
+    keyMat,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = new Uint8Array(
+    await crypto.subtle.sign('HMAC', cryptoKey, new TextEncoder().encode(String(bucket)))
+  );
+  return `${bucket.toString(36)}.${bytesToBase64Url(sig.slice(0, 12))}`;
+}
+
+async function verifyMusicQrToken(env: WorkerEnv, token: string): Promise<boolean> {
+  const clean = token.trim();
+  const dot = clean.indexOf('.');
+  if (dot <= 0) return false;
+  const bucketPart = clean.slice(0, dot);
+  const bucket = parseInt(bucketPart, 36);
+  if (!Number.isSafeInteger(bucket) || bucket <= 0) return false;
+  const nowBucket = Math.floor(Date.now() / (MUSIC_QR_ROTATE_SEC * 1000));
+  // Accept current bucket and immediately previous bucket (3–6 min effective validity).
+  if (bucket !== nowBucket && bucket !== nowBucket - 1) return false;
+  const expected = await signMusicQrBucket(env, bucket);
+  return timingSafeEqualStrings(clean, expected);
+}
+
+function sanitizeQrClientId(raw: string | undefined): string {
+  const trimmed = (raw ?? '').trim();
+  return QR_CLIENT_ID_RE.test(trimmed) ? trimmed : '';
+}
+
+function sanitizeNickname(raw: unknown): string {
+  if (typeof raw !== 'string') return '班級同學';
+  const cleaned = raw.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 20);
+  return cleaned || '班級同學';
+}
+
+interface MusicActor {
+  userId: string;
+  displayName: string;
+  pictureUrl: string;
+  isAdmin: boolean;
+  isQr: boolean;
+}
+
+async function resolveMusicActor(
+  c: Context<AppEnv>,
+  opts?: { nickname?: unknown; bodyQrToken?: unknown }
+): Promise<{ ok: true; actor: MusicActor } | { ok: false; resp: Response }> {
+  const user = c.get('user');
+  if (user) {
+    return {
+      ok: true,
+      actor: {
+        userId: user.userId,
+        displayName: user.displayName || '班級同學',
+        pictureUrl: user.pictureUrl ?? '',
+        isAdmin: Boolean(user.isAdmin),
+        isQr: false,
+      },
+    };
+  }
+
+  const headerToken = c.req.header('X-Music-Qr-Token') ?? '';
+  const bodyToken = typeof opts?.bodyQrToken === 'string' ? opts.bodyQrToken : '';
+  const qrToken = (headerToken || bodyToken).trim();
+
+  if (!qrToken) {
+    return {
+      ok: false,
+      resp: c.json(
+        {
+          success: false,
+          error: '請先掃描大螢幕上的最新 QR Code，即可免登入點歌或投票切歌',
+          code: 'QR_TOKEN_REQUIRED_OR_EXPIRED',
+        },
+        401
+      ),
+    };
+  }
+
+  if (isCrossSiteCookieMutation(c)) {
+    return {
+      ok: false,
+      resp: c.json(
+        { success: false, error: '跨站請求已被拒絕', code: 'CSRF_ORIGIN_MISMATCH' },
+        403
+      ),
+    };
+  }
+
+  const valid = await verifyMusicQrToken(c.env, qrToken);
+  if (!valid) {
+    return {
+      ok: false,
+      resp: c.json(
+        {
+          success: false,
+          error: 'QR Code 已過期，請重新掃描大螢幕上的最新 QR Code',
+          code: 'QR_TOKEN_REQUIRED_OR_EXPIRED',
+        },
+        401
+      ),
+    };
+  }
+
+  const rawClientId = sanitizeQrClientId(c.req.header('X-Music-Client-Id'));
+  const clientId = rawClientId || 'anon';
+  return {
+    ok: true,
+    actor: {
+      userId: `qr:${clientId}`,
+      displayName: sanitizeNickname(opts?.nickname),
+      pictureUrl: '',
+      isAdmin: false,
+      isQr: true,
+    },
+  };
+}
+
 export function createMusicRoutes(): Hono<AppEnv> {
   const router = new Hono<AppEnv>();
 
@@ -205,6 +348,28 @@ export function createMusicRoutes(): Hono<AppEnv> {
     message: '搜尋過於頻繁，請稍候再試',
   });
 
+  const qrLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 30,
+    message: 'QR Code 更新過於頻繁，請稍候再試',
+  });
+
+  // Rotating QR Code token endpoint for classroom big-screen display
+  router.get('/api/music/qr', qrLimiter, async (c) => {
+    c.header('Cache-Control', 'no-store');
+    const nowBucket = Math.floor(Date.now() / (MUSIC_QR_ROTATE_SEC * 1000));
+    const token = await signMusicQrBucket(c.env, nowBucket);
+    const expiresAt = (nowBucket + 1) * MUSIC_QR_ROTATE_SEC * 1000;
+    return c.json({
+      success: true,
+      data: {
+        token,
+        expiresAt,
+        rotateSec: MUSIC_QR_ROTATE_SEC,
+      },
+    });
+  });
+
   // Ultra-lightweight state polling endpoint
   router.get('/api/music/state', async (c) => {
     c.header('Cache-Control', 'no-store');
@@ -213,6 +378,8 @@ export function createMusicRoutes(): Hono<AppEnv> {
     const freshSettings = await getMusicSettings(c.env);
     const sinceParam = Number(c.req.query('since') ?? '');
     const user = c.get('user');
+    const qrClientId = sanitizeQrClientId(c.req.header('X-Music-Client-Id'));
+    const viewerUserId = user?.userId ?? (qrClientId ? `qr:${qrClientId}` : null);
     const control = await hasMusicControlAccess(c);
 
     if (
@@ -232,7 +399,7 @@ export function createMusicRoutes(): Hono<AppEnv> {
       });
     }
 
-    const queue = await listMusicQueue(c.env, user?.userId ?? null);
+    const queue = await listMusicQueue(c.env, viewerUserId);
     return c.json({
       success: true,
       unchanged: false,
@@ -326,11 +493,35 @@ export function createMusicRoutes(): Hono<AppEnv> {
     return c.json({ success: true, searchConfigured: Boolean(ytKey), data: results });
   });
 
-  // Student song request
-  router.post('/api/music/request', requestLimiter, requireAuth, async (c) => {
-    const user = c.get('user')!;
-    const parsed = await parseJsonBody(c, MusicRequestCreateSchema);
-    if (!parsed.ok) return parsed.response;
+  // Student song request (signed-in LINE user OR valid rotating classroom QR token)
+  router.post('/api/music/request', requestLimiter, async (c) => {
+    let rawBody: Record<string, unknown> | null = null;
+    try {
+      rawBody = (await c.req.json()) as Record<string, unknown>;
+    } catch {
+      return c.json(
+        { success: false, error: '請求內容必須為有效的 JSON 格式', code: 'INVALID_JSON' },
+        400
+      );
+    }
+    const auth = await resolveMusicActor(c, {
+      nickname: rawBody?.requesterName,
+      bodyQrToken: rawBody?.qrToken,
+    });
+    if (!auth.ok) return auth.resp;
+    const user = auth.actor;
+
+    const parsed = MusicRequestCreateSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        {
+          success: false,
+          error: parsed.error.issues[0]?.message ?? '請提供有效的 YouTube 網址或 ID',
+          code: 'VALIDATION_ERROR',
+        },
+        400
+      );
+    }
 
     const bannedUntil = await getMusicUserBanUntil(c.env, user.userId);
     if (bannedUntil) {
@@ -386,12 +577,15 @@ export function createMusicRoutes(): Hono<AppEnv> {
   });
 
   // Withdraw own queued song (cannot withdraw currently playing song)
-  router.delete('/api/music/queue/:id', requestLimiter, requireAuth, async (c) => {
+  router.delete('/api/music/queue/:id', requestLimiter, async (c) => {
     const id = parsePositiveIntParam(c.req.param('id'));
     if (!id) {
       return c.json({ success: false, error: '無效的歌曲 ID', code: 'VALIDATION_ERROR' }, 400);
     }
-    const user = c.get('user')!;
+    const auth = await resolveMusicActor(c);
+    if (!auth.ok) return auth.resp;
+    const user = auth.actor;
+
     const rows = await getRawMusicQueue(c.env);
     const idx = rows.findIndex((r) => Number(r.id) === id);
     if (idx < 0) {
@@ -411,9 +605,12 @@ export function createMusicRoutes(): Hono<AppEnv> {
     return c.json({ success: true, deleted: true });
   });
 
-  // Vote to skip currently playing song (does NOT auto-ban requester)
-  router.post('/api/music/vote-skip', requestLimiter, requireAuth, async (c) => {
-    const user = c.get('user')!;
+  // Vote to skip currently playing song (signed-in LINE user OR valid rotating QR token)
+  router.post('/api/music/vote-skip', requestLimiter, async (c) => {
+    const auth = await resolveMusicActor(c);
+    if (!auth.ok) return auth.resp;
+    const user = auth.actor;
+
     const bannedUntil = await getMusicUserBanUntil(c.env, user.userId);
     if (bannedUntil) {
       const mins = Math.max(1, Math.ceil((bannedUntil - Date.now()) / 60_000));
