@@ -4,7 +4,7 @@ import type { GetTodosResponse } from '@shared/contracts';
 import type { Period, SchoolDay } from '@shared/school';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, hasSessionHint, KEYS, readLocal, writeLocal } from './api';
-import { clearSession, exchangeLiffSession, isInLine, refreshSession, startLogin, type User } from './auth';
+import { clearSession, exchangeLiffSession, finishBrowserLogin, isInLine, refreshSession, startLogin, type User } from './auth';
 import { sanitizeStore, type Item, type ItemStore } from './items';
 
 export type Slot = { week: number; day: SchoolDay; period: Period };
@@ -143,7 +143,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const login = useCallback(() => {
-    void startLogin();
+    startLogin().catch((e) => setSheet({ kind: 'login', reason: (e as Error).message }));
   }, []);
 
   useEffect(() => {
@@ -167,11 +167,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       try {
         const params = new URLSearchParams(window.location.search);
         const returningFromLine = params.has('code') || params.has('liff.state');
+        const backInBrowser = !isInLine() && (params.has('code') || params.has('error'));
         let session = await refreshSession();
         let loginReason = '';
-        if (!session && (returningFromLine || isInLine())) {
+        if (!session && (returningFromLine || backInBrowser || isInLine())) {
           try {
-            session = await exchangeLiffSession();
+            session = backInBrowser ? await finishBrowserLogin(params.has('error')) : await exchangeLiffSession();
           } catch (e) {
             loginReason = (e as Error).message;
           }
@@ -194,11 +195,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
         } else {
           setUser(null, false);
-          if (loginReason && !/^\/admin(?:\/|$)|^\/slides\/(?:admin|desk)(?:\/|$)|^\/music(?:\/|$)/.test(window.location.pathname)) {
+          if (loginReason && (backInBrowser || !/^\/admin(?:\/|$)|^\/slides\/(?:admin|desk)(?:\/|$)|^\/music(?:\/|$)/.test(window.location.pathname))) {
             setSheet({ kind: 'login', auto: true, reason: loginReason });
           }
         }
-        if (returningFromLine) window.history.replaceState(null, '', window.location.pathname);
+        if (returningFromLine || backInBrowser) window.history.replaceState(null, '', window.location.pathname);
       } finally {
         if (!cancelled) setSessionReady(true);
       }
