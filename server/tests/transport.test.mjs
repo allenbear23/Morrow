@@ -37,7 +37,7 @@ describe('secondaryBot LEGY transport hardening', () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'morrow-secondary-transport-'));
     process.env.SECONDARY_BOT_SETTINGS_PATH = path.join(tmpDir, 'settings.json');
     process.env.SECONDARY_BOT_DB_PATH = path.join(tmpDir, 'database.sqlite');
-    bot = require('../server/secondaryBot.js');
+    bot = require('../secondaryBot.js');
   });
 
   after(() => {
@@ -73,7 +73,7 @@ describe('secondaryBot LEGY transport hardening', () => {
 
   it('wires the hardened options into both QR and saved-token restore client creation', () => {
     const source = fs.readFileSync(
-      path.join(testDir, '..', 'server', 'secondaryBot.js'),
+      path.join(testDir, '..', 'secondaryBot.js'),
       'utf8'
     );
     // QR 登入：共用 hardened options + epoch-scoped storage，先綁定 _authEpoch 再掛 token 同步 listener，
@@ -117,7 +117,7 @@ describe('secondaryBot LEGY transport hardening', () => {
   it('linejs BaseClient stops encrypting talk requests once legy.encrypted=false', async () => {
     const rel = ['@evex-dev', 'linejs', 'dist', 'base', 'mod.mjs'];
     const baseEntry = [
-      path.join(testDir, '..', 'server', 'node_modules', ...rel),
+      path.join(testDir, '..', '..', 'node_modules', ...rel),
       path.join(testDir, '..', 'node_modules', ...rel),
     ].find((candidate) => fs.existsSync(candidate));
     assert.ok(baseEntry, 'linejs base entry not found');
@@ -139,7 +139,7 @@ describe('secondaryBot LEGY transport hardening', () => {
   });
 
   it('binds token persistence to the session epoch so logout blocks stale listener writes', async () => {
-    const config = require('../server/config.js');
+    const config = require('../config.js');
     const { EventEmitter } = await import('node:events');
     const base = new EventEmitter();
     base.authToken = 'initial-token';
@@ -165,7 +165,7 @@ describe('secondaryBot LEGY transport hardening', () => {
   });
 
   it('refreshSecondaryBotTokenIfNeeded refuses to refresh after the session epoch changed', async () => {
-    const config = require('../server/config.js');
+    const config = require('../config.js');
     await bot.dbStorage.set('refreshToken', 'refresh-token-value');
     let refreshCalls = 0;
     const staleClient = {
@@ -182,7 +182,7 @@ describe('secondaryBot LEGY transport hardening', () => {
   });
 
   it('refreshSecondaryBotTokenIfNeeded refreshes and persists for a client bound to the current epoch', async () => {
-    const config = require('../server/config.js');
+    const config = require('../config.js');
     const { EventEmitter } = await import('node:events');
     const base = new EventEmitter();
     base.authToken = 'old-access-token';
@@ -204,7 +204,7 @@ describe('secondaryBot LEGY transport hardening', () => {
   });
 
   it('restore attempts are epoch-guarded and reuse the refreshed accessToken for attempt 2', () => {
-    const source = fs.readFileSync(path.join(testDir, '..', 'server', 'secondaryBot.js'), 'utf8');
+    const source = fs.readFileSync(path.join(testDir, '..', 'secondaryBot.js'), 'utf8');
     const initStart = source.indexOf('async function initSecondaryBot');
     const initEnd = source.indexOf('async function checkSecondaryBotStatus', initStart);
     assert.ok(initStart !== -1 && initEnd !== -1);
@@ -240,7 +240,7 @@ describe('secondaryBot LEGY transport hardening', () => {
   });
 
   it('guards QR concurrency, logged-in cooldown state and pending-setting flushes', () => {
-    const source = fs.readFileSync(path.join(testDir, '..', 'server', 'secondaryBot.js'), 'utf8');
+    const source = fs.readFileSync(path.join(testDir, '..', 'secondaryBot.js'), 'utf8');
 
     // 同 tick QR 鎖：外層在任何 await 之前同步設定 qrStartPending；session clearing 期間直接拒絕。
     assert.match(source, /if \(sessionClearing\) \{\s*return \{ status: 'error', error: '副帳號正在登出中，請稍後再試。' \};\s*\}/);

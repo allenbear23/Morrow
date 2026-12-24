@@ -5,7 +5,7 @@ A class timetable for one class, on Cloudflare Workers with a D1 database, in pr
 ## Working here
 
 - `npm run test-site` runs the app on this machine with its own empty database and test accounts at `/test-login`. It never touches production.
-- Compile, test and lint in CI. `server/` is the secondary bot and runs elsewhere: leave it as it is unless the task is about it.
+- Compile, test and lint in CI. `server/` is the secondary bot and holds its own tests. It runs elsewhere and CI skips it, so leave it as it is unless the task is about it, and then run `npm run test:server`.
 - No label wraps by itself. Shorten the words until they fit at 320 px.
 
 ## Deploying

@@ -65,7 +65,10 @@ function checkDepMap(label, section, deps, allowed) {
   }
 }
 
-for (const [label, config] of Object.entries(ALLOWLIST)) {
+// The secondary bot in server/ is checked on its own, by `npm run test:server`.
+const checked = process.argv[2] ? [process.argv[2]] : ['root', 'web'];
+for (const label of checked) {
+  const config = ALLOWLIST[label];
   checkNpmrc(label, config.npmrc);
   if (!existsSync(config.packageJson)) {
     errors.push(`[${label}] Missing ${config.packageJson}`);
@@ -87,4 +90,4 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-console.log('Dependency & supply-chain check PASS: root (2 prod, 4 dev), web (3 prod, 4 dev), and server (2 prod, 0 dev) pinned with ignore-scripts=true.');
+console.log(`Dependency & supply-chain check PASS: ${checked.join(' and ')} pinned, with ignore-scripts=true.`);
