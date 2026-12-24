@@ -1128,6 +1128,10 @@ async function initSecondaryBot(options = {}) {
         try {
           base = createRestoreBase();
           activeBase = base;
+          // LINE 的 /EXT/auth/tokenrefresh/v1 在沒有 x-line-access 標頭時會直接回 HTTP 403
+          // （linejs 只有在 base.authToken 有值時才送這個標頭）。冷啟動還原時先帶上已保存的
+          // accessToken（即使已過期），伺服器才能用 refreshToken 換發新的一組憑證。
+          if (creds.accessToken) base.authToken = creds.accessToken;
           await base.auth.tryRefreshToken();
           // 即使後續 ready() 失敗，也要保留這次續期取得的新 accessToken 給嘗試 2。
           refreshedAccessToken = base.authToken || '';

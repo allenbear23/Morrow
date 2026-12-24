@@ -220,8 +220,12 @@ describe('secondaryBot LEGY transport hardening', () => {
     assert.ok(baseCreateIdx !== -1 && clearingGuardBeforeBase !== -1 && clearingGuardBeforeBase < baseCreateIdx,
       'restore must re-check session clearing/epoch before creating BaseClient');
 
-    // P1：tryRefreshToken 成功後立刻記錄新 accessToken（即使後續 ready() 失敗）。
+    // 冷啟動 refresh 必須先帶上已保存的 accessToken（x-line-access），否則 LINE 邊緣直接 403。
+    const setAuthIdx = initBody.indexOf('base.authToken = creds.accessToken;');
     const tryRefreshIdx = initBody.indexOf('await base.auth.tryRefreshToken();');
+    assert.ok(setAuthIdx !== -1 && tryRefreshIdx !== -1 && setAuthIdx < tryRefreshIdx,
+      'restore must set base.authToken from stored accessToken before tryRefreshToken');
+    // P1：tryRefreshToken 成功後立刻記錄新 accessToken（即使後續 ready() 失敗）。
     const recordIdx = initBody.indexOf('refreshedAccessToken = base.authToken');
     const readyIdx = initBody.indexOf('await base.loginProcess.ready();');
     assert.ok(tryRefreshIdx !== -1 && recordIdx !== -1 && readyIdx !== -1);
