@@ -159,7 +159,8 @@ npm run dev                      # 啟動 wrangler dev（預設 http://localhost
 npm run check:deps               # 檢查供應鏈白名單與 .npmrc
 npm run typecheck                # Worker + shared 嚴格型別檢查
 npm run typecheck:web            # Web 前端嚴格型別檢查
-npm test                         # 執行全部 node:test 單元與安全測試
+npm test                         # 執行網站的 node:test 單元與安全測試
+npm run test:server              # 執行副帳號（server/）自己的測試，CI 不會跑；要先 npm --prefix server ci
 npm run check:bundle             # 驗證 Worker 打包體積 <= 1.5 MiB gzip
 ```
 
