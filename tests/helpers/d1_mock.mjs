@@ -371,6 +371,16 @@ export class InMemoryD1Database {
       return this._ok([], 1);
     }
 
+    if (/^UPDATE users SET seat_number = \?1 WHERE user_id = \?2 AND \(seat_number = \?1 OR NOT EXISTS/i.test(sql)) {
+      this.writes += 1;
+      const [seat, uid] = [params[0], String(params[1])];
+      const user = this.tables.users.get(uid);
+      const taken = [...this.tables.users].some(([id, u]) => id !== uid && u.seat_number === seat);
+      if (!user || (user.seat_number !== seat && taken)) return this._ok([], 0);
+      user.seat_number = seat;
+      return this._ok([], 1);
+    }
+
     if (/^UPDATE users SET last_seen = \? WHERE user_id = \?$/i.test(sql)) {
       this.writes += 1;
       const uid = String(params[1]);
