@@ -1,0 +1,28 @@
+# Test site: the real app plus /test-login. Run it with `npm run test-site`.
+# It lives in its own folder so wrangler never picks up the root .dev.vars, which may hold
+# real LINE or Gemini keys, and keeps its local database apart from the root one.
+name = "morrow-test"
+main = "../worker/src/testSite.ts"
+compatibility_date = "2026-12-01"
+
+[assets]
+directory = "../web/out"
+binding = "ASSETS"
+not_found_handling = "none"
+run_worker_first = ["/api/*", "/health", "/tutorial", "/tutorial/*", "/d", "/desk", "/m", "/test-login"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "morrow-test"
+# Placeholder: local runs ignore it. A deployed test site needs its own database, never morrow-db.
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "../migrations"
+
+[vars]
+# To deploy, set ENVIRONMENT to "test" and add the secrets TEST_LOGIN_KEY (24+ characters)
+# and SESSION_SECRET. Without both, /test-login answers 404.
+ENVIRONMENT = "local"
+SITE_URL = "http://localhost:8788"
+LINE_GROUP_ID = "TEST_CLASS"
+WEATHER_ENABLED = "0"
+SECONDARY_BOT_ENABLED = "0"
