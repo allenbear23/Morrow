@@ -1,48 +1,24 @@
-/* Vega Foundation tokens with explicit light/dark media + data-theme rules for cross-browser stability. */
+/* Vega Foundation tokens with light and dark following the system. */
 :root {
   color-scheme: light;
 
-  --gray-000: #ffffff; --gray-050: #faf9f5; --gray-100: #f5f4ed; --gray-150: #f0eee6;
-  --gray-200: #e8e6dc; --gray-250: #dedcd1; --gray-300: #d1cfc5; --gray-350: #c2c0b6;
-  --gray-400: #b0aea5; --gray-450: #9c9a92; --gray-500: #87867f; --gray-550: #73726c;
-  --gray-600: #5e5d59; --gray-650: #4d4c48; --gray-700: #3d3d3a; --gray-750: #30302e;
-  --gray-800: #262624; --gray-850: #1f1e1d; --gray-900: #1a1918; --gray-950: #141413;
-  --gray-1000: #000000;
-  --clay: #d97757; --clay-interactive: #c6613f; --oat: #e3dacc;
+  --gray-000: #ffffff; --gray-050: #faf9f5; --gray-350: #c2c0b6;
+  --gray-400: #b0aea5; --gray-500: #87867f;
+  --gray-600: #5e5d59; --gray-750: #30302e; --gray-900: #1a1918; --gray-950: #141413;
+  --clay-interactive: #c6613f;
 
   /* Light roles (default). */
-  --bg-primary: var(--gray-050);
-  --bg-secondary: var(--gray-100);
-  --bg-tertiary: var(--gray-200);
   --bg-raised: var(--gray-000);
   --border-primary: var(--gray-350);
-  --border-secondary: var(--gray-250);
-  --border-tertiary: var(--gray-150);
   --text-primary: var(--gray-950);
   --text-secondary: var(--gray-750);
   --text-tertiary: var(--gray-600);
   --text-quaternary: var(--gray-500);
-  --button-primary-bg: var(--gray-950);
-  --button-primary-fg: var(--gray-050);
-  --button-secondary-bg: var(--gray-200);
-  --button-secondary-border: var(--gray-250);
-  --button-secondary-fg: var(--gray-750);
-  --button-tertiary-bg: var(--gray-100);
-  --button-tertiary-border: var(--gray-200);
-  --button-tertiary-fg: var(--gray-700);
-  --button-clay-bg: var(--clay-interactive);
-  --button-clay-fg: var(--gray-000);
   --focus-ring: #154c92;
   --success: #2f7613;
   --danger: #b53333;
-  --warning: #875a08;
-  --info: #1b67b2;
-  --shadow-color: rgb(0 0 0 / 15%);
-  --shadow-ring: rgb(0 0 0 / 12.5%);
-  --shadow-float: 0 4px 32px var(--shadow-color), 0 0 0 0.5px var(--shadow-ring);
 
   --font-sans: "Google Sans", "Noto Sans TC", system-ui, -apple-system, sans-serif;
-  --font-serif: "Noto Serif", "Noto Serif TC", serif;
   --font-mono: "Google Sans Code", ui-monospace, monospace;
 
   /* Motion: Apple HIG Motion + WWDC23 "Animate with springs" presets (mass 1).
@@ -58,104 +34,38 @@
   --duration-exit: 0.2s;
   --duration-skeleton: 1.6s;
   --ease-out-quart: cubic-bezier(.165, .84, .44, 1);
-  --ease-in-out-quart: cubic-bezier(.77, 0, .175, 1);
-
-  --radius-xs: 4px; --radius-sm: 8px; --radius-md: 12px; --radius-lg: 16px;
+  --ease-in-out-quart: cubic-bezier(.77, 0, .175, 1); --radius-md: 12px; --radius-lg: 16px;
   --radius-xl: 24px; --radius-2xl: 32px; --radius-full: 9999px;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
+  :root {
     color-scheme: dark;
-
-    --bg-primary: var(--gray-950);
-    --bg-secondary: var(--gray-900);
-    --bg-tertiary: var(--gray-800);
     --bg-raised: var(--gray-900);
     --border-primary: var(--gray-600);
-    --border-secondary: var(--gray-700);
-    --border-tertiary: var(--gray-750);
     --text-primary: var(--gray-050);
     --text-secondary: var(--gray-400);
     --text-tertiary: var(--gray-500);
     --text-quaternary: var(--gray-600);
-    --button-primary-bg: var(--gray-050);
-    --button-primary-fg: var(--gray-950);
-    --button-secondary-bg: var(--gray-750);
-    --button-secondary-border: var(--gray-750);
-    --button-secondary-fg: var(--gray-050);
-    --button-tertiary-bg: var(--gray-800);
-    --button-tertiary-border: var(--gray-700);
-    --button-tertiary-fg: var(--gray-050);
     --focus-ring: #90c3f6;
     --success: #65bb30;
     --danger: #fe8181;
-    --warning: #da9e25;
-    --info: #74abe2;
-    --shadow-color: rgb(0 0 0 / 30%);
-    --shadow-ring: rgb(0 0 0 / 25%);
   }
-}
-
-:root[data-theme="dark"] {
-  color-scheme: dark;
-
-  --bg-primary: var(--gray-950);
-  --bg-secondary: var(--gray-900);
-  --bg-tertiary: var(--gray-800);
-  --bg-raised: var(--gray-900);
-  --border-primary: var(--gray-600);
-  --border-secondary: var(--gray-700);
-  --border-tertiary: var(--gray-750);
-  --text-primary: var(--gray-050);
-  --text-secondary: var(--gray-400);
-  --text-tertiary: var(--gray-500);
-  --text-quaternary: var(--gray-600);
-  --button-primary-bg: var(--gray-050);
-  --button-primary-fg: var(--gray-950);
-  --button-secondary-bg: var(--gray-750);
-  --button-secondary-border: var(--gray-750);
-  --button-secondary-fg: var(--gray-050);
-  --button-tertiary-bg: var(--gray-800);
-  --button-tertiary-border: var(--gray-700);
-  --button-tertiary-fg: var(--gray-050);
-  --focus-ring: #90c3f6;
-  --success: #65bb30;
-  --danger: #fe8181;
-  --warning: #da9e25;
-  --info: #74abe2;
-  --shadow-color: rgb(0 0 0 / 30%);
-  --shadow-ring: rgb(0 0 0 / 25%);
 }
 
 /* The roles the older pages use, in the colours of scene.css. Light and dark are decided there. */
 .tool {
-  --bg-primary: var(--ground);
-  --bg-secondary: var(--face-off);
   --bg-raised: var(--ground);
-  --bg-menu: var(--ground);
   --text-primary: var(--ink);
   --text-secondary: var(--ink-soft);
   --text-tertiary: var(--ink-soft);
-  --text-accent: var(--other-ink);
   --clay-text: var(--main-ink);
   --clay-interactive: var(--main);
-  --button-clay-bg: var(--main);
-  --border-tertiary: var(--face);
   --border-primary: var(--edge);
   --fill-hover: var(--face);
   --fill-selected: var(--face);
-  --fill-accent: var(--main);
-  --button-primary-bg: var(--ink);
-  --button-primary-fg: var(--ground);
-  --button-primary-hover: var(--ink);
   --success: var(--bring-ink);
   --danger: var(--exam-ink);
-  --warning: var(--homework-ink);
-  --info: var(--other-ink);
-  --shadow-card: 0 0 0 transparent;
-  --shadow-panel: 0 0 0 transparent;
-  --shadow-float: 0 10px 30px rgb(0 0 0 / 16%);
   --backdrop: rgb(0 0 0 / 16%);
   --focus-ring: var(--ink);
 }

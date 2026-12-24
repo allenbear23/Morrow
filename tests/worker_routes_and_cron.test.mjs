@@ -336,6 +336,7 @@ describe('worker routes, contributions, caching, assets & cron', () => {
     const privateEndpoints = [
       ['GET', '/api/todos'],
       ['GET', '/api/duties/today'],
+      ['GET', '/api/duties/next'],
       ['GET', '/api/leaderboard'],
       ['GET', '/api/pending-task/pt_spoof_1'],
       ['POST', '/api/confirm-pending-task', { taskId: 'pt_spoof_1' }],

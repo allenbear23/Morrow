@@ -2,13 +2,13 @@
 
 How every Morrow screen looks and behaves. Change this file in the same commit as a change to the design.
 
-Status: approved on 2026-12-24 as a sample. Every page has the colours, the sky and the keys. The timetable, the navigation and the cards also have their new layout; the other pages get theirs one by one. The styles are in `web/src/styles/scene.css`, and the sentence in the sky comes from `shared/scene.ts`.
+Status: approved on 2026-12-24 as a sample, and every page now follows it. The styles are in `web/src/styles/scene.css`, and the sentence in the sky comes from `shared/scene.ts`.
 
 ## The scene
 
 Morrow is one picture: a sky, a horizon line, and Mo, who is the sun.
 
-- **Sky** (top): says one thing, the most important one now, such as "明天考化學". It may hold one small key under that sentence.
+- **Sky** (top): says one thing, the most important one now, such as "明天考化學". It may hold one or two small keys under that sentence. A sentence longer than 11 characters is set smaller and takes two lines at most.
 - **Horizon**: a 3 px line across the whole width. Mo rests on it.
 - **Ground** (below): everything the person can do.
 
@@ -18,11 +18,11 @@ After school the sky is peach; during lessons it is light blue. In dark mode bot
 
 - One size on every page: 108 px wide.
 - Three motions, the same on every page: he rises when the app opens, glides along the horizon when his place changes, and blinks now and then. No hop, no overshoot.
-- On the timetable he stands above the day the page is about. On other pages he stands in the middle, and on the class screen beside the queue.
+- On the timetable he stands above the day the page is about. On other pages he stands in the middle. The same drawing stands beside the name on a computer and in the thank-you card. The app icon keeps its own drawing.
 
 ## Colour
 
-Light and dark follow the system. The switch on the old settings page goes when that page moves.
+Light and dark follow the system, and there is no switch. The orange is Morrow's own sunrise: deeper and redder than the terracotta of Anthropic, and away from the green of Duolingo and the blue of Google.
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
@@ -55,19 +55,22 @@ Google Sans with Noto Sans TC; the other fonts already in the project stay.
 
 No small grey sentences that explain the page. If a page needs explaining, change the page.
 
+The label of a key, tag or tab never wraps. The name of a song or a report takes two lines at most and then ends in …; no line may show only part of its letters.
+
 ## Keys
 
 Everything that can be pressed is the same key: a face with a 5 px edge below it and 16 px corners. Pressing moves the face down by the height of the edge.
 
 - A page has one `--main` key, the main action. The current tab uses the same colour.
 - The edge lies outside the face, so the label centres on the face. Arrows sit 1 px toward their point, because a triangle's visual centre is not its box's centre.
+- A chosen key among its neighbours, such as a category, changes colour and keeps its height.
 - A press target is at least 44 px in each direction.
 - A lesson with an exam, homework or something to bring takes that colour as a whole key on the day the page is about, and a dot on the other days. The lesson being taught now is `--main`; finished lessons stay pressed down.
 
 ## Navigation and sheets
 
 - Phone: a floating bar. Only the current tab is a key and shows its name; the others are icons. The key slides to the tab that was chosen.
-- Computer, from 900 px: the same five tabs in a column on the left.
+- Computer, from 900 px: the same five tabs in a column on the left, and for an administrator the two administration pages.
 - Every pop-up card stands in the exact middle of the screen, both ways, and in the middle of what is left above the keyboard. It has a round close key at its top left and leaves by a tap outside it. A yes-or-no question has only its two keys.
 - Adding an item starts from tapping a lesson. There is no "+" on the timetable.
 
@@ -80,10 +83,20 @@ Everything that can be pressed is the same key: a face with a 5 px edge below it
 | 簡報 | 要交什麼？ | file or link, assigned reports, own uploads |
 | 點歌 | the song playing, with the vote to skip | a search field, then queue, history and ranking |
 | 我的 | the person's name and seat | the next duty as a full date (2026.12.28), then the ranking |
-| 班級電腦 | 今天要報告的 | the reports, each with a key to open it |
-| 大螢幕點歌 | the video, a QR code, and three songs under 接下來 or 播過的 | play, next, title, volume, clock, more |
+| 班級電腦 | who is next, with keys to open and to mark as done | the report to show, a search field, and the list with a box to tick |
+| 簡報管理 | 報告都在這裡, or the name of the open report | the reports and the space used; inside a report, what was handed in |
+| 點歌管理 | 歌要怎麼放？ | the queue, then the rules, blocked words and blocked people |
+| 管理 | a question for each tab | 推播, 值日, 成員 and 副帳號 |
+| 大螢幕點歌 | no sky while a song plays; 掃一下，點首歌 when nothing does | the video, the queue or what was played, a QR code, one row of keys |
 
-The big screen fits one screen without scrolling, and its text can be read from the back of a classroom. The video keeps YouTube's 16:9 and takes all the room the side column (220 to 320 px) and the controls leave: 992 × 558 on a 1280 × 720 screen, 1564 × 880 on 1920 × 1080. Tapping a queued song offers 插播, 上移, 下移 and 移除. Tapping a song under 播過的 puts it back in the queue.
+The big screen fits one screen without scrolling from 900 px, and its text can be read from the back of a classroom. The video keeps YouTube's 16:9 and takes all the room that the side column (280 to 380 px) and the row of keys leave. Someone who may control it taps a waiting song for 現在播, 拿掉, 往前 and 往後. The + beside a song under 播過 puts it back in the queue.
+
+## Lists and settings
+
+- A list is rows with a 2 px line between them, on the ground itself, without a box around it. A row that opens something ends in an arrow.
+- A row shows a name and at most one more line. The rest is in the card that the row opens.
+- A setting is one row: its name on the left, its control on the right. The name keeps its width and the control gives way.
+- Anything to fill in stands in a card, with one `--main` key at the end. A field says what goes in it in a few words, never in a sentence.
 
 ## Focus
 

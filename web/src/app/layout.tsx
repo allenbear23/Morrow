@@ -2,7 +2,6 @@ import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 import { ContributionCelebration } from '../components/ContributionCelebration';
 import { Sheets, UndoBar } from '../components/Overlays';
-import { RedesignIntro } from '../components/RedesignIntro';
 import { AppFrame } from '../components/AppFrame';
 import { AppProvider } from '../lib/store';
 import '../styles/foundation.css';
@@ -11,7 +10,6 @@ import '../styles/app.css';
 import '../styles/week-motion.css';
 import '../styles/chrome-motion.css';
 import '../styles/celebration.css';
-import '../styles/redesign-intro.css';
 import '../styles/scene.css';
 
 export const metadata: Metadata = {
@@ -31,7 +29,10 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
-  themeColor: '#f6f1ea',
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#ffdcc2' },
+    { media: '(prefers-color-scheme: dark)', color: '#33345c' },
+  ],
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
@@ -45,8 +46,6 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           type="font/woff2"
           crossOrigin="anonymous"
         />
-        <script src="/theme-boot.js" />
-        <script src="/redesign-intro-boot.js" />
       </head>
       <body className="tool">
         <div className="ambient-backdrop" aria-hidden="true" />
@@ -56,7 +55,6 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <ContributionCelebration />
           <Sheets />
         </AppProvider>
-        <RedesignIntro />
       </body>
     </html>
   );

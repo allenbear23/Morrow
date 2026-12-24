@@ -7,6 +7,9 @@ let hasRisen = false;
 
 const MIDDLE_DAY = 3;
 
+/** More letters than this do not fit on one line of a phone, so they are set smaller. */
+const LONG_SAY = 11;
+
 type Props = {
   title: string;
   /** The one sentence this page says. */
@@ -17,12 +20,12 @@ type Props = {
   right?: ReactNode;
   /** The sky of lessons is blue, the sky after school peach. */
   sky?: 'lessons' | 'after';
-  /** The weekday column Mo stands above; the middle when there is none, and null while it is not known yet. */
+  /** The weekday column Mo stands above; the middle of the screen when there is none, and null while it is not known yet. */
   day?: number | null;
 };
 
 /** The top of a page: a sky that says one thing, and Mo on the horizon. */
-export function Scene({ title, say, below, left, right, sky = 'after', day = MIDDLE_DAY }: Props) {
+export function Scene({ title, say, below, left, right, sky = 'after', day }: Props) {
   const rising = useRef(!hasRisen);
   const placed = day !== null;
   useEffect(() => {
@@ -36,13 +39,16 @@ export function Scene({ title, say, below, left, right, sky = 'after', day = MID
         <h1>{title}</h1>
         <span>{right}</span>
       </div>
-      <div className="scene-say" role="status">
+      <div className={`scene-say${typeof say === 'string' && say.length > LONG_SAY ? ' is-long' : ''}`} role="status">
         <p>{say}</p>
         {below}
       </div>
       <div className="scene-horizon" aria-hidden="true">
         {placed && (
-          <div className="scene-mo-track" style={{ '--mo-day': day - MIDDLE_DAY } as CSSProperties}>
+          <div
+            className={`scene-mo-track${day === undefined ? ' is-centred' : ''}`}
+            style={{ '--mo-day': (day ?? MIDDLE_DAY) - MIDDLE_DAY } as CSSProperties}
+          >
             <Mo rising={rising.current} />
           </div>
         )}
@@ -51,7 +57,8 @@ export function Scene({ title, say, below, left, right, sky = 'after', day = MID
   );
 }
 
-function Mo({ rising }: { rising: boolean }) {
+/** The sun itself, which also stands where there is no sky. */
+export function Mo({ rising = false }: { rising?: boolean }) {
   return (
     <svg className={`scene-mo${rising ? ' is-rising' : ''}`} viewBox="80 238 840 494">
       <path className="mo-sun" d="M218 732C218 562 352 442 506 442C664 442 792 562 792 732Z" />

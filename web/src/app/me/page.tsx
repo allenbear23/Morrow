@@ -3,32 +3,28 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useConfirm } from '../../components/Confirm';
 import { InlineError } from '../../components/Controls';
-import { Icon, type AnyIconName } from '../../components/Icon';
+import { Icon } from '../../components/Icon';
 import { Leaderboard } from '../../components/Leaderboard';
-import { PageHead } from '../../components/PageHead';
+import { Scene } from '../../components/Scene';
+import { SeatSheet } from '../../components/SeatSheet';
 import { Sheet } from '../../components/Sheet';
-import { isInLine, loadLiff, loginWithAdminKey, logout, publicConfig, saveSeat, shareInLine, type User } from '../../lib/auth';
+import { useNextDuty } from '../../lib/useDuties';
+import { isInLine, loadLiff, loginWithAdminKey, logout, publicConfig, shareInLine, type User } from '../../lib/auth';
 import { useApp } from '../../lib/store';
-import { useTheme, type ThemePreference } from '../../lib/theme';
 import { loadTurnstileSdk, turnstileSdkFailureMessage } from '../../lib/turnstile';
-
-const SEAT_MIN = 1;
-const SEAT_MAX = 99;
-
-const THEME_OPTIONS: { value: ThemePreference; label: string; icon: AnyIconName }[] = [
-  { value: 'system', label: '跟隨系統', icon: 'monitor' },
-  { value: 'light', label: '淺色', icon: 'sun' },
-  { value: 'dark', label: '深色', icon: 'moon' },
-];
 
 export default function MePage() {
   const app = useApp();
   const router = useRouter();
-  const { theme, setTheme } = useTheme();
+  const user = app.user;
+  const nextDuty = useNextDuty(user?.userId ?? null, user?.seatNumber ?? null);
+  const { confirm, sheet } = useConfirm();
   const [canShare, setCanShare] = useState(false);
   const [version, setVersion] = useState('');
-  const [adminKeyOpen, setAdminKeyOpen] = useState(false);
+  const [panel, setPanel] = useState<'seat' | 'admin-key' | null>(null);
+  const close = () => setPanel(null);
 
   useEffect(() => {
     publicConfig().then((c) => setVersion(c.appVersion ?? '2.0.0')).catch(() => null);
@@ -36,251 +32,96 @@ export default function MePage() {
   }, []);
 
   const signOut = async () => {
+    if (!(await confirm('要登出嗎？', '課表和事項要登入才看得到。', '登出', true))) return;
     await logout();
     app.setUser(null, false);
   };
 
   return (
-    <main>
-      <PageHead title="我的" say={app.user ? app.user.displayName : '還沒登入'} />
-      <div className="page-body">
-        {app.user ? (
-          <Profile user={app.user} isAdmin={app.isAdmin} />
-        ) : (
-          <section className="profile glass">
-            <span className="avatar" aria-hidden="true">
-              <Icon name="user" />
-            </span>
-            <div className="profile-main">
-              <p className="profile-name">{'還沒登入'}</p>
-              <p className="row-sub">{'登入後可以新增事項、勾完成，登記的事項也會算進班級排行榜。'}</p>
-            </div>
-            <button type="button" className="button primary wide" onClick={app.login}>
-              {'用 LINE 登入'}
+    <main className="page">
+      <Scene
+        title="我的"
+        say={user ? user.displayName : app.sessionReady ? '你是誰？' : ''}
+        right={
+          user && (
+            <button type="button" className="key is-square is-sky" aria-label="登出" onClick={() => void signOut()}>
+              <Icon name="logout" />
             </button>
-          </section>
+          )
+        }
+        below={
+          user && (
+            <button type="button" className="key is-small is-sky" onClick={() => setPanel('seat')}>
+              {user.seatNumber ? `${user.seatNumber} 號` : '設定座號'}
+              <Icon name="chevronRight" />
+            </button>
+          )
+        }
+      />
+      <div className="ground is-narrow is-stack">
+        {!user && app.sessionReady && (
+          <button type="button" className="key is-line is-big" onClick={app.login}>
+            {'用 LINE 登入'}
+          </button>
         )}
+        {nextDuty && (
+          <p className="fact">
+            <span>{'下次值日'}</span>
+            <strong>{nextDuty.replaceAll('-', '.')}</strong>
+          </p>
+        )}
+        {user && <Leaderboard me={user.userId} />}
 
-        <section className="section" aria-labelledby="appearance-title">
-          <h2 id="appearance-title" className="section-title">
-            {'外觀設定'}
-          </h2>
-          <div className="segmented" role="radiogroup" aria-label="深淺模式">
-            {THEME_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                role="radio"
-                aria-checked={theme === opt.value}
-                onClick={() => setTheme(opt.value)}
-              >
-                <Icon name={opt.icon} />
-                <span>{opt.label}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-
-        {app.user ? (
-          <Leaderboard me={app.user.userId} />
-        ) : app.sessionReady ? (
-          <section className="section" aria-labelledby="board-title">
-            <h2 id="board-title" className="section-title">
-              {'班級貢獻排行榜'}
-            </h2>
-            <div className="signin-gate glass">
-              <p className="hint">{'登入後才能查看班級貢獻排行榜。'}</p>
-              <button type="button" className="button primary" onClick={app.login}>
-                {'用 LINE 登入'}
-              </button>
-            </div>
-          </section>
-        ) : null}
-
-        <section className="section" aria-label="更多功能">
-          <ul className="rows glass">
-            <li>
-              <Link className="row" href="/guide/">
-                <Icon name="book" />
-                <span className="row-main">
-                  <span className="row-title">{'使用教學'}</span>
-                  <span className="row-sub">{'課表操作、Mo 助理與 LINE 指令說明'}</span>
-                </span>
+        <nav className="key-list" aria-label="更多">
+          <Link className="key is-big is-row" href="/guide/">
+            {'使用教學'}
+            <Icon name="chevronRight" />
+          </Link>
+          {canShare && (
+            <button type="button" className="key is-big is-row" onClick={() => void shareInLine().catch(() => null)}>
+              {'分享給同學'}
+              <Icon name="share" />
+            </button>
+          )}
+          {app.isAdmin && (
+            <>
+              <Link className="key is-big is-row" href="/slides/admin/">
+                {'簡報管理'}
                 <Icon name="chevronRight" />
               </Link>
-            </li>
-            {canShare && (
-              <li>
-                <button type="button" className="row" onClick={() => void shareInLine().catch(() => null)}>
-                  <Icon name="share" />
-                  <span className="row-main">
-                    <span className="row-title">{'分享給同學'}</span>
-                  </span>
-                  <Icon name="chevronRight" />
-                </button>
-              </li>
-            )}
-            {app.isAdmin ? (
-              <>
-                <li>
-                  <Link className="row" href="/slides/admin/">
-                    <Icon name="monitor" />
-                    <span className="row-main">
-                      <span className="row-title">{'班級簡報管理台'}</span>
-                      <span className="row-sub">{'設定各次報告場次，並在班級電腦管理與下載簡報'}</span>
-                    </span>
-                    <Icon name="chevronRight" />
-                  </Link>
-                </li>
-                <li>
-                  <Link className="row" href="/admin/">
-                    <Icon name="settings" />
-                    <span className="row-main">
-                      <span className="row-title">{'管理後台'}</span>
-                      <span className="row-sub">{'推播與課表、值日提醒、成員管理、副帳號'}</span>
-                    </span>
-                    <Icon name="chevronRight" />
-                  </Link>
-                </li>
-              </>
-            ) : (
-              <li>
-                <button type="button" className="row" onClick={() => setAdminKeyOpen(true)}>
-                  <Icon name="key" />
-                  <span className="row-main">
-                    <span className="row-title">{'管理員金鑰登入'}</span>
-                  </span>
-                  <Icon name="chevronRight" />
-                </button>
-              </li>
-            )}
-            {app.user && (
-              <li>
-                <button type="button" className="row danger" onClick={() => void signOut()}>
-                  <Icon name="logout" />
-                  <span className="row-main">
-                    <span className="row-title">{'登出'}</span>
-                  </span>
-                </button>
-              </li>
-            )}
-          </ul>
-        </section>
-
-        <footer className="page-foot">
-          <Link href="/privacy/">{'隱私權政策'}</Link>
-          <span aria-hidden="true">{'・'}</span>
-          <Link href="/terms/">{'服務條款'}</Link>
-          {version && (
-            <>
-              <span aria-hidden="true">{'・'}</span>
-              <span>{`版本 ${version}`}</span>
+              <Link className="key is-big is-row" href="/admin/">
+                {'管理'}
+                <Icon name="chevronRight" />
+              </Link>
             </>
           )}
+        </nav>
+
+        <footer className="page-links">
+          <Link href="/privacy/">{'隱私權政策'}</Link>
+          <Link href="/terms/">{'服務條款'}</Link>
+          {!app.isAdmin && (
+            <button type="button" onClick={() => setPanel('admin-key')}>
+              {'管理員登入'}
+            </button>
+          )}
+          {version && <span>{version}</span>}
         </footer>
       </div>
 
-      {adminKeyOpen && (
+      {panel === 'seat' && user && <SeatSheet user={user} onClose={close} />}
+      {panel === 'admin-key' && (
         <AdminKeySheet
-          onClose={() => setAdminKeyOpen(false)}
+          onClose={close}
           onSuccess={(adminUser) => {
             app.setUser(adminUser, true);
-            setAdminKeyOpen(false);
+            close();
             router.push('/admin/');
           }}
         />
       )}
+      {sheet}
     </main>
-  );
-}
-
-function Profile({ user, isAdmin }: { user: User; isAdmin: boolean }) {
-  const app = useApp();
-  const [editing, setEditing] = useState(false);
-  const [seat, setSeat] = useState(user.seatNumber ? String(user.seatNumber) : '');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const value = seat.trim() === '' ? null : Number(seat);
-  const valid = value === null || (Number.isInteger(value) && value >= SEAT_MIN && value <= SEAT_MAX);
-
-  const save = async () => {
-    if (!valid) return;
-    setBusy(true);
-    setError('');
-    try {
-      const next = await saveSeat(user, value);
-      app.setUser(next, isAdmin);
-      setEditing(false);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <section className="profile glass">
-      {user.pictureUrl ? (
-        <img className="avatar" src={user.pictureUrl} alt="" referrerPolicy="no-referrer" />
-      ) : (
-        <span className="avatar" aria-hidden="true">
-          {user.displayName.slice(0, 1)}
-        </span>
-      )}
-      <div className="profile-main">
-        <p className="profile-name">
-          <span>{user.displayName}</span>
-          {isAdmin && <span className="badge">{'管理員'}</span>}
-        </p>
-        {!editing && (
-          <p className="row-sub">
-            <span>{user.seatNumber ? `${user.seatNumber} 號` : '還沒設定座號'}</span>
-            <button type="button" className="link-button" onClick={() => setEditing(true)}>
-              {user.seatNumber ? '修改' : '設定'}
-            </button>
-          </p>
-        )}
-      </div>
-      {editing && (
-        <form
-          className="seat-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void save();
-          }}
-        >
-          <label className="field">
-            <span className="field-label">{`座號（${SEAT_MIN}–${SEAT_MAX}）`}</span>
-            <input
-              className="input"
-              inputMode="numeric"
-              pattern="[0-9]*"
-              value={seat}
-              onChange={(e) => setSeat(e.target.value.replace(/\D/g, ''))}
-              autoFocus
-              aria-invalid={!valid}
-            />
-          </label>
-          {!valid && <p className="hint">{`座號要是 ${SEAT_MIN} 到 ${SEAT_MAX} 之間的數字。`}</p>}
-          <div className="button-row">
-            <button
-              type="button"
-              className="button"
-              onClick={() => {
-                setEditing(false);
-                setSeat(user.seatNumber ? String(user.seatNumber) : '');
-              }}
-            >
-              {'取消'}
-            </button>
-            <button type="submit" className="button primary" disabled={!valid || busy}>
-              {busy ? '儲存中…' : '儲存'}
-            </button>
-          </div>
-          {error && <InlineError message={error} />}
-        </form>
-      )}
-    </section>
   );
 }
 
@@ -310,7 +151,7 @@ function AdminKeySheet({ onClose, onSuccess }: { onClose: () => void; onSuccess:
   };
 
   return (
-    <Sheet title="管理員金鑰登入" onClose={onClose}>
+    <Sheet title="管理員登入" onClose={onClose}>
       <form
         className="add"
         onSubmit={(e) => {
@@ -343,7 +184,7 @@ function AdminKeySheet({ onClose, onSuccess }: { onClose: () => void; onSuccess:
         {turnstile.hint && <InlineError message={turnstile.hint} onRetry={turnstile.retry} />}
         <button
           type="submit"
-          className="button primary wide"
+          className="key is-main is-big"
           disabled={!key.trim() || busy || (Boolean(turnstile.siteKey) && !turnstile.token)}
         >
           {busy ? '登入中…' : '登入'}

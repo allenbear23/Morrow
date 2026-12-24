@@ -10,15 +10,12 @@
   --chrome-route-duration: 190ms;
   --chrome-route-touch-duration: 150ms;
 
-  /* Sheet: iOS drawer on mobile, scale/fade dialog on desktop. */
-  --chrome-sheet-present-duration: 440ms;
+  /* Sheet: a card in the middle that grows in and shrinks out. */
+  --chrome-sheet-present-duration: 240ms;
   --chrome-sheet-dismiss-duration: 200ms;
-  --chrome-sheet-dialog-present-duration: 240ms;
-  --chrome-sheet-dialog-dismiss-duration: 200ms;
   --chrome-sheet-backdrop-in-duration: 220ms;
   --chrome-sheet-backdrop-out-duration: 180ms;
 
-  --chrome-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --chrome-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -55,9 +52,7 @@
 
 /* ---------- Press feedback ---------- */
 
-.button,
 .icon-button,
-.pill-link,
 .link-button {
   touch-action: manipulation;
   transition:
@@ -66,142 +61,31 @@
     color var(--duration-hover) var(--ease-out-quart);
 }
 
-.button:active:not(:disabled),
 .icon-button:active:not(:disabled),
-.pill-link:active,
 .link-button:active {
   transition-duration: var(--chrome-press-in-duration);
   transition-timing-function: var(--ease-out-quart);
 }
-
-.button:active:not(:disabled) { transform: scale(0.97); }
 .icon-button:active:not(:disabled) { transform: scale(0.94); }
-.pill-link:active { transform: scale(0.96); }
 .link-button:active { transform: scale(0.97); }
-
-.row {
-  touch-action: manipulation;
-}
-.row:active {
-  background: var(--fill-hover);
-  transition-duration: var(--chrome-press-in-duration);
-}
-
-/* ---------- Tab bar ---------- */
 
 /* ---------- Sheet ---------- */
 
-/* Drag-linked scrim: the backdrop dim follows --sheet-scrim (1 -> floor). */
-@property --sheet-scrim {
-  syntax: '<number>';
-  inherits: true;
-  initial-value: 1;
-}
-
-.sheet {
-  --sheet-scrim: 1;
-  --sheet-dismiss-duration: 200ms;
-  --sheet-dismiss-ease: var(--chrome-ease-drawer);
-  transition: --sheet-scrim 220ms var(--ease-out-quart);
-  overscroll-behavior: contain;
-}
-
-.sheet[open] {
-  animation: sheet-in-chrome var(--chrome-sheet-present-duration) var(--chrome-ease-drawer) both;
-}
-
-@media (min-width: 900px) {
-  .sheet[open] {
-    animation: sheet-in-dialog-chrome var(--chrome-sheet-dialog-present-duration) var(--chrome-ease-out) both;
-  }
-}
-
-/* Once settled (or after a drag) the entrance animation is removed so an inline
-   drag transform is never outranked by the fill-mode animation. */
-.sheet.is-settled,
-.sheet.has-dragged {
-  animation: none;
-}
-
-.sheet.is-dragging {
-  animation: none !important;
-  transition: none;
-  will-change: transform;
-  -webkit-user-select: none;
-  user-select: none;
-}
-
-.sheet.is-dragging.is-dismissing {
-  transition: transform var(--sheet-dismiss-duration) var(--sheet-dismiss-ease);
-}
-
+.sheet { overscroll-behavior: contain; }
+.sheet[open] { animation: sheet-in-chrome var(--chrome-sheet-present-duration) var(--chrome-ease-out) both; }
 .sheet.is-closing {
-  animation: sheet-out-chrome var(--chrome-sheet-dismiss-duration) var(--chrome-ease-drawer) both;
+  animation: sheet-out-chrome var(--chrome-sheet-dismiss-duration) var(--chrome-ease-out) both;
   /* Keep the closing dialog swallowing taps until it has fully unmounted. */
   pointer-events: auto;
 }
-
-@media (min-width: 900px) {
-  .sheet.is-closing {
-    animation: sheet-out-dialog-chrome var(--chrome-sheet-dialog-dismiss-duration) var(--chrome-ease-out) both;
-  }
-}
-
-/* A drag-dismiss keeps the live inline transform and finishes with its own
-   velocity-scaled transition; the closing keyframes would snap it back to 0
-   first, so they must not run for this path. */
-.sheet.is-dismissing {
-  animation: none !important;
-}
-
-/* Backdrop: its alpha follows --sheet-scrim (1 -> floor) while dragging. */
-.sheet::backdrop {
-  background: color-mix(in srgb, var(--backdrop) calc(var(--sheet-scrim, 1) * 100%), transparent);
-}
-.sheet[open]::backdrop {
-  animation: sheet-backdrop-in var(--chrome-sheet-backdrop-in-duration) var(--ease-out-quart) both;
-}
-.sheet.is-closing::backdrop {
-  animation: sheet-backdrop-out var(--chrome-sheet-backdrop-out-duration) var(--ease-out-quart) both;
-}
-
-/* Moving backdrop-filter layers flicker in iOS Safari; swap to a solid material
-   while the sheet is being dragged, springing back, or dismissing. */
-.sheet.is-dragging,
-.sheet.is-returning,
-.sheet.is-closing {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  background: var(--bg-raised);
-}
-
-/* Only the grip/header opt out of touch scrolling; the body keeps pan-y so its
-   own content scrolls and JS decides when a top-of-scroll pull becomes a drag. */
-.sheet-grip,
-.sheet-head {
-  touch-action: none;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .sheet-grip,
-  .sheet-head { cursor: grab; }
-  .sheet.is-dragging .sheet-grip,
-  .sheet.is-dragging .sheet-head { cursor: grabbing; }
-}
+.sheet[open]::backdrop { animation: sheet-backdrop-in var(--chrome-sheet-backdrop-in-duration) var(--ease-out-quart) both; }
+.sheet.is-closing::backdrop { animation: sheet-backdrop-out var(--chrome-sheet-backdrop-out-duration) var(--ease-out-quart) both; }
 
 @keyframes sheet-in-chrome {
-  from { transform: translateY(100%); }
-  to { transform: translateY(0); }
-}
-@keyframes sheet-out-chrome {
-  from { transform: translateY(0); }
-  to { transform: translateY(100%); }
-}
-@keyframes sheet-in-dialog-chrome {
   from { opacity: 0; transform: scale(0.96); }
   to { opacity: 1; transform: scale(1); }
 }
-@keyframes sheet-out-dialog-chrome {
+@keyframes sheet-out-chrome {
   from { opacity: 1; transform: scale(1); }
   to { opacity: 0; transform: scale(0.97); }
 }
@@ -282,15 +166,11 @@
   }
 
   /* Subtle non-motion press/selection feedback with transforms removed. */
-  .button:active:not(:disabled),
-.icon-button:active:not(:disabled),
-.pill-link:active,
+  .icon-button:active:not(:disabled),
 .link-button:active {
     transform: none !important;
   }
-  .button:active:not(:disabled),
-.icon-button:active:not(:disabled),
-.pill-link:active,
+  .icon-button:active:not(:disabled),
 .link-button:active {
     filter: brightness(0.96);
   }

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useApp } from '../lib/store';
 import { Icon, type AnyIconName } from './Icon';
-import { MoFace } from './MoFace';
+import { Mo } from './Scene';
 import { isTabCurrent } from './TabBar';
 
 const NAV_ITEMS: { href: string; label: string; icon: AnyIconName }[] = [
@@ -22,7 +22,7 @@ export function Sidebar() {
   return (
     <aside className="sidebar glass" aria-label="側邊導覽">
       <div className="sidebar-brand">
-        <MoFace size={36} />
+        <Mo />
         <div>
           <p className="sidebar-brand-title">Morrow</p>
           <p className="sidebar-brand-sub">{'高二 10 班課表'}</p>
@@ -79,7 +79,7 @@ export function Sidebar() {
             </span>
           </Link>
         ) : (
-          <button type="button" className="button primary wide" onClick={app.login}>
+          <button type="button" className="key is-main" onClick={app.login}>
             {'用 LINE 登入'}
           </button>
         )}

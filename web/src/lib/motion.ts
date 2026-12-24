@@ -1,10 +1,10 @@
 /**
- * Sheet exit timings, mirrored by chrome-motion.css and lib/sheetMotion.ts.
+ * Sheet exit timings, mirrored by chrome-motion.css.
  * The modal stays mounted for the CSS exit animation plus a frame of buffer.
  */
 export const SHEET_EXIT_MS = 220;
 
-/** Under reduced motion the sheet cross-fades for 120ms instead of sliding. */
+/** Under reduced motion the sheet cross-fades for 120ms instead of scaling. */
 export const SHEET_REDUCED_FADE_OUT_MS = 120;
 export const SHEET_REDUCED_EXIT_MS = SHEET_REDUCED_FADE_OUT_MS + 20;
 
@@ -25,7 +25,7 @@ export function prefersReducedMotion(): boolean {
 }
 
 /**
- * How long the dialog stays mounted after a close request: the slide-out
+ * How long the dialog stays mounted after a close request: the card's exit
  * duration normally, or the shorter opacity cross-fade used when reduced
  * motion is on (the fade must still be allowed to play before unmount).
  */

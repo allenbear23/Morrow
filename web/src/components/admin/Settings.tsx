@@ -13,9 +13,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../lib/api';
 import { categoryOf, cleanText } from '../../lib/items';
 import { Note, useConfirm } from '../Confirm';
+import { InlineError } from '../Controls';
+import { Facts, Group, SetRow, Switch } from '../Group';
 import { Icon } from '../Icon';
-import { Chip } from '../Mark';
-import { Panel } from './Panel';
+import { ListSkeleton } from '../Skeleton';
 
 const COUNTIES = [
   '臺北市', '新北市', '基隆市', '桃園市', '新竹市', '新竹縣', '苗栗縣', '臺中市',
@@ -74,7 +75,7 @@ export function SettingsTab() {
       if (form.line_group_id) {
         await api('/api/groups/select', { method: 'POST', body: { groupId: form.line_group_id } }).catch(() => null);
       }
-      setNote({ ok: true, text: '推播與課表設定已儲存。' });
+      setNote({ ok: true, text: '存好了。' });
     } catch (e) {
       setNote({ ok: false, text: `沒有儲存：${(e as Error).message}` });
     } finally {
@@ -84,81 +85,51 @@ export function SettingsTab() {
 
   return (
     <>
-      <Quota metaFlags={metaFlags} />
-
-      <Panel title="每日課表推播與天氣設定">
+      <Group title="每天的提醒">
         {!form ? (
-          <p className="hint">{'載入中…'}</p>
+          note ? <Note note={note} /> : <ListSkeleton rows={4} />
         ) : (
           <form
-            className="admin-form"
             onSubmit={(e) => {
               e.preventDefault();
               void save();
             }}
           >
-            <label className="field">
-              <span className="field-label">{'推播目標 LINE 群組'}</span>
+            <SetRow name="自動發">
+              <Switch on={form.is_active} onChange={(on) => setForm({ ...form, is_active: on })} />
+            </SetRow>
+            <SetRow name="幾點">
+              <input
+                className="input"
+                type="time"
+                value={form.remind_time}
+                onChange={(e) => setForm({ ...form, remind_time: e.target.value })}
+                required
+              />
+            </SetRow>
+            <SetRow name="發到">
               <select
                 className="input"
                 value={form.line_group_id}
                 onChange={(e) => setForm({ ...form, line_group_id: e.target.value })}
               >
-                <option value="">{'請選擇群組'}</option>
+                <option value="">{'選群組'}</option>
                 {groups.map((g) => (
                   <option key={g.group_id} value={g.group_id}>
                     {g.group_name || g.group_id}
                   </option>
                 ))}
               </select>
-              <span className="hint">
-                {'LINE 登入只允許此群組的成員；未選擇群組時，所有非管理員的 LINE 登入都會被拒絕。群組成員需先在群組內傳過訊息，或通過 LINE 成員驗證。'}
-              </span>
-            </label>
-
-            <div className="field-pair">
-              <label className="field">
-                <span className="field-label">{'每日提醒時間'}</span>
-                <input
-                  className="input"
-                  type="time"
-                  value={form.remind_time}
-                  onChange={(e) => setForm({ ...form, remind_time: e.target.value })}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span className="field-label">{'自動推播狀態'}</span>
-                <select
-                  className="input"
-                  value={form.is_active ? '1' : '0'}
-                  onChange={(e) => setForm({ ...form, is_active: e.target.value === '1' })}
-                >
-                  <option value="1">{'開啟'}</option>
-                  <option value="0">{'暫停'}</option>
-                </select>
-              </label>
-            </div>
-
-            <div className="field-pair">
-              <label className="field">
-                <span className="field-label">{'附帶隔天天氣'}</span>
-                <select
-                  className="input"
-                  value={form.weather_enabled ? '1' : '0'}
-                  onChange={(e) => setForm({ ...form, weather_enabled: e.target.value === '1' })}
-                >
-                  <option value="1">{'附上'}</option>
-                  <option value="0">{'不附'}</option>
-                </select>
-              </label>
-              <label className="field">
-                <span className="field-label">{'天氣縣市'}</span>
+            </SetRow>
+            <SetRow name="附上天氣">
+              <Switch on={form.weather_enabled} onChange={(on) => setForm({ ...form, weather_enabled: on })} />
+            </SetRow>
+            {form.weather_enabled && (
+              <SetRow name="哪裡的天氣">
                 <select
                   className="input"
                   value={form.weather_location}
                   onChange={(e) => setForm({ ...form, weather_location: e.target.value })}
-                  disabled={!form.weather_enabled}
                 >
                   {COUNTIES.map((c) => (
                     <option key={c} value={c}>
@@ -166,18 +137,23 @@ export function SettingsTab() {
                     </option>
                   ))}
                 </select>
-              </label>
-            </div>
-
-            <button type="submit" className="button primary wide" disabled={busy}>
-              {busy ? '儲存中…' : '儲存推播設定'}
+              </SetRow>
+            )}
+            <p className="answer">
+              {form.line_group_id
+                ? '只有這個群組的人能登入 Morrow。'
+                : '還沒選群組，現在除了管理員，誰都不能用 LINE 登入。'}
+            </p>
+            <button type="submit" className="key is-main is-big" disabled={busy}>
+              {busy ? '儲存中…' : '存好'}
             </button>
             <Note note={note} />
           </form>
         )}
-      </Panel>
+      </Group>
 
       <TomorrowPreview targetGroupId={form?.line_group_id || undefined} />
+      <Quota metaFlags={metaFlags} />
     </>
   );
 }
@@ -196,45 +172,32 @@ function Quota({ metaFlags }: { metaFlags: { hasLine: boolean; hasGemini: boolea
   const used = quota?.totalUsage ?? 0;
   const remaining = quota?.remaining ?? (limit !== null ? Math.max(0, limit - used) : null);
   const pct = limit ? Math.min(100, Math.round((used / limit) * 100)) : 0;
-  const limitSuffix = limit !== null ? ` / ${limit}` : '';
-  const usageLabel = `官方已用 ${used}${limitSuffix} 則・系統推播 ${quota?.localMonthlyPushes ?? 0} 次`;
 
   return (
-    <Panel
-      title="本月 LINE 訊息額度與服務狀態"
-      actions={
-        metaFlags && (
-          <span className={`badge ${metaFlags.hasLine && metaFlags.hasGemini ? 'tone-ok' : 'tone-warn'}`}>
-            {metaFlags.hasLine && metaFlags.hasGemini ? 'LINE + AI 已就緒' : '部分金鑰未設'}
-          </span>
-        )
-      }
-    >
+    <Group title="這個月的 LINE 額度">
+      {metaFlags && !metaFlags.hasLine && <InlineError message="LINE 的金鑰還沒設定。" />}
+      {metaFlags && !metaFlags.hasGemini && <InlineError message="Gemini 的金鑰還沒設定，Mo 不會回答。" />}
       {failed ? (
-        <p className="hint">{'目前查不到 LINE 額度。'}</p>
+        <InlineError message="現在查不到額度。" />
       ) : !quota ? (
-        <p className="hint">{'載入中…'}</p>
+        <ListSkeleton rows={1} />
       ) : (
-        <div className="quota">
-          <p className="quota-figure">
-            <strong>{limit === null ? '無上限' : `剩 ${remaining ?? 0} 則`}</strong>
-            <span className="hint">{usageLabel}</span>
-          </p>
+        <div className="edit">
           {limit !== null && (
-            <div
-              className="meter"
-              role="meter"
-              aria-valuemin={0}
-              aria-valuemax={limit}
-              aria-valuenow={used}
-              aria-label="已用額度"
-            >
-              <span style={{ width: `${pct}%` }} />
+            <div className="board-meter is-whole" role="meter" aria-valuemin={0} aria-valuemax={limit} aria-valuenow={used} aria-label="用掉的額度">
+              <i style={{ transform: `scaleX(${pct / 100})` }} />
             </div>
           )}
+          <Facts
+            rows={[
+              ['還剩', limit === null ? '沒有上限' : `${remaining ?? 0} 則`],
+              ['用了', limit === null ? `${used} 則` : `${used} / ${limit} 則`],
+              ['Morrow 發的', `${quota.localMonthlyPushes ?? 0} 次`],
+            ]}
+          />
         </div>
       )}
-    </Panel>
+    </Group>
   );
 }
 
@@ -258,8 +221,8 @@ function TomorrowPreview({ targetGroupId }: { targetGroupId?: string }) {
   const sendTest = async () => {
     if (
       !(await confirm(
-        '現在發送測試推播？',
-        '會把明天（或下個上課日）的提醒卡片發到設定的 LINE 群組，全班都會收到，也會用掉一則推播額度。',
+        '現在發到群組？',
+        '全班都會收到下一個上課日的提醒，也會用掉額度。',
         '發送'
       ))
     ) {
@@ -280,89 +243,81 @@ function TomorrowPreview({ targetGroupId }: { targetGroupId?: string }) {
     }
   };
 
-  const holidayPart = preview?.isHoliday && preview.holidayName ? `・${preview.holidayName}` : '';
-  const examPart = preview?.exam ? `・${preview.exam.name}` : '';
-  const kickerText = preview ? `第 ${preview.weekNum} 週・${preview.targetDate}${holidayPart}${examPart}` : '';
-
   return (
-    <Panel
-      title="隔日推播預覽"
-      actions={
-        <button type="button" className="icon-button small" onClick={load} aria-label="重新整理預覽">
+    <Group
+      title="下一則會長這樣"
+      tool={
+        <button type="button" className="key is-square" onClick={load} aria-label="重新整理">
           <Icon name="refresh" />
         </button>
       }
     >
-      <div className="segmented" role="tablist" aria-label="預覽格式">
-        <button type="button" role="tab" aria-selected={view === 'card'} onClick={() => setView('card')}>
-          {'Flex 卡片預覽'}
-        </button>
-        <button type="button" role="tab" aria-selected={view === 'text'} onClick={() => setView('text')}>
-          {'純文字內容'}
-        </button>
-      </div>
-
-      {error ? (
-        <p className="inline-error">{error}</p>
-      ) : !preview ? (
-        <p className="hint">{'載入預覽中…'}</p>
-      ) : view === 'text' ? (
-        <pre className="preview-text">{preview.text || '沒有行程內容。'}</pre>
-      ) : (
-        <div className="flex-card">
-          <div className="flex-card-head">
-            <span className="flex-card-kicker">{kickerText}</span>
-            <p className="flex-card-title">{preview.displayDateTitle}</p>
-            {preview.examCountdown && (
-              <span className="hint">
-                {`距離 ${preview.examCountdown.examName} 還有 ${preview.examCountdown.days} 天`}
-              </span>
-            )}
-            {preview.weather && <span className="hint">{preview.weather.singleLineText}</span>}
-          </div>
-          <div className="flex-card-body">
-            {preview.duties.length > 0 && (
-              <div className="flex-card-row">
-                <strong>{'值日提醒'}</strong>
-                {preview.duties.map((d) => {
-                  const line = d.title && d.summaryText.startsWith(`${d.title}：`) ? d.summaryText : `${d.title}：${d.summaryText}`;
-                  return (
-                    <span key={d.reminderId} className="hint">
-                      {line}
-                    </span>
-                  );
-                })}
-              </div>
-            )}
-            {preview.classes.length === 0 ? (
-              <p className="hint">
-                {preview.isHoliday ? `${preview.holidayName ?? '國定假日'}放假。` : '這天沒有排課。'}
-              </p>
-            ) : (
-              preview.classes.map((c) => (
-                <div key={c.period} className="flex-card-row">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                    <strong>{`${c.periodName}・${c.subject}`}</strong>
-                    {c.time && <span className="hint">{c.time}</span>}
-                  </div>
-                  {c.todos.map((t, idx) => (
-                    <div key={idx} className="timeline-item">
-                      <Chip category={categoryOf(t)} />
-                      <span>{cleanText(t.text)}</span>
-                    </div>
-                  ))}
-                </div>
-              ))
-            )}
-          </div>
+      <div className="edit">
+        <div className="segmented" role="tablist" aria-label="看哪一種">
+          <button type="button" role="tab" aria-selected={view === 'card'} onClick={() => setView('card')}>
+            {'卡片'}
+          </button>
+          <button type="button" role="tab" aria-selected={view === 'text'} onClick={() => setView('text')}>
+            {'文字'}
+          </button>
         </div>
-      )}
-
-      <button type="button" className="button wide" disabled={sending} onClick={() => void sendTest()}>
-        {sending ? '發送中…' : '發送測試推播到群組'}
-      </button>
-      <Note note={note} />
+        {error ? (
+          <InlineError message={error} onRetry={load} />
+        ) : !preview ? (
+          <ListSkeleton rows={3} />
+        ) : view === 'text' ? (
+          <div className="answer">
+            <p>{preview.text || '沒有內容。'}</p>
+          </div>
+        ) : (
+          <PreviewCard preview={preview} />
+        )}
+        <button type="button" className="key is-big" disabled={sending} onClick={() => void sendTest()}>
+          {sending ? '發送中…' : '現在發到群組'}
+        </button>
+        <Note note={note} />
+      </div>
       {sheet}
-    </Panel>
+    </Group>
+  );
+}
+
+function PreviewCard({ preview }: { preview: ReminderPreviewResponse['data'] }) {
+  const about = [
+    `第 ${preview.weekNum} 週`,
+    preview.isHoliday && preview.holidayName,
+    preview.exam?.name,
+    preview.examCountdown && `${preview.examCountdown.examName}還有 ${preview.examCountdown.days} 天`,
+  ].filter(Boolean);
+  return (
+    <div className="answer push-card">
+      <strong>{preview.displayDateTitle}</strong>
+      <p>{about.join('，')}</p>
+      {preview.weather && <p>{preview.weather.singleLineText}</p>}
+      {preview.duties.map((d) => (
+        <p key={d.reminderId}>
+          {d.title && d.summaryText.startsWith(`${d.title}：`) ? d.summaryText : `${d.title}：${d.summaryText}`}
+        </p>
+      ))}
+      {preview.classes.length === 0 ? (
+        <p>{preview.isHoliday ? '放假。' : '這天沒有課。'}</p>
+      ) : (
+        <ol>
+          {preview.classes.map((c) => (
+            <li key={c.period}>
+              <span className="push-class">
+                {c.periodName !== c.subject && <span>{c.periodName}</span>}
+                <b>{c.subject}</b>
+              </span>
+              {c.todos.map((t, i) => (
+                <span key={i} className={`tag push-todo cat-${categoryOf(t)}`}>
+                  {cleanText(t.text)}
+                </span>
+              ))}
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
   );
 }

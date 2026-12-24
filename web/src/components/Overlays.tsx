@@ -24,10 +24,10 @@ export function Sheets() {
 
   if (sheet.kind === 'login') {
     return (
-      <Sheet title={sheet.auto ? '用 LINE 登入 Morrow' : '先登入 LINE'} onClose={() => app.openSheet(null)}>
+      <Sheet title="先登入" onClose={() => app.openSheet(null)}>
         <p>{sheet.reason}</p>
         <div className="button-row">
-          <SheetDismissButton>{'稍後再說'}</SheetDismissButton>
+          <SheetDismissButton>{'等一下'}</SheetDismissButton>
           <button type="button" className="key is-line" onClick={app.login}>
             {'用 LINE 登入'}
           </button>
