@@ -23,6 +23,8 @@ export interface WorkerEnv {
   readonly SECONDARY_BOT_TOKEN?: string;
   readonly TRUST_CLOUDFLARE?: string;
   readonly ENVIRONMENT?: string;
+  /** Read only by the test site entry (testSite.ts). */
+  readonly TEST_LOGIN_KEY?: string;
 }
 
 /**
