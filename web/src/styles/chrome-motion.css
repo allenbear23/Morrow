@@ -57,7 +57,6 @@
 
 .button,
 .icon-button,
-.week-return,
 .pill-link,
 .link-button {
   touch-action: manipulation;
@@ -69,7 +68,6 @@
 
 .button:active:not(:disabled),
 .icon-button:active:not(:disabled),
-.week-return:active:not(:disabled),
 .pill-link:active,
 .link-button:active {
   transition-duration: var(--chrome-press-in-duration);
@@ -78,7 +76,6 @@
 
 .button:active:not(:disabled) { transform: scale(0.97); }
 .icon-button:active:not(:disabled) { transform: scale(0.94); }
-.week-return:active:not(:disabled) { transform: scale(0.94); }
 .pill-link:active { transform: scale(0.96); }
 .link-button:active { transform: scale(0.97); }
 
@@ -91,35 +88,6 @@
 }
 
 /* ---------- Tab bar ---------- */
-
-.tab {
-  touch-action: manipulation;
-  transition:
-    transform var(--chrome-press-out-duration) var(--spring-press),
-    background var(--duration-hover) var(--ease-out-quart),
-    color var(--duration-hover) var(--ease-out-quart);
-}
-
-/* :active is unreliable on iOS links; TabBar drives .is-pressed from pointer events. */
-.tab.is-pressed {
-  transform: scale(0.94);
-  transition-duration: var(--chrome-press-in-duration);
-  transition-timing-function: var(--ease-out-quart);
-}
-
-.tab.is-popping .icon {
-  animation: tab-icon-pop 240ms var(--spring-press);
-}
-
-@keyframes tab-icon-pop {
-  from { transform: scale(0.9); }
-  to { transform: scale(1); }
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .tab:hover { background: var(--fill-hover); }
-  .tab[aria-current="page"]:hover { background: var(--glass-selected); }
-}
 
 /* ---------- Sheet ---------- */
 
@@ -315,24 +283,15 @@
 
   /* Subtle non-motion press/selection feedback with transforms removed. */
   .button:active:not(:disabled),
-  .icon-button:active:not(:disabled),
-  .week-return:active:not(:disabled),
-  .pill-link:active,
-  .link-button:active,
-  .tab.is-pressed {
+.icon-button:active:not(:disabled),
+.pill-link:active,
+.link-button:active {
     transform: none !important;
   }
   .button:active:not(:disabled),
-  .icon-button:active:not(:disabled),
-  .week-return:active:not(:disabled),
-  .pill-link:active,
-  .link-button:active {
+.icon-button:active:not(:disabled),
+.pill-link:active,
+.link-button:active {
     filter: brightness(0.96);
-  }
-  .tab.is-pressed {
-    background: var(--fill-hover);
-  }
-  .tab.is-popping .icon {
-    animation: none !important;
   }
 }

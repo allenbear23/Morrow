@@ -418,7 +418,6 @@ export function Sheet({ title, onClose, children, actions }: { title: ReactNode;
   const dragDismissing = closing && dragDismiss.current;
   const sheetClass = [
     'sheet',
-    'glass',
     closing && 'is-closing',
     dragDismissing && 'is-dragging',
     dragDismissing && 'is-dismissing',

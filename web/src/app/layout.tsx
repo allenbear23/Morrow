@@ -12,6 +12,7 @@ import '../styles/week-motion.css';
 import '../styles/chrome-motion.css';
 import '../styles/celebration.css';
 import '../styles/redesign-intro.css';
+import '../styles/scene.css';
 
 export const metadata: Metadata = {
   title: 'Morrow',
