@@ -2489,7 +2489,7 @@ td.is-tomorrow { background: var(--tomorrow-tint); }
   display: block;
   height: 100%;
   background: var(--button-clay-bg);
-  transition: width 260ms var(--ease-out-quart);
+  transition: width var(--duration-hover) var(--ease-out-quart);
 }
 
 .tv-autoplay-btn {
