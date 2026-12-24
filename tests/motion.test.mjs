@@ -230,23 +230,6 @@ describe('motion CSS audit', () => {
     );
   });
 
-  it('keeps the frosted week surface on a static layer beneath the animated table', () => {
-    const week = cssBlock(appCss, '.week {');
-    assert.match(week, /position:\s*relative/);
-    assert.match(week, /contain:\s*paint/);
-    assert.match(week, /-webkit-backdrop-filter:\s*none/);
-    assert.match(week, /backdrop-filter:\s*none/);
-    assert.match(week, /box-shadow:\s*var\(--glass-shadow\)/);
-
-    const layer = cssBlock(appCss, '.week::before');
-    assert.match(layer, /position:\s*absolute/);
-    assert.match(layer, /pointer-events:\s*none/);
-    assert.match(layer, /background:\s*var\(--glass-fill\)/);
-    assert.match(layer, /-webkit-backdrop-filter:\s*var\(--glass-blur\)/);
-    assert.match(layer, /backdrop-filter:\s*var\(--glass-blur\)/);
-    assert.match(layer, /box-shadow:\s*inset 0 0 0 1px var\(--glass-edge\)/);
-  });
-
   it('wires navigation-only route motion through template.tsx and chrome-motion.css', () => {
     const route = cssBlock(appCss, '.route-stage {');
     assert.match(route, /min-width:\s*0/);
@@ -286,19 +269,6 @@ describe('motion CSS audit', () => {
     assert.match(iconButton, /transition:\s*transform\s+var\(--spring-press-duration\)\s+var\(--spring-press\)/);
     assert.match(cssBlock(appCss, '.icon-button:active:not(:disabled)'), /transform:\s*scale\(0\.96\)/);
 
-    const sharedReturn = appCss.match(/\.week-label,\s*\.week-return\s*\{([^}]*)\}/);
-    assert.ok(sharedReturn, 'week label and return button share one nav slot geometry');
-    assert.match(sharedReturn[1], /justify-self:\s*center/);
-    assert.match(sharedReturn[1], /min-height:\s*var\(--touch-target\)/);
-    assert.match(sharedReturn[1], /display:\s*inline-flex/);
-    assert.match(sharedReturn[1], /align-items:\s*center/);
-    assert.match(sharedReturn[1], /justify-content:\s*center/);
-
-    const weekReturn = cssBlock(appCss.slice(appCss.indexOf('.week-label { color')), '.week-return {');
-    assert.match(weekReturn, /border-radius:\s*var\(--radius-full\)/);
-    assert.match(weekReturn, /transition:\s*transform\s+var\(--spring-press-duration\)\s+var\(--spring-press\),\s*background\s+var\(--duration-hover\)\s+var\(--ease-out-quart\)/);
-    assert.match(cssBlock(appCss, '.week-return:hover'), /background:/);
-    assert.match(cssBlock(appCss, '.week-return:active:not(:disabled)'), /transform:\s*scale\(0\.96\)/);
     assert.ok(!appCss.includes('.back-to-week'), 'standalone back-to-week link styles removed');
   });
 
@@ -350,7 +320,6 @@ describe('motion CSS audit', () => {
     for (const selector of [
       '.button:active:not(:disabled)',
       '.icon-button:active:not(:disabled)',
-      '.week-return:active:not(:disabled)',
     ]) {
       assert.ok(reduced.includes(selector), `reduced motion disables press transform for ${selector}`);
     }
@@ -469,76 +438,28 @@ describe('component motion wiring (source regression)', () => {
       timetableSource,
       /useState<\{ direction: -1 \| 0 \| 1; token: number \}>\(\{ direction: 0, token: 0 \}\)/
     );
-
     const goToWeek = timetableSource.slice(
       timetableSource.indexOf('const goToWeek'),
-      timetableSource.indexOf('const openSlotAt')
+      timetableSource.indexOf('const openSlot')
     );
     assert.match(goToWeek, /const next = clampWeek\(target\);/);
     assert.match(goToWeek, /if \(next === week\) return;/);
-    assert.match(goToWeek, /setWeek\(next\);/);
-    assert.match(goToWeek, /setWeekMotion\(\(motion\) => \(\{ direction, token: motion\.token \+ 1 \}\)\);/);
+    assert.match(goToWeek, /direction: next > week \? 1 : -1, token: token \+ 1/);
 
-    assert.match(timetableSource, /goToWeek\(week - 1, -1\)/);
-    assert.match(timetableSource, /goToWeek\(week \+ 1, 1\)/);
-    assert.match(timetableSource, /goToWeek\(current, current > week \? 1 : -1\)/);
-    assert.match(timetableSource, /enterDirection=\{weekMotion\.direction\}/);
-    assert.match(timetableSource, /motionToken=\{weekMotion\.token\}/);
-    assert.match(timetableSource, /onSwipeWeek=\{\(delta\) => \{ goToWeek\(\(week \?\? current \?\? 1\) \+ delta, delta\); \}\}/);
+    assert.match(timetableSource, /enterDirection=\{motion\.direction\}/);
+    assert.match(timetableSource, /motionToken=\{motion\.token\}/);
+    assert.match(timetableSource, /onSwipeWeek=\{\(delta\) => goToWeek\(week \+ delta\)\}/);
   });
 
-  it('only pre-selects the default inspector slot on desktop', () => {
-    const effect = timetableSource.slice(
-      timetableSource.indexOf('if (!now || week !== null) return;'),
-      timetableSource.indexOf('const goToWeek')
-    );
-    assert.match(effect, /const isDesktop = typeof window !== 'undefined' && window\.matchMedia\('\(min-width: 900px\)'\)\.matches;/);
-    assert.match(effect, /if \(isDesktop\) \{/);
-    assert.match(effect, /setInspector\(\{ kind: 'slot', slot: \{ week: initialWeek, day: initialDay, period: 1 \} \}\);/);
-    assert.ok(
-      effect.indexOf('if (isDesktop)') < effect.indexOf('setInspector('),
-      'mobile leaves the inspector null so no invisible cell is selected'
-    );
+  it('offers both arrows and the way back to the opening week', () => {
+    assert.ok(timetableSource.includes('onClick={() => goToWeek(week - 1)}'));
+    assert.ok(timetableSource.includes('onClick={() => goToWeek(week + 1)}'));
+    assert.match(timetableSource, /week !== home[\s\S]*?onClick=\{\(\) => goToWeek\(home\)\}/);
   });
 
-  it('keeps "back to current week" inside the toolbar slot without shifting layout', () => {
-    assert.ok(!timetableSource.includes('back-to-week'), 'no standalone back-to-week link below the nav');
-    assert.ok(!appCss.includes('.back-to-week'), 'no standalone back-to-week CSS');
-
-    const navStart = timetableSource.indexOf('<div className="week-nav">');
-    const navEnd = timetableSource.indexOf('<WeekGrid');
-    assert.ok(navStart >= 0 && navEnd > navStart);
-    const nav = timetableSource.slice(navStart, navEnd);
-
-    assert.ok(nav.includes('aria-label="上一週"'));
-    assert.ok(nav.includes('aria-label="下一週"'));
-    assert.ok(nav.includes('className="week-return"'));
-    assert.ok(nav.includes('aria-label={`${backTargetLabel}（第 ${current} 週）`}'));
-    assert.ok(nav.includes("{backTargetLabel}"));
-    assert.ok(nav.includes("week === null ? '\\u00A0' : '本週'"), 'current week shows the non-interactive label');
-    assert.ok(!nav.includes('back-to-week'));
-
-    const prevAt = nav.indexOf('aria-label="上一週"');
-    const centerReturnAt = nav.indexOf('className="week-return"');
-    const centerLabelAt = nav.indexOf("'本週'");
-    const nextAt = nav.indexOf('aria-label="下一週"');
-    assert.ok(prevAt >= 0 && centerReturnAt > prevAt && centerReturnAt < nextAt, 'return button sits between the arrows');
-    assert.ok(centerLabelAt > prevAt && centerLabelAt < nextAt, 'current label sits between the arrows');
-  });
-
-  it('always keeps the today-duty card visible with an empty state', () => {
-    assert.ok(
-      !timetableSource.includes('app.duties === null || app.duties.length > 0'),
-      'the duty card must not disappear when today has no scheduled seats'
-    );
-    const cardStart = timetableSource.indexOf('<section className="highlight-card is-duty glass"');
-    const cardEnd = timetableSource.indexOf('</section>', cardStart);
-    assert.ok(cardStart >= 0 && cardEnd > cardStart);
-    const card = timetableSource.slice(cardStart, cardEnd);
-    assert.match(card, /app\.duties === null \? \(/);
-    assert.match(card, /app\.duties\.length === 0 \? \(/);
-    assert.match(card, /今天沒有排定的座號值日。/);
-    assert.match(card, /app\.duties\.map\(/);
+  it('reaches the duty roster even on a day with no open items', () => {
+    assert.match(timetableSource, /rows\.length \+ duties\.length > 0/);
+    assert.match(timetableSource, /duties=\{duties\}/);
   });
 
   it('renders a three-slot keyed track with inert offscreen pages', () => {
@@ -557,17 +478,15 @@ describe('component motion wiring (source regression)', () => {
     assert.match(weekGridSource, /key=\{pageWeek\}/, 'pages are keyed by week number');
     assert.equal((weekGridSource.match(/<table className="week-table">/g) ?? []).length, 1);
     assert.match(weekGridSource, /<caption className="visually-hidden">\{`第 \$\{week\} 週課表`\}<\/caption>/);
-    assert.match(weekGridSource, /aria-pressed=\{isSelected \|\| undefined\}/);
     assert.match(weekGridSource, /'左右滑動可切換上一週或下一週'/);
 
     // Only the centre page is interactive; neighbours are hidden and inert.
     assert.match(weekGridSource, /aria-hidden=\{active \? undefined : true\} inert=\{active \? undefined : true\}/);
     assert.match(weekGridSource, /className="week-page is-empty"\s*aria-hidden="true"\s*inert/);
-    assert.match(weekGridSource, /selected=\{pageWeek === week \? selected : null\}/);
     assert.match(weekGridSource, /active=\{pageWeek === week\}/);
 
-    // The outer glass surface stays the pointer viewport.
-    assert.match(weekGridSource, /className="week glass"/);
+    // The outer element stays the pointer viewport.
+    assert.match(weekGridSource, /className="week"/);
     assert.match(weekGridSource, /onOpen=\{openSlot\}/);
   });
 

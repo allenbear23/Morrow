@@ -2,18 +2,21 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
+import { prefersReducedMotion } from '../lib/motion';
 import { Icon, type AnyIconName } from './Icon';
 
 const TABS: { href: string; label: string; icon: AnyIconName }[] = [
   { href: '/', label: '課表', icon: 'calendar' },
-  { href: '/mo/', label: 'Mo 助理', icon: 'chat' },
+  { href: '/mo/', label: 'Mo', icon: 'chat' },
   { href: '/slides/', label: '簡報', icon: 'slides' },
   { href: '/music/', label: '點歌', icon: 'music' },
   { href: '/me/', label: '我的', icon: 'user' },
 ];
 
-const POP_MS = 260;
+const SLIDE: KeyframeAnimationOptions = { duration: 400, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' };
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 export function isTabCurrent(pathname: string, href: string): boolean {
   if (href === '/') return pathname === '/' || pathname === '/timetable' || pathname === '/timetable/';
@@ -21,58 +24,46 @@ export function isTabCurrent(pathname: string, href: string): boolean {
   return pathname === base || pathname.startsWith(`${base}/`);
 }
 
+/** The phone's tabs. Only the current one is a key with its name; the key slides to the tab that was chosen. */
 export function TabBar() {
   const pathname = usePathname();
-  const [pressed, setPressed] = useState<string | null>(null);
-  const [popping, setPopping] = useState<string | null>(null);
-  const lastPath = useRef(pathname);
-  const popTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bar = useRef<HTMLElement>(null);
+  const places = useRef<Map<string, DOMRect>>(new Map());
 
-  useEffect(() => {
-    if (lastPath.current === pathname) return;
-    lastPath.current = pathname;
-    setPressed(null);
-    setPopping(null);
-
-    const current = TABS.find((tab) => isTabCurrent(pathname, tab.href));
-    if (!current) return;
-    setPopping(current.href);
-
-    if (popTimer.current !== null) clearTimeout(popTimer.current);
-    popTimer.current = setTimeout(() => {
-      popTimer.current = null;
-      setPopping(null);
-    }, POP_MS);
-
-    return () => {
-      if (popTimer.current !== null) {
-        clearTimeout(popTimer.current);
-        popTimer.current = null;
+  // The bar is laid out once in its new state; what moves is a transform from the old place.
+  useIsomorphicLayoutEffect(() => {
+    if (!bar.current) return;
+    const before = places.current;
+    const after = new Map<string, DOMRect>();
+    for (const part of bar.current.querySelectorAll<HTMLElement>('[data-slide]')) {
+      const name = part.dataset.slide!;
+      const place = part.getBoundingClientRect();
+      after.set(name, place);
+      const from = before.get(name);
+      if (from && from.x !== place.x && place.width > 0 && !prefersReducedMotion()) {
+        part.animate([{ transform: `translateX(${from.x - place.x}px)` }, { transform: 'none' }], SLIDE);
       }
-    };
+    }
+    places.current = after;
   }, [pathname]);
 
   return (
-    <nav className="tabbar glass" aria-label="主要分頁">
+    <nav ref={bar} className="dock" aria-label="主要分頁">
       {TABS.map((tab) => {
         const current = isTabCurrent(pathname, tab.href);
-        const className = `tab${pressed === tab.href ? ' is-pressed' : ''}${popping === tab.href ? ' is-popping' : ''}`;
         return (
           <Link
             key={tab.href}
             href={tab.href}
-            className={className}
+            className="dock-tab"
+            aria-label={tab.label}
             aria-current={current ? 'page' : undefined}
-            onPointerDown={(event) => {
-              if (event.button === 0) setPressed(tab.href);
-            }}
-            onPointerUp={() => setPressed((href) => (href === tab.href ? null : href))}
-            onPointerCancel={() => setPressed((href) => (href === tab.href ? null : href))}
-            onPointerLeave={() => setPressed((href) => (href === tab.href ? null : href))}
-            onBlur={() => setPressed((href) => (href === tab.href ? null : href))}
           >
-            <Icon name={tab.icon} filled={current} />
-            <span>{tab.label}</span>
+            {current && <span className="dock-key" data-slide="key" />}
+            <span className="dock-icon" data-slide={tab.href}>
+              <Icon name={tab.icon} filled={current} />
+            </span>
+            {current && <span className="dock-name">{tab.label}</span>}
           </Link>
         );
       })}

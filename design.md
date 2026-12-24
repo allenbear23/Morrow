@@ -2,7 +2,7 @@
 
 How every Morrow screen looks and behaves. Change this file in the same commit as a change to the design.
 
-Status: approved on 2026-12-24 as a sample. The code in `web/` still has the previous design and moves to this one page by page, starting with the timetable.
+Status: approved on 2026-12-24 as a sample. The timetable, the navigation and the sheets have this design; the other pages still have the previous one and move page by page. The styles are in `web/src/styles/scene.css`, and the sentence in the sky comes from `shared/scene.ts`.
 
 ## The scene
 
@@ -22,23 +22,24 @@ After school the sky is peach; during lessons it is light blue. In dark mode bot
 
 ## Colour
 
-Light and dark follow the system. There is no switch.
+Light and dark follow the system. The switch on the old settings page goes when that page moves.
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| `--eve` | `#ffd8c4` | `#33345c` | sky after school |
-| `--day` | `#cfe6fb` | `#274868` | sky during lessons |
+| `--sky-after` | `#ffd8c4` | `#33345c` | sky after school |
+| `--sky-lessons` | `#cfe6fb` | `#274868` | sky during lessons |
 | `--ground` | `#ffffff` | `#13151c` | page |
 | `--ink` | `#1b1a19` | `#f1f1f6` | text |
-| `--mid` | `#5b5854` | `#adb1c0` | quieter text |
-| `--line` | `#1b1a19` | `#13151c` | horizon, Mo's outline |
-| `--key` / `--key-e` | `#efedea` / `#d3cec7` | `#282c38` / `#1b1e27` | a key and its edge |
-| `--go` / `--go-e` | `#bf4f29` / `#8a3516` | `#bf4f29` / `#7d3218` | the main action, with white text |
-| `--exam` / `--exam-e` / `--exam-t` | `#ffd9d6` / `#eda39c` / `#8f1d16` | `#672c39` / `#431b25` / `#ffd2d6` | exam: face, edge, text |
-| `--work` / `--work-e` / `--work-t` | `#ffe7b3` / `#e5bd68` / `#6b4200` | `#574823` / `#382e15` / `#ffe3a8` | homework |
-| `--bring` / `--bring-e` / `--bring-t` | `#d6f0c6` / `#a0cd85` / `#2a5a12` | `#275242` / `#183429` / `#c6f3dd` | something to bring |
+| `--ink-soft` | `#5b5854` | `#adb1c0` | quieter text |
+| `--horizon` | `#1b1a19` | `#13151c` | horizon, Mo's outline |
+| `--face` / `--edge` | `#efedea` / `#d3cec7` | `#282c38` / `#1b1e27` | a key and its edge |
+| `--main` / `--main-edge` | `#bf4f29` / `#8a3516` | `#bf4f29` / `#7d3218` | the main action, with white text |
+| `--exam` / `--exam-edge` / `--exam-ink` | `#ffd9d6` / `#eda39c` / `#8f1d16` | `#672c39` / `#431b25` / `#ffd2d6` | exam: face, edge, text |
+| `--homework` / `--homework-edge` / `--homework-ink` | `#ffe7b3` / `#e5bd68` / `#6b4200` | `#574823` / `#382e15` / `#ffe3a8` | homework |
+| `--bring` / `--bring-edge` / `--bring-ink` | `#d6f0c6` / `#a0cd85` / `#2a5a12` | `#275242` / `#183429` / `#c6f3dd` | something to bring |
+| `--other` / `--other-edge` / `--other-ink` | `#d9e6f7` / `#a5bfe0` / `#1c4a80` | `#24405f` / `#14263a` / `#c8dffa` | anything else |
 
-Text has a contrast of at least 4.5 to 1 against what it stands on. The lowest pair now is white on `--go`, at 4.8.
+Text has a contrast of at least 4.5 to 1 against what it stands on. The lowest pair now is white on `--main`, at 4.8.
 
 ## Type
 
@@ -58,10 +59,10 @@ No small grey sentences that explain the page. If a page needs explaining, chang
 
 Everything that can be pressed is the same key: a face with a 5 px edge below it and 16 px corners. Pressing moves the face down by the height of the edge.
 
-- A page has one `--go` key, the main action. The current tab uses the same colour.
+- A page has one `--main` key, the main action. The current tab uses the same colour.
 - The edge lies outside the face, so the label centres on the face. Arrows sit 1 px toward their point, because a triangle's visual centre is not its box's centre.
 - A press target is at least 44 px in each direction.
-- A lesson with an exam, homework or something to bring takes that colour as a whole key on the day the page is about, and a dot on the other days. The lesson being taught now is `--go`; finished lessons stay pressed down.
+- A lesson with an exam, homework or something to bring takes that colour as a whole key on the day the page is about, and a dot on the other days. The lesson being taught now is `--main`; finished lessons stay pressed down.
 
 ## Navigation and sheets
 
@@ -90,7 +91,7 @@ The big screen fits one screen without scrolling, and its text can be read from 
 - **Offline**: the sky says 沒有網路 with a key to try again; what was loaded stays visible and faded.
 - **Error**: the sky names what did not load; the ground has one key, 再試一次.
 - **Empty**: the sky says so in one short sentence.
-- **Deleting**: happens at once and leaves a 復原 row. Taking back a report or a song, and signing out, ask first.
+- **Deleting**: happens at once and leaves a 復原 row for 6 seconds, at the bottom of the page, or at the top while a sheet is open. Taking back a report or a song, and signing out, ask first.
 
 ## Motion
 

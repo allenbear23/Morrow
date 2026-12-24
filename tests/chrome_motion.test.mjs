@@ -37,6 +37,7 @@ const read = (path) => readFileSync(resolve(REPO_ROOT, path), 'utf8');
 
 const templateSource = read('web/src/app/template.tsx');
 const sheetSource = read('web/src/components/Sheet.tsx');
+const sceneCss = read('web/src/styles/scene.css');
 const tabBarSource = read('web/src/components/TabBar.tsx');
 const layoutSource = read('web/src/app/layout.tsx');
 const chromeCss = read('web/src/styles/chrome-motion.css');
@@ -256,47 +257,25 @@ describe('route transition wiring', () => {
 });
 
 describe('tab bar motion wiring', () => {
-  it('drives press feedback from pointer events instead of relying on :active', () => {
-    assert.match(tabBarSource, /onPointerDown=/);
-    assert.match(tabBarSource, /onPointerUp=/);
-    assert.match(tabBarSource, /onPointerCancel=/);
-    assert.match(tabBarSource, /is-pressed/);
-    assert.match(tabBarSource, /setPressed\(/);
-    assert.match(tabBarSource, /onPointerDown=\{\(event\) => \{\s*if \(event\.button === 0\) setPressed\(tab\.href\);/);
+  it('moves the key and the icons by transform only, and not under reduced motion', () => {
+    assert.match(tabBarSource, /part\.animate\(\[\{ transform: `translateX\(/);
+    assert.match(tabBarSource, /!prefersReducedMotion\(\)/);
+    assert.doesNotMatch(tabBarSource, /setTimeout|setInterval/);
   });
 
-  it('pops the selected icon only when the pathname changes after mount', () => {
-    assert.match(tabBarSource, /lastPath = useRef\(pathname\)/);
-    assert.match(tabBarSource, /if \(lastPath\.current === pathname\) return;/);
-    assert.match(tabBarSource, /setPopping\(current\.href\)/);
-    assert.match(tabBarSource, /is-popping/);
-    assert.match(tabBarSource, /clearTimeout\(popTimer\.current\)/);
-  });
-
-  it('keeps the 44px target, focus ring, aria-current and shared path helper', () => {
+  it('names every tab, marks the current one and keeps the shared path helper', () => {
     assert.match(tabBarSource, /export function isTabCurrent\(pathname: string, href: string\): boolean/);
+    assert.match(tabBarSource, /aria-label=\{tab\.label\}/);
     assert.match(tabBarSource, /aria-current=\{current \? 'page' : undefined\}/);
     assert.match(tabBarSource, /aria-label="主要分頁"/);
     assert.match(tabBarSource, /<Icon name=\{tab\.icon\} filled=\{current\} \/>/);
-    assert.match(tabBarSource, /<span>\{tab\.label\}<\/span>/);
     assert.match(tabBarSource, /<Link/);
   });
 
-  it('uses a 94% press, quick press-in and calm release in CSS', () => {
-    const pressed = cssBlock(chromeCss, '.tab.is-pressed {');
-    assert.match(pressed, /transform:\s*scale\(0\.94\)/);
-    assert.match(pressed, /transition-duration:\s*var\(--chrome-press-in-duration\)/);
-    assert.match(chromeCss, /\.tab \{[^}]*touch-action:\s*manipulation;/);
-    assert.match(chromeCss, /\.tab \{[^}]*transition:[\s\S]*?transform var\(--chrome-press-out-duration\) var\(--spring-press\)/);
-    assert.match(chromeCss, /@keyframes tab-icon-pop/);
-    assert.match(chromeCss, /\.tab\.is-popping \.icon\s*\{\s*animation:\s*tab-icon-pop/);
-  });
-
-  it('gates every added hover rule behind hover:hover and pointer:fine', () => {
-    assert.match(chromeCss, /@media \(hover: hover\) and \(pointer: fine\)/);
-    assert.match(chromeCss, /\.tab:hover\s*\{\s*background:\s*var\(--fill-hover\);\s*\}/);
-    // The selected pill keeps its selected surface on hover.
-    assert.match(chromeCss, /\.tab\[aria-current="page"\]:hover\s*\{\s*background:\s*var\(--glass-selected\);\s*\}/);
+  it('keeps a touch target of at least 44px', () => {
+    const height = /height:\s*(\d+)px/.exec(cssBlock(sceneCss, '.dock-tab {'));
+    assert.ok(Number(height[1]) >= 44);
+    assert.match(cssBlock(sceneCss, '.dock-tab {'), /touch-action:\s*manipulation/);
   });
 });
 
@@ -309,8 +288,8 @@ describe('press timing', () => {
     assert.ok(Number(pressOut[1]) >= 220 && Number(pressOut[1]) <= 250);
   });
 
-  it('covers buttons, icon buttons, week return, pills, link buttons and rows', () => {
-    for (const selector of ['.button', '.icon-button', '.week-return', '.pill-link', '.link-button']) {
+  it('covers buttons, icon buttons, pills, link buttons and rows', () => {
+    for (const selector of ['.button', '.icon-button', '.pill-link', '.link-button']) {
       assert.ok(chromeCss.includes(selector), `chrome CSS covers ${selector}`);
     }
     const shared = chromeCss.slice(
@@ -547,9 +526,6 @@ describe('toast and shared CSS guardrails', () => {
     assert.match(routeFrames, /opacity:\s*0\.8/);
     assert.match(routeFrames, /opacity:\s*1/);
 
-    assert.match(reduced, /\.tab\.is-pressed[\s\S]*?transform:\s*none !important;/);
-    assert.match(reduced, /\.tab\.is-popping \.icon\s*\{\s*animation:\s*none !important;/);
-    assert.match(reduced, /\.tab\.is-pressed\s*\{\s*background:\s*var\(--fill-hover\);\s*\}/);
   });
 });
 
@@ -606,7 +582,7 @@ describe('undo toast auto-dismiss', () => {
   });
 
   it('toggles the is-leaving class, keeps the popover status semantics and uses no transition: all', () => {
-    assert.match(overlaysSource, /className=\{`toast glass\$\{leaving \? ' is-leaving' : ''\}`\}/);
+    assert.match(overlaysSource, /className=\{`toast\$\{leaving \? ' is-leaving' : ''\}`\}/);
     assert.match(overlaysSource, /role="status"/);
     assert.match(overlaysSource, /popover="manual"/);
     assert.match(overlaysSource, /bar\.showPopover\(\);/);

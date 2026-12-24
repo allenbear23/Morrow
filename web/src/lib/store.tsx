@@ -1,6 +1,6 @@
 'use client';
 
-import type { DutyEntry, GetTodosResponse, TodayDutiesResponse } from '@shared/contracts';
+import type { GetTodosResponse } from '@shared/contracts';
 import type { Period, SchoolDay } from '@shared/school';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, hasSessionHint, KEYS, readLocal, writeLocal } from './api';
@@ -11,11 +11,9 @@ import { isIntroBlocking, REDESIGN_INTRO_EVENT } from './redesignIntro';
 export type Slot = { week: number; day: SchoolDay; period: Period };
 export type SheetState =
   | { kind: 'slot'; slot: Slot; mode?: 'manual' | 'mo' }
-  | { kind: 'pick'; week: number; mode?: 'manual' | 'mo' }
   | { kind: 'login'; reason: string; auto?: boolean }
   | null;
 export type LoadState = 'loading' | 'ready' | 'offline' | 'error';
-export type Duty = DutyEntry;
 export type Undo = { label: string; restore: () => Promise<void> } | null;
 
 type Ctx = {
@@ -28,7 +26,6 @@ type Ctx = {
   reloadItems: () => Promise<void>;
   /** Applies a change to the newest copy of the items and saves it; resolves false on failure. */
   changeItems: (change: (store: ItemStore) => ItemStore) => Promise<boolean>;
-  duties: Duty[] | null;
   sheet: SheetState;
   openSheet: (s: SheetState) => void;
   /** Opens sign-in sheet and stores slot if not signed in; returns true when blocked. */
@@ -63,7 +60,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ItemStore>({});
   const [itemsState, setItemsState] = useState<LoadState>('loading');
   const [itemsError, setItemsError] = useState('');
-  const [duties, setDuties] = useState<Duty[] | null>(null);
   const [sheet, setSheet] = useState<SheetState>(null);
   const [undo, setUndo] = useState<Undo>(null);
   const [online, setOnline] = useState(true);
@@ -77,7 +73,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const clearPrivateData = useCallback(() => {
     authEpoch.current += 1;
     setItems({});
-    setDuties(null);
     setItemsState('ready');
     setItemsError('');
     hadData.current = false;
@@ -273,20 +268,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
     }
     void reloadItems();
-
-    let cancelled = false;
-    const epoch = authEpoch.current;
-    api<TodayDutiesResponse>('/api/duties/today')
-      .then((r) => {
-        if (!cancelled && epoch === authEpoch.current) setDuties(r.data);
-      })
-      .catch((e) => {
-        if (cancelled || epoch !== authEpoch.current) return;
-        if ((e as ApiError).status !== 401) setDuties([]);
-      });
-    return () => {
-      cancelled = true;
-    };
   }, [sessionReady, user, reloadItems, clearPrivateData]);
 
   useEffect(() => {
@@ -296,7 +277,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [online, reloadItems]);
 
   // Ask visitors to sign in once the session check settles and no one is signed in.
-  // Skip /admin, which already has its own admin-key login card. While the
+  // Skip the timetable, whose own page asks, and /admin, which has its own admin-key login card. While the
   // one-time redesign intro owns the screen, wait for it to finish so a native
   // top-layer dialog never opens on top of it.
   useEffect(() => {
@@ -305,7 +286,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       autoLoginPrompted.current = true;
       return;
     }
-    if (typeof window !== 'undefined' && /^\/(?:admin|slides\/admin|slides\/desk|music\/play|music\/admin)(?:\/|$)/.test(window.location.pathname)) {
+    if (typeof window !== 'undefined' && /^\/(?:$|timetable|admin|slides\/admin|slides\/desk|music\/play|music\/admin)(?:\/|$)/.test(window.location.pathname)) {
       autoLoginPrompted.current = true;
       return;
     }
@@ -334,7 +315,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       itemsError,
       reloadItems,
       changeItems,
-      duties,
       sheet,
       openSheet: setSheet,
       needLogin,
@@ -344,7 +324,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setUndo,
       online: online && itemsState !== 'offline',
     }),
-    [user, isAdmin, sessionReady, items, itemsState, itemsError, reloadItems, changeItems, duties, sheet, needLogin, login, setUser, undo, online]
+    [user, isAdmin, sessionReady, items, itemsState, itemsError, reloadItems, changeItems, sheet, needLogin, login, setUser, undo, online]
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
