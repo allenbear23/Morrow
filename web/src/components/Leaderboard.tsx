@@ -4,7 +4,7 @@ import type { LeaderboardEntry, LeaderboardResponse } from '@shared/contracts';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { InlineError } from './Controls';
-import { ListSkeleton } from './Skeleton';
+import { ListSkeleton, useRowMemory } from './Skeleton';
 
 const COLLAPSED_SHOWN = 3;
 
@@ -32,6 +32,9 @@ export function Leaderboard({ me }: { me?: string }) {
   const hasMore = list.length > COLLAPSED_SHOWN;
   const shown = expanded ? list : list.slice(0, COLLAPSED_SHOWN);
 
+  const rows = shown.length + (!expanded && mine && !shown.includes(mine) ? 1 : 0) + (hasMore ? 1 : 0);
+  useRowMemory('leaderboard', current && !expanded && range === 'week' ? rows : null);
+
   return (
     <section className="board" aria-label="班級貢獻排行榜">
       <div className="segmented" role="tablist" aria-label="排行榜範圍">
@@ -46,7 +49,7 @@ export function Leaderboard({ me }: { me?: string }) {
       {error && !current ? (
         <InlineError message={error} onRetry={() => load(range)} />
       ) : !current ? (
-        <ListSkeleton rows={3} />
+        <ListSkeleton name="leaderboard" low />
       ) : (
         <ol className="list">
           {shown.length === 0 && (
@@ -79,5 +82,18 @@ function BoardRow({ row, mine, most }: { row: LeaderboardEntry; mine: boolean; m
       </span>
       <strong>{row.points}</strong>
     </li>
+  );
+}
+
+/** The same card before anyone is known to be signed in. */
+export function LeaderboardSkeleton() {
+  return (
+    <section className="board" aria-hidden="true" inert>
+      <div className="segmented">
+        <button type="button" aria-selected="true" role="tab">{'本週'}</button>
+        <button type="button" aria-selected="false" role="tab">{'整學期'}</button>
+      </div>
+      <ListSkeleton name="leaderboard" low />
+    </section>
   );
 }

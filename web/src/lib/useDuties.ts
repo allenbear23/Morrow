@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import type { DutyEntry, NextDutyResponse, TodayDutiesResponse } from '@shared/contracts';
-import { api } from './api';
+import { api, preload } from './api';
 
 export type Duty = DutyEntry;
 
@@ -12,9 +12,13 @@ export function useDuties(userId: string | null, dateKey: string | null): Duty[]
   const wanted = userId && dateKey ? `${userId} ${dateKey}` : null;
 
   useEffect(() => {
-    if (!wanted) return;
+    const path = `/api/duties/today?date=${dateKey}`;
+    if (!wanted) {
+      if (dateKey) preload(path);
+      return;
+    }
     let cancelled = false;
-    api<TodayDutiesResponse>(`/api/duties/today?date=${dateKey}`)
+    api<TodayDutiesResponse>(path)
       .then((response) => {
         if (!cancelled) setLoaded({ for: wanted, duties: response.data });
       })
@@ -27,8 +31,8 @@ export function useDuties(userId: string | null, dateKey: string | null): Duty[]
   return loaded && loaded.for === wanted ? loaded.duties : [];
 }
 
-/** The day this member is on duty next. Null until it is known, and when there is none to tell. */
-export function useNextDuty(userId: string | null, seat: number | null): string | null {
+/** The day this member is on duty next. Undefined until it is known, and null when there is none to tell. */
+export function useNextDuty(userId: string | null, seat: number | null): string | null | undefined {
   const [loaded, setLoaded] = useState<{ for: string; dateKey: string | null } | null>(null);
   const wanted = userId && seat ? `${userId} ${seat}` : null;
 
@@ -39,11 +43,14 @@ export function useNextDuty(userId: string | null, seat: number | null): string 
       .then((response) => {
         if (!cancelled) setLoaded({ for: wanted, dateKey: response.dateKey });
       })
-      .catch(() => null);
+      .catch(() => {
+        if (!cancelled) setLoaded({ for: wanted, dateKey: null });
+      });
     return () => {
       cancelled = true;
     };
   }, [wanted]);
 
-  return loaded && loaded.for === wanted ? loaded.dateKey : null;
+  if (!wanted) return null;
+  return loaded?.for === wanted ? loaded.dateKey : undefined;
 }

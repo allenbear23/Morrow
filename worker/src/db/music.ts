@@ -114,22 +114,27 @@ function mapHistoryRow(r: MusicHistoryRow): MusicHistoryItem {
   };
 }
 
-export async function getMusicSettings(env: WorkerEnv): Promise<MusicSettings> {
-  const row = await env.DB.prepare(
-    'SELECT skip_threshold, vote_timeout_sec, volume, version FROM music_settings WHERE id = 1'
-  ).first<MusicSettingsRow>();
-  if (!row) {
-    await env.DB.prepare(
-      'INSERT OR IGNORE INTO music_settings (id, skip_threshold, vote_timeout_sec, volume, version) VALUES (1, 3, 60, 100, 1)'
-    ).run();
-    return { ...DEFAULT_SETTINGS };
-  }
+const SELECT_SETTINGS = 'SELECT skip_threshold, vote_timeout_sec, volume, version FROM music_settings WHERE id = 1';
+const SELECT_QUEUE = 'SELECT * FROM music_queue ORDER BY sort_order ASC, id ASC';
+
+function mapSettingsRow(row: MusicSettingsRow): MusicSettings {
   return {
     skipThreshold: Number(row.skip_threshold ?? 3),
     voteTimeoutSec: Number(row.vote_timeout_sec ?? 60),
     volume: Number(row.volume ?? 100),
     version: Number(row.version ?? 1),
   };
+}
+
+export async function getMusicSettings(env: WorkerEnv): Promise<MusicSettings> {
+  const row = await env.DB.prepare(SELECT_SETTINGS).first<MusicSettingsRow>();
+  if (!row) {
+    await env.DB.prepare(
+      'INSERT OR IGNORE INTO music_settings (id, skip_threshold, vote_timeout_sec, volume, version) VALUES (1, 3, 60, 100, 1)'
+    ).run();
+    return { ...DEFAULT_SETTINGS };
+  }
+  return mapSettingsRow(row);
 }
 
 export async function bumpMusicVersion(env: WorkerEnv): Promise<number> {
@@ -173,17 +178,45 @@ export async function listMusicQueue(
   env: WorkerEnv,
   viewerUserId?: string | null
 ): Promise<MusicQueueItem[]> {
-  const res = await env.DB.prepare(
-    'SELECT * FROM music_queue ORDER BY sort_order ASC, id ASC'
-  ).all<MusicQueueRow>();
+  const res = await env.DB.prepare(SELECT_QUEUE).all<MusicQueueRow>();
   return (res.results ?? []).map((r) => mapQueueRow(r, viewerUserId));
 }
 
 export async function getRawMusicQueue(env: WorkerEnv): Promise<MusicQueueRow[]> {
-  const res = await env.DB.prepare(
-    'SELECT * FROM music_queue ORDER BY sort_order ASC, id ASC'
-  ).all<MusicQueueRow>();
+  const res = await env.DB.prepare(SELECT_QUEUE).all<MusicQueueRow>();
   return res.results ?? [];
+}
+
+/**
+ * The settings and the queue in one trip to the database. Every open song page asks for them every few
+ * seconds, and each trip takes longer than all the rest of the answer.
+ */
+export async function readMusicState(
+  env: WorkerEnv,
+  viewerUserId: string | null,
+  nowMs = Date.now()
+): Promise<{ settings: MusicSettings; queue: MusicQueueItem[] }> {
+  const [settingsRes, queueRes] = await env.DB.batch<unknown>([
+    env.DB.prepare(SELECT_SETTINGS),
+    env.DB.prepare(SELECT_QUEUE),
+  ]);
+  const row = settingsRes?.results?.[0] as MusicSettingsRow | undefined;
+  const settings = row ? mapSettingsRow(row) : await getMusicSettings(env);
+  const rows = (queueRes?.results ?? []) as MusicQueueRow[];
+  if (voteIsOver(rows[0], settings, nowMs) && (await expireCurrentVoteIfNeeded(env, settings, nowMs))) {
+    const [fresh, queue] = await Promise.all([getMusicSettings(env), listMusicQueue(env, viewerUserId)]);
+    return { settings: fresh, queue };
+  }
+  return { settings, queue: rows.map((r) => mapQueueRow(r, viewerUserId)) };
+}
+
+function voteIsOver(
+  first: Pick<MusicQueueRow, 'votes' | 'vote_started_at'> | null | undefined,
+  settings: MusicSettings,
+  nowMs: number
+): boolean {
+  if (!first || Number(first.votes ?? 0) <= 0 || !first.vote_started_at) return false;
+  return nowMs - Number(first.vote_started_at) > settings.voteTimeoutSec * 1000;
 }
 
 export async function expireCurrentVoteIfNeeded(
@@ -194,8 +227,7 @@ export async function expireCurrentVoteIfNeeded(
   const first = await env.DB.prepare(
     'SELECT id, votes, vote_started_at FROM music_queue ORDER BY sort_order ASC, id ASC LIMIT 1'
   ).first<{ id: number; votes: number; vote_started_at: number | null }>();
-  if (!first || Number(first.votes ?? 0) <= 0 || !first.vote_started_at) return false;
-  if (nowMs - Number(first.vote_started_at) <= settings.voteTimeoutSec * 1000) return false;
+  if (!first || !voteIsOver(first, settings, nowMs)) return false;
   await env.DB.batch([
     env.DB.prepare(
       "UPDATE music_queue SET votes = 0, voted_ids = '[]', vote_started_at = NULL WHERE id = ?"

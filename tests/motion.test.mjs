@@ -136,7 +136,7 @@ describe('motion CSS audit', () => {
     const appNames = keyframeNamesFor(appCss);
     const chromeNames = keyframeNamesFor(chromeCss);
 
-    assert.deepEqual(appNames, ['pulse'], 'only the skeleton pulse keyframes remain in app.css');
+    assert.deepEqual(appNames, ['flow'], 'only the skeleton wave remains in app.css');
     for (const name of [
       'route-chrome-in',
       'route-chrome-fade',
@@ -277,8 +277,11 @@ describe('motion CSS audit', () => {
     assert.match(overlaysSource, /typeof bar\.showPopover !== 'function'/);
     assert.match(overlaysSource, /bar\.showPopover\(\)/);
 
-    assert.match(cssBlock(appCss, '.skeleton-line'), /animation:\s*pulse\s+var\(--duration-skeleton\)/);
-    assert.match(cssBlock(appCss, '@keyframes pulse'), /opacity:\s*0\.55/);
+    // One wave crosses every blank part: same clock, each part moved back by where it stands.
+    const wave = cssBlock(appCss, ':is(.skeleton-line, .key.is-blank, .say-blank)::after');
+    assert.match(wave, /animation:\s*flow\s+var\(--duration-skeleton\)\s+linear\s+infinite/);
+    assert.match(wave, /var\(--at, 0px\)/);
+    assert.match(cssBlock(appCss, '@keyframes flow'), /transform:\s*translateX/);
   });
 
   it('grows the card in at its own place instead of sliding it', () => {
@@ -295,7 +298,7 @@ describe('motion CSS audit', () => {
     // app.css keeps the safety-net kill switch and removes transforms from press feedback.
     assert.match(reduced, /\*,\s*\*::before,\s*\*::after\s*\{[^}]*animation-duration:\s*\.01ms\s*!important/);
     assert.match(reduced, /transition-duration:\s*\.01ms\s*!important/);
-    assert.match(reduced, /\.skeleton-line\s*\{\s*animation:\s*none\s*!important/);
+    assert.match(reduced, /:is\(\.skeleton-line, \.key\.is-blank, \.say-blank\)::after\s*\{\s*display:\s*none/);
     assert.ok(reduced.includes('.icon-button:active:not(:disabled)'), 'reduced motion disables the press transform');
     assert.ok(!reduced.includes('.sheet[open]'), 'sheet reduced-motion fades live in chrome-motion.css');
     assert.ok(!reduced.includes('.route-stage'), 'route reduced-motion fade lives in chrome-motion.css');

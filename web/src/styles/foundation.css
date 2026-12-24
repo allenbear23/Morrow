@@ -19,7 +19,6 @@
   --danger: #b53333;
 
   --font-sans: "Google Sans", "Noto Sans TC", system-ui, -apple-system, sans-serif;
-  --font-mono: "Google Sans Code", ui-monospace, monospace;
 
   /* Motion: Apple HIG Motion + WWDC23 "Animate with springs" presets (mass 1).
      Start at bounce 0; keep bounce <= 0.15, no gratuitous bounce.
@@ -34,7 +33,7 @@
   --duration-exit: 0.2s;
   --duration-skeleton: 1.6s;
   --ease-out-quart: cubic-bezier(.165, .84, .44, 1);
-  --ease-in-out-quart: cubic-bezier(.77, 0, .175, 1); --radius-md: 12px; --radius-lg: 16px;
+  --radius-md: 12px; --radius-lg: 16px;
   --radius-xl: 24px; --radius-2xl: 32px; --radius-full: 9999px;
 }
 

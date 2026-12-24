@@ -448,6 +448,7 @@ export class InMemoryD1Database {
           seat_number: u?.seat_number ?? null,
           picture_url: u?.picture_url ?? null,
           is_env_admin: u?.is_env_admin ?? 0,
+          last_seen: u?.last_seen ?? null,
         },
       ]);
     }

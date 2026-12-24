@@ -2,8 +2,10 @@
 
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { dateKey, dateOf, fullKey } from '../lib/dates';
+import { KEYS, readLocal } from '../lib/api';
+import { flow, useRemembered } from './Skeleton';
 import { momentOf, type Moment } from '@shared/scene';
-import { CATEGORY_LABEL, categoryOf, cleanText, sortByImportance, type ItemStore } from '../lib/items';
+import { CATEGORY_LABEL, categoryOf, cleanText, parseStore, sortByImportance, type ItemStore } from '../lib/items';
 import { prefersReducedMotion } from '../lib/motion';
 import {
   DAY_SHORT,
@@ -74,28 +76,32 @@ function nowMs(): number {
 }
 
 type WeekPageProps = {
-  week: number;
-  moment: Moment;
+  /** Null in the page as built, which does not know today's date. */
+  week: number | null;
+  moment: Moment | null;
   items: ItemStore;
   active: boolean;
+  /** The lessons are not known yet: the same table with a bar where each name will stand. */
+  waiting?: boolean;
   onOpen: (day: Day, period: Period) => void;
 };
 
 /** How a lesson stands in the day the page is about: taught already, being taught, or still to come. */
-function progressClass(moment: Moment, period: Period): string {
-  if (moment.mode !== 'lessons' || period === OTHER_PERIOD) return '';
+function progressClass(moment: Moment | null, period: Period): string {
+  if (moment?.mode !== 'lessons' || period === OTHER_PERIOD) return '';
   if (period === moment.current) return ' is-now';
   return period < (moment.current ?? moment.next ?? 1) ? ' is-over' : '';
 }
 
-function WeekPage({ week, moment, items, active, onOpen }: WeekPageProps) {
+function WeekPage({ week, moment, items, active, waiting = false, onOpen }: WeekPageProps) {
   const columns = DAYS.map((day) => {
+    if (week === null) return { day, date: null, isFocus: false, isBlank: false, holiday: null, exam: false };
     const date = dateOf(week, day);
     const key = dateKey(date);
     return {
       day,
       date,
-      isFocus: key === moment.dateKey,
+      isFocus: key === moment?.dateKey,
       // A holiday with nothing on it is one quiet block instead of eight empty cells.
       isBlank: !!HOLIDAYS[key] && ROWS.every((period) => !items[fullKey(week, period, day)]?.length),
       holiday: HOLIDAYS[key] ?? null,
@@ -103,70 +109,102 @@ function WeekPage({ week, moment, items, active, onOpen }: WeekPageProps) {
     };
   });
 
+  // A holiday block added to a table already on screen makes the browser double every row, so the table starts afresh.
+  const blanks = columns.map((c) => Number(c.isBlank)).join('');
+
   return (
     <div className="week-page" aria-hidden={active ? undefined : true} inert={active ? undefined : true}>
-      <table className="week-table">
-        <caption className="visually-hidden">{`第 ${week} 週課表`}</caption>
-        <thead>
-          <tr>
-            <th scope="col" className="week-corner">
-              <span className="visually-hidden">{'節次'}</span>
-            </th>
-            {columns.map((c) => (
-              <th key={c.day} scope="col" className={c.isFocus ? 'week-day is-focus' : 'week-day'}>
-                <span>{DAY_SHORT[c.day]}</span>
-                <span>{c.date.getDate()}</span>
-                {c.exam && <span className="week-flag">{'段考'}</span>}
+      <div key={blanks}>
+        <table className="week-table">
+          {week !== null && <caption className="visually-hidden">{`第 ${week} 週課表`}</caption>}
+          <thead>
+            <tr>
+              <th scope="col" className="week-corner">
+                <span className="visually-hidden">{'節次'}</span>
               </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {ROWS.map((period, row) => (
-            <tr key={period}>
-              <th scope="row" className="week-period">
-                {period === OTHER_PERIOD ? <span className="visually-hidden">{'其他'}</span> : period}
-              </th>
-              {columns.map((c) => {
-                if (c.isBlank) {
-                  if (row > 0) return null;
+              {columns.map((c) => (
+                <th key={c.day} scope="col" className={c.isFocus ? 'week-day is-focus' : 'week-day'}>
+                  <span>{DAY_SHORT[c.day]}</span>
+                  <span>{c.date ? c.date.getDate() : '\u00A0'}</span>
+                  {c.exam && <span className="week-flag">{'段考'}</span>}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {ROWS.map((period, row) => (
+              <tr key={period}>
+                <th scope="row" className="week-period">
+                  {period === OTHER_PERIOD ? <span className="visually-hidden">{'其他'}</span> : period}
+                </th>
+                {columns.map((c) => {
+                  if (c.isBlank) {
+                    if (row > 0) return null;
+                    return (
+                      <td key={c.day} rowSpan={ROWS.length} className="week-holiday">
+                        <button
+                          type="button"
+                          onClick={() => onOpen(c.day, OTHER_PERIOD)}
+                          aria-label={`星期${DAY_SHORT[c.day]}放假，${c.holiday}`}
+                        >
+                          {'放假'}
+                        </button>
+                      </td>
+                    );
+                  }
+                  if (waiting || week === null) {
+                    return (
+                      <td key={c.day}>
+                        <span ref={c.isFocus ? flow : undefined} className={c.isFocus ? 'week-cell key is-blank' : 'week-cell'}>
+                          <i ref={flow} className="skeleton-line" />
+                        </span>
+                      </td>
+                    );
+                  }
+                  const open = sortByImportance((items[fullKey(week, period, c.day)] ?? []).filter((it) => !it.done));
+                  const top = open.length > 0 ? categoryOf(open[0]) : null;
+                  const subject = subjectFor(week, c.day, period);
+                  const name = period === OTHER_PERIOD ? '其他事項' : `第 ${period} 節${subject.full}`;
+                  const notes = open.map((it) => `，${CATEGORY_LABEL[categoryOf(it)]}：${cleanText(it.text)}`).join('');
+                  const label = `星期${DAY_SHORT[c.day]}${name}${notes}`;
+                  const kind = c.isFocus ? ` key${progressClass(moment, period)}` : '';
                   return (
-                    <td key={c.day} rowSpan={ROWS.length} className="week-holiday">
+                    <td key={c.day}>
                       <button
                         type="button"
-                        onClick={() => onOpen(c.day, OTHER_PERIOD)}
-                        aria-label={`星期${DAY_SHORT[c.day]}放假，${c.holiday}`}
+                        className={`week-cell${kind}${top ? ` cat-${top}` : ''}`}
+                        onClick={() => onOpen(c.day, period)}
+                        aria-label={label}
                       >
-                        {'放假'}
+                        {period === OTHER_PERIOD ? '其他' : c.holiday ? '' : subject.short}
+                        {top && (!c.isFocus || open.length > 1) && <span className="week-dot" />}
                       </button>
                     </td>
                   );
-                }
-                const open = sortByImportance((items[fullKey(week, period, c.day)] ?? []).filter((it) => !it.done));
-                const top = open.length > 0 ? categoryOf(open[0]) : null;
-                const subject = subjectFor(week, c.day, period);
-                const name = period === OTHER_PERIOD ? '其他事項' : `第 ${period} 節${subject.full}`;
-                const notes = open.map((it) => `，${CATEGORY_LABEL[categoryOf(it)]}：${cleanText(it.text)}`).join('');
-                const label = `星期${DAY_SHORT[c.day]}${name}${notes}`;
-                const kind = c.isFocus ? ` key${progressClass(moment, period)}` : '';
-                return (
-                  <td key={c.day}>
-                    <button
-                      type="button"
-                      className={`week-cell${kind}${top ? ` cat-${top}` : ''}`}
-                      onClick={() => onOpen(c.day, period)}
-                      aria-label={label}
-                    >
-                      {period === OTHER_PERIOD ? '其他' : c.holiday ? '' : subject.short}
-                      {top && (!c.isFocus || open.length > 1) && <span className="week-dot" />}
-                    </button>
-                  </td>
-                );
-              })}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+const nothing = () => undefined;
+
+/** The timetable before it is known: every line and column already stands where it will stay. */
+/**
+ * The table before the lessons are known. The day it is about and the holidays come from the date. What was kept
+ * from last time only says whether a holiday has something on it, and so stands as lessons; none of it is shown.
+ */
+export function WeekSkeleton({ week, moment }: { week: number | null; moment: Moment | null }) {
+  const items = parseStore(useRemembered(() => readLocal(KEYS.items), null));
+  return (
+    <div className="week" aria-hidden="true" inert>
+      <div className="week-track is-still">
+        <WeekPage week={week} moment={moment} items={items} active waiting onOpen={nothing} />
+      </div>
     </div>
   );
 }

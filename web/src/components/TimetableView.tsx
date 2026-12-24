@@ -5,9 +5,10 @@ import { byImportance, headline, momentOf, weekHeadline, weekName } from '@share
 import { DaySheet, type DayRow } from './DaySheet';
 import { Icon } from './Icon';
 import { Scene } from './Scene';
+import { BlankArrow, BlankKey, BlankSay } from './Skeleton';
 import { SeatSheet } from './SeatSheet';
 import { Sheet } from './Sheet';
-import { WeekGrid } from './WeekGrid';
+import { WeekGrid, WeekSkeleton } from './WeekGrid';
 import { clampWeek, fullKey, getTaipeiNowParts } from '../lib/dates';
 import { categoryOf, type ItemStore } from '../lib/items';
 import { ALL_PERIODS, DAYS, TOTAL_WEEKS, examOn, nextExamCountdown, type Day, type ExamPeriod, type Period } from '../lib/school';
@@ -65,13 +66,18 @@ export function TimetableView() {
   if (!app.sessionReady || !now || !moment || week === null || home === null || waiting) {
     return (
       <main className="page" aria-busy="true">
-        <Scene title="課表" say={'\u00A0'} sky={moment?.mode} day={moment?.day ?? null} />
+        <Scene
+          title={now && week !== null ? weekName(week, now) : '課表'}
+          say={<BlankSay />}
+          below={<BlankKey small />}
+          sky={moment?.mode}
+          day={moment?.day ?? null}
+          left={(week === null || week > 1) && <BlankArrow name="chevronLeft" />}
+          right={(week === null || week < TOTAL_WEEKS) && <BlankArrow name="chevronRight" />}
+        />
         <div className="ground">
-          <div className="week-shape" aria-hidden="true">
-            {Array.from({ length: 40 }, (_, i) => (
-              <span key={i} />
-            ))}
-          </div>
+          <WeekSkeleton week={week} moment={moment} />
+          <BlankKey />
         </div>
       </main>
     );

@@ -6,10 +6,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useConfirm } from '../../components/Confirm';
 import { InlineError } from '../../components/Controls';
 import { Icon } from '../../components/Icon';
-import { Leaderboard } from '../../components/Leaderboard';
+import { Leaderboard, LeaderboardSkeleton } from '../../components/Leaderboard';
 import { Scene } from '../../components/Scene';
 import { SeatSheet } from '../../components/SeatSheet';
 import { Sheet } from '../../components/Sheet';
+import { BlankKey, BlankSay, useLikelyAdmin, useLikelySignedIn, useRemembered } from '../../components/Skeleton';
+import { hasSessionHint, KEYS, preload, readLocal } from '../../lib/api';
 import { useNextDuty } from '../../lib/useDuties';
 import { isInLine, loadLiff, loginWithAdminKey, askToSignOut, publicConfig, shareInLine, type User } from '../../lib/auth';
 import { useApp } from '../../lib/store';
@@ -21,15 +23,23 @@ export default function MePage() {
   const user = app.user;
   const nextDuty = useNextDuty(user?.userId ?? null, user?.seatNumber ?? null);
   const { confirm, sheet } = useConfirm();
-  const [canShare, setCanShare] = useState(false);
+  const [canShare, setCanShare] = useState<boolean | null>(null);
   const [version, setVersion] = useState('');
   const [panel, setPanel] = useState<'seat' | 'admin-key' | null>(null);
   const close = () => setPanel(null);
+  const waiting = useLikelySignedIn() && !app.sessionReady;
+  const likelyAdmin = useLikelyAdmin() && !app.sessionReady;
+  const inLine = useRemembered(isInLine, false);
+  const likelySeated = useRemembered(() => hasSessionHint() && readLocal(KEYS.seat) !== null, true);
 
   useEffect(() => {
     publicConfig().then((c) => setVersion(c.appVersion ?? '2.0.0')).catch(() => null);
     if (isInLine()) void loadLiff().then((l) => setCanShare(!!l?.isApiAvailable('shareTargetPicker')));
   }, []);
+
+  useEffect(() => {
+    if (!app.sessionReady) preload('/api/leaderboard?period=week', '/api/duties/next');
+  }, [app.sessionReady]);
 
   const signOut = async () => {
     if (!(await askToSignOut(confirm, '要登出嗎？', '課表和事項要登入才看得到。'))) return;
@@ -40,7 +50,7 @@ export default function MePage() {
     <main className="page">
       <Scene
         title="我的"
-        say={user ? user.displayName : app.sessionReady ? '你是誰？' : ''}
+        say={user ? user.displayName : app.sessionReady ? '你是誰？' : <BlankSay />}
         right={
           user && (
             <button type="button" className="key is-square is-sky" aria-label="登出" onClick={() => void signOut()}>
@@ -49,7 +59,7 @@ export default function MePage() {
           )
         }
         below={
-          user && (
+          waiting ? <BlankKey small /> : user && (
             <button type="button" className="key is-small is-sky" onClick={() => setPanel('seat')}>
               {user.seatNumber ? `${user.seatNumber} 號` : '設定座號'}
               <Icon name="chevronRight" />
@@ -58,29 +68,37 @@ export default function MePage() {
         }
       />
       <div className="ground is-narrow is-stack">
+        {!user && !app.sessionReady && !waiting && <BlankKey />}
         {!user && app.sessionReady && (
           <button type="button" className="key is-line is-big" onClick={app.login}>
             {'用 LINE 登入'}
           </button>
         )}
-        {nextDuty && (
+        {(nextDuty || nextDuty === undefined || (waiting && likelySeated)) && (
           <p className="fact">
             <span>{'下次值日'}</span>
-            <strong>{nextDuty.replaceAll('-', '.')}</strong>
+            <strong>{nextDuty?.replaceAll('-', '.')}</strong>
           </p>
         )}
-        {user && <Leaderboard me={user.userId} />}
+        {user ? <Leaderboard me={user.userId} /> : waiting && <LeaderboardSkeleton />}
 
         <nav className="key-list" aria-label="更多">
           <Link className="key is-big is-row" href="/guide/">
             {'使用教學'}
             <Icon name="chevronRight" />
           </Link>
+          {canShare === null && inLine && <BlankKey />}
           {canShare && (
             <button type="button" className="key is-big is-row" onClick={() => void shareInLine().catch(() => null)}>
               {'分享給同學'}
               <Icon name="share" />
             </button>
+          )}
+          {likelyAdmin && (
+            <>
+              <BlankKey />
+              <BlankKey />
+            </>
           )}
           {app.isAdmin && (
             <>

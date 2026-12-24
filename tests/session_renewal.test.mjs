@@ -154,4 +154,11 @@ describe('Staying signed in', () => {
     for (let i = 0; i < 40; i += 1) assert.equal((await signOut()).status, 200, `sign-out ${i + 1}`);
     assert.equal((await open(token)).status, 401);
   });
+
+  it('looks a session up once when the page asks who is signed in', async () => {
+    const token = await signIn('Ustudent');
+    env.DB.resetCounters();
+    await open(token);
+    assert.equal(env.DB.readSql.filter((sql) => /FROM sessions/i.test(sql)).length, 1);
+  });
 });

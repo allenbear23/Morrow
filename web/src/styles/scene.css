@@ -7,7 +7,7 @@
   --mo-body: #ff8c42; --mo-ray: #1b1a19;
   --face: #efedea; --edge: #d3cec7; --face-off: #f7f6f4;
   --main: #cf430b; --main-edge: #8f2d06; --main-ink: #ac3808;
-  --sky-face: rgb(255 255 255 / 72%); --sky-edge: rgb(27 26 25 / 14%);
+  --flow: rgb(27 26 25 / 9%); --sky-face: rgb(255 255 255 / 72%); --sky-edge: rgb(27 26 25 / 14%);
   --exam: #ffd9d6; --exam-edge: #eda39c; --exam-ink: #8f1d16;
   --homework: #ffe7b3; --homework-edge: #e5bd68; --homework-ink: #6b4200;
   --bring: #d6f0c6; --bring-edge: #a0cd85; --bring-ink: #2a5a12;
@@ -29,7 +29,7 @@
     --mo-body: #ff9a55; --mo-ray: #ffc79a;
     --face: #282c38; --edge: #1b1e27; --face-off: #1c1f29;
     --main-edge: #7f2a08; --main-ink: #ffb98a;
-    --sky-face: rgb(255 255 255 / 14%); --sky-edge: rgb(0 0 0 / 30%);
+    --flow: rgb(255 255 255 / 11%); --sky-face: rgb(255 255 255 / 14%); --sky-edge: rgb(0 0 0 / 30%);
     --exam: #672c39; --exam-edge: #431b25; --exam-ink: #ffd2d6;
     --homework: #574823; --homework-edge: #382e15; --homework-ink: #ffe3a8;
     --bring: #275242; --bring-edge: #183429; --bring-ink: #c6f3dd;
@@ -71,7 +71,7 @@
 .key.is-row { justify-content: space-between; padding: 0 20px; }
 .key.is-square { width: 44px; min-height: 44px; padding: 0; border-radius: 14px; }
 .key.is-small { --key-depth: 3px; display: inline-flex; min-height: 36px; padding: 0 14px; border-radius: 12px; font-size: 15px; gap: 4px; position: relative; }
-.key.is-small::after { content: ""; position: absolute; inset: -4px 0; }
+.key.is-small:not(.is-blank)::after { content: ""; position: absolute; inset: -4px 0; }
 .key.is-small .icon { width: 16px; height: 16px; margin-right: -4px; }
 .key.is-over { --key-face: var(--face-off); --key-ink: var(--ink-soft); font-weight: 500; }
 
@@ -362,9 +362,8 @@ a.list-main { text-decoration: none; }
   writing-mode: vertical-rl; letter-spacing: 0.3em;
 }
 
-.week-shape { display: grid; grid-template-columns: repeat(5, 1fr); gap: var(--row-gap) var(--cell-gap); padding: 40px 0 0 calc(var(--period-width) + var(--cell-gap)); }
-.week-shape span { height: var(--cell-height); border-radius: 13px; background: var(--face-off); }
-.week-shape span:nth-child(5n + 3) { background: var(--face); }
+.week-cell .skeleton-line { flex: none; width: 34px; background: var(--face); }
+.week-cell.key .skeleton-line { background: var(--edge); }
 
 /* ---------- Tabs ---------- */
 

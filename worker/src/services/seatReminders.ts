@@ -1042,11 +1042,11 @@ export async function getScheduledDutiesForDate(
 ): Promise<DutyEntry[]> {
   const targetDateKey = formatDateKey(targetDate);
   const jsDay = dayOfWeekOfKey(targetDateKey);
-  const allReminders = await getAllSeatReminders(env, targetDateKey);
+  const [allReminders, userMap] = await Promise.all([
+    getAllSeatReminders(env, targetDateKey),
+    buildSeatUserMap(env),
+  ]);
   const activeReminders = allReminders.filter((r) => r.is_active);
-  if (activeReminders.length === 0) return [];
-
-  const userMap = await buildSeatUserMap(env);
   const duties: DutyEntry[] = [];
 
   for (const reminder of activeReminders) {

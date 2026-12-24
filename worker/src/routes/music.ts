@@ -21,7 +21,6 @@ import {
   castVoteSkip,
   deleteQueueItemById,
   enqueueMusicSong,
-  expireCurrentVoteIfNeeded,
   getMusicLeaderboards,
   getMusicSettings,
   getMusicUserBanUntil,
@@ -31,9 +30,9 @@ import {
   listMusicBannedUsers,
   listMusicBannedWords,
   listMusicHistory,
-  listMusicQueue,
   popFirstQueueItemToHistory,
   popQueueItemIfVideoMatches,
+  readMusicState,
   removeMusicBannedWord,
   reorderMusicQueue,
   searchLocalMusicSongs,
@@ -373,39 +372,38 @@ export function createMusicRoutes(): Hono<AppEnv> {
   // Ultra-lightweight state polling endpoint
   router.get('/api/music/state', async (c) => {
     c.header('Cache-Control', 'no-store');
-    const settings = await getMusicSettings(c.env);
-    await expireCurrentVoteIfNeeded(c.env, settings);
-    const freshSettings = await getMusicSettings(c.env);
     const sinceParam = Number(c.req.query('since') ?? '');
     const user = c.get('user');
     const qrClientId = sanitizeQrClientId(c.req.header('X-Music-Client-Id'));
     const viewerUserId = user?.userId ?? (qrClientId ? `qr:${qrClientId}` : null);
-    const control = await hasMusicControlAccess(c);
+    const [{ settings, queue }, control] = await Promise.all([
+      readMusicState(c.env, viewerUserId),
+      hasMusicControlAccess(c),
+    ]);
 
     if (
       Number.isInteger(sinceParam) &&
       sinceParam > 0 &&
-      sinceParam === freshSettings.version
+      sinceParam === settings.version
     ) {
       return c.json({
         success: true,
         unchanged: true,
         data: {
-          version: freshSettings.version,
-          settings: freshSettings,
+          version: settings.version,
+          settings,
           canControl: control.ok,
           isAdmin: control.isAdmin,
         },
       });
     }
 
-    const queue = await listMusicQueue(c.env, viewerUserId);
     return c.json({
       success: true,
       unchanged: false,
       data: {
-        version: freshSettings.version,
-        settings: freshSettings,
+        version: settings.version,
+        settings,
         queue,
         canControl: control.ok,
         isAdmin: control.isAdmin,

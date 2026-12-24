@@ -54,6 +54,15 @@ export function isDuplicate(words: string, existing: Item[]): boolean {
   });
 }
 
+/** The items this browser kept from last time. */
+export function parseStore(kept: string | null): ItemStore {
+  try {
+    return sanitizeStore(JSON.parse(kept ?? '{}'));
+  } catch {
+    return {};
+  }
+}
+
 /** Removes keys that are not arrays of objects, which the server also rejects. */
 export function sanitizeStore(raw: unknown): ItemStore {
   const out: ItemStore = {};

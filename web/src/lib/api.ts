@@ -13,6 +13,7 @@ export const KEYS = {
   items: 'ckhs_class_schedule_todos_v2',
   pendingSlot: 'morrow_pending_slot',
   loginStarted: 'morrow_login_started',
+  rows: 'morrow_rows_',
 } as const;
 
 export function readLocal(key: string): string | null {
@@ -52,6 +53,31 @@ export class ApiError extends Error {
   }
 }
 
+const EARLY_FOR_MS = 10_000;
+const early = new Map<string, { at: number; reply: Promise<Response | null> }>();
+
+const get = (path: string, signal?: AbortSignal) =>
+  fetch(API_BASE + path, { signal, cache: 'no-store', credentials: API_BASE ? 'include' : 'same-origin' });
+
+/**
+ * Asks for what a page will need while the sign-in is still being checked, which saves one trip.
+ * The reply waits here unread: `api` picks it up once the page knows who is signed in, and asks again if it was refused.
+ */
+export function preload(...paths: string[]): void {
+  if (!hasSessionHint()) return;
+  for (const path of paths) {
+    if (!early.has(path)) early.set(path, { at: Date.now(), reply: get(path).catch(() => null) });
+  }
+}
+
+async function takeEarly(path: string): Promise<Response | null> {
+  const found = early.get(path);
+  early.delete(path);
+  if (!found || Date.now() - found.at > EARLY_FOR_MS) return null;
+  const reply = await found.reply;
+  return reply?.ok ? reply : null;
+}
+
 type Options = {
   method?: string;
   body?: unknown;
@@ -70,9 +96,12 @@ export async function api<T = unknown>(
 
   const url = API_BASE + path;
 
+  // Signing in, signing out or saving makes every early reply out of date.
+  if (method !== 'GET') early.clear();
+
   let res: Response;
   try {
-    res = await fetch(url, {
+    res = (method === 'GET' && auth && !extraHeaders && (await takeEarly(path))) || await fetch(url, {
       method,
       headers,
       signal,

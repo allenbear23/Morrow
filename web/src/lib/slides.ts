@@ -1,9 +1,5 @@
-import {
-  ALLOWED_SLIDE_EXTENSIONS,
-  SLIDE_MAX_FILE_BYTES,
-  type PresentationSession,
-  type PresentationSubmission,
-} from '@shared/contracts';
+import type { PresentationSession, PresentationSubmission } from '@shared/contracts';
+import { ALLOWED_SLIDE_EXTENSIONS, SLIDE_MAX_FILE_BYTES } from '@shared/slideFiles';
 import { API_BASE } from './api';
 
 export const SLIDE_ACCEPT_ATTR =

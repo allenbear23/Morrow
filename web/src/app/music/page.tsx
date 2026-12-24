@@ -7,7 +7,7 @@ import { Group } from '../../components/Group';
 import { Icon } from '../../components/Icon';
 import { StatusLine } from '../../components/Overlays';
 import { Scene } from '../../components/Scene';
-import { ListSkeleton } from '../../components/Skeleton';
+import { BlankKey, ListSkeleton, useLikelySignedIn, useRowMemory } from '../../components/Skeleton';
 import { api, ApiError } from '../../lib/api';
 import { useApp } from '../../lib/store';
 import type {
@@ -81,6 +81,7 @@ interface StateResp {
 
 export default function MusicPage() {
   const app = useApp();
+  const likelySignedIn = useLikelySignedIn();
   const { confirm, sheet: confirmSheet } = useConfirm();
   const [tab, setTab] = useState<Tab>('queue');
   const [queue, setQueue] = useState<MusicQueueItem[]>([]);
@@ -411,6 +412,7 @@ export default function MusicPage() {
 
   const current = queue[0] ?? null;
   const waiting = queue.slice(1);
+  useRowMemory('queue', loading ? null : waiting.length);
   const canAsk = Boolean(app.user || qrToken);
   const myId = app.user?.userId ?? (clientId ? `qr:${clientId}` : '');
 
@@ -493,6 +495,7 @@ export default function MusicPage() {
               onChange={(e) => rename(e.target.value)}
             />
           )}
+          {!app.sessionReady && !likelySignedIn && !canAsk && <BlankKey />}
           {app.sessionReady && !canAsk && (
             <button
               type="button"
@@ -553,7 +556,7 @@ export default function MusicPage() {
 
             {tab === 'queue' &&
               (loading ? (
-                <ListSkeleton rows={3} />
+                <ListSkeleton name="queue" />
               ) : (
                 <ol className="list">
                   {waiting.length === 0 && <li className="board-empty">{'沒有人在排隊'}</li>}

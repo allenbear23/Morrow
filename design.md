@@ -43,7 +43,7 @@ Text has a contrast of at least 4.5 to 1 against what it stands on. The lowest p
 
 ## Type
 
-Google Sans with Noto Sans TC; the other fonts already in the project stay.
+Letters and digits are Google Sans, Chinese is Noto Sans TC. There is no third font.
 
 | Use | Size |
 |---|---|
@@ -119,3 +119,11 @@ A member without a seat number is asked 你是幾號？ in a sheet when the time
 - Only `transform` and `opacity` move, so nothing is laid out again while it runs.
 - Curve `cubic-bezier(.32, .72, 0, 1)`; 0.3 s for a page, 0.24 s for a card, 0.4 s for the tab key, 0.5 s for Mo.
 - With reduced motion on, everything changes at once.
+
+## While loading
+
+What is still loading is drawn at the size and place of what will stand there, by the same components as the real page where it can be: the timetable's shape is the timetable's own table with bars for names. Nothing may move when the real content arrives. The day the timetable is about and its holidays come from the date, and a holiday that had something on it last time stands as lessons. A list remembers how many rows it had last time.
+
+One wave of light crosses all the blank parts together, from the top left to the bottom right, as if they were one surface. It does not move for people who ask for less motion.
+
+A change someone makes is shown at once and saved behind the screen. If saving fails, the change is taken back and the page says so.
