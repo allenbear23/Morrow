@@ -11,7 +11,7 @@ import { SeatRemindersTab } from '../../components/admin/SeatReminders';
 import { SecondaryBotTab } from '../../components/admin/SecondaryBot';
 import { SettingsTab } from '../../components/admin/Settings';
 import { UsersTab } from '../../components/admin/Users';
-import { logout } from '../../lib/auth';
+import { askToSignOut } from '../../lib/auth';
 import { useApp } from '../../lib/store';
 
 type Section = 'push' | 'seats' | 'people' | 'secondary';
@@ -36,8 +36,7 @@ export default function AdminPage() {
   }, []);
 
   const signOut = async () => {
-    if (!(await confirm('登出管理員？', '要再登入一次才能回來。', '登出', true))) return;
-    await logout();
+    if (!(await askToSignOut(confirm, '登出管理員？', '要再登入一次才能回來。'))) return;
     app.setUser(null, false);
     window.location.href = '/';
   };

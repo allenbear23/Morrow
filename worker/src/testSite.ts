@@ -178,7 +178,7 @@ export function createTestSite(): Hono<AppEnv> {
     });
     if (account.isAdmin) await claimAdminUser(c.env, account.userId);
 
-    c.header('Set-Cookie', buildAdminCookieHeader(session.token));
+    c.header('Set-Cookie', buildAdminCookieHeader(session.token, session.expiresAt));
     // Drops what the previous account left in the browser, including its signed-out marker.
     c.header('Clear-Site-Data', '"storage"');
     // The one-time intro would otherwise replay after every account switch.

@@ -12,6 +12,7 @@ export const KEYS = {
   loggedOut: 'ckhs_logged_out',
   items: 'ckhs_class_schedule_todos_v2',
   pendingSlot: 'morrow_pending_slot',
+  loginStarted: 'morrow_login_started',
 } as const;
 
 export function readLocal(key: string): string | null {
@@ -41,8 +42,13 @@ export function hasSessionHint(): boolean {
 }
 
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number, readonly code?: string) {
+  readonly status: number;
+  readonly code?: string;
+
+  constructor(message: string, status: number, code?: string) {
     super(message);
+    this.status = status;
+    this.code = code;
   }
 }
 

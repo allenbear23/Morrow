@@ -406,6 +406,20 @@ export class InMemoryD1Database {
     }
 
     // --- SESSIONS ---
+    if (/^UPDATE sessions SET expires_at = \? WHERE token = \?$/i.test(sql)) {
+      this.writes += 1;
+      const s = this.tables.sessions.get(String(params[1]));
+      if (s) s.expires_at = Number(params[0]);
+      return this._ok([], s ? 1 : 0);
+    }
+
+    if (/^UPDATE sessions SET expires_at = MIN\(expires_at, \?\) WHERE user_id = \?$/i.test(sql)) {
+      this.writes += 1;
+      const own = [...this.tables.sessions.values()].filter((s) => s.user_id === String(params[1]));
+      for (const s of own) s.expires_at = Math.min(s.expires_at, Number(params[0]));
+      return this._ok([], own.length);
+    }
+
     if (/^INSERT INTO sessions/i.test(sql)) {
       this.writes += 1;
       const token = String(params[0]);

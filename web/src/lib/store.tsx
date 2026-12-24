@@ -4,7 +4,7 @@ import type { GetTodosResponse } from '@shared/contracts';
 import type { Period, SchoolDay } from '@shared/school';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, hasSessionHint, KEYS, readLocal, writeLocal } from './api';
-import { clearSession, exchangeLiffSession, isInLine, refreshSession, startLogin, type User } from './auth';
+import { clearSession, exchangeLiffSession, finishBrowserLogin, isInLine, refreshSession, startLogin, type User } from './auth';
 import { sanitizeStore, type Item, type ItemStore } from './items';
 
 export type Slot = { week: number; day: SchoolDay; period: Period };
@@ -66,6 +66,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const autoLoginPrompted = useRef(false);
   const wasOnline = useRef(true);
   const authEpoch = useRef(0);
+  const signedOut = useRef(false);
 
   const clearPrivateData = useCallback(() => {
     authEpoch.current += 1;
@@ -143,7 +144,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const login = useCallback(() => {
-    void startLogin();
+    startLogin().catch((e) => setSheet({ kind: 'login', reason: (e as Error).message }));
   }, []);
 
   useEffect(() => {
@@ -167,11 +168,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       try {
         const params = new URLSearchParams(window.location.search);
         const returningFromLine = params.has('code') || params.has('liff.state');
+        const backInBrowser = !isInLine() && (params.has('code') || params.has('error'));
         let session = await refreshSession();
         let loginReason = '';
-        if (!session && (returningFromLine || isInLine())) {
+        if (!session && (returningFromLine || backInBrowser || isInLine())) {
           try {
-            session = await exchangeLiffSession();
+            session = backInBrowser ? await finishBrowserLogin(params.has('error')) : await exchangeLiffSession();
           } catch (e) {
             loginReason = (e as Error).message;
           }
@@ -194,11 +196,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
         } else {
           setUser(null, false);
-          if (loginReason && !/^\/admin(?:\/|$)|^\/slides\/(?:admin|desk)(?:\/|$)|^\/music(?:\/|$)/.test(window.location.pathname)) {
+          if (loginReason && (backInBrowser || !/^\/admin(?:\/|$)|^\/slides\/(?:admin|desk)(?:\/|$)|^\/music(?:\/|$)/.test(window.location.pathname))) {
             setSheet({ kind: 'login', auto: true, reason: loginReason });
           }
         }
-        if (returningFromLine) window.history.replaceState(null, '', window.location.pathname);
+        if (returningFromLine || backInBrowser) window.history.replaceState(null, '', window.location.pathname);
       } finally {
         if (!cancelled) setSessionReady(true);
       }
@@ -219,6 +221,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [reloadItems, setUser]);
+
+  useEffect(() => {
+    signedOut.current = sessionReady && !user;
+  }, [sessionReady, user]);
+
+  // LINE comes back in a new tab. The tab that was left behind signs in by itself.
+  useEffect(() => {
+    const follow = async () => {
+      if (!signedOut.current || document.visibilityState !== 'visible' || !hasSessionHint()) return;
+      signedOut.current = false;
+      const session = await refreshSession();
+      if (!session) {
+        signedOut.current = true;
+        return;
+      }
+      setUser(session.user, session.isAdmin);
+      setSheet((current) => (current?.kind === 'login' ? null : current));
+    };
+    const run = () => void follow();
+    window.addEventListener('storage', run);
+    document.addEventListener('visibilitychange', run);
+    window.addEventListener('pageshow', run);
+    return () => {
+      window.removeEventListener('storage', run);
+      document.removeEventListener('visibilitychange', run);
+      window.removeEventListener('pageshow', run);
+    };
+  }, [setUser]);
 
   // Private class data is loaded only after the server has confirmed the session.
   useEffect(() => {
