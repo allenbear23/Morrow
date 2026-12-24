@@ -9,6 +9,7 @@ import {
   revokeContributions,
   saveAllTodos,
 } from '../db/repositories.ts';
+import { GEMINI_MODELS } from './geminiModels.ts';
 import {
   CATEGORY_LABELS,
   DAY_NAMES,
@@ -373,10 +374,9 @@ export async function parseTasksWithGemini(
     userParts.push({ inline_data: { mime_type: f.mimeType, data: f.data } });
   }
 
-  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
   let lastErr: Error | null = null;
 
-  for (const model of models) {
+  for (const model of GEMINI_MODELS) {
     try {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiCredential)}`;
       const resp = await fetch(endpoint, {

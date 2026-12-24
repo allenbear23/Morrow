@@ -6,6 +6,7 @@
 
 import { readEnvString, type WorkerEnv } from '../env.ts';
 import { getSetting, getSettings, recordLinePushLog } from '../db/repositories.ts';
+import { GEMINI_MODEL } from './geminiModels.ts';
 import { sendLinePushMessage } from './line.ts';
 import { dayOfWeekOfKey, formatDateKey, getTaipeiNowParts, isHoliday } from '../../../shared/dates.ts';
 import { FULL_DAY_NAMES } from '../../../shared/school.ts';
@@ -1259,7 +1260,7 @@ export async function planSeatReminderWithAi(
   }
 
   try {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiCredential)}`;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(geminiCredential)}`;
     const systemText = [
       '你是班級座號輪值排程規劃助理。請把使用者的自然語言需求轉換為 JSON 物件：{"reminders":[...]}。',
       '每筆 reminder 欄位：title (<=80字), content (<=500字), mode ("order"|"random"|"random_cycle"|"fixed_groups"),',
