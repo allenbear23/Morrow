@@ -136,6 +136,14 @@ npm run deploy
 
 ---
 
+## 測試站（測試帳號登入）
+
+```bash
+npm run test-site                # 建置網頁並啟動，開啟 http://localhost:8788/test-login
+```
+
+可直接以同學或管理員身分登入，不需要 LINE。測試站使用獨立設定（`test-site/wrangler.toml`）與獨立的本機資料庫，不會推播 LINE，也不會喚醒副帳號。正式站的進入點不包含這個登入頁。若要部署成線上測試站，必須使用另一個 D1 資料庫，並設定 `ENVIRONMENT=test`、`TEST_LOGIN_KEY`（至少 24 字元）與 `SESSION_SECRET`。
+
 ## 本機開發
 
 ```bash
