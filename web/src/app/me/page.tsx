@@ -11,7 +11,7 @@ import { Scene } from '../../components/Scene';
 import { SeatSheet } from '../../components/SeatSheet';
 import { Sheet } from '../../components/Sheet';
 import { useNextDuty } from '../../lib/useDuties';
-import { isInLine, loadLiff, loginWithAdminKey, logout, publicConfig, shareInLine, type User } from '../../lib/auth';
+import { isInLine, loadLiff, loginWithAdminKey, askToSignOut, publicConfig, shareInLine, type User } from '../../lib/auth';
 import { useApp } from '../../lib/store';
 import { loadTurnstileSdk, turnstileSdkFailureMessage } from '../../lib/turnstile';
 
@@ -32,8 +32,7 @@ export default function MePage() {
   }, []);
 
   const signOut = async () => {
-    if (!(await confirm('要登出嗎？', '課表和事項要登入才看得到。', '登出', true))) return;
-    await logout();
+    if (!(await askToSignOut(confirm, '要登出嗎？', '課表和事項要登入才看得到。'))) return;
     app.setUser(null, false);
   };
 
