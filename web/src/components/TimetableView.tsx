@@ -5,6 +5,7 @@ import { byImportance, headline, momentOf, weekHeadline, weekName } from '@share
 import { DaySheet, type DayRow } from './DaySheet';
 import { Icon } from './Icon';
 import { Scene } from './Scene';
+import { SeatSheet } from './SeatSheet';
 import { Sheet } from './Sheet';
 import { WeekGrid } from './WeekGrid';
 import { clampWeek, fullKey, getTaipeiNowParts } from '../lib/dates';
@@ -22,6 +23,9 @@ function openRows(items: ItemStore, week: number, day: Day): DayRow[] {
   ).sort(byImportance);
 }
 
+/** Skipping the seat card lasts until the app is opened again. */
+let seatSkipped = false;
+
 function fullDate(key: string): string {
   return key.replaceAll('-', '.');
 }
@@ -32,6 +36,7 @@ export function TimetableView() {
   const [chosen, setChosen] = useState<number | null>(null);
   const [motion, setMotion] = useState<{ direction: -1 | 0 | 1; token: number }>({ direction: 0, token: 0 });
   const [panel, setPanel] = useState<'day' | 'exam' | null>(null);
+  const [askSeat, setAskSeat] = useState(true);
 
   const moment = useMemo(() => (now ? momentOf(now) : null), [now]);
   const home = moment ? clampWeek(moment.week) : null;
@@ -162,6 +167,15 @@ export function TimetableView() {
         )}
       </div>
 
+      {app.user && !app.user.seatNumber && !app.isAdmin && !app.sheet && app.online && askSeat && !seatSkipped && (
+        <SeatSheet
+          user={app.user}
+          onClose={() => {
+            seatSkipped = true;
+            setAskSeat(false);
+          }}
+        />
+      )}
       {panel === 'day' && (
         <DaySheet
           title={moment.when}
