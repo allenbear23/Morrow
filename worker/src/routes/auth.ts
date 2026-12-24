@@ -23,6 +23,7 @@ import {
 } from '../db/repositories.ts';
 import {
   buildAdminCookieHeader,
+  renewSession,
   createRateLimiter,
   createSession,
   getClientIp,
@@ -118,9 +119,13 @@ export function createAuthRoutes(): Hono<AppEnv> {
         401
       );
     }
+    // The person is signed in either way, so a failure here is not theirs to see.
+    const renewed = await renewSession(c.env, sessionBearer, verified).catch(() => null);
+    c.header('Cache-Control', 'no-store');
+    if (renewed) c.header('Set-Cookie', buildAdminCookieHeader(sessionBearer, renewed));
     const payload = AuthSessionResponseSchema.parse({
       success: true,
-      expiresAt: verified.expiresAt,
+      expiresAt: renewed ?? verified.expiresAt,
       user: verified.user,
     });
     return c.json(payload);
@@ -225,7 +230,7 @@ export function createAuthRoutes(): Hono<AppEnv> {
       isAdmin,
     });
 
-    c.header('Set-Cookie', buildAdminCookieHeader(session.token));
+    c.header('Set-Cookie', buildAdminCookieHeader(session.token, session.expiresAt));
     return c.json(
       AuthSessionResponseSchema.parse({
         success: true,
@@ -292,7 +297,7 @@ export function createAuthRoutes(): Hono<AppEnv> {
       detail: { ip: clientIp },
     });
 
-    c.header('Set-Cookie', buildAdminCookieHeader(session.token));
+    c.header('Set-Cookie', buildAdminCookieHeader(session.token, session.expiresAt));
     return c.json(
       AdminLoginResponseSchema.parse({
         success: true,
@@ -334,7 +339,8 @@ export function createAuthRoutes(): Hono<AppEnv> {
     return c.json({ success: true, isAdmin: Boolean(c.get('user')?.isAdmin) });
   });
 
-  router.post('/api/auth/logout', authLimiter, async (c) => {
+  // Not under the sign-in limit either: signing out must work while the whole class signs in.
+  router.post('/api/auth/logout', async (c) => {
     const sessionBearer = c.get('sessionToken');
     const currentUser = c.get('user');
     if (sessionBearer) {

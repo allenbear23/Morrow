@@ -95,10 +95,10 @@ export function loadLiff(timeoutMs = LIFF_INIT_TIMEOUT_MS): Promise<Liff | null>
   liffPromise ??= (async () => {
     try {
       const { liffId } = await publicConfig();
-      if (!liffId) return null;
+      if (!liffId) throw new Error('no LIFF id');
       await loadScript(LIFF_SDK);
       const liff = window.liff;
-      if (!liff) return null;
+      if (!liff) throw new Error('no LIFF SDK');
       await Promise.race([
         liff.init({ liffId, withLoginOnExternalBrowser: false }),
         new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), timeoutMs)),
@@ -210,8 +210,8 @@ export async function startLogin(): Promise<void> {
     window.location.href = `https://liff.line.me/${liffId}`;
     return;
   }
-  if (isInLine()) {
-    if (liffId) window.location.href = `https://liff.line.me/${liffId}`;
+  if (!liff && isInLine() && liffId) {
+    window.location.href = `https://liff.line.me/${liffId}`;
     return;
   }
   // Outside LINE, that address would open the LINE app and leave this browser signed out.
@@ -228,8 +228,10 @@ export function clearSession(): void {
   writeLocal(KEYS.items, null);
 }
 
-export async function logout(): Promise<void> {
-  await api('/api/auth/logout', { method: 'POST' }).catch(() => null);
+/** Signs out here and on the server. False when the server did not confirm it, and then nothing has changed. */
+export async function logout(): Promise<boolean> {
+  const done = await api('/api/auth/logout', { method: 'POST' }).then(() => true, () => false);
+  if (!done) return false;
   const liff = await loadLiff();
   try {
     liff?.logout();
@@ -238,6 +240,20 @@ export async function logout(): Promise<void> {
   }
   clearSession();
   writeLocal(KEYS.loggedOut, '1');
+  return true;
+}
+
+/** Asks, signs out, and asks again when it did not work. False when the person stays signed in. */
+export async function askToSignOut(
+  confirm: (title: string, body: string, yes: string, danger: boolean) => Promise<boolean>,
+  title: string,
+  body: string
+): Promise<boolean> {
+  if (!(await confirm(title, body, '登出', true))) return false;
+  while (!(await logout())) {
+    if (!(await confirm('沒有登出成功', '網路可能不穩，請再試一次。', '再試一次', true))) return false;
+  }
+  return true;
 }
 
 export async function loginWithAdminKey(adminKey: string, name: string, turnstileToken?: string): Promise<User> {

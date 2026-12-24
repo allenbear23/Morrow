@@ -9,6 +9,10 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { getEnvAdminUserIds, readEnvString, type WorkerEnv } from './env.ts';
 import {
   createSessionRecord,
+  DAY_MS,
+  MEMBER_SESSION_TTL_MS,
+  SESSION_TTL_MS,
+  setSessionExpiry,
   deleteSessionRecord,
   getSessionRecord,
   getSettings,
@@ -19,7 +23,7 @@ import {
 } from './db/repositories.ts';
 import type { SessionUser } from '../../shared/contracts.ts';
 
-export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
 export const ADMIN_SESSION_COOKIE = 'ckhs_admin_session';
 export const SEAT_MIN = 1;
 export const SEAT_MAX = 99;
@@ -165,7 +169,7 @@ export async function createSession(
   const cleanUid = params.userId.trim() || `line_${Date.now().toString(36)}`;
   const cleanName = params.displayName.trim() || '使用者';
   const isAdmin = Boolean(params.isAdmin);
-  const expiresAt = Date.now() + SESSION_TTL_MS;
+  const expiresAt = Date.now() + (isAdmin ? SESSION_TTL_MS : MEMBER_SESSION_TTL_MS);
 
   await recordUser(env, {
     userId: cleanUid,
@@ -226,11 +230,9 @@ export async function verifySession(
 
     const payloadJson = textDecoder.decode(base64UrlToBytes(b64));
     const payload = JSON.parse(payloadJson) as SessionTokenPayload;
-    if (!payload || !payload.exp || Date.now() > payload.exp) {
-      await deleteSessionRecord(env, token);
-      return null;
-    }
+    if (!payload) return null;
 
+    // The row says when the session ends; the date inside the token is only the first one.
     const row = await getSessionRecord(env, token);
     if (!row) return null;
     if (Date.now() > Number(row.expires_at)) {
@@ -279,6 +281,24 @@ export async function verifySession(
   } catch {
     return null;
   }
+}
+
+/**
+ * A person who keeps using Morrow stays signed in: at most once a day, their session counts from now again.
+ * Only the date of the session changes, so one that was removed meanwhile stays removed.
+ * A sign-in by admin key is never extended.
+ */
+export async function renewSession(
+  env: WorkerEnv,
+  token: string,
+  current: { user: SessionUser; expiresAt: number }
+): Promise<number | null> {
+  if (current.user.userId.startsWith('admin_')) return null;
+  const ttl = current.user.isAdmin ? SESSION_TTL_MS : MEMBER_SESSION_TTL_MS;
+  const left = current.expiresAt - Date.now();
+  if (left > ttl - DAY_MS && left <= ttl) return null;
+  const expiresAt = Date.now() + ttl;
+  return (await setSessionExpiry(env, token, expiresAt)) ? expiresAt : null;
 }
 
 export async function revokeSession(env: WorkerEnv, token: string): Promise<void> {
@@ -334,11 +354,11 @@ export function isCrossSiteCookieMutation(c: Context<AppEnv>): boolean {
   return fetchSite === 'cross-site';
 }
 
-export function buildAdminCookieHeader(token: string | null): string {
+export function buildAdminCookieHeader(token: string | null, expiresAt = Date.now() + SESSION_TTL_MS): string {
   if (!token) {
     return `${ADMIN_SESSION_COOKIE}=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=Lax`;
   }
-  const maxAge = Math.floor(SESSION_TTL_MS / 1000);
+  const maxAge = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
   return `${ADMIN_SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
 }
 

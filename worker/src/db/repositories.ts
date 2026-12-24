@@ -608,6 +608,7 @@ export async function setUserAdmin(
          ON CONFLICT(user_id) DO UPDATE SET user_name = excluded.user_name`
       ).bind(uid),
       env.DB.prepare('UPDATE users SET is_admin = 1 WHERE user_id = ?').bind(uid),
+      capSessions(env, uid),
     ]);
   } else {
     await env.DB.batch([
@@ -696,6 +697,7 @@ export async function claimAdminUser(
        ON CONFLICT(user_id) DO UPDATE SET user_name = excluded.user_name`
     ).bind(userId),
     env.DB.prepare('UPDATE users SET is_admin = 1 WHERE user_id = ?').bind(userId),
+    capSessions(env, userId),
   ]);
   return { alreadyAdmin: false };
 }
@@ -703,6 +705,12 @@ export async function claimAdminUser(
 // ---------------------------------------------------------------------------
 // Sessions
 // ---------------------------------------------------------------------------
+
+export const DAY_MS = 24 * 60 * 60 * 1000;
+/** Someone who can change the whole class: a week. */
+export const SESSION_TTL_MS = 7 * DAY_MS;
+/** A classmate: a month without opening Morrow. Leaving the class group still ends it at once. */
+export const MEMBER_SESSION_TTL_MS = 30 * DAY_MS;
 
 export interface SessionRow {
   readonly user_id: string;
@@ -754,6 +762,18 @@ export async function getSessionRecord(
   )
     .bind(token)
     .first<SessionRow>();
+}
+
+/** Moves the end of a session that still exists; false when it is gone. */
+export async function setSessionExpiry(env: WorkerEnv, token: string, expiresAt: number): Promise<boolean> {
+  const res = await env.DB.prepare('UPDATE sessions SET expires_at = ? WHERE token = ?').bind(expiresAt, token).run();
+  return (res.meta.changes ?? 0) > 0;
+}
+
+/** A new administrator's sign-ins on every device end within an administrator's time. A day less, so the next visit renews the cookie too. */
+function capSessions(env: WorkerEnv, userId: string) {
+  return env.DB.prepare('UPDATE sessions SET expires_at = MIN(expires_at, ?) WHERE user_id = ?')
+    .bind(Date.now() + SESSION_TTL_MS - DAY_MS, userId);
 }
 
 export async function deleteSessionRecord(env: WorkerEnv, token: string): Promise<void> {

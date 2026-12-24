@@ -66,6 +66,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const autoLoginPrompted = useRef(false);
   const wasOnline = useRef(true);
   const authEpoch = useRef(0);
+  const signedOut = useRef(false);
 
   const clearPrivateData = useCallback(() => {
     authEpoch.current += 1;
@@ -220,6 +221,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [reloadItems, setUser]);
+
+  useEffect(() => {
+    signedOut.current = sessionReady && !user;
+  }, [sessionReady, user]);
+
+  // LINE comes back in a new tab. The tab that was left behind signs in by itself.
+  useEffect(() => {
+    const follow = async () => {
+      if (!signedOut.current || document.visibilityState !== 'visible' || !hasSessionHint()) return;
+      signedOut.current = false;
+      const session = await refreshSession();
+      if (!session) {
+        signedOut.current = true;
+        return;
+      }
+      setUser(session.user, session.isAdmin);
+      setSheet((current) => (current?.kind === 'login' ? null : current));
+    };
+    const run = () => void follow();
+    window.addEventListener('storage', run);
+    document.addEventListener('visibilitychange', run);
+    window.addEventListener('pageshow', run);
+    return () => {
+      window.removeEventListener('storage', run);
+      document.removeEventListener('visibilitychange', run);
+      window.removeEventListener('pageshow', run);
+    };
+  }, [setUser]);
 
   // Private class data is loaded only after the server has confirmed the session.
   useEffect(() => {
