@@ -1,10 +1,12 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import { useEffect, useRef, useState } from 'react';
-import { useApp } from '../lib/store';
+import { useApp, useOverlays } from '../lib/store';
 import { Icon } from './Icon';
 import { Sheet, useSheetClose } from './Sheet';
-import { SlotSheet } from './SlotSheet';
+
+const SlotSheet = dynamic(() => import('./SlotSheet').then((m) => m.SlotSheet), { ssr: false });
 
 /** A button that closes the sheet with the same exit animation as the close icon. */
 function SheetDismissButton({ children }: { children: string }) {
@@ -18,17 +20,17 @@ function SheetDismissButton({ children }: { children: string }) {
 
 /** The one sheet that can be open at a time, chosen by the app state. */
 export function Sheets() {
-  const app = useApp();
-  const sheet = app.sheet;
+  const { login } = useApp();
+  const { sheet, openSheet } = useOverlays();
   if (!sheet) return null;
 
   if (sheet.kind === 'login') {
     return (
-      <Sheet title="先登入" onClose={() => app.openSheet(null)}>
+      <Sheet title="先登入" onClose={() => openSheet(null)}>
         <p>{sheet.reason}</p>
         <div className="button-row">
           <SheetDismissButton>{'等一下'}</SheetDismissButton>
-          <button type="button" className="key is-line" onClick={app.login}>
+          <button type="button" className="key is-line" onClick={login}>
             {'用 LINE 登入'}
           </button>
         </div>
@@ -47,9 +49,10 @@ const UNDO_EXIT_MS = 200;
 
 /** "Deleted, undo" bar; auto-dismisses after a pause unless the user is on it. */
 export function UndoBar() {
-  const { undo, setUndo } = useApp();
+  const { undo, setUndo } = useOverlays();
   const [busy, setBusy] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const [restoreError, setRestoreError] = useState('');
   const barRef = useRef<HTMLDivElement>(null);
   const dismissTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const exitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -124,6 +127,7 @@ export function UndoBar() {
   useEffect(() => {
     clearDismissTimer();
     cancelExit();
+    setRestoreError('');
     remaining.current = UNDO_DISMISS_MS;
     // A fresh toast may appear under a pointer/focus left over from the old
     // one; start un-paused so a new toast can never stay stuck on screen.
@@ -155,11 +159,15 @@ export function UndoBar() {
   const restore = async () => {
     pauseDismiss();
     setBusy(true);
+    setRestoreError('');
     try {
       await undo.restore();
+      setUndo(null);
+    } catch (e) {
+      setRestoreError((e as Error).message || '復原沒有成功，請再試一次');
+      remaining.current = UNDO_DISMISS_MS;
     } finally {
       setBusy(false);
-      setUndo(null);
     }
   };
   return (
@@ -187,9 +195,9 @@ export function UndoBar() {
         armDismiss();
       }}
     >
-      <span className="toast-text">{undo.label}</span>
+      <span className="toast-text">{restoreError || undo.label}</span>
       <button type="button" className="link-button" onClick={() => void restore()} disabled={busy}>
-        {'復原'}
+        {restoreError ? '再試' : '復原'}
       </button>
       <button type="button" className="icon-button small" onClick={() => setUndo(null)} aria-label="關閉">
         <Icon name="close" />

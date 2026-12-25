@@ -45,10 +45,9 @@ import {
   getPresentationById,
   getPresentationStorageStats,
   getQuickSlideById,
-  getQuickSlideChunkCount,
+  getQuickSlideWithChunkCount,
   getSubmissionById,
-  getSubmissionByUser,
-  getSubmissionChunkCount,
+  getSubmissionWithChunkCount,
   listClassroomAccessKeys,
   listPresentations,
   listPresentationSubmissions,
@@ -568,6 +567,7 @@ export function createPresentationRoutes(): Hono<AppEnv> {
         fileName: '',
         fileMime: '',
         fileBytes: null,
+        existingSubmissionId: presentation.mySubmission?.id ?? null,
       });
 
       return c.json(PresentationSubmissionSingleResponseSchema.parse({ success: true, data: saved }));
@@ -670,11 +670,9 @@ export function createPresentationRoutes(): Hono<AppEnv> {
       );
     }
 
-    // Check D1 total storage budget (subtracting the user's existing file size if overwriting).
-    const [stats, existingMine] = await Promise.all([
-      getPresentationStorageStats(c.env),
-      getSubmissionByUser(c.env, id, user.userId),
-    ]);
+    // Check D1 total storage budget (reusing presentation.mySubmission already fetched above).
+    const stats = await getPresentationStorageStats(c.env);
+    const existingMine = presentation.mySubmission;
     const previousBytes =
       existingMine && existingMine.hasFile ? existingMine.fileSize : 0;
     const projectedBytes = stats.usedBytes - previousBytes + bytes.byteLength;
@@ -703,6 +701,7 @@ export function createPresentationRoutes(): Hono<AppEnv> {
       fileName: cleanName,
       fileMime: CANONICAL_SLIDE_MIMES[ext],
       fileBytes: bytes,
+      existingSubmissionId: existingMine?.id ?? null,
     });
 
     return c.json(PresentationSubmissionSingleResponseSchema.parse({ success: true, data: saved }));
@@ -746,7 +745,7 @@ export function createPresentationRoutes(): Hono<AppEnv> {
       if (submission.userId !== user.userId) {
         return c.json({ success: false, error: '只能收回自己上傳的簡報', code: 'FORBIDDEN' }, 403);
       }
-      const presentation = await getPresentationById(c.env, id, user.userId);
+      const presentation = await getPresentationById(c.env, id);
       if (presentation) {
         const blocked = isSubmissionDeadlineBlocked(presentation, false);
         if (blocked) {
@@ -775,13 +774,14 @@ export function createPresentationRoutes(): Hono<AppEnv> {
     }
 
     const user = c.get('user')!;
-    const [presentation, submission] = await Promise.all([
-      getPresentationById(c.env, id, user.userId),
-      getSubmissionById(c.env, id, subId),
+    const [presentation, found] = await Promise.all([
+      getPresentationById(c.env, id),
+      getSubmissionWithChunkCount(c.env, id, subId),
     ]);
-    if (!presentation || !submission) {
+    if (!presentation || !found) {
       return c.json({ success: false, error: '找不到該簡報檔案', code: 'NOT_FOUND' }, 404);
     }
+    const { submission, chunkCount: totalChunks } = found;
 
     // IDOR guard: only the uploader or an admin can download or preview the slide file.
     if (!user.isAdmin && submission.userId !== user.userId) {
@@ -801,7 +801,6 @@ export function createPresentationRoutes(): Hono<AppEnv> {
       );
     }
 
-    const totalChunks = await getSubmissionChunkCount(c.env, subId);
     if (totalChunks <= 0) {
       return c.json({ success: false, error: '找不到簡報檔案內容', code: 'FILE_NOT_AVAILABLE' }, 404);
     }
@@ -1045,10 +1044,11 @@ export function createPresentationRoutes(): Hono<AppEnv> {
       return c.json({ success: false, error: '無效的簡報 ID', code: 'VALIDATION_ERROR' }, 400);
     }
     const user = c.get('user')!;
-    const slide = await getQuickSlideById(c.env, id);
-    if (!slide) {
+    const found = await getQuickSlideWithChunkCount(c.env, id);
+    if (!found) {
       return c.json({ success: false, error: '找不到該簡報檔案', code: 'NOT_FOUND' }, 404);
     }
+    const { slide, chunkCount: totalChunks } = found;
     if (!user.isAdmin && slide.userId !== user.userId) {
       return c.json({ success: false, error: '沒有權限下載他人的簡報檔案', code: 'FORBIDDEN' }, 403);
     }
@@ -1064,7 +1064,6 @@ export function createPresentationRoutes(): Hono<AppEnv> {
         404
       );
     }
-    const totalChunks = await getQuickSlideChunkCount(c.env, id);
     if (totalChunks <= 0) {
       return c.json({ success: false, error: '找不到簡報檔案內容', code: 'FILE_NOT_AVAILABLE' }, 404);
     }
@@ -1321,10 +1320,11 @@ export function createPresentationRoutes(): Hono<AppEnv> {
       return c.json({ success: false, error: '無效的簡報 ID', code: 'VALIDATION_ERROR' }, 400);
     }
 
-    const slide = await getQuickSlideById(c.env, id);
-    if (!slide) {
+    const found = await getQuickSlideWithChunkCount(c.env, id);
+    if (!found) {
       return c.json({ success: false, error: '找不到該簡報檔案', code: 'NOT_FOUND' }, 404);
     }
+    const { slide, chunkCount: totalChunks } = found;
     if (slide.submissionType !== 'file' || !slide.hasFile) {
       return c.json(
         {
@@ -1338,7 +1338,6 @@ export function createPresentationRoutes(): Hono<AppEnv> {
       );
     }
 
-    const totalChunks = await getQuickSlideChunkCount(c.env, id);
     if (totalChunks <= 0) {
       return c.json({ success: false, error: '找不到簡報檔案內容', code: 'FILE_NOT_AVAILABLE' }, 404);
     }
@@ -1368,13 +1367,14 @@ export function createPresentationRoutes(): Hono<AppEnv> {
       return c.json({ success: false, error: '無效的參數 ID', code: 'VALIDATION_ERROR' }, 400);
     }
 
-    const [presentation, submission] = await Promise.all([
+    const [presentation, found] = await Promise.all([
       getPresentationById(c.env, id),
-      getSubmissionById(c.env, id, subId),
+      getSubmissionWithChunkCount(c.env, id, subId),
     ]);
-    if (!presentation || !submission) {
+    if (!presentation || !found) {
       return c.json({ success: false, error: '找不到該簡報檔案', code: 'NOT_FOUND' }, 404);
     }
+    const { submission, chunkCount: totalChunks } = found;
     if (submission.submissionType !== 'file' || !submission.hasFile) {
       return c.json(
         {
@@ -1388,7 +1388,6 @@ export function createPresentationRoutes(): Hono<AppEnv> {
       );
     }
 
-    const totalChunks = await getSubmissionChunkCount(c.env, subId);
     if (totalChunks <= 0) {
       return c.json({ success: false, error: '找不到簡報檔案內容', code: 'FILE_NOT_AVAILABLE' }, 404);
     }

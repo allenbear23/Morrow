@@ -10,6 +10,7 @@
 // be written to the settings table (see ENV_ONLY_SETTING_KEYS in env.ts).
 
 import { Hono, type Context } from 'hono';
+import { getSettings } from '../db/repositories.ts';
 import { readEnvString } from '../env.ts';
 import { createRateLimiter, timingSafeEqualStrings, type AppEnv } from '../security.ts';
 
@@ -117,17 +118,24 @@ export function createBridgeSettingsRoutes(): Hono<AppEnv> {
       return validationError(c, '不支援的橋接設定鍵');
     }
 
-    const sql = isBridgeKey
-      ? 'SELECT value FROM bridge_settings WHERE key = ?'
-      : 'SELECT value FROM settings WHERE key = ?';
-    const row = await c.env.DB.prepare(sql).bind(key).first<{ value: string }>();
+    let value: string | null = null;
+    if (isBridgeKey) {
+      const row = await c.env.DB.prepare('SELECT value FROM bridge_settings WHERE key = ?')
+        .bind(key)
+        .first<{ value: string }>();
+      value = typeof row?.value === 'string' ? row.value : null;
+    } else {
+      // Respect ENV_SETTING_MAP overrides (e.g. LINE_GROUP_ID) consistently with the rest of the Worker.
+      const settings = await getSettings(c.env);
+      value = typeof settings[key] === 'string' ? settings[key]! : null;
+    }
 
     noStore(c);
     return c.json({
       success: true,
       data: {
         key,
-        value: typeof row?.value === 'string' ? row.value : null,
+        value,
       },
     });
   });

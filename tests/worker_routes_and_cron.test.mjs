@@ -5,7 +5,9 @@ import { createApp } from '../worker/src/index.ts';
 import { createSession } from '../worker/src/security.ts';
 import {
   createPendingTask,
+  getMonthlyPushCount,
   invalidateSettingsCache,
+  recordContributions,
   recordUser,
   touchUserLastSeen,
   upsertLineGroupMember,
@@ -22,6 +24,7 @@ import {
   SecondaryBotStatusResponseSchema,
 } from '../shared/contracts.ts';
 import { InMemoryD1Database } from './helpers/d1_mock.mjs';
+import { createSqliteD1 } from './helpers/d1_sqlite.mjs';
 
 function makeEnv(db, overrides = {}) {
   const basePairs = [
@@ -1767,5 +1770,380 @@ describe('worker routes, contributions, caching, assets & cron', () => {
 
     const stored = JSON.parse(db.tables.todos.get('all'));
     assert.equal(Object.hasOwn(stored, 'w1_1-1'), false);
+  });
+
+  it('applies migration 0009 cleanly and counts 1st-of-month pushes accurately in real SQLite', async () => {
+    const sqliteDb = createSqliteD1();
+    const sqliteEnv = makeEnv(sqliteDb);
+
+    // Verify both additive performance indexes from 0009_performance_indexes.sql exist.
+    const indexNames = sqliteDb.sqlite
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'index'")
+      .all()
+      .map((r) => r.name);
+    assert.ok(indexNames.includes('idx_presentation_submissions_user_id'));
+    assert.ok(indexNames.includes('idx_contributions_user_created_id'));
+
+    // Insert SQLite CURRENT_TIMESTAMP-formatted rows ("YYYY-MM-DD HH:MM:SS" UTC).
+    const insertLog = sqliteDb.sqlite.prepare(
+      'INSERT INTO line_push_logs (target_id, message_type, status, created_at) VALUES (?, ?, ?, ?)'
+    );
+    // 2026-09-30 23:59:59+08:00 -> 2026-09-30 15:59:59 UTC (previous month in Taipei)
+    insertLog.run('C_CLASS', 'push', 'success', '2026-09-30 15:59:59');
+    // 2026-10-01 00:00:01+08:00 -> 2026-09-30 16:00:01 UTC (1st of Oct in Taipei!)
+    insertLog.run('C_CLASS', 'push', 'success', '2026-09-30 16:00:01');
+    // 2026-10-01 18:00:00+08:00 -> 2026-10-01 10:00:00 UTC (1st of Oct with space separator!)
+    insertLog.run('C_CLASS', 'push', 'success', '2026-10-01 10:00:00');
+    // Failed push on 1st of Oct must not be counted.
+    insertLog.run('C_CLASS', 'push', 'failed', '2026-10-01 11:00:00');
+    // Mid-month push
+    insertLog.run('C_CLASS', 'push', 'success', '2026-10-15 10:00:00');
+
+    const count = await getMonthlyPushCount(sqliteEnv, new Date('2026-10-20T04:00:00.000Z'));
+    assert.equal(count, 3);
+  });
+
+  it('sets last_daily_schedule_date on /課表 ONLY inside the configured class group and skips dead last_detected_group_id', async () => {
+    db.tables.settings.set('line_group_id', 'C_CLASS_OFFICIAL');
+    invalidateSettingsCache();
+
+    let summaryCalls = 0;
+    globalThis.fetch = async (url) => {
+      const href = String(url);
+      if (href.includes('/summary')) {
+        summaryCalls += 1;
+        return new Response(JSON.stringify({ groupName: '高二10班' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    const sendWebhook = async (event) => {
+      const body = JSON.stringify({ events: [event] });
+      const sig = crypto
+        .createHmac('sha256', env.LINE_CHANNEL_SECRET)
+        .update(body)
+        .digest('base64');
+      const res = await app.fetch(
+        new Request('https://morrow.test/api/webhook', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-line-signature': sig },
+          body,
+        }),
+        env
+      );
+      assert.equal(res.status, 200);
+    };
+
+    // 1. /課表 in 1-on-1 DM must NOT set last_daily_schedule_date
+    await sendWebhook({
+      webhookEventId: 'evt_sched_dm_001',
+      type: 'message',
+      replyToken: 'reply_sched_dm_001',
+      source: { type: 'user', userId: 'U_DM_STUDENT' },
+      message: { type: 'text', text: '/課表' },
+    });
+    assert.equal(db.tables.settings.has('last_daily_schedule_date'), false);
+
+    // 2. /課表 in an unrelated group must NOT set last_daily_schedule_date
+    await sendWebhook({
+      webhookEventId: 'evt_sched_other_001',
+      type: 'message',
+      replyToken: 'reply_sched_other_001',
+      source: { type: 'group', groupId: 'C_OTHER_GROUP', userId: 'U_OTHER_STU' },
+      message: { type: 'text', text: '/課表' },
+    });
+    assert.equal(db.tables.settings.has('last_daily_schedule_date'), false);
+    // Dead setting key must never be written.
+    assert.equal(db.tables.settings.has('last_detected_group_id'), false);
+
+    // 3. /課表 in the configured class group DOES set last_daily_schedule_date
+    await sendWebhook({
+      webhookEventId: 'evt_sched_class_001',
+      type: 'message',
+      replyToken: 'reply_sched_class_001',
+      source: { type: 'group', groupId: 'C_CLASS_OFFICIAL', userId: 'U_CLASS_STU' },
+      message: { type: 'text', text: '/課表' },
+    });
+    assert.match(db.tables.settings.get('last_daily_schedule_date') ?? '', /^\d{4}-\d{2}-\d{2}$/);
+
+    // 4. Subsequent chat messages in the same group do NOT re-fetch group summary (throttled per isolate).
+    const callsAfterFirst = summaryCalls;
+    await sendWebhook({
+      webhookEventId: 'evt_chat_class_002',
+      type: 'message',
+      replyToken: 'reply_chat_class_002',
+      source: { type: 'group', groupId: 'C_CLASS_OFFICIAL', userId: 'U_CLASS_STU' },
+      message: { type: 'text', text: '哈囉大家好' },
+    });
+    assert.equal(summaryCalls, callsAfterFirst);
+  });
+
+  it('prevents duplicate todos when pending_tasks is confirmed concurrently', async () => {
+    await upsertLineGroupMember(env, 'C_TEST_GROUP', 'U_RACE_001');
+    db.tables.settings.set('line_group_id', 'C_TEST_GROUP');
+    invalidateSettingsCache();
+
+    const student = await createSession(env, {
+      userId: 'U_RACE_001',
+      displayName: 'RaceStudent',
+      seatNumber: 8,
+      isAdmin: false,
+    });
+
+    await createPendingTask(env, {
+      id: 'pt_race_001',
+      rawText: '明天數學小考',
+      createdByUserId: 'U_RACE_001',
+      tasks: [
+        {
+          date: '2026-09-01',
+          week: 1,
+          day_of_week: 2,
+          day_name: '星期二',
+          period: 6,
+          period_name: '第六節',
+          subject: '數學',
+          slot_key: '6-2',
+          category: 'exam',
+          category_tag: '[考]',
+          content: '小考第一章',
+          text: '小考第一章',
+        },
+      ],
+    });
+
+    const makeReq = () =>
+      app.fetch(
+        new Request('https://morrow.test/api/confirm-pending-task', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${student.token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ taskId: 'pt_race_001' }),
+        }),
+        env
+      );
+
+    const [res1, res2] = await Promise.all([makeReq(), makeReq()]);
+    const statuses = [res1.status, res2.status].sort((a, b) => a - b);
+    assert.deepEqual(statuses, [200, 404]);
+
+    const stored = JSON.parse(db.tables.todos.get('all'));
+    assert.equal((stored['w1_6-2'] ?? []).length, 1);
+  });
+
+  it('records contributions without scanning the contributions table and handles duplicates accurately', async () => {
+    db.resetCounters();
+    const items = [
+      {
+        text: '[考試] 國文默寫',
+        category: 'exam',
+        author: { userId: 'U_CONTRIB_1', displayName: '小王', seatNumber: 5 },
+        createdAt: '2026-09-01T08:00:00.000Z',
+      },
+      {
+        text: '[作業] 英文習作',
+        category: 'homework',
+        author: { userId: 'U_CONTRIB_1', displayName: '小王', seatNumber: 5 },
+        createdAt: '2026-09-01T08:01:00.000Z',
+      },
+    ];
+
+    const first = await recordContributions(env, items);
+    assert.equal(first.inserted, 2);
+    assert.equal(
+      db.readSql.some((s) => /FROM contributions/i.test(s)),
+      false,
+      'recordContributions must not SELECT from contributions'
+    );
+
+    const second = await recordContributions(env, items);
+    assert.equal(second.inserted, 0);
+    assert.equal(db.tables.contributions.length, 2);
+  });
+
+  it('merges concurrent POST /api/todos saves via CAS retry without losing either student item', async () => {
+    await upsertLineGroupMember(env, 'C_TEST_GROUP', 'U_CAS_A');
+    await upsertLineGroupMember(env, 'C_TEST_GROUP', 'U_CAS_B');
+    db.tables.settings.set('line_group_id', 'C_TEST_GROUP');
+    invalidateSettingsCache();
+
+    const alice = await createSession(env, { userId: 'U_CAS_A', displayName: 'Alice', seatNumber: 1 });
+    const bob = await createSession(env, { userId: 'U_CAS_B', displayName: 'Bob', seatNumber: 2 });
+
+    const origExecute = db._execute.bind(db);
+    let injectedConflict = false;
+    db._execute = async (rawSql, params) => {
+      // Simulate Bob committing right after Alice reads `todos` and before Alice's CAS UPDATE runs.
+      if (!injectedConflict && /^UPDATE todos SET data =/i.test(rawSql.replace(/\s+/g, ' ').trim())) {
+        injectedConflict = true;
+        db.tables.todos.set(
+          'all',
+          JSON.stringify({
+            'w1_2-1': [
+              {
+                text: '[作業] Bob 的作業',
+                category: 'homework',
+                author: { userId: 'U_CAS_B', displayName: 'Bob', seatNumber: 2 },
+                createdAt: '2026-09-02T01:00:00.000Z',
+              },
+            ],
+          })
+        );
+      }
+      return origExecute(rawSql, params);
+    };
+
+    const res = await app.fetch(
+      new Request('https://morrow.test/api/todos', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${alice.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          todos: {
+            'w1_1-1': [
+              {
+                text: '[考試] Alice 的小考',
+                category: 'exam',
+                createdAt: '2026-09-02T01:00:01.000Z',
+              },
+            ],
+          },
+        }),
+      }),
+      env
+    );
+    assert.equal(res.status, 200);
+    assert.equal(injectedConflict, true);
+
+    const stored = JSON.parse(db.tables.todos.get('all'));
+    assert.equal(stored['w1_1-1']?.length, 1);
+    assert.equal(stored['w1_2-1']?.length, 1);
+    assert.equal(stored['w1_2-1'][0].text, '[作業] Bob 的作業');
+    assert.equal(bob.user.userId, 'U_CAS_B');
+  });
+
+  it('reflects admin user displayName updates immediately in active sessions via single-query join', async () => {
+    await upsertLineGroupMember(env, 'C_TEST_GROUP', 'U_RENAME_STU');
+    db.tables.settings.set('line_group_id', 'C_TEST_GROUP');
+    invalidateSettingsCache();
+
+    const admin = await createSession(env, {
+      userId: 'admin_rename_001',
+      displayName: 'Admin',
+      isAdmin: true,
+    });
+    const student = await createSession(env, {
+      userId: 'U_RENAME_STU',
+      displayName: 'OldName',
+      seatNumber: 12,
+    });
+
+    const renameRes = await app.fetch(
+      new Request('https://morrow.test/api/users/U_RENAME_STU', {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${admin.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ displayName: 'NewName', seatNumber: 12 }),
+      }),
+      env
+    );
+    assert.equal(renameRes.status, 200);
+
+    // Warm settings cache then verify GET /api/auth/session uses 1 D1 read for auth and returns NewName.
+    db.resetCounters();
+    const sessionRes = await app.fetch(
+      new Request('https://morrow.test/api/auth/session', {
+        headers: { Authorization: `Bearer ${student.token}` },
+      }),
+      env
+    );
+    assert.equal(sessionRes.status, 200);
+    const body = await sessionRes.json();
+    assert.equal(body.user.displayName, 'NewName');
+    assert.equal(db.reads, 1, 'session verification on warm settings cache should take 1 D1 read');
+  });
+
+  it('skips overnight seat reminder scans and prunes old audit logs and classroom keys in weekly cron cleanup', async () => {
+    await createSeatReminder(env, {
+      title: '值日生',
+      mode: 'order',
+      schedule_time: '07:30',
+      schedule_days: '1,2,3,4,5',
+      seat_min: 1,
+      seat_max: 45,
+      count_per_time: 2,
+    });
+
+    // 2026-09-24 03:00 Asia/Taipei -> 2026-09-23T19:00:00Z (overnight weekday)
+    db.resetCounters();
+    const overnight = await runScheduledCron(env, Date.parse('2026-09-23T19:00:00.000Z'));
+    assert.equal(overnight.skipped, false);
+    assert.equal(overnight.seatRemindersDispatched, 0);
+    assert.equal(
+      db.readSql.some((s) => /FROM seat_reminders/i.test(s)),
+      false,
+      'overnight cron should not scan seat_reminders'
+    );
+
+    // Seed old audit log (>90 days) and expired classroom key (>30 days)
+    const cleanupMs = Date.parse('2026-09-18T15:50:00.000Z'); // Friday 23:50 Taipei
+    db.tables.audit_logs.push({
+      id: 1,
+      actor_user_id: 'admin_1',
+      action: 'old_action',
+      target: null,
+      detail: null,
+      created_at: '2026-01-01 00:00:00',
+    });
+    db.tables.audit_logs.push({
+      id: 2,
+      actor_user_id: 'admin_1',
+      action: 'recent_action',
+      target: null,
+      detail: null,
+      created_at: '2026-09-18 00:00:00',
+    });
+    db.tables.classroom_access_keys.push({
+      id: 1,
+      key_hash: 'h_old',
+      key_hint: 'AB•••C',
+      label: 'Old',
+      created_by_user_id: 'admin_1',
+      expires_at: cleanupMs - 40 * 86_400_000,
+      revoked_at: null,
+      last_used_at: null,
+      created_at: '2026-01-01 00:00:00',
+    });
+    db.tables.classroom_access_keys.push({
+      id: 2,
+      key_hash: 'h_recent',
+      key_hint: 'DE•••F',
+      label: 'Recent',
+      created_by_user_id: 'admin_1',
+      expires_at: cleanupMs + 3600_000,
+      revoked_at: null,
+      last_used_at: null,
+      created_at: '2026-09-18 00:00:00',
+    });
+
+    const fridayNight = await runScheduledCron(env, cleanupMs);
+    assert.equal(fridayNight.cleanedUp, true);
+    assert.equal(db.tables.audit_logs.length, 1);
+    assert.equal(db.tables.audit_logs[0].action, 'recent_action');
+    assert.equal(db.tables.classroom_access_keys.length, 1);
+    assert.equal(db.tables.classroom_access_keys[0].label, 'Recent');
+    assert.equal(db.tables.settings.get('last_weekly_cleanup_date'), '2026-09-18');
   });
 });

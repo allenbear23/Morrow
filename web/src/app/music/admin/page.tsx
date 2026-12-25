@@ -7,11 +7,37 @@ import { Group, SetRow } from '../../../components/Group';
 import { Icon } from '../../../components/Icon';
 import { Scene } from '../../../components/Scene';
 import { Sheet } from '../../../components/Sheet';
+import { BlankSay } from '../../../components/Skeleton';
 import { api, ApiError } from '../../../lib/api';
 import { useApp } from '../../../lib/store';
 import type { MusicBannedUser, MusicQueueItem, MusicSettings } from '../../../../../shared/contracts';
 
 const BAN_MINUTES = 10;
+
+type NumericSettingKey = 'skipThreshold' | 'voteTimeoutSec' | 'volume';
+type SettingDrafts = Record<NumericSettingKey, string>;
+
+const SETTING_BOUNDS: Record<NumericSettingKey, { min: number; max: number }> = {
+  skipThreshold: { min: 1, max: 30 },
+  voteTimeoutSec: { min: 15, max: 300 },
+  volume: { min: 0, max: 100 },
+};
+
+function toDrafts(s: MusicSettings): SettingDrafts {
+  return {
+    skipThreshold: String(s.skipThreshold),
+    voteTimeoutSec: String(s.voteTimeoutSec),
+    volume: String(s.volume),
+  };
+}
+
+function parseSettingDraft(raw: string, fallback: number, min: number, max: number): number {
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(parsed)));
+}
 
 const BACK = (
   <Link href="/music/" className="key is-square is-sky" aria-label="回到點歌">
@@ -32,6 +58,11 @@ export default function MusicAdminPage() {
     voteTimeoutSec: 60,
     volume: 100,
     version: 0,
+  });
+  const [drafts, setDrafts] = useState<SettingDrafts>({
+    skipThreshold: '3',
+    voteTimeoutSec: '60',
+    volume: '100',
   });
   const [queue, setQueue] = useState<MusicQueueItem[]>([]);
   const [bannedWords, setBannedWords] = useState<string[]>([]);
@@ -56,6 +87,7 @@ export default function MusicAdminPage() {
         api<{ success: true; data: MusicBannedUser[] }>('/api/music/admin/banned-users'),
       ]);
       setSettings(st.data.settings);
+      setDrafts(toDrafts(st.data.settings));
       setQueue(st.data.queue ?? []);
       setBannedWords(words.data);
       setBannedUsers(users.data);
@@ -73,17 +105,36 @@ export default function MusicAdminPage() {
 
   const handleSaveSettings = async (e: FormEvent) => {
     e.preventDefault();
+    const nextSkip = parseSettingDraft(
+      drafts.skipThreshold,
+      settings.skipThreshold,
+      SETTING_BOUNDS.skipThreshold.min,
+      SETTING_BOUNDS.skipThreshold.max
+    );
+    const nextTimeout = parseSettingDraft(
+      drafts.voteTimeoutSec,
+      settings.voteTimeoutSec,
+      SETTING_BOUNDS.voteTimeoutSec.min,
+      SETTING_BOUNDS.voteTimeoutSec.max
+    );
+    const nextVolume = parseSettingDraft(
+      drafts.volume,
+      settings.volume,
+      SETTING_BOUNDS.volume.min,
+      SETTING_BOUNDS.volume.max
+    );
     setSaving(true);
     try {
       const res = await api<{ success: true; data: MusicSettings }>('/api/music/settings', {
         method: 'PATCH',
         body: {
-          skipThreshold: settings.skipThreshold,
-          voteTimeoutSec: settings.voteTimeoutSec,
-          volume: settings.volume,
+          skipThreshold: nextSkip,
+          voteTimeoutSec: nextTimeout,
+          volume: nextVolume,
         },
       });
       setSettings(res.data);
+      setDrafts(toDrafts(res.data));
       showNote('存好了', true);
     } catch (err) {
       showNote(err instanceof ApiError ? err.message : '儲存失敗', false);
@@ -158,7 +209,7 @@ export default function MusicAdminPage() {
   if (!app.isAdmin) {
     return (
       <main className="page">
-        <Scene title="點歌管理" say={app.sessionReady ? '這裡要管理員' : ''} left={BACK} right={STAGE} />
+        <Scene title="點歌管理" say={app.sessionReady ? '這裡要管理員' : <BlankSay />} left={BACK} right={STAGE} />
         <div className="ground is-narrow is-stack">
           {app.sessionReady && !app.user && (
             <button type="button" className="key is-line is-big" onClick={app.login}>
@@ -170,17 +221,26 @@ export default function MusicAdminPage() {
     );
   }
 
-  const number = (key: 'skipThreshold' | 'voteTimeoutSec' | 'volume', min: number, max: number) => (
-    <input
-      type="number"
-      inputMode="numeric"
-      className="input is-number"
-      min={min}
-      max={max}
-      value={settings[key]}
-      onChange={(e) => setSettings((s) => ({ ...s, [key]: Math.min(max, Number(e.target.value) || 0) }))}
-    />
-  );
+  const number = (key: NumericSettingKey, label: string) => {
+    const { min, max } = SETTING_BOUNDS[key];
+    return (
+      <input
+        type="number"
+        inputMode="numeric"
+        className="input is-number"
+        aria-label={label}
+        min={min}
+        max={max}
+        value={drafts[key]}
+        onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
+        onBlur={() => {
+          const parsed = parseSettingDraft(drafts[key], settings[key], min, max);
+          setSettings((s) => ({ ...s, [key]: parsed }));
+          setDrafts((d) => ({ ...d, [key]: String(parsed) }));
+        }}
+      />
+    );
+  };
 
   return (
     <main className="page">
@@ -212,9 +272,9 @@ export default function MusicAdminPage() {
 
         <Group title="規則">
           <form onSubmit={handleSaveSettings}>
-            <SetRow name="幾票切歌">{number('skipThreshold', 1, 30)}</SetRow>
-            <SetRow name="幾秒內要投完">{number('voteTimeoutSec', 15, 300)}</SetRow>
-            <SetRow name="一開始的音量">{number('volume', 0, 100)}</SetRow>
+            <SetRow name="幾票切歌">{number('skipThreshold', '幾票切歌')}</SetRow>
+            <SetRow name="幾秒內要投完">{number('voteTimeoutSec', '幾秒內要投完')}</SetRow>
+            <SetRow name="一開始的音量">{number('volume', '一開始的音量')}</SetRow>
             <button type="submit" className="key is-main is-big" disabled={saving}>
               {saving ? '儲存中…' : '存好'}
             </button>
@@ -232,7 +292,7 @@ export default function MusicAdminPage() {
               aria-label="不能點的字"
               maxLength={40}
             />
-            <button type="submit" className="key is-main add-key" disabled={!newWord.trim()} aria-label="加進去">
+            <button type="submit" className="key add-key" disabled={!newWord.trim()} aria-label="加進去">
               <Icon name="plus" />
             </button>
           </form>

@@ -5,15 +5,39 @@ import { Icon } from './Icon';
 import { hasSessionHint, KEYS, readLocal, writeLocal } from '../lib/api';
 
 const MOST_ROWS = 8;
+const pendingFlow = new Set<HTMLElement>();
+let flowScheduled = false;
+
+function flushFlow(): void {
+  flowScheduled = false;
+  const elements = [...pendingFlow];
+  pendingFlow.clear();
+  const positions = elements.map((part) => {
+    if (!part.isConnected) return null;
+    const { left, top, height } = part.getBoundingClientRect();
+    return `${Math.round(left + (top + height / 2) * 0.36)}px`;
+  });
+  for (let i = 0; i < elements.length; i += 1) {
+    const at = positions[i];
+    if (!at) continue;
+    const part = elements[i]!;
+    part.style.setProperty('--at', at);
+    for (const wave of part.getAnimations?.({ subtree: true }) ?? []) wave.startTime = 0;
+  }
+}
+
 /**
  * Puts a blank part in the one wave that crosses the whole page: where it stands decides when the wave
  * reaches it, and every part keeps the page's own clock, whenever it was added.
+ * Reads and writes are batched across a microtask so mounting many skeleton cells never thrashes layout.
  */
 export function flow(part: HTMLElement | null): void {
   if (!part) return;
-  const { left, top, height } = part.getBoundingClientRect();
-  part.style.setProperty('--at', `${Math.round(left + (top + height / 2) * 0.36)}px`);
-  for (const wave of part.getAnimations?.({ subtree: true }) ?? []) wave.startTime = 0;
+  pendingFlow.add(part);
+  if (!flowScheduled) {
+    flowScheduled = true;
+    queueMicrotask(flushFlow);
+  }
 }
 
 const never = () => () => undefined;

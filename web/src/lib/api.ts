@@ -109,7 +109,10 @@ export async function api<T = unknown>(
       credentials: API_BASE ? 'include' : 'same-origin',
       body: body === undefined ? undefined : isFormData ? body : JSON.stringify(body),
     });
-  } catch {
+  } catch (err) {
+    if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      throw err;
+    }
     throw new ApiError('連不上伺服器，請檢查網路。', 0, 'OFFLINE');
   }
 

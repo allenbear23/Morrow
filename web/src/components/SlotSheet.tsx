@@ -25,6 +25,19 @@ function sameItem(a: Item, b: Item): boolean {
   return (a.createdAt ?? '') === (b.createdAt ?? '') && a.text === b.text && (a.category ?? '') === (b.category ?? '');
 }
 
+function itemKey(item: Item, index: number): string {
+  return item.createdAt ? `${item.createdAt}-${index}` : `legacy-${index}-${item.text}`;
+}
+
+function replaceOne(items: Item[], target: Item, fallbackIndex: number, map: (it: Item) => Item | null): Item[] {
+  let matched = items.findIndex((it) => sameItem(it, target));
+  if (matched < 0 && fallbackIndex >= 0 && fallbackIndex < items.length) matched = fallbackIndex;
+  if (matched < 0) return items;
+  const nextItem = map(items[matched]!);
+  if (nextItem === null) return items.filter((_, i) => i !== matched);
+  return items.map((it, i) => (i === matched ? nextItem : it));
+}
+
 function slotTitle(slot: Slot): string {
   if (slot.period === OTHER_PERIOD) return `週${DAY_SHORT[slot.day]} 其他`;
   return `週${DAY_SHORT[slot.day]}第 ${slot.period} 節 ${subjectFor(slot.week, slot.day, slot.period).full}`;
@@ -75,7 +88,7 @@ export function SlotSheet({ slot, mode = 'manual' }: { slot: Slot; mode?: Mode }
 
 function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
   const app = useApp();
-  const [editing, setEditing] = useState<Item | null>(null);
+  const [editing, setEditing] = useState<{ item: Item; index: number } | null>(null);
   const [error, setError] = useState<{ message: string; retry: () => void } | null>(null);
   const writable = app.online;
 
@@ -83,25 +96,25 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
     if (app.needLogin(`${label}要先用 LINE 登入。`)) return false;
     app.setUndo(null);
     setError(null);
-    const ok = await app.changeItems((store) => {
+    const { ok, error: saveErr } = await app.changeItems((store) => {
       const next = change(store[slotKey] ?? []);
       if (next.length > 0) store[slotKey] = next;
       else delete store[slotKey];
       return store;
     });
-    if (!ok) setError({ message: app.itemsError ? `${label}沒有成功：${app.itemsError}` : `${label}沒有成功`, retry });
+    if (!ok) setError({ message: saveErr ? `${label}沒有成功：${saveErr}` : `${label}沒有成功`, retry });
     return ok;
   }
 
-  const toggle = (item: Item) => {
+  const toggle = (item: Item, index: number) => {
     const go = () =>
-      run('勾完成', (items) => items.map((it) => (sameItem(it, item) ? { ...it, done: !it.done } : it)), go);
+      run('勾完成', (items) => replaceOne(items, item, index, (it) => ({ ...it, done: !it.done })), go);
     void go();
   };
 
-  const remove = (item: Item) => {
+  const remove = (item: Item, index: number) => {
     const go = async () => {
-      const ok = await run('刪除', (items) => items.filter((it) => !sameItem(it, item)), go);
+      const ok = await run('刪除', (items) => replaceOne(items, item, index, () => null), go);
       if (!ok) return;
       const points = item.author?.userId ? pointsForCategory(categoryOf(item)) : 0;
       if (item.author?.userId) {
@@ -111,22 +124,23 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
       app.setUndo({
         label: `已刪除「${cleanText(item.text)}」`,
         restore: async () => {
-          await app.changeItems((store) => {
+          const res = await app.changeItems((store) => {
             store[slotKey] = [...(store[slotKey] ?? []), item];
             return store;
           });
+          if (!res.ok) throw new Error(res.error || '復原沒有成功');
         },
       });
     };
     void go();
   };
 
-  const save = (item: Item, words: string, category: Category) => {
+  const save = (item: Item, index: number, words: string, category: Category) => {
     const go = async () => {
       const ok = await run(
         '修改',
         (items) =>
-          items.map((it) => (sameItem(it, item) ? { ...it, text: storedText(words, category), category } : it)),
+          replaceOne(items, item, index, (it) => ({ ...it, text: storedText(words, category), category })),
         go
       );
       if (ok) setEditing(null);
@@ -141,17 +155,18 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
       <ul className="list" aria-label="這一節的事項">
         {list.map((item, i) => {
           const category = categoryOf(item);
-          if (editing && sameItem(editing, item)) {
+          const key = itemKey(item, i);
+          if (editing && editing.index === i && sameItem(editing.item, item)) {
             return (
-              <li key={i}>
-                <EditItem item={item} onCancel={() => setEditing(null)} onSave={(w, c) => save(item, w, c)} />
+              <li key={key}>
+                <EditItem item={item} onCancel={() => setEditing(null)} onSave={(w, c) => save(item, i, w, c)} />
               </li>
             );
           }
           return (
-            <li key={i} className={item.done ? 'is-done' : undefined}>
+            <li key={key} className={item.done ? 'is-done' : undefined}>
               <label className="check">
-                <input type="checkbox" checked={!!item.done} disabled={!writable} onChange={() => toggle(item)} />
+                <input type="checkbox" checked={!!item.done} disabled={!writable} onChange={() => toggle(item, i)} />
                 <span className="visually-hidden">{item.done ? '標成未完成' : '標成已完成'}</span>
               </label>
               <button
@@ -159,7 +174,7 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
                 className="list-main"
                 disabled={!writable}
                 onClick={() => {
-                  if (!app.needLogin('修改要先用 LINE 登入。')) setEditing(item);
+                  if (!app.needLogin('修改要先用 LINE 登入。')) setEditing({ item, index: i });
                 }}
                 aria-label={`修改「${cleanText(item.text) || item.text}」`}
               >
@@ -170,7 +185,7 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
                 type="button"
                 className="list-tool"
                 disabled={!writable}
-                onClick={() => remove(item)}
+                onClick={() => remove(item, i)}
                 aria-label="刪除"
               >
                 <Icon name="trash" />
@@ -249,13 +264,23 @@ function AddForm({
     setBusy(true);
     setError('');
     app.setUndo(null);
+    const author = app.user
+      ? {
+          userId: app.user.userId,
+          name: app.user.displayName,
+          displayName: app.user.displayName,
+          pictureUrl: app.user.pictureUrl,
+          seatNumber: app.user.seatNumber,
+        }
+      : undefined;
     const item: Item = {
       text: storedText(draft, chosen),
       category: chosen,
       done: false,
       createdAt: new Date().toISOString(),
+      ...(author ? { author } : {}),
     };
-    const ok = await app.changeItems((store) => {
+    const { ok, error: saveErr } = await app.changeItems((store) => {
       store[slotKey] = [...(store[slotKey] ?? []), item];
       return store;
     });
@@ -265,7 +290,7 @@ function AddForm({
       setCategory(null);
       celebrateContribution({ kind: 'add', points: pointsForCategory(chosen), label: CATEGORY_LABEL[chosen] });
     } else {
-      setError(`沒有加入：${app.itemsError || '請再試一次。'}`);
+      setError(`沒有加入：${saveErr || '請再試一次。'}`);
     }
   }
 

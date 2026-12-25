@@ -41,7 +41,15 @@ export function createApp(): Hono<AppEnv> {
     message: '請求過於頻繁，請稍後再試',
   });
   app.use('/api/*', generalApiLimiter);
-  app.use('*', authenticateMiddleware);
+  app.use('/api/*', async (c, next) => {
+    const path = c.req.path;
+    if (path === '/api/public-config' || path === '/api/webhook') {
+      c.set('user', null);
+      c.set('sessionToken', null);
+      return next();
+    }
+    return authenticateMiddleware(c, next);
+  });
 
   app.route('/', createHealthRoutes());
   app.route('/', createAuthRoutes());

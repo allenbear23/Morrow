@@ -2,6 +2,7 @@
 
 import type { GetTodosResponse } from '@shared/contracts';
 import type { Period, SchoolDay } from '@shared/school';
+import { usePathname } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, hasSessionHint, KEYS, readLocal, writeLocal, preload } from './api';
 import { clearSession, exchangeLiffSession, finishBrowserLogin, isInLine, refreshSession, startLogin, type User } from './auth';
@@ -14,6 +15,19 @@ export type SheetState =
   | null;
 export type LoadState = 'loading' | 'ready' | 'offline' | 'error';
 export type Undo = { label: string; restore: () => Promise<void> } | null;
+export type ChangeItemsResult = { ok: boolean; error?: string };
+
+function needsTodosForPath(pathname: string): boolean {
+  return (
+    pathname === '/' ||
+    pathname === '/timetable' ||
+    pathname === '/timetable/' ||
+    pathname === '/mo' ||
+    pathname === '/mo/' ||
+    pathname === '/confirm-task' ||
+    pathname === '/confirm-task/'
+  );
+}
 
 type Ctx = {
   user: User | null;
@@ -23,20 +37,26 @@ type Ctx = {
   itemsState: LoadState;
   itemsError: string;
   reloadItems: () => Promise<void>;
-  /** Applies a change to the newest copy of the items and saves it; resolves false on failure. */
-  changeItems: (change: (store: ItemStore) => ItemStore) => Promise<boolean>;
-  sheet: SheetState;
+  /** Applies a change to the newest copy of the items and saves it; resolves { ok, error }. */
+  changeItems: (change: (store: ItemStore) => ItemStore) => Promise<ChangeItemsResult>;
   openSheet: (s: SheetState) => void;
   /** Opens sign-in sheet and stores slot if not signed in; returns true when blocked. */
   needLogin: (reason: string, slot?: Slot) => boolean;
   login: () => void;
   setUser: (u: User | null, admin?: boolean) => void;
-  undo: Undo;
   setUndo: (u: Undo) => void;
   online: boolean;
 };
 
+type OverlayCtx = {
+  sheet: SheetState;
+  openSheet: (s: SheetState) => void;
+  undo: Undo;
+  setUndo: (u: Undo) => void;
+};
+
 const AppContext = createContext<Ctx | null>(null);
+const OverlayContext = createContext<OverlayCtx | null>(null);
 
 export function useApp(): Ctx {
   const ctx = useContext(AppContext);
@@ -44,7 +64,18 @@ export function useApp(): Ctx {
   return ctx;
 }
 
+export function useOverlays(): OverlayCtx {
+  const ctx = useContext(OverlayContext);
+  if (!ctx) throw new Error('useOverlays outside AppProvider');
+  return ctx;
+}
+
 export function AppProvider({ children }: { children: ReactNode }) {
+  const pathname = usePathname() || '/';
+  const needsTodos = needsTodosForPath(pathname);
+  const needsTodosRef = useRef(needsTodos);
+  needsTodosRef.current = needsTodos;
+
   const [user, setUserState] = useState<User | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [sessionReady, setSessionReady] = useState(false);
@@ -91,7 +122,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const reply = await api<GetTodosResponse>('/api/todos');
       if (epoch !== authEpoch.current) return;
       const store = sanitizeStore(reply.data);
-      // A change still being saved is not in this reply yet; the save reads the list again when it is done.
+      // A change still being saved is not in this reply yet; the save updates known when it finishes.
       if (saving.current > 0) return;
       known.current = store;
       setItems(store);
@@ -108,38 +139,62 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [clearPrivateData]);
 
   /**
-   * Shows a change at once and saves it behind the screen. What is saved starts from the newest list on the server,
-   * never from this screen, so nobody else's change is lost. Changes are saved one after another.
+   * Shows a change at once and saves it behind the screen. Changes are serialized one after another,
+   * avoiding redundant pre/post GET round-trips while keeping local state in sync with the server.
    */
   const changeItems = useCallback(
-    (change: (s: ItemStore) => ItemStore) => {
-      if (!hasSessionHint()) return Promise.resolve(false);
+    (change: (s: ItemStore) => ItemStore): Promise<ChangeItemsResult> => {
+      if (!hasSessionHint()) return Promise.resolve({ ok: false, error: '尚未登入。' });
       const epoch = authEpoch.current;
       const isCurrent = () => epoch === authEpoch.current;
       saving.current += 1;
       setItems((shown) => change(structuredClone(shown)));
 
-      const save = async () => {
+      const save = async (): Promise<ChangeItemsResult> => {
+        let failed = false;
+        let conflict = false;
         try {
-          if (!isCurrent()) return false;
-          const latest = sanitizeStore((await api<GetTodosResponse>('/api/todos')).data);
-          if (!isCurrent()) return false;
-          const next = change(latest);
+          if (!isCurrent()) return { ok: false, error: '登入狀態已變更。' };
+          let base = known.current;
+          if (!hadData.current) {
+            base = sanitizeStore((await api<GetTodosResponse>('/api/todos')).data);
+            if (!isCurrent()) return { ok: false, error: '登入狀態已變更。' };
+            known.current = base;
+            hadData.current = true;
+          }
+          const next = change(structuredClone(base));
           await api('/api/todos', { method: 'POST', body: { todos: next } });
-          if (!isCurrent()) return false;
+          if (!isCurrent()) return { ok: false, error: '登入狀態已變更。' };
           known.current = next;
           writeLocal(KEYS.items, JSON.stringify(next));
+          setItemsState('ready');
           setItemsError('');
-          return true;
+          return { ok: true };
         } catch (e) {
-          if (isCurrent()) setItemsError((e as Error).message);
-          return false;
+          failed = true;
+          conflict = (e as ApiError).status === 409;
+          const message = (e as Error).message || '儲存失敗，請再試一次。';
+          if (isCurrent()) setItemsError(message);
+          return { ok: false, error: message };
         } finally {
           saving.current -= 1;
           if (saving.current === 0 && isCurrent()) {
-            // Back to what the server is known to hold, which also takes away a change that was not saved.
             setItems(known.current);
-            void reloadItems();
+            if (conflict) {
+              // Refresh from server on version conflict without clobbering the error returned to the caller.
+              void api<GetTodosResponse>('/api/todos')
+                .then((reply) => {
+                  if (epoch !== authEpoch.current || saving.current > 0) return;
+                  const store = sanitizeStore(reply.data);
+                  known.current = store;
+                  setItems(store);
+                  writeLocal(KEYS.items, JSON.stringify(store));
+                  hadData.current = true;
+                })
+                .catch(() => null);
+            } else if (!failed) {
+              setItems(known.current);
+            }
           }
         }
       };
@@ -147,7 +202,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       lastSave.current = result;
       return result;
     },
-    [reloadItems]
+    []
   );
 
   const needLogin = useCallback(
@@ -181,7 +236,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
-    preload('/api/todos');
+    if (needsTodosForPath(window.location.pathname)) {
+      preload('/api/todos');
+    }
     void (async () => {
       try {
         const params = new URLSearchParams(window.location.search);
@@ -229,7 +286,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     window.addEventListener('online', update);
     window.addEventListener('offline', update);
     const onVisible = () => {
-      if (document.visibilityState === 'visible' && hasSessionHint()) void reloadItems();
+      if (document.visibilityState === 'visible' && needsTodosRef.current && hasSessionHint()) void reloadItems();
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
@@ -268,13 +325,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, [setUser]);
 
-  // Private class data is loaded only after the server has confirmed the session.
+  // Private class timetable data is loaded only on routes that use it after session confirmation.
   useEffect(() => {
     if (!sessionReady) return;
     if (!user) {
       clearPrivateData();
       return;
     }
+    if (!needsTodos) return;
     if (!hadData.current) {
       const cached = parseStore(readLocal(KEYS.items));
       if (Object.keys(cached).length > 0) {
@@ -284,11 +342,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
     }
     void reloadItems();
-  }, [sessionReady, user, reloadItems, clearPrivateData]);
+  }, [sessionReady, user, needsTodos, reloadItems, clearPrivateData]);
 
   useEffect(() => {
-    // Re-fetch when connectivity comes back for an active session.
-    if (online && !wasOnline.current && hasSessionHint()) void reloadItems();
+    // Re-fetch when connectivity comes back for an active session on a timetable route.
+    if (online && !wasOnline.current && needsTodosRef.current && hasSessionHint()) void reloadItems();
     wasOnline.current = online;
   }, [online, reloadItems]);
 
@@ -324,19 +382,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
       itemsError,
       reloadItems,
       changeItems,
-      sheet,
       openSheet: setSheet,
       needLogin,
       login,
       setUser,
-      undo,
       setUndo,
       online: online && itemsState !== 'offline',
     }),
-    [user, isAdmin, sessionReady, items, itemsState, itemsError, reloadItems, changeItems, sheet, needLogin, login, setUser, undo, online]
+    [user, isAdmin, sessionReady, items, itemsState, itemsError, reloadItems, changeItems, needLogin, login, setUser, online]
   );
 
-  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+  const overlayValue = useMemo<OverlayCtx>(
+    () => ({
+      sheet,
+      openSheet: setSheet,
+      undo,
+      setUndo,
+    }),
+    [sheet, undo]
+  );
+
+  return (
+    <AppContext.Provider value={value}>
+      <OverlayContext.Provider value={overlayValue}>{children}</OverlayContext.Provider>
+    </AppContext.Provider>
+  );
 }
 
 export function itemsAt(store: ItemStore, key: string): Item[] {

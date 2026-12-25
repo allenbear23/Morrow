@@ -269,10 +269,6 @@ button:disabled { cursor: default; opacity: 0.5; }
 textarea.input { resize: vertical; line-height: var(--body-line); }
 select.input { appearance: none; padding-right: 32px; }
 
-/* The frosted surface lives on a static layer behind the animated stage so the
-   table can translate/opacity on the compositor without re-blurring the backdrop. */
-.is-past { opacity: var(--past-opacity); }
-
 /* ---------- Sheet & Slot Inspector ---------- */
 
 .sheet {
@@ -353,29 +349,11 @@ select.input { appearance: none; padding-right: 32px; }
 .toast[popover]:not(:popover-open) { display: none; }
 .toast-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* ---------- Me tab ---------- */
-
-.profile { border-radius: var(--radius-xl); padding: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
-
-/* ---------- Admin ---------- */
-
-.panel { border-radius: var(--radius-xl); padding: 16px; display: grid; gap: 12px; }
-
-.quota { display: grid; gap: 8px; }
-.meter { height: 8px; border-radius: var(--radius-full); background: var(--fill-selected); overflow: hidden; }
-.meter > span { display: block; height: 100%; border-radius: inherit; background: var(--clay-interactive); }
-
-.reminder { display: grid; gap: 6px; padding: 12px 0; }
-.reminder .row-sub { margin: 0; }
-.reminder .button-row { margin-top: 4px; }
-
-.qr { display: grid; justify-items: center; gap: 12px; text-align: center; }
-.qr img { border-radius: var(--radius-md); background: var(--gray-000); padding: 8px; }
-
 /* ---------- Reading pages (guide, privacy, terms) ---------- */
 
 .article-body { max-width: 680px; margin: 0 auto; padding: 24px var(--page-side) calc(112px + env(safe-area-inset-bottom)); line-height: 1.75; }
 .article-body > :first-child { margin-top: 0; }
+.article-dates { margin: 0 0 16px; color: var(--text-secondary); font-size: var(--label-size); }
 .article-body h2 { margin: 32px 0 8px; font-size: 20px; }
 .article-body p, .article-body ul, .article-body ol, .article-body dl { margin: 0 0 12px; }
 .article-body ul, .article-body ol { padding-left: 1.4em; }

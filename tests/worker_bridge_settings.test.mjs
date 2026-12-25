@@ -416,4 +416,16 @@ describe('internal bridge settings API', () => {
       sqlite.close();
     }
   });
+
+  it('respects ENV_SETTING_MAP overrides when reading mirror settings', async () => {
+    const envWithGroup = makeEnv(db, { LINE_GROUP_ID: 'C_ENV_OVERRIDE_GROUP' });
+    const res = await request(app, envWithGroup, 'GET', 'line_group_id', {
+      token: BRIDGE_TOKEN,
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), {
+      success: true,
+      data: { key: 'line_group_id', value: 'C_ENV_OVERRIDE_GROUP' },
+    });
+  });
 });

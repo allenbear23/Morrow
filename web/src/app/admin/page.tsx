@@ -1,18 +1,21 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { AdminKeyForm } from '../../components/AdminKeyForm';
 import { useConfirm } from '../../components/Confirm';
 import { Icon } from '../../components/Icon';
 import { Scene } from '../../components/Scene';
-import { ListSkeleton } from '../../components/Skeleton';
-import { SeatRemindersTab } from '../../components/admin/SeatReminders';
-import { SecondaryBotTab } from '../../components/admin/SecondaryBot';
-import { SettingsTab } from '../../components/admin/Settings';
-import { UsersTab } from '../../components/admin/Users';
+import { BlankSay, ListSkeleton } from '../../components/Skeleton';
 import { askToSignOut } from '../../lib/auth';
 import { useApp } from '../../lib/store';
+
+const TabFallback = () => <ListSkeleton rows={4} />;
+const SettingsTab = dynamic(() => import('../../components/admin/Settings').then((m) => m.SettingsTab), { loading: TabFallback });
+const SeatRemindersTab = dynamic(() => import('../../components/admin/SeatReminders').then((m) => m.SeatRemindersTab), { loading: TabFallback });
+const UsersTab = dynamic(() => import('../../components/admin/Users').then((m) => m.UsersTab), { loading: TabFallback });
+const SecondaryBotTab = dynamic(() => import('../../components/admin/SecondaryBot').then((m) => m.SecondaryBotTab), { loading: TabFallback });
 
 type Section = 'push' | 'seats' | 'people' | 'secondary';
 
@@ -41,9 +44,11 @@ export default function AdminPage() {
     window.location.href = '/';
   };
 
-  let say = '';
-  if (app.isAdmin) say = SECTIONS.find((s) => s.id === section)?.say ?? '';
-  else if (app.sessionReady) say = '這裡要管理員';
+  const say = !app.sessionReady
+    ? <BlankSay />
+    : app.isAdmin
+      ? (SECTIONS.find((s) => s.id === section)?.say ?? '')
+      : '這裡要管理員';
 
   return (
     <main className="page">

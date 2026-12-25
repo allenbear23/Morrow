@@ -9,7 +9,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { InlineError } from '../../components/Controls';
 import { Scene } from '../../components/Scene';
-import { ListSkeleton } from '../../components/Skeleton';
+import { BlankSay, ListSkeleton } from '../../components/Skeleton';
 import { reviewRowToAiTask, TaskReview, toReviewRows, type ReviewRow } from '../../components/TaskReview';
 import { api, ApiError } from '../../lib/api';
 import { homeWeek, nextSchoolDay, schoolDayOf } from '../../lib/dates';
@@ -130,7 +130,7 @@ export default function ConfirmTaskPage() {
   };
 
   const say = loading
-    ? ''
+    ? <BlankSay />
     : authRequired
       ? '你是誰？'
       : done

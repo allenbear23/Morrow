@@ -31,7 +31,6 @@ import {
   requireAuth,
   revokeSession,
   timingSafeEqualStrings,
-  verifySession,
   verifyTurnstileToken,
   type AppEnv,
 } from '../security.ts';
@@ -138,21 +137,15 @@ export function createAuthRoutes(): Hono<AppEnv> {
       );
     }
 
-    // Compatibility refreshOnly path for reloads
+    // Compatibility refreshOnly path for reloads (reuses authenticateMiddleware result)
     if (
       rawBody &&
       typeof rawBody === 'object' &&
       (rawBody as Record<string, unknown>).refreshOnly === true
     ) {
       const sessionBearer = c.get('sessionToken');
-      if (!sessionBearer) {
-        return c.json(
-          { success: false, error: '登入狀態已失效，請重新登入', code: 'UNAUTHORIZED' },
-          401
-        );
-      }
-      const verified = await verifySession(c.env, sessionBearer);
-      if (!verified) {
+      const user = c.get('user');
+      if (!sessionBearer || !user) {
         return c.json(
           { success: false, error: '登入狀態已失效，請重新登入', code: 'UNAUTHORIZED' },
           401
@@ -161,8 +154,8 @@ export function createAuthRoutes(): Hono<AppEnv> {
       return c.json(
         AuthSessionResponseSchema.parse({
           success: true,
-          expiresAt: verified.expiresAt,
-          user: verified.user,
+          expiresAt: c.get('sessionExpiresAt'),
+          user,
         })
       );
     }
@@ -206,8 +199,10 @@ export function createAuthRoutes(): Hono<AppEnv> {
       );
     }
 
-    const existingUser = await getUser(c.env, profile.userId);
-    const isAdmin = await isUserAdmin(c.env, profile.userId, true);
+    const [existingUser, isAdmin] = await Promise.all([
+      getUser(c.env, profile.userId),
+      isUserAdmin(c.env, profile.userId, true),
+    ]);
     if (!isAdmin) {
       const access = await verifyClassAccess(c.env, profile);
       if (!access.allowed) {

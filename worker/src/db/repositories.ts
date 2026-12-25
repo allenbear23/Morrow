@@ -296,13 +296,9 @@ export async function deleteSchedule(env: WorkerEnv, id: number): Promise<boolea
 // Todos
 // ---------------------------------------------------------------------------
 
-export async function getAllTodos(env: WorkerEnv): Promise<TodoStore> {
-  const row = await env.DB.prepare('SELECT data FROM todos WHERE key = ?')
-    .bind('all')
-    .first<{ data: string }>();
-  if (!row?.data) return {};
+function parseTodosJson(raw: string): TodoStore {
   try {
-    const parsed = JSON.parse(row.data) as unknown;
+    const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     const out: TodoStore = {};
     for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
@@ -325,6 +321,34 @@ export async function getAllTodos(env: WorkerEnv): Promise<TodoStore> {
   }
 }
 
+export interface TodoStoreSnapshot {
+  readonly todos: TodoStore;
+  readonly rawData: string | null;
+  readonly updatedAt: string | null;
+}
+
+export async function getAllTodosWithMeta(env: WorkerEnv): Promise<TodoStoreSnapshot> {
+  const row = await env.DB.prepare('SELECT data, updated_at FROM todos WHERE key = ?')
+    .bind('all')
+    .first<{ data: string; updated_at: string | null }>();
+  if (!row || typeof row.data !== 'string') {
+    return { todos: {}, rawData: null, updatedAt: null };
+  }
+  return {
+    todos: row.data ? parseTodosJson(row.data) : {},
+    rawData: row.data,
+    updatedAt: row.updated_at ?? null,
+  };
+}
+
+export async function getAllTodos(env: WorkerEnv): Promise<TodoStore> {
+  const row = await env.DB.prepare('SELECT data FROM todos WHERE key = ?')
+    .bind('all')
+    .first<{ data: string }>();
+  if (!row?.data) return {};
+  return parseTodosJson(row.data);
+}
+
 export async function saveAllTodos(env: WorkerEnv, todos: TodoStore): Promise<string> {
   const nowIso = new Date().toISOString();
   const str = JSON.stringify(todos);
@@ -335,6 +359,29 @@ export async function saveAllTodos(env: WorkerEnv, todos: TodoStore): Promise<st
     .bind(str)
     .run();
   return nowIso;
+}
+
+export async function saveAllTodosIfUnchanged(
+  env: WorkerEnv,
+  todos: TodoStore,
+  expectedRawData: string | null
+): Promise<{ saved: boolean; updatedAt: string }> {
+  const nowIso = new Date().toISOString();
+  const str = JSON.stringify(todos);
+  if (expectedRawData === null) {
+    const res = await env.DB.prepare(
+      `INSERT OR IGNORE INTO todos (key, data, updated_at) VALUES ('all', ?, CURRENT_TIMESTAMP)`
+    )
+      .bind(str)
+      .run();
+    return { saved: (res.meta.changes ?? 0) > 0, updatedAt: nowIso };
+  }
+  const res = await env.DB.prepare(
+    `UPDATE todos SET data = ?, updated_at = CURRENT_TIMESTAMP WHERE key = 'all' AND data = ?`
+  )
+    .bind(str, expectedRawData)
+    .run();
+  return { saved: (res.meta.changes ?? 0) > 0, updatedAt: nowIso };
 }
 
 // ---------------------------------------------------------------------------
@@ -653,15 +700,16 @@ export async function updateUserProfileByAdmin(
     }
   }
 
-  await env.DB.prepare(
-    `INSERT INTO users (user_id, display_name, seat_number, last_seen)
-     VALUES (?, ?, ?, CURRENT_TIMESTAMP)
-     ON CONFLICT(user_id) DO UPDATE SET
-       display_name = excluded.display_name,
-       seat_number = excluded.seat_number`
-  )
-    .bind(uid, nextName, nextSeat)
-    .run();
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO users (user_id, display_name, seat_number, last_seen)
+       VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+       ON CONFLICT(user_id) DO UPDATE SET
+         display_name = excluded.display_name,
+         seat_number = excluded.seat_number`
+    ).bind(uid, nextName, nextSeat),
+    env.DB.prepare('UPDATE sessions SET display_name = ? WHERE user_id = ?').bind(nextName, uid),
+  ]);
 
   return { success: true };
 }
@@ -724,6 +772,8 @@ export interface SessionRow {
   readonly picture_url: string | null;
   readonly is_env_admin: number | null;
   readonly last_seen: string | null;
+  readonly is_db_admin: number;
+  readonly is_group_member: number;
 }
 
 export async function createSessionRecord(
@@ -755,16 +805,28 @@ export async function createSessionRecord(
 
 export async function getSessionRecord(
   env: WorkerEnv,
-  token: string
+  token: string,
+  groupId = ''
 ): Promise<SessionRow | null> {
+  const gid = groupId.trim();
   return env.DB.prepare(
-    `SELECT s.user_id, s.display_name, s.is_admin, s.expires_at,
-            u.seat_number, u.picture_url, u.is_env_admin, u.last_seen
+    `SELECT s.user_id,
+            COALESCE(NULLIF(u.display_name, ''), s.display_name) AS display_name,
+            s.is_admin,
+            s.expires_at,
+            u.seat_number,
+            u.picture_url,
+            u.is_env_admin,
+            u.last_seen,
+            CASE WHEN a.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_db_admin,
+            CASE WHEN m.is_active = 1 THEN 1 ELSE 0 END AS is_group_member
      FROM sessions s
      LEFT JOIN users u ON s.user_id = u.user_id
+     LEFT JOIN admin_users a ON s.user_id = a.user_id
+     LEFT JOIN line_group_members m ON m.group_id = ? AND m.user_id = s.user_id
      WHERE s.token = ?`
   )
-    .bind(token)
+    .bind(gid, token)
     .first<SessionRow>();
 }
 
@@ -816,16 +878,12 @@ export async function recordContributions(
   const withUid = items.filter((t) => Boolean(t.author?.userId?.trim()));
   if (withUid.length === 0) return { inserted: 0, total: 0 };
 
-  const existingRes = await env.DB.prepare('SELECT task_key FROM contributions').all<{
-    task_key: string;
-  }>();
-  const existingKeys = new Set((existingRes.results ?? []).map((r) => r.task_key));
   const batchSeen = new Set<string>();
   const stmts: D1PreparedStatement[] = [];
 
   for (const item of withUid) {
     const key = makeContributionTaskKey(item);
-    if (existingKeys.has(key) || batchSeen.has(key)) continue;
+    if (batchSeen.has(key)) continue;
     batchSeen.add(key);
 
     const author = item.author!;
@@ -850,14 +908,19 @@ export async function recordContributions(
     );
   }
 
+  let inserted = 0;
   if (stmts.length > 0) {
-    // D1 batch limit safety: chunk in batches of 50
+    // D1 batch limit safety: chunk in batches of 50; rely on UNIQUE(task_key) + INSERT OR IGNORE
+    // instead of scanning the entire contributions table on every save.
     for (let i = 0; i < stmts.length; i += 50) {
-      await env.DB.batch(stmts.slice(i, i + 50));
+      const results = await env.DB.batch(stmts.slice(i, i + 50));
+      for (const res of results) {
+        inserted += Number(res.meta?.changes ?? 0);
+      }
     }
   }
 
-  return { inserted: stmts.length, total: withUid.length };
+  return { inserted, total: withUid.length };
 }
 
 export async function revokeContributions(
@@ -1120,12 +1183,20 @@ export async function recordLinePushLog(
 }
 
 export async function getMonthlyPushCount(env: WorkerEnv, now = new Date()): Promise<number> {
+  // SQLite CURRENT_TIMESTAMP stores UTC as "YYYY-MM-DD HH:MM:SS" (space separator, not "T").
+  // Convert Taipei 1st-of-month 00:00:00+08:00 into that exact UTC format so pushes on the
+  // 1st of the month are never excluded by lexicographical comparison (' ' < 'T').
+  const TAIPEI_OFFSET_MS = 8 * 60 * 60 * 1000;
   const parts = getTaipeiNowParts(now);
-  const monthStart = `${parts.year}-${String(parts.month).padStart(2, '0')}-01T00:00:00.000Z`;
+  const monthStartUtcMs = Date.UTC(parts.year, parts.month - 1, 1) - TAIPEI_OFFSET_MS;
+  const monthStartSql = new Date(monthStartUtcMs)
+    .toISOString()
+    .slice(0, 19)
+    .replace('T', ' ');
   const row = await env.DB.prepare(
     "SELECT COUNT(*) AS cnt FROM line_push_logs WHERE status = 'success' AND created_at >= ?"
   )
-    .bind(monthStart)
+    .bind(monthStartSql)
     .first<{ cnt: number }>();
   return Number(row?.cnt ?? 0);
 }
@@ -1141,6 +1212,35 @@ export async function cleanupOldPushLogs(
     .replace('T', ' ');
   const res = await env.DB.prepare('DELETE FROM line_push_logs WHERE created_at < ?')
     .bind(cutoffIso)
+    .run();
+  return res.meta.changes ?? 0;
+}
+
+export async function cleanupOldAuditLogs(
+  env: WorkerEnv,
+  retentionDays = 90,
+  nowMs = Date.now()
+): Promise<number> {
+  const cutoffIso = new Date(nowMs - retentionDays * 86_400_000)
+    .toISOString()
+    .slice(0, 19)
+    .replace('T', ' ');
+  const res = await env.DB.prepare('DELETE FROM audit_logs WHERE created_at < ?')
+    .bind(cutoffIso)
+    .run();
+  return res.meta.changes ?? 0;
+}
+
+export async function cleanupExpiredClassroomKeys(
+  env: WorkerEnv,
+  retentionDays = 30,
+  nowMs = Date.now()
+): Promise<number> {
+  const cutoffMs = nowMs - retentionDays * 86_400_000;
+  const res = await env.DB.prepare(
+    'DELETE FROM classroom_access_keys WHERE (revoked_at IS NOT NULL AND revoked_at < ?) OR expires_at < ?'
+  )
+    .bind(cutoffMs, cutoffMs)
     .run();
   return res.meta.changes ?? 0;
 }

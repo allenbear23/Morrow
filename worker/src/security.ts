@@ -16,8 +16,6 @@ import {
   deleteSessionRecord,
   getSessionRecord,
   getSettings,
-  isActiveGroupMember,
-  isUserAdmin,
   lastSeenIsOld,
   recordUser,
   touchUserLastSeen,
@@ -235,7 +233,10 @@ export async function verifySession(
     if (!payload) return null;
 
     // The row says when the session ends; the date inside the token is only the first one.
-    const row = await getSessionRecord(env, token);
+    // Resolve groupId from isolate-cached settings so session, admin_users, and
+    // line_group_members are fetched in a single D1 query.
+    const groupId = ((await getSettings(env)).line_group_id ?? '').trim();
+    const row = await getSessionRecord(env, token, groupId);
     if (!row) return null;
     if (Date.now() > Number(row.expires_at)) {
       await deleteSessionRecord(env, token);
@@ -253,12 +254,8 @@ export async function verifySession(
       // the only record of their privileged status.
       isAdmin = Number(row.is_admin) === 1;
     } else {
-      // Both are asked at once: each question is a trip to the database.
-      const groupId = ((await getSettings(env)).line_group_id ?? '').trim();
-      [isAdmin, isMember] = await Promise.all([
-        isEnvAdmin || isUserAdmin(env, row.user_id, true),
-        !isEnvAdmin && groupId !== '' && isActiveGroupMember(env, groupId, row.user_id),
-      ]);
+      isAdmin = isEnvAdmin || Number(row.is_db_admin) === 1;
+      isMember = !isEnvAdmin && groupId !== '' && Number(row.is_group_member) === 1;
     }
 
     // Non-admin sessions stay valid only while the LINE user is an active
@@ -576,13 +573,13 @@ export const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
 
 const CSP_HEADER = [
   "default-src 'self'",
-  "script-src 'self' https://static.line-scdn.net https://challenges.cloudflare.com https://access.line.me https://liff.line.me",
+  "script-src 'self' https://static.line-scdn.net https://liffsdk.line-scdn.net https://challenges.cloudflare.com https://access.line.me https://liff.line.me https://www.youtube.com https://s.ytimg.com",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https://static.line-scdn.net https://profile.line-scdn.net",
+  "img-src 'self' data: blob: https://static.line-scdn.net https://profile.line-scdn.net https://i.ytimg.com https://yt3.ggpht.com",
   "font-src 'self' data:",
-  "connect-src 'self' https://api.line.me https://access.line.me https://liff.line.me https://static.line-scdn.net",
+  "connect-src 'self' https://api.line.me https://access.line.me https://liff.line.me https://static.line-scdn.net https://liffsdk.line-scdn.net https://challenges.cloudflare.com",
   "object-src 'none'",
-  "frame-src 'self' https://challenges.cloudflare.com https://access.line.me https://liff.line.me",
+  "frame-src 'self' https://challenges.cloudflare.com https://access.line.me https://liff.line.me https://www.youtube.com https://www.youtube-nocookie.com",
   "frame-ancestors 'self' https://access.line.me https://liff.line.me",
   "base-uri 'self'",
   "form-action 'self'",
