@@ -39,6 +39,18 @@ function jsonResponse(payload, status = 200) {
   });
 }
 
+function weatherResponse() {
+  return jsonResponse({
+    daily: {
+      time: ['2026-09-23'],
+      weather_code: [1],
+      temperature_2m_max: [28],
+      temperature_2m_min: [22],
+      precipitation_probability_max: [10],
+    },
+  });
+}
+
 function authHeaders(token, extra = {}) {
   return { Authorization: `Bearer ${token}`, ...extra };
 }
@@ -119,6 +131,26 @@ function installBridgeFetchMock(defaults = {}) {
       });
     }
     return jsonResponse({ success: false, error: 'not found' }, 404);
+  };
+  return calls;
+}
+
+function installBridgeFailureFetchMock(options = {}) {
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    const href = String(url);
+    const pathname = new URL(href).pathname;
+    const body = init?.body ? JSON.parse(String(init.body)) : null;
+    calls.push({ href, pathname, method: init?.method, body });
+
+    if (pathname === '/trigger') {
+      return jsonResponse(
+        { success: false, error: options.error ?? 'bridge down' },
+        options.status ?? 500
+      );
+    }
+    if (href.includes('api.line.me')) return jsonResponse({});
+    return weatherResponse();
   };
   return calls;
 }
@@ -289,5 +321,185 @@ describe('secondary bot admin routes resolve D1 group names for bridge targets',
     assert.equal(json.success, false);
     assert.equal(json.code, 'SECONDARY_BOT_NO_TARGET');
     assert.equal(fetchCalls, 0);
+  });
+
+  it('saves a bridge-only push target beside the class group and sends through the secondary bridge', async () => {
+    const admin = await setupTargetMapping(db, env);
+
+    const settingsRes = await app.fetch(
+      new Request('https://morrow.test/api/settings', {
+        method: 'POST',
+        headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          line_group_id: OFFICIAL_GROUP_ID,
+          secondary_bot_target: BRIDGE_GROUP_MID,
+        }),
+      }),
+      env
+    );
+    assert.equal(settingsRes.status, 200);
+    const settingsJson = await settingsRes.json();
+    assert.equal(settingsJson.success, true);
+    assert.equal(db.tables.settings.get('line_group_id'), OFFICIAL_GROUP_ID);
+    assert.equal(db.tables.settings.get('secondary_bot_target'), BRIDGE_GROUP_MID);
+    invalidateSettingsCache();
+
+    const calls = installBridgeFetchMock();
+    const res = await app.fetch(
+      new Request('https://morrow.test/api/reminder/send', {
+        method: 'POST',
+        headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ targetGroupId: BRIDGE_GROUP_MID }),
+      }),
+      env
+    );
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.success, true);
+    assert.equal(json.targetGroupId, BRIDGE_GROUP_MID);
+    assert.match(json.message, /副帳號/);
+
+    const triggerCalls = calls.filter((call) => call.pathname === '/trigger');
+    assert.equal(triggerCalls.length, 1);
+    assert.equal(triggerCalls[0].href, `${BRIDGE_URL}/trigger`);
+    assert.equal(triggerCalls[0].method, 'POST');
+    assert.deepEqual(triggerCalls[0].body, { target: BRIDGE_GROUP_MID, force: true });
+    assert.equal(calls.filter((call) => call.href.includes('api.line.me')).length, 0);
+
+    const audits = db.tables.audit_logs.filter((row) => row.action === 'reminder_send');
+    assert.ok(audits.length > 0);
+    const audit = audits.at(-1);
+    assert.equal(audit.actor_user_id, 'U_ADMIN_TARGET_MAP');
+    assert.deepEqual(JSON.parse(audit.detail), {
+      targetGroupId: BRIDGE_GROUP_MID,
+      via: 'secondary',
+    });
+  });
+
+  it('returns SECONDARY_ONLY_TARGET instead of sending an explicit bridge mid to the official LINE API when the bridge fails', async () => {
+    const admin = await setupTargetMapping(db, env, {
+      secondaryTarget: BRIDGE_GROUP_MID,
+    });
+    const calls = installBridgeFailureFetchMock({ status: 500 });
+
+    const res = await app.fetch(
+      new Request('https://morrow.test/api/reminder/send', {
+        method: 'POST',
+        headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ targetGroupId: BRIDGE_GROUP_MID }),
+      }),
+      env
+    );
+    assert.equal(res.status, 400);
+    const json = await res.json();
+    assert.equal(json.success, false);
+    assert.equal(json.code, 'SECONDARY_ONLY_TARGET');
+    assert.match(json.error, /副帳號/);
+
+    const triggerCalls = calls.filter((call) => call.pathname === '/trigger');
+    assert.equal(triggerCalls.length, 1);
+    assert.deepEqual(triggerCalls[0].body, { target: BRIDGE_GROUP_MID, force: true });
+    assert.equal(calls.filter((call) => call.href.includes('api.line.me')).length, 0);
+    assert.equal(
+      db.tables.audit_logs.filter((row) => row.action === 'reminder_send').length,
+      0
+    );
+    assert.equal(db.tables.settings.get('line_group_id'), OFFICIAL_GROUP_ID);
+    assert.equal(db.tables.settings.has('last_daily_schedule_date'), false);
+  });
+
+  it('returns SECONDARY_ONLY_TARGET without calling the bridge or official API when the secondary bot is disabled', async () => {
+    const admin = await setupTargetMapping(db, env, {
+      secondaryTarget: BRIDGE_GROUP_MID,
+    });
+    db.tables.settings.set('secondary_bot_enabled', '0');
+    invalidateSettingsCache();
+    const calls = installBridgeFailureFetchMock();
+
+    const res = await app.fetch(
+      new Request('https://morrow.test/api/reminder/send', {
+        method: 'POST',
+        headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ targetGroupId: BRIDGE_GROUP_MID }),
+      }),
+      env
+    );
+    assert.equal(res.status, 400);
+    const json = await res.json();
+    assert.equal(json.success, false);
+    assert.equal(json.code, 'SECONDARY_ONLY_TARGET');
+    assert.match(json.error, /副帳號/);
+
+    assert.equal(calls.filter((call) => call.pathname === '/trigger').length, 0);
+    assert.equal(calls.filter((call) => call.href.includes('api.line.me')).length, 0);
+    assert.equal(calls.length, 0);
+    assert.equal(
+      db.tables.audit_logs.filter((row) => row.action === 'reminder_send').length,
+      0
+    );
+    assert.equal(db.tables.settings.get('line_group_id'), OFFICIAL_GROUP_ID);
+    assert.equal(db.tables.settings.has('last_daily_schedule_date'), false);
+  });
+
+  it('still falls back to the official push for an explicit official group id when the bridge fails', async () => {
+    const admin = await setupTargetMapping(db, env);
+    const calls = installBridgeFailureFetchMock({ status: 500 });
+
+    const res = await app.fetch(
+      new Request('https://morrow.test/api/reminder/send', {
+        method: 'POST',
+        headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ date: '2026-09-23', targetGroupId: OFFICIAL_GROUP_ID }),
+      }),
+      env
+    );
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.success, true);
+    assert.equal(json.targetGroupId, OFFICIAL_GROUP_ID);
+
+    const triggerCalls = calls.filter((call) => call.pathname === '/trigger');
+    assert.equal(triggerCalls.length, 1);
+    assert.deepEqual(triggerCalls[0].body, { target: 'Test1', force: true });
+    const pushCalls = calls.filter((call) =>
+      call.href.includes('api.line.me/v2/bot/message/push')
+    );
+    assert.equal(pushCalls.length, 1);
+    assert.equal(pushCalls[0].body.to, OFFICIAL_GROUP_ID);
+    assert.equal(db.tables.settings.get('line_group_id'), OFFICIAL_GROUP_ID);
+
+    const audit = db.tables.audit_logs
+      .filter((row) => row.action === 'reminder_send')
+      .at(-1);
+    assert.ok(audit);
+    assert.deepEqual(JSON.parse(audit.detail), {
+      targetGroupId: OFFICIAL_GROUP_ID,
+      via: 'official',
+    });
+  });
+
+  it('refuses to send a stored bridge mid gate to the official LINE API on fallback', async () => {
+    const admin = await setupTargetMapping(db, env, {
+      officialGroupId: BRIDGE_GROUP_MID,
+      groups: [],
+    });
+    db.tables.settings.set('secondary_bot_enabled', '0');
+    invalidateSettingsCache();
+    const calls = installBridgeFailureFetchMock();
+
+    const res = await app.fetch(
+      new Request('https://morrow.test/api/reminder/send', {
+        method: 'POST',
+        headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({}),
+      }),
+      env
+    );
+    assert.equal(res.status, 400);
+    const json = await res.json();
+    assert.equal(json.code, 'SECONDARY_ONLY_TARGET');
+    assert.equal(calls.filter((call) => call.href.includes('api.line.me')).length, 0);
+    assert.equal(calls.length, 0);
+    assert.equal(db.tables.settings.get('line_group_id'), BRIDGE_GROUP_MID);
   });
 });

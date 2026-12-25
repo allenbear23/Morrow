@@ -9,6 +9,7 @@ import {
   setSetting,
 } from '../db/repositories.ts';
 import {
+  BRIDGE_GROUP_ID_PATTERN,
   OFFICIAL_LINE_GROUP_ID_PATTERN,
   resolveBridgeTargetName,
 } from './bridgeTarget.ts';
@@ -47,6 +48,19 @@ import {
   weekOf,
 } from '../../../shared/dates.ts';
 import type { DutyEntry, ReminderPreviewResponse } from '../../../shared/contracts.ts';
+
+/**
+ * Thrown when an explicitly requested reminder target is a bridge-only group mid.
+ * The official LINE account cannot deliver to that mid, so falling back to the
+ * official push would only cause an opaque LINE 400 error.
+ */
+export class SecondaryOnlyTargetError extends Error {
+  readonly code = 'SECONDARY_ONLY_TARGET';
+  constructor() {
+    super('這個群組只能由副帳號推播，副帳號目前未就緒或發送失敗，請稍後再試');
+    this.name = 'SecondaryOnlyTargetError';
+  }
+}
 
 export interface TomorrowSchedulePayload {
   readonly targetDate: string;
@@ -195,6 +209,7 @@ export async function sendDailyReminder(
 > {
   const now = options.referenceDate ?? new Date();
   const todayKey = getTaipeiNowParts(now).dateKey;
+  const requestedTarget = (options.targetGroupId ?? '').trim();
 
   if (!options.forceSend) {
     if (!isSchoolDay(todayKey)) {
@@ -218,11 +233,10 @@ export async function sendDailyReminder(
   // main bot replies with the schedule. Falls back to the official LINE push on any failure.
   const secondary = await resolveSecondaryBotConfig(env).catch(() => null);
   if (secondary && secondary.enabled && secondary.ready) {
-    const requested = (options.targetGroupId ?? '').trim();
     const settings = await getSettings(env);
     const mainGroupId = (settings.line_group_id ?? '').trim();
     const configuredTarget = (secondary.configuredTargetGroupId ?? '').trim();
-    let target = requested || configuredTarget || mainGroupId || '';
+    let target = requestedTarget || configuredTarget || mainGroupId || '';
     // The bridge cannot resolve official LINE `C…` group ids (its local group list is
     // empty), so translate a known official id to its D1-stored group name first.
     // The helper leaves bridge mids (lowercase `c…`) and plain group names untouched.
@@ -247,7 +261,7 @@ export async function sendDailyReminder(
           skipped: false,
           targetDate: targetDateKey,
           targetGroupId:
-            requested || configuredTarget || mainGroupId || result.data.target,
+            requestedTarget || configuredTarget || mainGroupId || result.data.target,
           via: 'secondary',
           message: '明日課表與提醒已透過副帳號觸發推播',
         };
@@ -263,8 +277,16 @@ export async function sendDailyReminder(
     }
   }
 
+  // A bridge-only mid (lowercase `c` + 32 hex) cannot be delivered by the official
+  // LINE account. Never pass it to the official push API; fail with a clear error
+  // so the admin UI can say only the secondary account can reach this group. When no
+  // target was explicitly requested (e.g. cron), keep falling back to line_group_id
+  // unless that stored gate itself is a bridge mid.
   const lineCredential = readEnvString(env, 'LINE_CHANNEL_ACCESS_TOKEN');
-  const groupId = options.targetGroupId?.trim() || (await getSetting(env, 'line_group_id')) || '';
+  const groupId = requestedTarget || (await getSetting(env, 'line_group_id')) || '';
+  if (groupId && BRIDGE_GROUP_ID_PATTERN.test(groupId)) {
+    throw new SecondaryOnlyTargetError();
+  }
   if (!lineCredential || !groupId) {
     throw new Error('未設定完整的 LINE Token 或目標 Group ID，無法發送');
   }

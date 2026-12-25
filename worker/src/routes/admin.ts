@@ -396,6 +396,22 @@ export function createAdminRoutes(): Hono<AppEnv> {
         })
       );
     } catch (err) {
+      // Expected when an admin explicitly targets a bridge-only group mid: the
+      // official API cannot reach it, so surface a clear, non-logged error.
+      const isSecondaryOnlyTarget =
+        typeof err === 'object' &&
+        err !== null &&
+        (err as { code?: unknown }).code === 'SECONDARY_ONLY_TARGET';
+      if (isSecondaryOnlyTarget) {
+        const message =
+          typeof (err as { message?: unknown }).message === 'string'
+            ? (err as { message: string }).message
+            : '這個群組只能由副帳號推播，副帳號目前未就緒或發送失敗，請稍後再試';
+        return c.json(
+          { success: false, error: message, code: 'SECONDARY_ONLY_TARGET' },
+          400
+        );
+      }
       console.error('[admin-reminder-send]', err);
       return c.json(
         {

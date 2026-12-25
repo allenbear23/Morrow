@@ -35,6 +35,7 @@ const STATUS_LABEL: Record<BotStatus['status'], string> = {
 };
 
 const POLL_MS = 2000;
+const AUTO_REFRESH_MS = 30000;
 const WAKING_RETRY_MS = 4000;
 const WAKING_MAX_RETRIES = 15;
 const LINE_USER_ID = /^U[0-9a-f]{32}$/i;
@@ -67,7 +68,11 @@ export function SecondaryBotTab() {
 
   const wakeTimer = useRef<number | null>(null);
   const wakeAttempts = useRef(0);
+  // True while the wake retry timer is scheduled or the retry-triggered status
+  // request is in flight, so background refreshes don't duplicate the wake flow.
+  const wakeRetryActive = useRef(false);
   const statusSeq = useRef(0);
+  const autoRefreshInFlight = useRef(false);
   const mounted = useRef(true);
   const loadStatusRef = useRef<
     ((options?: { auto?: boolean }) => Promise<BotStatus | null>) | null
@@ -87,6 +92,7 @@ export function SecondaryBotTab() {
       if (!auto) {
         wakeAttempts.current = 0;
         setWakeRetryExhausted(false);
+        wakeRetryActive.current = false;
       }
       const seq = ++statusSeq.current;
       setError('');
@@ -104,23 +110,28 @@ export function SecondaryBotTab() {
           if (wakeAttempts.current < WAKING_MAX_RETRIES) {
             wakeAttempts.current += 1;
             setWakeRetryExhausted(false);
+            wakeRetryActive.current = true;
             wakeTimer.current = window.setTimeout(() => {
               wakeTimer.current = null;
+              // Keep wakeRetryActive true until this retry's result settles.
               void loadStatusRef.current?.({ auto: true });
             }, WAKING_RETRY_MS);
           } else {
             setWakeRetryExhausted(true);
+            wakeRetryActive.current = false;
           }
         } else {
           clearWakeTimer();
           wakeAttempts.current = 0;
           setWakeRetryExhausted(false);
+          wakeRetryActive.current = false;
         }
         return r.data;
       } catch (e) {
         if (!mounted.current || seq !== statusSeq.current) return null;
         wakeAttempts.current = 0;
         setWakeRetryExhausted(false);
+        wakeRetryActive.current = false;
         setError((e as Error).message);
         return null;
       }
@@ -161,6 +172,43 @@ export function SecondaryBotTab() {
     void loadSettings();
     void loadStatus();
   }, [loadSettings, loadStatus]);
+
+  // Refresh the group lists in the background so new groups show up in the
+  // target picker without a manual reload. The wake flow drives its own timer,
+  // so auto polling pauses only while that retry flow is actually active;
+  // once retries are exhausted, background polling resumes.
+  useEffect(() => {
+    let cancelled = false;
+
+    const refreshIfVisible = () => {
+      if (cancelled || document.visibilityState !== 'visible') return;
+      if (autoRefreshInFlight.current) return;
+      if (wakeRetryActive.current) return;
+      autoRefreshInFlight.current = true;
+      void (async () => {
+        try {
+          await loadStatusRef.current?.({ auto: true });
+          if (cancelled || !mounted.current) return;
+          const groups = await api<ListGroupsResponse>('/api/groups').catch(() => null);
+          if (groups && !cancelled && mounted.current) setOfficialGroups(groups.data);
+        } catch {
+          // Transient refresh failures keep the last known group lists.
+        } finally {
+          autoRefreshInFlight.current = false;
+        }
+      })();
+    };
+
+    const timer = window.setInterval(refreshIfVisible, AUTO_REFRESH_MS);
+    document.addEventListener('visibilitychange', refreshIfVisible);
+    window.addEventListener('focus', refreshIfVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshIfVisible);
+      window.removeEventListener('focus', refreshIfVisible);
+    };
+  }, []);
 
   const refresh = useCallback(async () => {
     setNote(null);
@@ -253,10 +301,9 @@ export function SecondaryBotTab() {
     <>
       <Group title="副帳號" tool={<span className={`tag${ready ? ' cat-bring' : ''}`}>{badge}</span>}>
         <div className="edit">
-          {error ? (
-            <InlineError message={error} onRetry={() => void refresh()} />
-          ) : !status ? (
-            <ListSkeleton rows={3} />
+          {error && <InlineError message={error} onRetry={() => void refresh()} />}
+          {!status ? (
+            error ? null : <ListSkeleton rows={3} />
           ) : (
             <>
               <Facts

@@ -10,7 +10,7 @@
   - **課表首頁（`/`）**：天空那一句話說出現在最重要的事（正在上的課、明天考什麼），下面是週一至週五的週課表與段考倒數；點「共幾件」可看當天的事項與值日；支援左右滑動或箭頭切換第 1–21 週、假日與段考標示，點選節次可新增／編輯／完成／刪除課堂事項（含 6 秒復原提示）。`/timetable` 為相容別名。
   - **Mo 助理（`/mo`）**：獨立 AI 貼上解析工作區，支援貼上文字、圖片或 PDF 經 Gemini 解析並預覽核對後登記（與 LINE 卡片跳轉頁 `/confirm-task` 共用核對元件）。
   - **我的（`/me`）**：LINE LIFF 登入與座號設定（1–99）、外觀深淺模式切換（跟隨系統／淺色／深色）、可展開班級貢獻排行榜（考試 +3、作業／帶東西 +2、其他 +1）、使用教學（`/guide`，舊路徑 `/tutorial` 自動 301 轉址）、隱私權政策（`/privacy`）、服務條款（`/terms`）與管理員登入。
-- **管理後台（`/admin`）**：分為「推播與課表（含明日 Flex 卡片預覽與 LINE 額度）」、「值日提醒（支援依序、隨機、循環抽籤、固定分組 4 種模式及 AI 規則建立）」、「成員管理」、「副帳號（掃碼登入、橋接設定、測試發課表與 @標記）」四個分區。
+- **管理後台（`/admin`）**：分為「推播與課表（含明日 Flex 卡片預覽與 LINE 額度）」、「值日提醒（支援依序、隨機、循環抽籤、固定分組 4 種模式及 AI 規則建立）」、「成員管理」、「副帳號（掃碼登入、橋接設定、測試發課表與 @標記）」四個分區；推播頁與副帳號頁的群組清單都會自動更新（每 30 秒、回到頁面或視窗 focus 時重抓）。
 - **LINE 機器人（Mo）**：於班級群組支援 `@Mo 課表`、`/課表`、自然語言問答與新增／刪除待辦確認卡片，並內建 Prompt Injection 防護。
 - **每日定時推播與值日輪替**：由 Cloudflare Cron Triggers 統一排程（Asia/Taipei 週一至週五每 15 分鐘檢查一次），週末與國定假日不推播且零資料庫寫入。
 - **自託管字體與跨瀏覽器深淺模式**：內建本地 `.woff2` 字體（Google Sans 與 Noto Sans TC），不連線外部 CDN；使用跨瀏覽器 CSS 語義變數與渲染前初始化腳本消除閃白。
@@ -27,7 +27,7 @@
 |---|---|
 | `worker/src/` | Cloudflare Workers 後端（Hono 路由、D1 資料存取與快取、Web Crypto 驗簽、LINE Flex 卡片、Gemini AI 解析、座號提醒、Cron 排程） |
 | `web/` | Next.js 靜態匯出前端（輸出至 `web/out`，由 Workers Static Assets `ASSETS` 託管） |
-| `shared/` | 前後端共用的單一資料來源：課表／假日／段考（`school.ts`）、Taipei 時區日期工具（`dates.ts`）、API Zod 合約（`contracts.ts`） |
+| `shared/` | 前後端共用的單一資料來源：課表／假日／段考（`school.ts`）、Taipei 時區日期工具（`dates.ts`）、API Zod 合約（`contracts.ts`）、官方與 bridge 群組合併／目標對應（`adminGroups.ts`） |
 | `migrations/` | Cloudflare D1 資料庫結構遷移檔（`0001_initial.sql`、`0002_line_group_members.sql`、`0003_audit_logs.sql`、`0004_webhook_events.sql`、`0005_bridge_settings.sql`） |
 | `scripts/` | 供應鏈白名單檢查（`check-deps.mjs`）、Worker 打包體積檢查（`check-bundle.mjs`）、靜態頁 CSP hash 產生器（`generate-static-csp-hashes.mjs`）、Supabase 匯入轉換工具（`migrate-from-supabase.mjs`） |
 | `tests/` | Node 22 內建 `node:test` 自動化測試（零第三方測試套件依賴） |
@@ -218,10 +218,10 @@ npm run check:bundle             # 驗證 Worker 打包體積 <= 1.5 MiB gzip
   - Secret `SECONDARY_BOT_TOKEN`（`npx wrangler secret put SECONDARY_BOT_TOKEN`）必須與橋接服務的 `SECONDARY_BOT_BRIDGE_TOKEN` 相同，永不寫入 D1 或回傳前端。
   - **橋接網址限制**：僅接受不含帳密的公開 `https://` 網址；拒絕 `http://`、`localhost`、`127.*`、`10.*`、`172.16-31.*`、`192.168.*`、`169.254.*`、`::1`、`fc/fd/fe80:*`、單一標籤主機名稱（如 `metadata`、`instance-data`、`kubernetes`）、`.local`、`.internal`、`.svc`、`.localdomain`、`0.0.0.0` 等本機／內網／link-local 位址。Worker 呼叫橋接服務時使用 `redirect: 'manual'` 並且不接受任何 3xx 重導向（避免 Workers 不支援 `redirect: 'error'` 的相容性問題）、不帶 ambient cookie，並將回應主體限制在 256 KiB；橋接服務自身回傳的 JSON 429（限流）維持應用錯誤訊息，不會誤判為休眠喚醒。
   - **環境變數優先與鎖定**：橋接網址以環境變數 `SECONDARY_BOT_URL` 優先於 D1 `secondary_bot_url`。只要 `SECONDARY_BOT_URL` 非空（正式環境於 `wrangler.toml [vars]` 設定），即鎖定後台修改：`PATCH /api/secondary-bot/settings` 若帶 `bridgeUrl`（即使同時帶其他欄位）一律回傳 `400 BRIDGE_URL_ENV_LOCKED` 且不寫入任何欄位。
-  - D1 `secondary_bot_enabled` 控制啟用、`secondary_bot_target` 可指定推播群組（留空跟隨主推播群組）；`secondary_bot_url` 僅在未設定 `SECONDARY_BOT_URL` 時可由後台設定。
+  - D1 `secondary_bot_enabled` 控制啟用、`secondary_bot_target` 可指定推播群組（留空跟隨主推播群組；可為官方群組 ID、bridge mid 或只有副帳號加入的群組）；`secondary_bot_url` 僅在未設定 `SECONDARY_BOT_URL` 時可由後台設定。
   - 管理員 API：`GET /api/secondary-bot/status`、`PATCH /api/secondary-bot/settings`，以及代理端點 `POST login-qr`（可用 `?force=1`）、`GET poll-status`、`GET groups`、`POST logout`、`POST trigger`、`POST send`、`POST unsend`（皆須管理員權限；`/api/secondary-bot/*` 回應一律 `Cache-Control: no-store`；設定變更、發起掃碼登入與登出會寫入 `audit_logs`，僅記錄欄位名稱與非敏感狀態）。
-- **每日推播整合**：副帳號已啟用且橋接就緒時，Cron 每日提醒與管理後台「現在發到群組」都優先透過副帳號發送課表指令；副帳號未啟用、未就緒、目標無法對映或觸發失敗時，自動退回官方 LINE 推播。呼叫橋接服務前，Worker 會先用 D1 `line_groups` 把官方 `C…` 群組 ID 對映成群組名稱（因 Render 橋接服務無法直接解析官方群組 ID），對映不到時上述提醒流程直接走官方推播；bridge mid（例如小寫 `c…`）或暱稱則原樣傳給橋接服務。此退回機制僅適用於每日提醒與手動推播；`/api/secondary-bot/trigger`、`/send` 等副帳號測試端點會將官方 ID 對映成名稱後呼叫橋接服務，對映不到或橋接失敗時直接回傳錯誤，不會自動改用官方帳號。
-- **管理後台**：`/admin` 的「副帳號」分區提供狀態檢視、掃碼登入 QR Code、橋接設定、測試發課表指令、測試 @標記與登出。
+- **每日推播整合**：副帳號已啟用且橋接就緒時，Cron 每日提醒與管理後台「現在發到群組」都優先透過副帳號發送課表指令；副帳號未啟用、未就緒、目標無法對映或觸發失敗時，退回官方 LINE 推播。呼叫橋接服務前，Worker 會先用 D1 `line_groups` 把官方 `C…` 群組 ID 對映成群組名稱（因 Render 橋接服務無法直接解析官方群組 ID），對映不到時上述提醒流程直接走官方推播；bridge mid（例如小寫 `c…`）或暱稱則原樣傳給橋接服務。若明確推播目標是只有副帳號加入的 bridge mid，官方帳號無法送達該群組，因此副帳號未就緒或失敗時不會把 bridge mid 當官方 recipient，而是回傳 `400 SECONDARY_ONLY_TARGET` 明確錯誤（Cron 未指定目標時仍依設定退回官方 `line_group_id`）。此退回機制僅適用於每日提醒與手動推播；`/api/secondary-bot/trigger`、`/send` 等副帳號測試端點會將官方 ID 對映成名稱後呼叫橋接服務，對映不到或橋接失敗時直接回傳錯誤，不會自動改用官方帳號。若 D1 `line_group_id` 本身誤設為 bridge mid，官方 fallback 也會拒絕送出並回 `400 SECONDARY_ONLY_TARGET`。推播頁的官方與 bridge 群組合併、同名對應（同名群組以官方群組 ID 為準）與目標解析由 `shared/adminGroups.ts` 提供；後端 bridge 目標名稱對映仍由 `worker/src/services/bridgeTarget.ts` 處理。
+- **管理後台**：`/admin` 的「副帳號」分區提供狀態檢視、掃碼登入 QR Code、橋接設定、測試發課表指令、測試 @標記與登出。推播頁的群組選單會合併官方 `line_groups` 與副帳號 bridge `/groups`，同名群組以官方群組 ID 為準；只有副帳號加入的群組也會列在選單中，選取後只寫入 `secondary_bot_target`（班級群組／登入 gate `line_group_id` 不變）。登入權限說明會依實際 `line_group_id` 顯示目前開放的群組。推播頁與副帳號頁的群組清單都會每 30 秒、回到頁面或視窗 focus 時自動更新。
 
 ---
 
