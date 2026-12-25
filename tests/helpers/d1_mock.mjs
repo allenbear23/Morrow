@@ -244,10 +244,31 @@ export class InMemoryD1Database {
     }
 
     // --- TODOS ---
+    if (/^SELECT data, updated_at FROM todos WHERE key = \?$/i.test(sql)) {
+      this.reads += 1;
+      const data = this.tables.todos.get(String(params[0]));
+      return this._ok(data !== undefined ? [{ data, updated_at: nowIso }] : []);
+    }
+
     if (/^SELECT data FROM todos WHERE key = \?$/i.test(sql)) {
       this.reads += 1;
       const data = this.tables.todos.get(String(params[0]));
       return this._ok(data !== undefined ? [{ data }] : []);
+    }
+
+    if (/^INSERT OR IGNORE INTO todos/i.test(sql)) {
+      this.writes += 1;
+      if (this.tables.todos.has('all')) return this._ok([], 0);
+      this.tables.todos.set('all', String(params[0] ?? '{}'));
+      return this._ok([], 1);
+    }
+
+    if (/^UPDATE todos SET data = \?, updated_at = CURRENT_TIMESTAMP WHERE key = 'all' AND data = \?$/i.test(sql)) {
+      this.writes += 1;
+      const current = this.tables.todos.get('all');
+      if (current !== String(params[1] ?? '')) return this._ok([], 0);
+      this.tables.todos.set('all', String(params[0] ?? '{}'));
+      return this._ok([], 1);
     }
 
     if (/^INSERT INTO todos/i.test(sql)) {
@@ -406,6 +427,20 @@ export class InMemoryD1Database {
     }
 
     // --- SESSIONS ---
+    if (/^UPDATE sessions SET display_name = \? WHERE user_id = \?$/i.test(sql)) {
+      this.writes += 1;
+      const nextName = String(params[0] ?? '');
+      const uid = String(params[1]);
+      let changes = 0;
+      for (const s of this.tables.sessions.values()) {
+        if (s.user_id === uid) {
+          s.display_name = nextName;
+          changes += 1;
+        }
+      }
+      return this._ok([], changes);
+    }
+
     if (/^UPDATE sessions SET expires_at = \? WHERE token = \?$/i.test(sql)) {
       this.writes += 1;
       const s = this.tables.sessions.get(String(params[1]));
@@ -432,6 +467,32 @@ export class InMemoryD1Database {
         created_at: nowIso,
       });
       return this._ok([], 1);
+    }
+
+    if (/^SELECT s\.user_id, COALESCE\(NULLIF\(u\.display_name, ''\), s\.display_name\) AS display_name/i.test(sql)) {
+      this.reads += 1;
+      const gid = String(params[0] ?? '');
+      const s = this.tables.sessions.get(String(params[1]));
+      if (!s) return this._ok([]);
+      const u = this.tables.users.get(s.user_id);
+      const isDbAdmin = this.tables.admin_users.has(s.user_id) ? 1 : 0;
+      const memberRow = gid ? this.tables.line_group_members.get(`${gid}\u0000${s.user_id}`) : null;
+      const isGroupMember = memberRow && Number(memberRow.is_active) === 1 ? 1 : 0;
+      const effectiveName = (u?.display_name && u.display_name !== '') ? u.display_name : s.display_name;
+      return this._ok([
+        {
+          user_id: s.user_id,
+          display_name: effectiveName,
+          is_admin: s.is_admin,
+          expires_at: s.expires_at,
+          seat_number: u?.seat_number ?? null,
+          picture_url: u?.picture_url ?? null,
+          is_env_admin: u?.is_env_admin ?? 0,
+          last_seen: u?.last_seen ?? null,
+          is_db_admin: isDbAdmin,
+          is_group_member: isGroupMember,
+        },
+      ]);
     }
 
     if (/^SELECT s\.user_id, s\.display_name, s\.is_admin, s\.expires_at/i.test(sql)) {
@@ -758,6 +819,14 @@ export class InMemoryD1Database {
         created_at: nowIso,
       });
       return this._ok([], 1, id);
+    }
+
+    if (/^DELETE FROM audit_logs WHERE created_at < \?$/i.test(sql)) {
+      this.writes += 1;
+      const cutoff = String(params[0]);
+      const before = this.tables.audit_logs.length;
+      this.tables.audit_logs = this.tables.audit_logs.filter((l) => l.created_at >= cutoff);
+      return this._ok([], before - this.tables.audit_logs.length);
     }
 
     // --- SEAT REMINDERS ---
@@ -1433,6 +1502,17 @@ export class InMemoryD1Database {
       if (!found) return this._ok([], 0);
       if (found.revoked_at === null) found.revoked_at = Number(params[0]);
       return this._ok([], 1);
+    }
+
+    if (/^DELETE FROM classroom_access_keys WHERE \(revoked_at IS NOT NULL AND revoked_at < \?\) OR expires_at < \?$/i.test(sql)) {
+      this.writes += 1;
+      const revCutoff = Number(params[0]);
+      const expCutoff = Number(params[1]);
+      const before = this.tables.classroom_access_keys.length;
+      this.tables.classroom_access_keys = this.tables.classroom_access_keys.filter(
+        (k) => !((k.revoked_at !== null && k.revoked_at < revCutoff) || k.expires_at < expCutoff)
+      );
+      return this._ok([], before - this.tables.classroom_access_keys.length);
     }
 
     throw new Error(`Unsupported mock D1 SQL: ${sql}`);

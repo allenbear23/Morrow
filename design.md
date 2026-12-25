@@ -100,7 +100,7 @@ The big screen fits one screen without scrolling from 900 px, and its text can b
 
 ## Focus
 
-The focused control gets a 3 px ink ring drawn inside its edge, so nothing that clips its content can cut the ring off.
+The focused control gets a 3 px ring drawn inside its edge, so nothing that clips its content can cut the ring off: `--ink` on light/neutral surfaces, `--ground` on dark inverted surfaces (selected segmented tabs, undo bar), and white on `--main` keys. File-picker keys show the same ring when their hidden input is focused.
 
 ## Seat number
 
@@ -118,7 +118,7 @@ A member without a seat number is asked 你是幾號？ in a sheet when the time
 
 - Only `transform` and `opacity` move, so nothing is laid out again while it runs.
 - Curve `cubic-bezier(.32, .72, 0, 1)`; 0.3 s for a page, 0.24 s for a card, 0.4 s for the tab key, 0.5 s for Mo.
-- With reduced motion on, everything changes at once.
+- With reduced motion on, all slides, scales, springs, and waves are disabled; route, sheet, toast, and celebration transitions use a short opacity-only fade (≤ 140 ms), and week swipes switch immediately without drag animation.
 
 ## While loading
 

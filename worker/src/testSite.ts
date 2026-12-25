@@ -181,8 +181,7 @@ export function createTestSite(): Hono<AppEnv> {
     c.header('Set-Cookie', buildAdminCookieHeader(session.token, session.expiresAt));
     // Drops what the previous account left in the browser, including its signed-out marker.
     c.header('Clear-Site-Data', '"storage"');
-    // The one-time intro would otherwise replay after every account switch.
-    return c.redirect('/?intro=0', 303);
+    return c.redirect('/', 303);
   });
 
   site.route('/', createApp());

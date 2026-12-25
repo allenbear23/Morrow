@@ -3,11 +3,11 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Note, useConfirm } from '../../components/Confirm';
+import { InlineError } from '../../components/Controls';
 import { Group } from '../../components/Group';
 import { Icon } from '../../components/Icon';
-import { StatusLine } from '../../components/Overlays';
 import { Scene } from '../../components/Scene';
-import { BlankKey, ListSkeleton, useLikelySignedIn, useRowMemory } from '../../components/Skeleton';
+import { BlankKey, BlankSay, ListSkeleton, useLikelySignedIn, useRowMemory } from '../../components/Skeleton';
 import { api, ApiError } from '../../lib/api';
 import { useApp } from '../../lib/store';
 import type {
@@ -25,18 +25,36 @@ const PENDING_MUSIC_KEY = 'morrow_pending_music';
 const QR_TOKEN_KEY = 'morrow_music_qr_key';
 const QR_CLIENT_KEY = 'morrow_music_client_id';
 const QR_NICK_KEY = 'morrow_music_nickname';
+const CLIENT_ID_RE = /^[A-Za-z0-9_-]{8,48}$/;
+
+let memoryClientId = '';
+
+function generateClientId(): string {
+  const bytes = new Uint8Array(9);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
 
 function getOrCreateClientId(): string {
   try {
     const existing = localStorage.getItem(QR_CLIENT_KEY);
-    if (existing && /^[A-Za-z0-9_-]{8,48}$/.test(existing)) return existing;
-    const bytes = new Uint8Array(9);
-    crypto.getRandomValues(bytes);
-    const id = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    if (existing && CLIENT_ID_RE.test(existing)) return existing;
+    const id = memoryClientId || generateClientId();
+    memoryClientId = id;
     localStorage.setItem(QR_CLIENT_KEY, id);
     return id;
   } catch {
-    return '';
+    try {
+      const existing = sessionStorage.getItem(QR_CLIENT_KEY);
+      if (existing && CLIENT_ID_RE.test(existing)) return existing;
+      const id = memoryClientId || generateClientId();
+      memoryClientId = id;
+      sessionStorage.setItem(QR_CLIENT_KEY, id);
+      return id;
+    } catch {
+      if (!memoryClientId) memoryClientId = generateClientId();
+      return memoryClientId;
+    }
   }
 }
 
@@ -91,8 +109,8 @@ export default function MusicPage() {
     volume: 100,
     version: 0,
   });
-  const [searchConfigured, setSearchConfigured] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [query, setQuery] = useState('');
   const [lastSearchedQuery, setLastSearchedQuery] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -125,7 +143,12 @@ export default function MusicPage() {
   const buildMusicHeaders = useCallback((): Record<string, string> => {
     const h: Record<string, string> = {};
     if (qrTokenRef.current) h['X-Music-Qr-Token'] = qrTokenRef.current;
-    if (clientIdRef.current) h['X-Music-Client-Id'] = clientIdRef.current;
+    let cid = clientIdRef.current;
+    if (!cid && typeof window !== 'undefined') {
+      cid = getOrCreateClientId();
+      clientIdRef.current = cid;
+    }
+    if (cid) h['X-Music-Client-Id'] = cid;
     return h;
   }, []);
 
@@ -179,26 +202,41 @@ export default function MusicPage() {
 
   const versionRef = useRef(0);
   const pollTimerRef = useRef<number | null>(null);
+  const loadedOnceRef = useRef(false);
+  const stateInFlightRef = useRef(false);
+  const pendingForceRef = useRef(false);
 
   const fetchState = useCallback(async (force = false) => {
+    if (stateInFlightRef.current) {
+      if (force) pendingForceRef.current = true;
+      return;
+    }
+    stateInFlightRef.current = true;
     try {
       const qs = !force && versionRef.current > 0 ? `?since=${versionRef.current}` : '';
       const res = await api<StateResp>(`/api/music/state${qs}`, {
         auth: false,
         headers: buildMusicHeaders(),
       });
+      loadedOnceRef.current = true;
+      setLoadError('');
       versionRef.current = res.data.version;
       setSettings(res.data.settings);
-      if (res.data.searchConfigured !== undefined) {
-        setSearchConfigured(res.data.searchConfigured);
-      }
       if (!res.unchanged && res.data.queue) {
         setQueue(res.data.queue);
       }
-    } catch {
-      // Keep previous UI silently on transient poll error.
+    } catch (err) {
+      // Surface initial load failures clearly instead of pretending the queue is empty.
+      if (!loadedOnceRef.current) {
+        setLoadError(err instanceof ApiError ? err.message : '讀不到歌單，請再試一次。');
+      }
     } finally {
+      stateInFlightRef.current = false;
       setLoading(false);
+      if (pendingForceRef.current) {
+        pendingForceRef.current = false;
+        void fetchState(true);
+      }
     }
   }, [buildMusicHeaders]);
 
@@ -342,6 +380,10 @@ export default function MusicPage() {
       await submitSong(val);
       return;
     }
+    if (!app.user && !qrTokenRef.current) {
+      showNote('先掃大螢幕上的 QR Code，或用 LINE 登入。', false);
+      return;
+    }
     setSearching(true);
     setLastSearchedQuery(val);
     try {
@@ -349,10 +391,15 @@ export default function MusicPage() {
         success: true;
         searchConfigured: boolean;
         data: MusicSearchResult[];
-      }>(`/api/music/search?q=${encodeURIComponent(val)}`, { auth: false });
-      setSearchConfigured(res.searchConfigured);
+      }>(`/api/music/search?q=${encodeURIComponent(val)}`, {
+        auth: false,
+        headers: buildMusicHeaders(),
+      });
       setSearchResults(res.data);
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'QR_TOKEN_REQUIRED_OR_EXPIRED') {
+        clearExpiredQr();
+      }
       showNote(err instanceof ApiError ? err.message : '搜尋失敗', false);
     } finally {
       setSearching(false);
@@ -412,7 +459,7 @@ export default function MusicPage() {
 
   const current = queue[0] ?? null;
   const waiting = queue.slice(1);
-  useRowMemory('queue', loading ? null : waiting.length);
+  useRowMemory('queue', loading || loadError ? null : waiting.length);
   const canAsk = Boolean(app.user || qrToken);
   const myId = app.user?.userId ?? (clientId ? `qr:${clientId}` : '');
 
@@ -426,11 +473,27 @@ export default function MusicPage() {
     }
   };
 
+  const retryLoad = () => {
+    setLoading(true);
+    setLoadError('');
+    void fetchState(true);
+  };
+
+  const skySay = loading ? (
+    <BlankSay />
+  ) : loadError ? (
+    !app.online ? '沒有網路' : '讀不到歌單'
+  ) : current ? (
+    current.title
+  ) : (
+    '你想聽什麼？'
+  );
+
   return (
     <main className="page">
       <Scene
         title="點歌"
-        say={loading ? '' : current ? current.title : '你想聽什麼？'}
+        say={skySay}
         right={
           <Link href="/music/play/" className="key is-square is-sky" aria-label="大螢幕播放">
             <Icon name="monitor" />
@@ -458,7 +521,7 @@ export default function MusicPage() {
         }
       />
       <div className="ground is-narrow is-stack">
-        <StatusLine />
+        {loadError && <InlineError message={loadError} onRetry={retryLoad} />}
 
         <div className="song-ask">
           <form className="add-line" onSubmit={handleFormSubmit}>
@@ -557,6 +620,10 @@ export default function MusicPage() {
             {tab === 'queue' &&
               (loading ? (
                 <ListSkeleton name="queue" />
+              ) : loadError ? (
+                <button type="button" className="key is-big" onClick={retryLoad}>
+                  {'再試一次'}
+                </button>
               ) : (
                 <ol className="list">
                   {waiting.length === 0 && <li className="board-empty">{'沒有人在排隊'}</li>}

@@ -1,7 +1,7 @@
 'use client';
 
 import type { AiParsedTask } from '@shared/contracts';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { clampWeek, dateKeyOf, fullKey } from '../lib/dates';
 import { categoryOf, cleanText, isDuplicate, storedText, type Category, type ItemStore } from '../lib/items';
 import {
@@ -98,10 +98,25 @@ export function TaskReview({
 }) {
   const [rows, setRows] = useState<ReviewRow[]>(initialRows);
   const [editing, setEditing] = useState<ReviewRow | null>(null);
+  const touchedIds = useRef<Set<number>>(new Set());
+
+  useEffect(() => {
+    const incoming = new Map(initialRows.map((row) => [row.id, row]));
+    setRows((prev) =>
+      prev.map((row) => {
+        const next = incoming.get(row.id);
+        if (!next || touchedIds.current.has(row.id)) return row;
+        if (row.duplicate === next.duplicate) return row;
+        return { ...row, duplicate: next.duplicate, selected: !next.duplicate };
+      })
+    );
+  }, [initialRows]);
 
   const chosen = rows.filter((r) => r.selected && r.words.trim().length > 0);
-  const keep = (row: ReviewRow) =>
+  const keep = (row: ReviewRow) => {
+    touchedIds.current.add(row.id);
     setRows((prev) => (prev.some((r) => r.id === row.id) ? prev.map((r) => (r.id === row.id ? row : r)) : [...prev, row]));
+  };
 
   return (
     <div className="review">

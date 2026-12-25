@@ -16,7 +16,7 @@ import type {
   UserRecord,
 } from '@shared/contracts';
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminKeyForm } from '../../../components/AdminKeyForm';
 import { Note, useConfirm } from '../../../components/Confirm';
 import { InlineError } from '../../../components/Controls';
@@ -24,7 +24,7 @@ import { Facts, Group } from '../../../components/Group';
 import { Icon } from '../../../components/Icon';
 import { Scene } from '../../../components/Scene';
 import { Sheet } from '../../../components/Sheet';
-import { ListSkeleton } from '../../../components/Skeleton';
+import { BlankSay, ListSkeleton } from '../../../components/Skeleton';
 import { ClassroomKeys } from '../../../components/slides/ClassroomKeys';
 import { HandedIn, nameOf } from '../../../components/slides/HandedIn';
 import { findEntries, quickEntry, reportEntry, type Entry, type Filter } from '../../../components/slides/entries';
@@ -52,6 +52,7 @@ export default function SlidesAdminPage() {
   const [error, setError] = useState('');
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const { confirm, sheet } = useConfirm();
+  const openedSeqRef = useRef(0);
 
   const loadHome = useCallback(async () => {
     setError('');
@@ -72,17 +73,21 @@ export default function SlidesAdminPage() {
   }, []);
 
   const loadOpened = useCallback(async () => {
+    const seq = ++openedSeqRef.current;
     if (typeof opened !== 'number') {
       setSubmissions(null);
       return;
     }
+    const targetId = opened;
     setError('');
     try {
-      const res = await api<PresentationSubmissionListResponse>(`/api/presentations/${opened}/submissions`);
+      const res = await api<PresentationSubmissionListResponse>(`/api/presentations/${targetId}/submissions`);
+      if (seq !== openedSeqRef.current) return;
       setSubmissions(res.data.submissions);
       setStorage(res.data.storage);
-      setReports((all) => (all ?? []).map((p) => (p.id === opened ? res.data.presentation : p)));
+      setReports((all) => (all ?? []).map((p) => (p.id === targetId ? res.data.presentation : p)));
     } catch (e) {
+      if (seq !== openedSeqRef.current) return;
       setError((e as Error).message);
     }
   }, [opened]);
@@ -136,9 +141,14 @@ export default function SlidesAdminPage() {
 
   const markPresented = async (entry: Entry) => {
     setNote(null);
+    const presented = !entry.item.presented;
     try {
-      await api(entry.path, { method: 'PATCH', body: { presented: !entry.item.presented } });
-      await refresh();
+      await api(entry.path, { method: 'PATCH', body: { presented } });
+      if (opened === 'quick') {
+        setQuick((all) => all.map((s) => (s.id === entry.id ? { ...s, presented } : s)));
+      } else {
+        setSubmissions((all) => all?.map((s) => (s.id === entry.id ? { ...s, presented } : s)) ?? null);
+      }
     } catch (e) {
       setNote({ ok: false, text: (e as Error).message });
     }
@@ -192,8 +202,13 @@ export default function SlidesAdminPage() {
     window.scrollTo(0, 0);
   };
 
-  let say = '';
-  if (app.sessionReady) say = !app.isAdmin ? '這裡要管理員' : opened === 'quick' ? '直接交的' : (report?.title ?? '報告都在這裡');
+  const say = !app.sessionReady
+    ? <BlankSay />
+    : !app.isAdmin
+      ? '這裡要管理員'
+      : opened === 'quick'
+        ? '直接交的'
+        : (report?.title ?? '報告都在這裡');
 
   const usedShare = storage ? Math.min(1, storage.usedBytes / Math.max(1, storage.limitBytes)) : 0;
   const fileBytes = (entries ?? []).reduce((sum, e) => sum + (e.item.hasFile ? e.item.fileSize : 0), 0);
@@ -427,9 +442,9 @@ function EntryList({ entries, missing, isGroup, title, onMore, onMark, onRemove,
 
   const tabs: { id: Filter | 'missing'; label: string }[] = [
     { id: 'all', label: `全部 ${entries.length}` },
-    { id: 'pending', label: `還沒報 ${entries.length - presented}` },
-    { id: 'presented', label: `報過 ${presented}` },
-    ...(missing ? [{ id: 'missing' as const, label: `沒交 ${missing.length}` }] : []),
+    { id: 'pending', label: `未報 ${entries.length - presented}` },
+    { id: 'presented', label: `已報 ${presented}` },
+    ...(missing ? [{ id: 'missing' as const, label: `未交 ${missing.length}` }] : []),
   ];
 
   return (

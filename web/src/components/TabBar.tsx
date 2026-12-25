@@ -20,6 +20,9 @@ const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffec
 
 export function isTabCurrent(pathname: string, href: string): boolean {
   if (href === '/') return pathname === '/' || pathname === '/timetable' || pathname === '/timetable/';
+  if (href === '/slides/' && (pathname === '/slides/admin' || pathname.startsWith('/slides/admin/'))) {
+    return false;
+  }
   const base = href.endsWith('/') ? href.slice(0, -1) : href;
   return pathname === base || pathname.startsWith(`${base}/`);
 }

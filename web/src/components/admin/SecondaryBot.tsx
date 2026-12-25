@@ -324,7 +324,7 @@ export function SecondaryBotTab() {
             </>
           )}
           <div className="keys-by-two">
-            <button type="button" className="key is-main" onClick={() => setQrOpen(true)}>
+            <button type="button" className={`key${ready ? '' : ' is-main'}`} onClick={() => setQrOpen(true)}>
               {'掃碼登入'}
             </button>
             <button type="button" className="key" onClick={() => void refresh()} disabled={!status}>
@@ -385,7 +385,7 @@ export function SecondaryBotTab() {
               </SetRow>
             )}
             {!hasBridgeToken && <InlineError message="伺服器還沒有 SECONDARY_BOT_TOKEN。" />}
-            <button type="submit" className="key is-main is-big" disabled={saving}>
+            <button type="submit" className={`key${ready ? ' is-main' : ''} is-big`} disabled={saving}>
               {saving ? '儲存中…' : '存好'}
             </button>
             <Note note={saveNote} />

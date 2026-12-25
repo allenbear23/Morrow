@@ -1,7 +1,7 @@
 'use client';
 
 import type { LeaderboardEntry, LeaderboardResponse } from '@shared/contracts';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { InlineError } from './Controls';
 import { ListSkeleton, useRowMemory } from './Skeleton';
@@ -13,15 +13,23 @@ export function Leaderboard({ me }: { me?: string }) {
   const [boards, setBoards] = useState<Partial<Record<'week' | 'all', LeaderboardResponse>>>({});
   const [error, setError] = useState('');
   const [expanded, setExpanded] = useState(false);
+  const seqRef = useRef(0);
 
   const load = useCallback((period: 'week' | 'all') => {
+    const seq = ++seqRef.current;
     setError('');
     api<LeaderboardResponse>(`/api/leaderboard?period=${period}`)
-      .then((r) => setBoards((prev) => ({ ...prev, [period]: r })))
-      .catch((e: Error) => setError(e.message));
+      .then((r) => {
+        setBoards((prev) => ({ ...prev, [period]: r }));
+      })
+      .catch((e: Error) => {
+        if (seq === seqRef.current) setError(e.message);
+      });
   }, []);
 
   useEffect(() => {
+    seqRef.current += 1;
+    setError('');
     if (!boards[range]) load(range);
   }, [range, boards, load]);
 

@@ -20,7 +20,8 @@
   font-weight: 400 700;
   src: url(/fonts/google-sans-latin-wght-normal.woff2) format('woff2');
   unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
-}/* noto-sans-tc-[0]-wght-normal */
+}
+/* noto-sans-tc-[0]-wght-normal */
 @font-face {
   font-family: 'Noto Sans TC';
   font-style: normal;
@@ -48,16 +49,6 @@
   font-weight: 100 900;
   src: url(/fonts/noto-sans-tc-2-wght-normal.woff2) format('woff2');
   unicode-range: U+8c6d,U+8d0c,U+8d92,U+8dc1,U+8dc8,U+8dcd,U+8dd4-8dd5,U+8dd9,U+8e1c,U+8e58,U+8e73,U+8e7d,U+8e98,U+8ebd,U+8ec1,U+9029,U+9070,U+9147,U+91b9,U+9202,U+9254,U+9311,U+9595,U+96fa,U+9757,U+9815,U+999d,U+99a6,U+9abf,U+9b16,U+9b1e,U+9b6c,U+9b98,U+9ba1,U+9bbb,U+9c07,U+9c17,U+9d41,U+9d64,U+9d7b,U+9ddd,U+9eb6,U+9ed7,U+9f46,U+9f56,U+9f74,U+9f7b,U+2028e,U+203b7,U+20546-20547,U+20584,U+205fb,U+20731,U+207a9,U+207ad,U+20803,U+2081d,U+20895,U+20bd7,U+20cbf,U+21883,U+21cde,U+22399,U+22ab1,U+22ae6,U+22bed,U+22bfe,U+22c64,U+22cb4,U+22cb8,U+22cc6,U+22cea,U+22d80,U+22f0c,U+22f1b,U+23073,U+236ee,U+23b88,U+23ca9,U+23ef8,U+23f0e,U+241ac,U+24259,U+242b6,U+2430d,U+24352,U+24419,U+24430,U+24605,U+2479a,U+24c8d,U+24d83,U+24e01,U+24e31,U+24e85,U+24eaa,U+2524c,U+2531a,U+25349,U+25435,U+25bdf,U+25be5,U+25c14,U+25d0a,U+25e86,U+2624e,U+26293,U+26706,U+267ea,U+2725f,U+27285,U+27304,U+27a63,U+27b99,U+27ef4,U+27fec,U+27ff3,U+280be-280bf,U+280f0,U+28154,U+28468,U+28487,U+28891,U+2947e,U+296a8,U+296e9,U+29704,U+29730,U+29d71,U+29e19,U+29e36;
-}
-
-/* noto-sans-tc-[4]-wght-normal */
-@font-face {
-  font-family: 'Noto Sans TC';
-  font-style: normal;
-  font-display: swap;
-  font-weight: 100 900;
-  src: url(/fonts/noto-sans-tc-4-wght-normal.woff2) format('woff2');
-  unicode-range: U+1f921-1f930,U+1f932-1f935,U+1f937-1f939,U+1f940-1f944,U+1f947-1f94a,U+1f950-1f95f,U+1f962-1f967,U+1f969-1f96a,U+1f980-1f981,U+1f984-1f98d,U+1f990-1f992,U+1f994-1f996,U+1f9c0,U+1f9d0,U+1f9d2,U+1f9d4,U+1f9d6,U+1f9d8,U+1f9da,U+1f9dc-1f9dd,U+1f9df-1f9e2,U+1f9e5-1f9e6,U+20024,U+20487,U+20779,U+20c41,U+20c78,U+20d71,U+20e98,U+20ef9,U+2107b,U+210c1,U+22c51,U+233b4,U+24a12,U+2512b,U+2546e,U+25683,U+267cc,U+269f2,U+27657,U+282e2,U+2898d,U+29d5a,U+f0001-f0005,U+f0019,U+f009b,U+f0101-f0104,U+f012b,U+f01ba,U+f01d6,U+f0209,U+f0217,U+f0223-f0224,U+fc355,U+fe327,U+fe517,U+feb97,U+fffb4;
 }
 
 /* noto-sans-tc-[10]-wght-normal */
@@ -770,36 +761,6 @@
   unicode-range: U+2748-274f,U+2752-275b,U+275d-275e,U+2761,U+2763,U+2765-2769,U+276e-276f,U+2771,U+2776-277e,U+2780-2782,U+278a-278c,U+2794-2796,U+2798-2799,U+279c-27a6,U+27a8-27ab,U+27ad,U+27af-27b0,U+27b2-27b3,U+27b7-27b9,U+27bc-27bd,U+27bf,U+27e9-27eb,U+27f5-27f6,U+2800,U+28ec,U+2922,U+2934-2935,U+29bf,U+2a2f,U+2b05-2b07,U+2b1b,U+2b50,U+2b55,U+2cf5,U+2e1c-2e1d,U+2f00,U+2f08,U+2f12,U+2f24,U+2f29,U+2f2f,U+2f3c,U+2f3f,U+2f42,U+2f45,U+2f63-2f64,U+2f83,U+2f8f,U+3003-3007,U+3012-3013,U+3016-3019,U+3020-3025,U+3030,U+303d,U+3041,U+3043,U+3045,U+3047,U+3049;
 }
 
-/* noto-sans-tc-[91]-wght-normal */
-@font-face {
-  font-family: 'Noto Sans TC';
-  font-style: normal;
-  font-display: swap;
-  font-weight: 100 900;
-  src: url(/fonts/noto-sans-tc-91-wght-normal.woff2) format('woff2');
-  unicode-range: U+2649-2656,U+2658-265c,U+265e-2660,U+2662-2664,U+2666-2669,U+266b-266f,U+267b,U+2692-2696,U+2698,U+269b-269c,U+26a0-26a1,U+26a3-26a5,U+26aa-26ac,U+26bd-26be,U+26c4-26c5,U+26c8,U+26d1,U+26d3-26d4,U+26e4,U+26e9-26ea,U+26f0-26f5,U+26f9-26fa,U+26fd,U+2701-2702,U+2704-2706,U+2708,U+270a-2712,U+2714,U+2716-2727,U+2729-273e,U+2740-2747;
-}
-
-/* noto-sans-tc-[92]-wght-normal */
-@font-face {
-  font-family: 'Noto Sans TC';
-  font-style: normal;
-  font-display: swap;
-  font-weight: 100 900;
-  src: url(/fonts/noto-sans-tc-92-wght-normal.woff2) format('woff2');
-  unicode-range: U+2566-2570,U+2572,U+2574,U+2579,U+2580-258a,U+258c-2595,U+2597,U+25a1,U+25a3-25a4,U+25a6-25ac,U+25b0,U+25b4,U+25b7-25b9,U+25bb,U+25bd,U+25bf-25c2,U+25c7-25ca,U+25cc-25cd,U+25d0-25d9,U+25dc-25e6,U+25ea-25eb,U+25ef,U+25fb-25fe,U+2600-2604,U+2607,U+2609-260b,U+260d-2615,U+2618,U+261a-2623,U+262a,U+262d-2630,U+2638-263e,U+2641-2642,U+2648;
-}
-
-/* noto-sans-tc-[93]-wght-normal */
-@font-face {
-  font-family: 'Noto Sans TC';
-  font-style: normal;
-  font-display: swap;
-  font-weight: 100 900;
-  src: url(/fonts/noto-sans-tc-93-wght-normal.woff2) format('woff2');
-  unicode-range: U+2475-2481,U+2488-2491,U+24b6-24c5,U+24c7-24ca,U+24cc,U+24ce,U+24d0-24df,U+24e1-24ea,U+24f5,U+24ff,U+2501,U+2503-250d,U+250f-2511,U+2513-2515,U+2517-2518,U+251b-251d,U+2520,U+2523-2524,U+2528,U+252b-252c,U+252f,U+2533-2534,U+2537,U+253b-253c,U+2541,U+2543-2545,U+254b,U+2550-2565;
-}
-
 /* noto-sans-tc-[94]-wght-normal */
 @font-face {
   font-family: 'Noto Sans TC';
@@ -818,46 +779,6 @@
   font-weight: 100 900;
   src: url(/fonts/noto-sans-tc-95-wght-normal.woff2) format('woff2');
   unicode-range: U+1ec0-1ec3,U+1ec5-1ec6,U+1ec9,U+1ecb-1ecd,U+1ecf-1ed1,U+1ed3-1ed5,U+1ed7-1edd,U+1edf,U+1ee1,U+1ee3-1ee7,U+1ee9,U+1eeb,U+1eed,U+1eef-1ef1,U+1ef3,U+1ef7,U+1ef9,U+1f62,U+1fa2,U+2001-2006,U+2009-200a,U+200c-200d,U+200f-2012,U+2015-2016,U+201a,U+201e,U+2020-2021,U+2023-2025,U+2028,U+202a-202d,U+202f-2030,U+2032-2033,U+2035,U+2038,U+203e-203f,U+2042-2044,U+2049,U+204d-204e,U+2060-2061,U+2063,U+2070,U+2074-207b,U+207d-207e,U+2080-2083,U+208a,U+208d-208e,U+20a1,U+20a4,U+20a6,U+20a8-20ab,U+20ad-20ae,U+20b1-20b3,U+20b5,U+20b8-20ba,U+20bd,U+20dd,U+20e3,U+2105,U+2109,U+2112-2113,U+2115-2117,U+2120-2121,U+2126,U+212b;
-}
-
-/* noto-sans-tc-[96]-wght-normal */
-@font-face {
-  font-family: 'Noto Sans TC';
-  font-style: normal;
-  font-display: swap;
-  font-weight: 100 900;
-  src: url(/fonts/noto-sans-tc-96-wght-normal.woff2) format('woff2');
-  unicode-range: U+11af,U+11b7,U+11bc,U+121b,U+122d,U+129b,U+12a0,U+13a6,U+13a9,U+13ac,U+13af,U+13b3,U+13c2,U+13e3,U+141b,U+1555,U+1557,U+15dc,U+15e8,U+1780-1782,U+1784-1785,U+1787,U+178a,U+178e-1791,U+1793-179c,U+179f,U+17a2,U+17b6-17b9,U+17bb-17bc,U+17bf-17c7,U+17c9,U+17cb,U+17d0,U+17d2,U+17db,U+1871,U+18fa,U+1bff,U+1d00,U+1d04-1d05,U+1d07,U+1d0a-1d0b,U+1d0d,U+1d0f,U+1d17-1d18,U+1d1b-1d1c,U+1d20-1d22,U+1d25,U+1d2c,U+1d2e,U+1d30-1d31,U+1d33-1d39,U+1d3c,U+1d3e-1d42,U+1d52,U+1d55,U+1d5b,U+1d5e,U+1d9c,U+1da0,U+1dc4-1dc5,U+1e3b,U+1e43,U+1e45,U+1e47,U+1e63,U+1e6d,U+1e73,U+1ea0,U+1ea2,U+1ea4-1ea9,U+1eab-1eaf,U+1eb1,U+1eb3,U+1eb5,U+1eb7,U+1eb9,U+1ebb,U+1ebd-1ebe;
-}
-
-/* noto-sans-tc-[101]-wght-normal */
-@font-face {
-  font-family: 'Noto Sans TC';
-  font-style: normal;
-  font-display: swap;
-  font-weight: 100 900;
-  src: url(/fonts/noto-sans-tc-101-wght-normal.woff2) format('woff2');
-  unicode-range: U+2c8-2c9,U+2cc-2cd,U+2d0,U+2d8,U+2da,U+2dc,U+2e1-2e3,U+2e7,U+2eb,U+2ee,U+2f1-2ff,U+303,U+307-309,U+311,U+31b,U+321,U+323-325,U+328-329,U+32b-32c,U+32e-32f,U+331-33a,U+33c-33f,U+348,U+353,U+359,U+35c,U+35e-35f,U+361,U+363,U+367-368,U+36c,U+36f,U+530-535,U+537-540,U+55e,U+561-565,U+568-56d,U+56f-576,U+578-582,U+584,U+5a1,U+5a3-5a4,U+5aa,U+5ae,U+5b0-5b4;
-}
-
-/* noto-sans-tc-[102]-wght-normal */
-@font-face {
-  font-family: 'Noto Sans TC';
-  font-style: normal;
-  font-display: swap;
-  font-weight: 100 900;
-  src: url(/fonts/noto-sans-tc-102-wght-normal.woff2) format('woff2');
-  unicode-range: U+1af,U+1b1,U+1b4-1be,U+1da,U+1dc-1dd,U+1e1,U+1e3-1e4,U+1e7,U+1e9,U+1eb-1ec,U+1f0-1f1,U+1f3-1f5,U+1f7,U+1fa-1ff,U+219,U+221,U+225-226,U+228-22b,U+22e-22f,U+231-235,U+239,U+23b,U+23e,U+250-252,U+254-255,U+259-25e,U+261-263,U+268-26b,U+26d,U+26f-277,U+279-27a,U+27d-281,U+283,U+28a-28c,U+28f,U+292,U+294-296,U+298-29a,U+29c,U+29f,U+2a1-2a2,U+2a4-2a7,U+2a9-2aa,U+2ae-2b3,U+2b5-2b7,U+2b9-2bf,U+2c2-2c4,U+2c6-2c7;
-}
-
-/* noto-sans-tc-[103]-wght-normal */
-@font-face {
-  font-family: 'Noto Sans TC';
-  font-style: normal;
-  font-display: swap;
-  font-weight: 100 900;
-  src: url(/fonts/noto-sans-tc-103-wght-normal.woff2) format('woff2');
-  unicode-range: U+a1-a2,U+a4,U+a6-a8,U+aa,U+ac,U+af,U+b1,U+b5-b6,U+b8-ba,U+bc-be,U+c3-c7,U+cb,U+cf-d1,U+d5,U+d8,U+dc-df,U+f0,U+f5,U+f8,U+fe-ff,U+105,U+107,U+109-10b,U+10f,U+117,U+119,U+11f,U+121,U+123-124,U+127,U+129,U+130,U+132-13f,U+141-142,U+14b,U+152-153,U+159-15b,U+15e-160,U+163-166,U+169,U+16e-16f,U+173-17e,U+192,U+1a0,U+1a4,U+1aa,U+1ac-1ad;
 }
 
 /* noto-sans-tc-[104]-wght-normal */
@@ -1058,44 +979,4 @@
   font-weight: 100 900;
   src: url(/fonts/noto-sans-tc-123-wght-normal.woff2) format('woff2');
   unicode-range: U+20-22,U+27-2a,U+2c-3b,U+3f,U+41-5d,U+61-7b,U+7d,U+ab,U+ae,U+b2-b3,U+bb,U+bf-c2,U+c8-ca,U+cc-ce,U+d2-d4,U+d6,U+d9-db,U+e0-ef,U+f1-f4,U+f6,U+f9-fd,U+100-103,U+110-115,U+11a-11b,U+12a-12d,U+131,U+143-144,U+147-148,U+14c-151,U+16a-16d,U+170-171,U+1a1,U+1b0,U+1cd-1d4,U+1f8-1f9,U+300-302,U+304,U+306,U+30b-30d,U+358,U+1d3a,U+1e3e-1e3f,U+1ea1,U+1ea3,U+1ebf,U+1ec7,U+2013-2014,U+2039-203a,U+203c,U+207f,U+2122,U+3001-3002,U+3113-3114,U+3118,U+311a-3129,U+4e00,U+4e0a-4e0b,U+4e0d,U+4e2d,U+4eba,U+4ee5,U+4f5c,U+500b,U+5165,U+5168,U+516c,U+51fa,U+5206,U+5230,U+52d5,U+53ef-53f0,U+570b,U+5728,U+5730,U+591a,U+5927,U+5b50,U+5bb6,U+5c0f,U+5fc3,U+6211,U+6587,U+65b0,U+65bc,U+65e5,U+662f,U+6642,U+6700,U+6703,U+6708-6709,U+672c,U+6b63,U+70b9-70ba,U+751f,U+7528,U+767c,U+7684,U+7db2,U+884c,U+958b,U+95dc,U+96fb,U+9801,U+ff0c,U+ff1a;
-}
-
-/* noto-sans-tc-cyrillic-wght-normal */
-@font-face {
-  font-family: 'Noto Sans TC';
-  font-style: normal;
-  font-display: swap;
-  font-weight: 100 900;
-  src: url(/fonts/noto-sans-tc-cyrillic-wght-normal.woff2) format('woff2');
-  unicode-range: U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116;
-}
-
-/* noto-sans-tc-vietnamese-wght-normal */
-@font-face {
-  font-family: 'Noto Sans TC';
-  font-style: normal;
-  font-display: swap;
-  font-weight: 100 900;
-  src: url(/fonts/noto-sans-tc-vietnamese-wght-normal.woff2) format('woff2');
-  unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB;
-}
-
-/* noto-sans-tc-latin-ext-wght-normal */
-@font-face {
-  font-family: 'Noto Sans TC';
-  font-style: normal;
-  font-display: swap;
-  font-weight: 100 900;
-  src: url(/fonts/noto-sans-tc-latin-ext-wght-normal.woff2) format('woff2');
-  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF;
-}
-
-/* noto-sans-tc-latin-wght-normal */
-@font-face {
-  font-family: 'Noto Sans TC';
-  font-style: normal;
-  font-display: swap;
-  font-weight: 100 900;
-  src: url(/fonts/noto-sans-tc-latin-wght-normal.woff2) format('woff2');
-  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
 }

@@ -3,6 +3,7 @@
 
 import { Hono } from 'hono';
 import { readEnvString, type WorkerEnv } from '../env.ts';
+import { getCached, invalidateCachePrefix, setCached } from '../db/cache.ts';
 import {
   deletePendingTask,
   getAllTodos,
@@ -45,8 +46,14 @@ import {
 } from '../services/aiParser.ts';
 import { invalidateTodosCache } from '../services/edgeCache.ts';
 import { buildTomorrowPreview } from '../services/reminder.ts';
-import { getScheduledDutiesForDate } from '../services/seatReminders.ts';
-import { addDaysToKey, dayOfWeekOfKey, getTaipeiNowParts } from '../../../shared/dates.ts';
+import {
+  buildSeatUserMap,
+  getAllSeatReminders,
+  getFixedGroupSeatsForDate,
+  getOrderBatchSeats,
+  getSeatPool,
+} from '../services/seatReminders.ts';
+import { addDaysToKey, dayOfWeekOfKey, getTaipeiNowParts, isHoliday } from '../../../shared/dates.ts';
 import { FULL_DAY_NAMES } from '../../../shared/school.ts';
 
 const BOT_MENTION = new RegExp('[@＠]Mo(?![A-Za-z])', 'i');
@@ -56,6 +63,8 @@ const SCHEDULE_COMMANDS = new Set(['課表', '明日課表', '明天課表']);
 const MAX_WEBHOOK_BODY_BYTES = 1_048_576; // 1 MiB
 const WEBHOOK_EVENT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const WEBHOOK_EVENT_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
+const GROUP_SYNC_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours per isolate
+const GROUP_MEMBER_SEEN_TTL_MS = 60 * 60 * 1000; // 1 hour per isolate
 
 // Per-isolate replay guard, group AI cooldown & cleanup throttle
 const processedReplyTokens = new Set<string>();
@@ -90,14 +99,65 @@ interface LineWebhookEvent {
 async function buildDutiesContextForAi(env: WorkerEnv, daysAhead = 7): Promise<string> {
   try {
     const todayKey = getTaipeiNowParts().dateKey;
+    // Fetch seat reminders and seat->user map ONCE instead of 16 sequential queries across 8 days.
+    const [allReminders, userMap] = await Promise.all([
+      getAllSeatReminders(env, todayKey),
+      buildSeatUserMap(env),
+    ]);
+    const activeReminders = allReminders.filter((r) => r.is_active);
+    if (activeReminders.length === 0) return '';
+
     const lines: string[] = [];
     for (let i = 0; i <= daysAhead; i += 1) {
       const dateKey = addDaysToKey(todayKey, i);
       const dow = dayOfWeekOfKey(dateKey);
       const dayName = FULL_DAY_NAMES[dow] ?? '';
-      const duties = await getScheduledDutiesForDate(env, dateKey);
-      if (duties.length > 0) {
-        lines.push(`- ${dateKey} (${dayName}): ${duties.map((d) => d.summaryText).join(' ｜ ')}`);
+      const daySummaries: string[] = [];
+
+      for (const reminder of activeReminders) {
+        const days = reminder.schedule_days
+          .split(',')
+          .map((s) => parseInt(s.trim(), 10))
+          .filter((n) => !Number.isNaN(n));
+        if (!days.includes(dow)) continue;
+
+        const includeWeekend = days.includes(0) || days.includes(6);
+        if (!includeWeekend && isHoliday(dateKey)) continue;
+
+        const pool = getSeatPool(reminder.seat_min, reminder.seat_max, reminder.exclude_seats);
+        if (pool.length === 0) continue;
+
+        const count = Math.min(reminder.count_per_time || 1, pool.length);
+        const state = reminder.current_state;
+        let pickedSeats: number[] = [];
+
+        if (reminder.mode === 'fixed_groups') {
+          pickedSeats = getFixedGroupSeatsForDate(state, dateKey);
+          if (pickedSeats.length === 0) continue;
+        } else if (dateKey === todayKey && reminder.today_assigned && reminder.today_assigned.length > 0) {
+          pickedSeats = reminder.today_assigned;
+        } else if (reminder.mode === 'order') {
+          pickedSeats =
+            reminder.preview_next_seats.length > 0
+              ? reminder.preview_next_seats
+              : getOrderBatchSeats(reminder.count_per_time, pool, state);
+        } else {
+          const lastAssigned = Array.isArray(state.last_assigned)
+            ? state.last_assigned.filter((s): s is number => typeof s === 'number' && pool.includes(s))
+            : [];
+          pickedSeats = lastAssigned.length > 0 ? lastAssigned.slice(0, count) : pool.slice(0, count);
+        }
+
+        const labels = pickedSeats.map((seat) => {
+          const matched = userMap.get(seat);
+          const displayName = matched?.displayName ? matched.displayName : null;
+          return displayName ? `${seat} 號 (${displayName})` : `${seat} 號`;
+        });
+        daySummaries.push(`${reminder.title}：${labels.join('、')}`);
+      }
+
+      if (daySummaries.length > 0) {
+        lines.push(`- ${dateKey} (${dayName}): ${daySummaries.join(' ｜ ')}`);
       }
     }
     return lines.join('\n');
@@ -153,15 +213,20 @@ async function processWebhookEvents(
     const source = evt.source ?? {};
     const groupId = source.groupId || source.roomId || '';
 
-    if (groupId) {
-      await setSetting(env, 'last_detected_group_id', groupId).catch(() => undefined);
-      const summary = lineCred ? await getGroupSummary(lineCred, groupId) : null;
-      await upsertLineGroup(
-        env,
-        groupId,
-        summary?.groupName ?? null,
-        summary?.pictureUrl ?? null
-      ).catch(() => undefined);
+    // Refresh group metadata only on join or once per 6-hour isolate window
+    // instead of firing an external LINE HTTP call + D1 write on every chat message.
+    if (groupId && evt.type !== 'leave') {
+      const groupSyncKey = `webhook_group_sync:${groupId}`;
+      if (evt.type === 'join' || !getCached<boolean>(groupSyncKey, nowMs)) {
+        const summary = lineCred ? await getGroupSummary(lineCred, groupId) : null;
+        await upsertLineGroup(
+          env,
+          groupId,
+          summary?.groupName ?? null,
+          summary?.pictureUrl ?? null
+        ).catch(() => undefined);
+        setCached(groupSyncKey, true, GROUP_SYNC_CACHE_TTL_MS, nowMs);
+      }
     }
 
     if (evt.type === 'join' && groupId && evt.replyToken && lineCred) {
@@ -171,6 +236,8 @@ async function processWebhookEvents(
     }
 
     if (evt.type === 'leave' && groupId) {
+      invalidateCachePrefix(`webhook_group_sync:${groupId}`);
+      invalidateCachePrefix(`webhook_member_seen:${groupId}:`);
       if (configuredGroupId === groupId) {
         configuredGroupId = '';
         await setSetting(env, 'line_group_id', '').catch(() => undefined);
@@ -186,6 +253,7 @@ async function processWebhookEvents(
           const uid = member.userId?.trim();
           if (uid) {
             await upsertLineGroupMember(env, groupId, uid).catch(() => undefined);
+            setCached(`webhook_member_seen:${groupId}:${uid}`, true, GROUP_MEMBER_SEEN_TTL_MS, nowMs);
           }
         }
         continue;
@@ -195,6 +263,7 @@ async function processWebhookEvents(
         for (const member of evt.left?.members ?? []) {
           const uid = member.userId?.trim();
           if (!uid) continue;
+          invalidateCachePrefix(`webhook_member_seen:${groupId}:${uid}`);
           await markLineGroupMemberLeft(env, groupId, uid).catch(() => undefined);
           await revokeStudentSessionsForUser(env, uid).catch(() => undefined);
         }
@@ -204,7 +273,11 @@ async function processWebhookEvents(
       if (evt.type !== 'join' && evt.type !== 'leave') {
         const uid = source.userId?.trim();
         if (uid) {
-          await upsertLineGroupMember(env, groupId, uid).catch(() => undefined);
+          const memberSeenKey = `webhook_member_seen:${groupId}:${uid}`;
+          if (!getCached<boolean>(memberSeenKey, nowMs)) {
+            await upsertLineGroupMember(env, groupId, uid).catch(() => undefined);
+            setCached(memberSeenKey, true, GROUP_MEMBER_SEEN_TTL_MS, nowMs);
+          }
         }
       }
     }
@@ -230,8 +303,14 @@ async function processWebhookEvents(
           await sendLineReplyMessage(lineCred, evt.replyToken, preview.flexMessage).catch(
             () => undefined
           );
-          const todayKey = getTaipeiNowParts().dateKey;
-          await setSetting(env, 'last_daily_schedule_date', todayKey).catch(() => undefined);
+          // Intentional trade-off: when /課表 (or @Mo 課表) is triggered inside the
+          // configured class group, record last_daily_schedule_date so the 18:00 cron
+          // does not spam the class again that evening. Never set this from 1-on-1 DMs
+          // or unrelated groups.
+          if (source.type === 'group' && configuredGroupId && groupId === configuredGroupId) {
+            const todayKey = getTaipeiNowParts().dateKey;
+            await setSetting(env, 'last_daily_schedule_date', todayKey).catch(() => undefined);
+          }
           await recordLinePushLog(env, {
             targetId: groupId,
             messageType: 'reply_schedule',
@@ -258,6 +337,7 @@ async function processWebhookEvents(
                 text: '權限不足：推播群組設定僅限「系統管理員」操作。',
               }).catch(() => undefined);
             } else {
+              configuredGroupId = groupId;
               await setSetting(env, 'line_group_id', groupId);
               const bindCard = createGroupBindCard(groupId, siteUrl);
               await sendLineReplyMessage(lineCred, evt.replyToken, bindCard).catch(() => undefined);
@@ -492,7 +572,16 @@ async function processWebhookEvents(
           }
           continue;
         }
-        await deletePendingTask(env, taskId);
+        const claimed = await deletePendingTask(env, taskId);
+        if (!claimed) {
+          if (evt.replyToken) {
+            await sendLineReplyMessage(lineCred, evt.replyToken, {
+              type: 'text',
+              text: '此確認卡片已過期或已處理完畢。',
+            }).catch(() => undefined);
+          }
+          continue;
+        }
         const profile = source.userId
           ? await getLineUserProfile(lineCred, source.userId, groupId)
           : null;

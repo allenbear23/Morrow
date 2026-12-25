@@ -314,7 +314,16 @@ export function MoPaste({
     setSaveError('');
     app.setUndo(null);
     const now = Date.now();
-    const ok = await app.changeItems((store) => {
+    const author = app.user
+      ? {
+          userId: app.user.userId,
+          name: app.user.displayName,
+          displayName: app.user.displayName,
+          pictureUrl: app.user.pictureUrl,
+          seatNumber: app.user.seatNumber,
+        }
+      : undefined;
+    const { ok, error: saveErr } = await app.changeItems((store) => {
       chosen.forEach((r, i) => {
         const key = fullKey(r.week, r.period, r.day);
         const item: Item = {
@@ -322,6 +331,7 @@ export function MoPaste({
           category: r.category,
           done: false,
           createdAt: new Date(now + i).toISOString(),
+          ...(author ? { author } : {}),
         };
         store[key] = [...(store[key] ?? []), item];
       });
@@ -342,7 +352,7 @@ export function MoPaste({
       setText('');
       setFiles([]);
     } else {
-      setSaveError(`沒有加入：${app.itemsError || '請再試一次。'}`);
+      setSaveError(`沒有加入：${saveErr || '請再試一次。'}`);
     }
   }
 

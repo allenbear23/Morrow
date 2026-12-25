@@ -117,9 +117,9 @@ export function buildZipBlob(entries: ZipEntryInput[]): Blob {
   ev.setUint16(20, 0, true);
 
   const blobParts: BlobPart[] = [
-    ...localParts.map((u) => new Uint8Array(u)),
-    ...centralParts.map((u) => new Uint8Array(u)),
-    new Uint8Array(eocd),
+    ...(localParts as unknown as BlobPart[]),
+    ...(centralParts as unknown as BlobPart[]),
+    eocd as unknown as BlobPart,
   ];
   return new Blob(blobParts, { type: 'application/zip' });
 }

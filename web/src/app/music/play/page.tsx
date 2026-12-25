@@ -1,14 +1,15 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { InlineError } from '../../../components/Controls';
 import { Icon } from '../../../components/Icon';
 import { QrCode } from '../../../components/QrCode';
 import { Mo } from '../../../components/Scene';
 import { Sheet } from '../../../components/Sheet';
-import { ListSkeleton } from '../../../components/Skeleton';
+import { BlankSay, ListSkeleton } from '../../../components/Skeleton';
 import { api, ApiError } from '../../../lib/api';
+import { useApp } from '../../../lib/store';
 import type { MusicHistoryItem, MusicQueueItem, MusicSettings } from '../../../../../shared/contracts';
 
 interface YTPlayer {
@@ -56,6 +57,8 @@ interface StateResp {
 /** The screen asks for songs as itself, with the code it is showing. */
 const STAGE_CLIENT_ID = 'classroom-stage';
 const STAGE_NAME = '大螢幕';
+const QR_BACKOFF_BASE_MS = 2_000;
+const QR_BACKOFF_MAX_MS = 60_000;
 
 function formatClockTaipei(date: Date): string {
   return new Intl.DateTimeFormat('zh-TW', {
@@ -66,7 +69,55 @@ function formatClockTaipei(date: Date): string {
   }).format(date);
 }
 
+/**
+ * Isolated 1-second QR countdown display so MusicPlayPage does not re-render every second.
+ */
+const QrCountdown = memo(function QrCountdown({ expiresAt }: { expiresAt: number }) {
+  const [remainingSec, setRemainingSec] = useState(() =>
+    expiresAt > 0 ? Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000)) : 0
+  );
+
+  useEffect(() => {
+    if (!expiresAt) {
+      setRemainingSec(0);
+      return;
+    }
+    const update = () => {
+      setRemainingSec(Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000)));
+    };
+    let id: number | null = null;
+    const start = () => {
+      if (id !== null) return;
+      update();
+      id = window.setInterval(update, 1000);
+    };
+    const stop = () => {
+      if (id !== null) {
+        window.clearInterval(id);
+        id = null;
+      }
+    };
+    const onVis = () => {
+      if (document.hidden) stop();
+      else start();
+    };
+    if (!document.hidden) start();
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [expiresAt]);
+
+  if (remainingSec <= 0) return null;
+  const minutes = Math.floor(remainingSec / 60);
+  const seconds = String(remainingSec % 60).padStart(2, '0');
+  return <span>{`${minutes}:${seconds} 後換新的`}</span>;
+});
+
 export default function MusicPlayPage() {
+  const app = useApp();
+  const [initialLoading, setInitialLoading] = useState(true);
   const [queue, setQueue] = useState<MusicQueueItem[]>([]);
   const [settings, setSettings] = useState<MusicSettings>({
     skipThreshold: 3,
@@ -98,7 +149,7 @@ export default function MusicPlayPage() {
   const [siteOrigin, setSiteOrigin] = useState('https://morrow.allenwesu.workers.dev');
   const [qrToken, setQrToken] = useState<string>('');
   const [qrExpiresAt, setQrExpiresAt] = useState<number>(0);
-  const [qrRemainingSec, setQrRemainingSec] = useState<number>(0);
+  const [qrAuthRequired, setQrAuthRequired] = useState(false);
 
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
@@ -122,6 +173,13 @@ export default function MusicPlayPage() {
   const autoplayTimerRef = useRef<number | null>(null);
   const errorSkipTimerRef = useRef<number | null>(null);
   const siteOriginRef = useRef('https://morrow.allenwesu.workers.dev');
+  const qrInFlightRef = useRef(false);
+  const qrFailCountRef = useRef(0);
+  const qrRefreshTimerRef = useRef<number | null>(null);
+  const qrExpiresAtRef = useRef(0);
+  const qrAuthRequiredRef = useRef(false);
+  const stateInFlightRef = useRef(false);
+  const pendingStateForceRef = useRef(false);
 
   useEffect(() => {
     canControlRef.current = canControl;
@@ -130,6 +188,14 @@ export default function MusicPlayPage() {
   useEffect(() => {
     volumeRef.current = localVolume;
   }, [localVolume]);
+
+  useEffect(() => {
+    qrExpiresAtRef.current = qrExpiresAt;
+  }, [qrExpiresAt]);
+
+  useEffect(() => {
+    qrAuthRequiredRef.current = qrAuthRequired;
+  }, [qrAuthRequired]);
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.location.origin) {
@@ -156,51 +222,109 @@ export default function MusicPlayPage() {
     return () => document.removeEventListener('fullscreenchange', syncFs);
   }, []);
 
+  const clearQrTimer = useCallback(() => {
+    if (qrRefreshTimerRef.current !== null) {
+      window.clearTimeout(qrRefreshTimerRef.current);
+      qrRefreshTimerRef.current = null;
+    }
+  }, []);
+
   const fetchQrToken = useCallback(async () => {
+    if (qrInFlightRef.current) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    clearQrTimer();
+    qrInFlightRef.current = true;
     try {
       const res = await api<{
         success: true;
         data: { token: string; expiresAt: number; rotateSec: number };
       }>('/api/music/qr', { auth: false });
+      qrFailCountRef.current = 0;
+      qrAuthRequiredRef.current = false;
+      setQrAuthRequired(false);
       setQrToken(res.data.token);
       setQrExpiresAt(res.data.expiresAt);
-      setQrRemainingSec(Math.max(0, Math.ceil((res.data.expiresAt - Date.now()) / 1000)));
-    } catch {
-      // keep previous token on transient network error
+      qrExpiresAtRef.current = res.data.expiresAt;
+      if (typeof document === 'undefined' || !document.hidden) {
+        const delayMs = Math.max(1_000, res.data.expiresAt - Date.now() + 250);
+        qrRefreshTimerRef.current = window.setTimeout(() => {
+          void fetchQrToken();
+        }, delayMs);
+      }
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        // Unauthenticated display: stop retrying until user unlocks with Desk Key or logs in.
+        qrFailCountRef.current = 0;
+        qrAuthRequiredRef.current = true;
+        setQrAuthRequired(true);
+        setQrToken('');
+        setQrExpiresAt(0);
+        qrExpiresAtRef.current = 0;
+        return;
+      }
+      // Transient error: exponential backoff instead of 1/sec retry storm.
+      qrFailCountRef.current += 1;
+      const delayMs = Math.min(
+        QR_BACKOFF_MAX_MS,
+        QR_BACKOFF_BASE_MS * 2 ** (qrFailCountRef.current - 1)
+      );
+      if (typeof document === 'undefined' || !document.hidden) {
+        qrRefreshTimerRef.current = window.setTimeout(() => {
+          void fetchQrToken();
+        }, delayMs);
+      }
+    } finally {
+      qrInFlightRef.current = false;
     }
-  }, []);
+  }, [clearQrTimer]);
 
-  // Fetch rotating QR code on mount & refresh immediately on reconnect / visibility
+  // Fetch rotating QR code on mount & pause while hidden; resume on visible / online.
   useEffect(() => {
     void fetchQrToken();
-    const onOnline = () => void fetchQrToken();
+    const onOnline = () => {
+      if (qrAuthRequiredRef.current) return;
+      qrFailCountRef.current = 0;
+      void fetchQrToken();
+    };
     const onVis = () => {
-      if (document.visibilityState === 'visible') void fetchQrToken();
+      if (document.hidden) {
+        clearQrTimer();
+        return;
+      }
+      if (qrAuthRequiredRef.current) return;
+      const remMs = qrExpiresAtRef.current - Date.now();
+      if (remMs <= 1_000) {
+        void fetchQrToken();
+      } else {
+        clearQrTimer();
+        qrRefreshTimerRef.current = window.setTimeout(() => {
+          void fetchQrToken();
+        }, remMs + 250);
+      }
     };
     window.addEventListener('online', onOnline);
     document.addEventListener('visibilitychange', onVis);
     return () => {
+      clearQrTimer();
       window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [fetchQrToken]);
+  }, [fetchQrToken, clearQrTimer]);
 
-  // 1-second countdown and automatic rotation when expired
+  // If LINE member/admin session becomes ready after mount, fetch QR automatically.
   useEffect(() => {
-    if (!qrExpiresAt) return;
-    const tick = () => {
-      const rem = Math.max(0, Math.ceil((qrExpiresAt - Date.now()) / 1000));
-      setQrRemainingSec(rem);
-      if (rem <= 0) {
-        void fetchQrToken();
-      }
-    };
-    tick();
-    const id = window.setInterval(tick, 1000);
-    return () => window.clearInterval(id);
-  }, [qrExpiresAt, fetchQrToken]);
+    if (app.sessionReady && app.user && qrAuthRequiredRef.current) {
+      qrFailCountRef.current = 0;
+      void fetchQrToken();
+    }
+  }, [app.sessionReady, app.user, fetchQrToken]);
 
   const fetchState = useCallback(async (force = false) => {
+    if (stateInFlightRef.current) {
+      if (force) pendingStateForceRef.current = true;
+      return;
+    }
+    stateInFlightRef.current = true;
     try {
       const qs = !force && versionRef.current > 0 ? `?since=${versionRef.current}` : '';
       const res = await api<StateResp>(`/api/music/state${qs}`, { auth: false });
@@ -228,6 +352,13 @@ export default function MusicPlayPage() {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         setOffline(true);
       }
+    } finally {
+      stateInFlightRef.current = false;
+      setInitialLoading(false);
+      if (pendingStateForceRef.current) {
+        pendingStateForceRef.current = false;
+        void fetchState(true);
+      }
     }
   }, []);
 
@@ -246,7 +377,11 @@ export default function MusicPlayPage() {
         });
         await fetchState(true);
       } catch (err) {
-        if (err instanceof ApiError && err.status !== 401) {
+        if (err instanceof ApiError && err.status === 401) {
+          qrAuthRequiredRef.current = true;
+          setQrAuthRequired(true);
+          showNotice('請輸入金鑰或登入，才能自動播下一首');
+        } else if (err instanceof ApiError) {
           showNotice(err.message || '無法自動切換至下一首');
         }
         // Always refresh queue state in case another display already advanced it
@@ -258,17 +393,19 @@ export default function MusicPlayPage() {
     [fetchState, showNotice]
   );
 
-  // Lazy-load YouTube IFrame API only on /music/play/
+  // Lazy-load YouTube IFrame API only on /music/play/ and clean up handler on unmount
   useEffect(() => {
     if (window.YT?.Player) {
       setYtReady(true);
       return;
     }
+    let active = true;
     const prev = window.onYouTubeIframeAPIReady;
-    window.onYouTubeIframeAPIReady = () => {
+    const onReady = () => {
       if (prev) prev();
-      setYtReady(true);
+      if (active) setYtReady(true);
     };
+    window.onYouTubeIframeAPIReady = onReady;
     const existing = document.querySelector('script[src="https://www.youtube.com/iframe_api"]');
     if (!existing) {
       const script = document.createElement('script');
@@ -276,26 +413,39 @@ export default function MusicPlayPage() {
       script.async = true;
       document.head.appendChild(script);
     }
+    return () => {
+      active = false;
+      if (window.onYouTubeIframeAPIReady === onReady) {
+        window.onYouTubeIframeAPIReady = prev;
+      }
+    };
   }, []);
 
-  // Visibility-aware 4s state polling + instant recovery on network reconnect
+  // Visibility-aware 4s state polling + instant recovery on visibilitychange / reconnect
   useEffect(() => {
     void fetchState(true);
     const id = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
+      if (!document.hidden) {
         void fetchState(false);
       }
     }, 4000);
+    const onVis = () => {
+      if (!document.hidden) {
+        void fetchState(false);
+      }
+    };
     const onOnline = () => {
       setOffline(false);
       void fetchState(true);
     };
     const onOffline = () => setOffline(true);
+    document.addEventListener('visibilitychange', onVis);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     if (typeof navigator !== 'undefined' && !navigator.onLine) setOffline(true);
     return () => {
       window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
@@ -532,8 +682,11 @@ export default function MusicPlayPage() {
       });
       setPasskey('');
       setUnlockOpen(false);
+      qrAuthRequiredRef.current = false;
+      qrFailCountRef.current = 0;
+      setQrAuthRequired(false);
       showNotice('可以控制了');
-      await fetchState(true);
+      await Promise.all([fetchState(true), fetchQrToken()]);
     } catch (err) {
       setUnlockError(err instanceof ApiError ? err.message : '金鑰無效或已過期');
     } finally {
@@ -548,7 +701,7 @@ export default function MusicPlayPage() {
       // ignore
     }
     showNotice('鎖起來了');
-    await fetchState(true);
+    await Promise.all([fetchState(true), fetchQrToken()]);
   };
 
   const handleJump = async (id: number) => {
@@ -636,10 +789,15 @@ export default function MusicPlayPage() {
   const playAgain = async (song: MusicHistoryItem) => {
     setBusy(true);
     try {
+      const headers: Record<string, string> = {};
+      if (qrToken) {
+        headers['X-Music-Qr-Token'] = qrToken;
+        headers['X-Music-Client-Id'] = STAGE_CLIENT_ID;
+      }
       await api('/api/music/request', {
         method: 'POST',
         auth: false,
-        headers: { 'X-Music-Qr-Token': qrToken, 'X-Music-Client-Id': STAGE_CLIENT_ID },
+        headers,
         body: { url: song.videoId, requesterName: STAGE_NAME },
       });
       showNotice('排進去了');
@@ -649,6 +807,11 @@ export default function MusicPlayPage() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const openUnlockSheet = () => {
+    setUnlockError('');
+    setUnlockOpen(true);
   };
 
   const pickedAt = waiting.findIndex((song) => song.id === pickedId);
@@ -661,8 +824,7 @@ export default function MusicPlayPage() {
   const about = current
     ? [current.requesterName, current.votes > 0 && `切歌 ${current.votes}/${settings.skipThreshold}`].filter(Boolean).join('，')
     : '';
-  const minutes = Math.floor(qrRemainingSec / 60);
-  const seconds = String(qrRemainingSec % 60).padStart(2, '0');
+  const canPlayAgain = Boolean(qrToken || canControl || app.user);
 
   return (
     <main className={`stage${theater ? ' is-theater' : ''}`} aria-label="大螢幕點歌">
@@ -673,12 +835,34 @@ export default function MusicPlayPage() {
           </div>
         ) : (
           <div className="stage-idle">
-            <div className="stage-code">
-              <QrCode value={requestUrl} label="掃碼點歌" />
-            </div>
+            {!initialLoading && !qrAuthRequired && (
+              <div className="stage-code">
+                <QrCode value={requestUrl} label="掃碼點歌" />
+              </div>
+            )}
             <div className="stage-ask">
-              <h1>{'掃一下，點首歌'}</h1>
-              <p>{displayHostUrl}</p>
+              {initialLoading ? (
+                <h1><BlankSay /></h1>
+              ) : qrAuthRequired && !qrToken ? (
+                <>
+                  <h1>{'輸入金鑰'}</h1>
+                  <div className="key-pair">
+                    <button type="button" className="key is-main" onClick={openUnlockSheet}>
+                      {'輸入金鑰'}
+                    </button>
+                    {!app.user && (
+                      <button type="button" className="key is-line" onClick={app.login}>
+                        {'LINE 登入'}
+                      </button>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <h1>{'掃一下，點首歌'}</h1>
+                  <p>{displayHostUrl}</p>
+                </>
+              )}
             </div>
             <div className="stage-mo" aria-hidden="true">
               <Mo rising />
@@ -699,22 +883,26 @@ export default function MusicPlayPage() {
           </div>
           <div className="stage-songs">
             {tab === 'next' ? (
-              <ol className="list">
-                {waiting.length === 0 && <li className="board-empty">{'沒有人在排隊'}</li>}
-                {waiting.map((song, i) => (
-                  <li key={song.id}>
-                    <span className="board-rank">{i + 1}</span>
-                    {canControl ? (
-                      <button type="button" className="list-main" onClick={() => setPickedId(song.id)}>
+              initialLoading ? (
+                <ListSkeleton rows={4} />
+              ) : (
+                <ol className="list">
+                  {waiting.length === 0 && <li className="board-empty">{'沒有人在排隊'}</li>}
+                  {waiting.map((song, i) => (
+                    <li key={song.id}>
+                      <span className="board-rank">{i + 1}</span>
+                      {canControl ? (
+                        <button type="button" className="list-main" onClick={() => setPickedId(song.id)}>
+                          <span className="song-name">{song.title}</span>
+                        </button>
+                      ) : (
                         <span className="song-name">{song.title}</span>
-                      </button>
-                    ) : (
-                      <span className="song-name">{song.title}</span>
-                    )}
-                    {canControl && <Icon name="chevronRight" />}
-                  </li>
-                ))}
-              </ol>
+                      )}
+                      {canControl && <Icon name="chevronRight" />}
+                    </li>
+                  ))}
+                </ol>
+              )
             ) : !played ? (
               <ListSkeleton rows={4} />
             ) : (
@@ -726,7 +914,7 @@ export default function MusicPlayPage() {
                     <button
                       type="button"
                       className="list-tool"
-                      disabled={busy || !qrToken}
+                      disabled={busy || !canPlayAgain}
                       aria-label={`再播一次${song.title}`}
                       onClick={() => void playAgain(song)}
                     >
@@ -739,13 +927,31 @@ export default function MusicPlayPage() {
           </div>
           {current && (
             <div className="stage-scan">
-              <div className="stage-code">
-                <QrCode value={requestUrl} size={112} label="掃碼點歌" />
-              </div>
-              <p>
-                <strong>{'掃碼點歌'}</strong>
-                {qrRemainingSec > 0 && <span>{`${minutes}:${seconds} 後換新的`}</span>}
-              </p>
+              {qrToken ? (
+                <>
+                  <div className="stage-code">
+                    <QrCode value={requestUrl} size={112} label="掃碼點歌" />
+                  </div>
+                  <p>
+                    <strong>{'掃碼點歌'}</strong>
+                    <QrCountdown expiresAt={qrExpiresAt} />
+                  </p>
+                </>
+              ) : qrAuthRequired ? (
+                <>
+                  <p>
+                    <strong>{'掃碼點歌'}</strong>
+                    <span>{'需解鎖顯示'}</span>
+                  </p>
+                  <button type="button" className="key is-small" onClick={openUnlockSheet}>
+                    {'輸入金鑰'}
+                  </button>
+                </>
+              ) : (
+                <p>
+                  <strong>{'掃碼點歌'}</strong>
+                </p>
+              )}
             </div>
           )}
         </aside>

@@ -1,43 +1,72 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 type Ask = { title: string; body: ReactNode; yes: string; danger?: boolean; resolve: (ok: boolean) => void };
 
 /** A yes/no question; `confirm` resolves true only when the person presses the yes button. */
 export function useConfirm() {
   const [ask, setAsk] = useState<Ask | null>(null);
+  const pendingRef = useRef<Ask | null>(null);
 
-  const confirm = useCallback((title: string, body: ReactNode, yes = '確定', danger = false) =>
-    new Promise<boolean>((resolve) => setAsk({ title, body, yes, danger, resolve })), []);
+  const confirm = useCallback(
+    (title: string, body: ReactNode, yes = '確定', danger = false) =>
+      new Promise<boolean>((resolve) => {
+        if (pendingRef.current) {
+          pendingRef.current.resolve(false);
+        }
+        const next: Ask = { title, body, yes, danger, resolve };
+        pendingRef.current = next;
+        setAsk(next);
+      }),
+    []
+  );
 
-  const answer = (ok: boolean) => { ask?.resolve(ok); setAsk(null); };
+  const answer = (ok: boolean) => {
+    const current = pendingRef.current;
+    pendingRef.current = null;
+    current?.resolve(ok);
+    setAsk(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      pendingRef.current?.resolve(false);
+      pendingRef.current = null;
+    };
+  }, []);
 
   const sheet = ask && <Alert ask={ask} onAnswer={answer} />;
 
   return { confirm, sheet };
 }
 
-/** A short question in the middle of the screen. Escape answers no. */
+/** A short question in the middle of the screen. Escape or tapping outside answers no. */
 function Alert({ ask, onAnswer }: { ask: Omit<Ask, 'resolve'>; onAnswer: (ok: boolean) => void }) {
+  const titleId = useId();
   const box = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = box.current;
-    dialog?.showModal();
-    return () => dialog?.close();
+    if (dialog && !dialog.open) dialog.showModal();
+    return () => {
+      if (dialog?.open) dialog.close();
+    };
   }, []);
 
   return (
     <dialog
       ref={box}
       className="alert"
-      aria-labelledby="alert-title"
+      aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();
         onAnswer(false);
       }}
+      onClick={(e) => {
+        if (e.target === box.current) onAnswer(false);
+      }}
     >
-      <h2 id="alert-title">{ask.title}</h2>
+      <h2 id={titleId}>{ask.title}</h2>
       <p>{ask.body}</p>
       <div className="alert-keys">
         <button type="button" className="key" onClick={() => onAnswer(false)}>{'取消'}</button>
