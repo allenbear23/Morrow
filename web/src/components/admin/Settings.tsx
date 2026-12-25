@@ -222,7 +222,7 @@ function TomorrowPreview({ targetGroupId }: { targetGroupId?: string }) {
     if (
       !(await confirm(
         '現在發到群組？',
-        '全班都會收到下一個上課日的提醒，也會用掉額度。',
+        '會先用副帳號在群組觸發主帳號回覆課表；副帳號未啟用、未就緒、目標無法對映或失敗時，才改用官方帳號推播（會用掉額度）。',
         '發送'
       ))
     ) {

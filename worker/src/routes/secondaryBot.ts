@@ -21,6 +21,7 @@ import {
 import { recordLinePushLog, setSettingsBatch } from '../db/repositories.ts';
 import { createRateLimiter, requireAdmin, type AppEnv } from '../security.ts';
 import { recordAuditLog } from '../services/auditLog.ts';
+import { resolveBridgeTargetName } from '../services/bridgeTarget.ts';
 import {
   bridgeGetGroups,
   bridgeGetStatus,
@@ -379,7 +380,8 @@ export function createSecondaryBotRoutes(): Hono<AppEnv> {
     const parsed = await parseOptionalJsonBody(c, SecondaryBotTriggerRequestSchema);
     if (!parsed.ok) return parsed.response;
 
-    const target = parsed.data.target ?? config.targetGroupId ?? undefined;
+    const rawTarget = (parsed.data.target ?? config.targetGroupId ?? '').trim();
+    const target = rawTarget ? await resolveBridgeTargetName(c.env, rawTarget) : undefined;
     const result = await bridgeTrigger(config, {
       target,
       force: parsed.data.force ?? true,
@@ -444,8 +446,8 @@ export function createSecondaryBotRoutes(): Hono<AppEnv> {
     if (!parsed.ok) return parsed.response;
 
     const body = parsed.data;
-    const target = body.target ?? config.targetGroupId ?? undefined;
-    if (!target) {
+    const rawTarget = (body.target ?? config.targetGroupId ?? '').trim();
+    if (!rawTarget) {
       return c.json(
         {
           success: false,
@@ -456,6 +458,7 @@ export function createSecondaryBotRoutes(): Hono<AppEnv> {
       );
     }
 
+    const target = await resolveBridgeTargetName(c.env, rawTarget);
     const payload: SecondaryBotSendRequest = { ...body, target };
     const result = await bridgeSend(config, payload);
 

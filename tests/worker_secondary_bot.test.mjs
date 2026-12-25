@@ -51,6 +51,29 @@ function jsonResponse(payload, status = 200) {
   });
 }
 
+function weatherResponse() {
+  return jsonResponse({
+    daily: {
+      time: ['2026-09-23'],
+      weather_code: [1],
+      temperature_2m_max: [28],
+      temperature_2m_min: [22],
+      precipitation_probability_max: [10],
+    },
+  });
+}
+
+function putLineGroup(db, groupId, groupName) {
+  const nowIso = new Date().toISOString();
+  db.tables.line_groups.set(groupId, {
+    group_id: groupId,
+    group_name: groupName,
+    picture_url: null,
+    created_at: nowIso,
+    updated_at: nowIso,
+  });
+}
+
 function authHeaders(token, extra = {}) {
   return { Authorization: `Bearer ${token}`, ...extra };
 }
@@ -999,6 +1022,7 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
     assert.equal(res.skipped, false);
     if (res.skipped) return;
     assert.equal(res.targetGroupId, 'C_SEC_GROUP');
+    assert.equal(res.via, 'secondary');
     assert.match(res.message, /副帳號/);
     assert.equal(calls.filter((c) => c.href.includes('api.line.me')).length, 0);
     const bridgeCall = calls.find((c) => c.href === `${BRIDGE_URL}/trigger`);
@@ -1031,16 +1055,122 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
     assert.equal(fallback.skipped, false);
     if (fallback.skipped) return;
     assert.equal(fallback.targetGroupId, 'C_MAIN_GROUP');
+    assert.equal(fallback.via, 'official');
     assert.equal(calls.filter((c) => c.href === `${BRIDGE_URL}/trigger`).length, 1);
     assert.equal(calls.filter((c) => c.href.includes('api.line.me/v2/bot/message/push')).length, 1);
   });
 
-  it('admin manual reminder send forces official push and skips the secondary bridge', async () => {
+  it('admin manual reminder send tries the secondary bridge first, then falls back to official push', async () => {
     const { admin } = await setupBridgeConfigured(db, env, app);
+    const officialGroupId = 'C1e1bd43bea89a2157a868c8e2c94e592';
+    const bridgeGroupId = 'c0123456789abcdef0123456789abcdef';
+    db.tables.settings.set('line_group_id', officialGroupId);
+    db.tables.settings.set('secondary_bot_target', bridgeGroupId);
+    putLineGroup(db, officialGroupId, 'Test1');
+    invalidateSettingsCache();
+
     const calls = [];
-    globalThis.fetch = async (url) => {
+    globalThis.fetch = async (url, init) => {
       const href = String(url);
-      calls.push(href);
+      calls.push({ href, body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (href === `${BRIDGE_URL}/trigger`) {
+        return jsonResponse({
+          success: true,
+          data: {
+            success: true,
+            target: 'Test1',
+            unsendAfterMs: 2500,
+            result: { messageId: 'msg_manual', chatName: 'Test1' },
+          },
+        });
+      }
+      if (href.includes('api.line.me/v2/bot/message/push')) return jsonResponse({});
+      return weatherResponse();
+    };
+
+    const sendRequest = () =>
+      app.fetch(
+        new Request('https://morrow.test/api/reminder/send', {
+          method: 'POST',
+          headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ date: '2026-09-23', targetGroupId: officialGroupId }),
+        }),
+        env
+      );
+
+    const res = await sendRequest();
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.success, true);
+    assert.equal(json.targetGroupId, officialGroupId);
+    assert.match(json.message, /副帳號/);
+    const triggerCalls = calls.filter((c) => c.href === `${BRIDGE_URL}/trigger`);
+    assert.equal(triggerCalls.length, 1);
+    assert.deepEqual(triggerCalls[0].body, { target: 'Test1', force: true });
+    assert.equal(calls.filter((c) => c.href.includes('api.line.me/v2/bot/message/push')).length, 0);
+    const successAudit = JSON.parse(
+      db.tables.audit_logs.filter((row) => row.action === 'reminder_send').at(-1).detail
+    );
+    assert.deepEqual(successAudit, { targetGroupId: officialGroupId, via: 'secondary' });
+
+    // Fallback: bridge returns 500 -> official push is used and audited as official.
+    db.tables.settings.delete('last_daily_schedule_date');
+    invalidateSettingsCache();
+    calls.length = 0;
+    globalThis.fetch = async (url, init) => {
+      const href = String(url);
+      calls.push({ href, body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (href === `${BRIDGE_URL}/trigger`) {
+        return jsonResponse({ success: false, error: 'bridge down' }, 500);
+      }
+      if (href.includes('api.line.me/v2/bot/message/push')) return jsonResponse({});
+      return weatherResponse();
+    };
+
+    const fallbackRes = await sendRequest();
+    assert.equal(fallbackRes.status, 200);
+    const fallbackJson = await fallbackRes.json();
+    assert.equal(fallbackJson.success, true);
+    assert.equal(fallbackJson.targetGroupId, officialGroupId);
+    assert.equal(calls.filter((c) => c.href === `${BRIDGE_URL}/trigger`).length, 1);
+    assert.equal(calls.filter((c) => c.href.includes('api.line.me/v2/bot/message/push')).length, 1);
+    const fallbackAudit = JSON.parse(
+      db.tables.audit_logs.filter((row) => row.action === 'reminder_send').at(-1).detail
+    );
+    assert.deepEqual(fallbackAudit, { targetGroupId: officialGroupId, via: 'official' });
+  });
+
+  it('maps an official LINE group id to its saved group name before calling the bridge', async () => {
+    const { admin } = await setupBridgeConfigured(db, env, app);
+    const officialGroupId = 'C1e1bd43bea89a2157a868c8e2c94e592';
+    const bridgeGroupId = 'c0123456789abcdef0123456789abcdef';
+    const nowIso = new Date().toISOString();
+    db.tables.settings.set('line_group_id', officialGroupId);
+    db.tables.settings.set('secondary_bot_target', bridgeGroupId);
+    db.tables.line_groups.set(officialGroupId, {
+      group_id: officialGroupId,
+      group_name: 'Test1',
+      picture_url: null,
+      created_at: nowIso,
+      updated_at: nowIso,
+    });
+    invalidateSettingsCache();
+
+    const calls = [];
+    globalThis.fetch = async (url, init) => {
+      const href = String(url);
+      calls.push({ href, body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (href === `${BRIDGE_URL}/trigger`) {
+        return jsonResponse({
+          success: true,
+          data: {
+            success: true,
+            target: 'Test1',
+            unsendAfterMs: 2500,
+            result: { messageId: 'msg_mapped', chatName: 'Test1' },
+          },
+        });
+      }
       if (href.includes('api.line.me/v2/bot/message/push')) return jsonResponse({});
       return jsonResponse({ daily: { time: ['2026-09-23'], weather_code: [1], temperature_2m_max: [28], temperature_2m_min: [22], precipitation_probability_max: [10] } });
     };
@@ -1049,15 +1179,474 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
       new Request('https://morrow.test/api/reminder/send', {
         method: 'POST',
         headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ date: '2026-09-23', targetGroupId: 'C_MAIN_GROUP' }),
+        body: JSON.stringify({ date: '2026-09-23', targetGroupId: officialGroupId }),
       }),
       env
     );
     assert.equal(res.status, 200);
     const json = await res.json();
     assert.equal(json.success, true);
-    assert.equal(calls.some((u) => u.startsWith(BRIDGE_URL)), false);
-    assert.equal(calls.filter((u) => u.includes('api.line.me/v2/bot/message/push')).length, 1);
+    assert.equal(json.targetGroupId, officialGroupId);
+    assert.match(json.message, /副帳號/);
+    const trigger = calls.find((c) => c.href === `${BRIDGE_URL}/trigger`);
+    assert.ok(trigger);
+    assert.equal(trigger.body.target, 'Test1');
+    assert.equal(trigger.body.force, true);
+    assert.equal(calls.filter((c) => c.href.includes('api.line.me/v2/bot/message/push')).length, 0);
+    const audit = JSON.parse(
+      db.tables.audit_logs.filter((row) => row.action === 'reminder_send').at(-1).detail
+    );
+    assert.equal(audit.via, 'secondary');
+    assert.equal(audit.targetGroupId, officialGroupId);
+  });
+
+  it('does not call the bridge for an unmapped official group id and falls back to official push', async () => {
+    const { admin } = await setupBridgeConfigured(db, env, app);
+    const officialGroupId = 'C0a1b2c3d4e5f60718293a4b5c6d7e8f9';
+    const bridgeGroupId = 'c0123456789abcdef0123456789abcdef';
+    db.tables.settings.set('line_group_id', officialGroupId);
+    db.tables.settings.set('secondary_bot_target', bridgeGroupId);
+    invalidateSettingsCache();
+
+    const calls = [];
+    globalThis.fetch = async (url, init) => {
+      const href = String(url);
+      calls.push({ href, body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (href === `${BRIDGE_URL}/trigger`) {
+        return jsonResponse({
+          success: true,
+          data: {
+            success: true,
+            target: bridgeGroupId,
+            unsendAfterMs: 2500,
+            result: { messageId: 'msg_configured_target', chatName: '副帳號群組' },
+          },
+        });
+      }
+      if (href.includes('api.line.me/v2/bot/message/push')) return jsonResponse({});
+      return weatherResponse();
+    };
+
+    const res = await app.fetch(
+      new Request('https://morrow.test/api/reminder/send', {
+        method: 'POST',
+        headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ date: '2026-09-23', targetGroupId: officialGroupId }),
+      }),
+      env
+    );
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.success, true);
+    assert.equal(json.targetGroupId, officialGroupId);
+    assert.equal(calls.filter((c) => c.href === `${BRIDGE_URL}/trigger`).length, 0);
+    assert.equal(calls.filter((c) => c.href.includes('api.line.me/v2/bot/message/push')).length, 1);
+    const failedLog = db.tables.line_push_logs.find(
+      (row) => row.message_type === 'secondary_daily_reminder'
+    );
+    assert.ok(failedLog);
+    assert.equal(failedLog.status, 'failed');
+    assert.equal(failedLog.error_message, 'unresolved_official_group');
+    assert.equal(failedLog.target_id, officialGroupId);
+    const audit = JSON.parse(
+      db.tables.audit_logs.filter((row) => row.action === 'reminder_send').at(-1).detail
+    );
+    assert.deepEqual(audit, { targetGroupId: officialGroupId, via: 'official' });
+  });
+
+  it('falls back to official push when the bridge skips the secondary reminder', async () => {
+    const { admin } = await setupBridgeConfigured(db, env, app);
+    const officialGroupId = 'C1e1bd43bea89a2157a868c8e2c94e592';
+    const bridgeGroupId = 'c0123456789abcdef0123456789abcdef';
+    db.tables.settings.set('line_group_id', officialGroupId);
+    db.tables.settings.set('secondary_bot_target', bridgeGroupId);
+    putLineGroup(db, officialGroupId, 'Test1');
+    invalidateSettingsCache();
+
+    const calls = [];
+    globalThis.fetch = async (url, init) => {
+      const href = String(url);
+      calls.push({ href, body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (href === `${BRIDGE_URL}/trigger`) {
+        return jsonResponse({
+          success: true,
+          data: { skipped: true, reason: 'secondary_bot_disabled' },
+        });
+      }
+      if (href.includes('api.line.me/v2/bot/message/push')) return jsonResponse({});
+      return weatherResponse();
+    };
+
+    const res = await app.fetch(
+      new Request('https://morrow.test/api/reminder/send', {
+        method: 'POST',
+        headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ date: '2026-09-23', targetGroupId: officialGroupId }),
+      }),
+      env
+    );
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.success, true);
+    assert.equal(json.targetGroupId, officialGroupId);
+    const trigger = calls.find((c) => c.href === `${BRIDGE_URL}/trigger`);
+    assert.ok(trigger);
+    assert.equal(trigger.body.target, 'Test1');
+    assert.equal(trigger.body.force, true);
+    assert.equal(calls.filter((c) => c.href.includes('api.line.me/v2/bot/message/push')).length, 1);
+    const failedLog = db.tables.line_push_logs.find(
+      (row) => row.message_type === 'secondary_daily_reminder' && row.status === 'failed'
+    );
+    assert.ok(failedLog);
+    assert.match(failedLog.error_message, /skipped:secondary_bot_disabled/);
+    const audit = JSON.parse(
+      db.tables.audit_logs.filter((row) => row.action === 'reminder_send').at(-1).detail
+    );
+    assert.deepEqual(audit, { targetGroupId: officialGroupId, via: 'official' });
+  });
+
+  it('skips the bridge completely when the secondary bot is disabled or not ready', async () => {
+    const { admin } = await setupBridgeConfigured(db, env, app);
+    const officialGroupId = 'C1e1bd43bea89a2157a868c8e2c94e592';
+    db.tables.settings.set('line_group_id', officialGroupId);
+    db.tables.settings.set('secondary_bot_enabled', '0');
+    invalidateSettingsCache();
+
+    const calls = [];
+    globalThis.fetch = async (url, init) => {
+      const href = String(url);
+      calls.push({ href, body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (href.includes('api.line.me/v2/bot/message/push')) return jsonResponse({});
+      return weatherResponse();
+    };
+
+    const sendRequest = () =>
+      app.fetch(
+        new Request('https://morrow.test/api/reminder/send', {
+          method: 'POST',
+          headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ date: '2026-09-23', targetGroupId: officialGroupId }),
+        }),
+        env
+      );
+
+    const disabledRes = await sendRequest();
+    assert.equal(disabledRes.status, 200);
+    const disabledJson = await disabledRes.json();
+    assert.equal(disabledJson.success, true);
+    assert.equal(disabledJson.targetGroupId, officialGroupId);
+    assert.equal(calls.filter((c) => c.href.startsWith(BRIDGE_URL)).length, 0);
+    assert.equal(calls.filter((c) => c.href.includes('api.line.me/v2/bot/message/push')).length, 1);
+    let audit = JSON.parse(
+      db.tables.audit_logs.filter((row) => row.action === 'reminder_send').at(-1).detail
+    );
+    assert.deepEqual(audit, { targetGroupId: officialGroupId, via: 'official' });
+
+    // Enabled but not ready (missing bridge URL) also skips the bridge.
+    db.tables.settings.set('secondary_bot_enabled', '1');
+    db.tables.settings.set('secondary_bot_url', '');
+    db.tables.settings.delete('last_daily_schedule_date');
+    invalidateSettingsCache();
+    calls.length = 0;
+
+    const notReadyRes = await sendRequest();
+    assert.equal(notReadyRes.status, 200);
+    const notReadyJson = await notReadyRes.json();
+    assert.equal(notReadyJson.success, true);
+    assert.equal(notReadyJson.targetGroupId, officialGroupId);
+    assert.equal(calls.filter((c) => c.href.startsWith(BRIDGE_URL)).length, 0);
+    assert.equal(calls.filter((c) => c.href.includes('api.line.me/v2/bot/message/push')).length, 1);
+    audit = JSON.parse(
+      db.tables.audit_logs.filter((row) => row.action === 'reminder_send').at(-1).detail
+    );
+    assert.deepEqual(audit, { targetGroupId: officialGroupId, via: 'official' });
+  });
+
+  it('falls back to official push when the line_groups lookup throws', async () => {
+    const { admin } = await setupBridgeConfigured(db, env, app);
+    const officialGroupId = 'C1e1bd43bea89a2157a868c8e2c94e592';
+    const bridgeGroupId = 'c0123456789abcdef0123456789abcdef';
+    db.tables.settings.set('line_group_id', officialGroupId);
+    db.tables.settings.set('secondary_bot_target', bridgeGroupId);
+    putLineGroup(db, officialGroupId, 'Test1');
+    invalidateSettingsCache();
+
+    let lineGroupLookupAttempts = 0;
+    const failingDb = new Proxy(db, {
+      get(target, prop) {
+        if (prop === 'prepare') {
+          return (sql) => {
+            if (typeof sql === 'string' && /FROM\s+line_groups/i.test(sql)) {
+              lineGroupLookupAttempts += 1;
+              throw new Error('line_groups lookup failed');
+            }
+            return target.prepare(sql);
+          };
+        }
+        const value = Reflect.get(target, prop, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const failingEnv = { ...env, DB: failingDb };
+
+    const calls = [];
+    globalThis.fetch = async (url, init) => {
+      const href = String(url);
+      calls.push({ href, body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (href === `${BRIDGE_URL}/trigger`) {
+        return jsonResponse({ success: false, error: 'should not be called' }, 500);
+      }
+      if (href.includes('api.line.me/v2/bot/message/push')) return jsonResponse({});
+      return weatherResponse();
+    };
+
+    const res = await app.fetch(
+      new Request('https://morrow.test/api/reminder/send', {
+        method: 'POST',
+        headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ date: '2026-09-23', targetGroupId: officialGroupId }),
+      }),
+      failingEnv
+    );
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.success, true);
+    assert.equal(json.targetGroupId, officialGroupId);
+    assert.equal(lineGroupLookupAttempts, 1);
+    assert.equal(calls.filter((c) => c.href === `${BRIDGE_URL}/trigger`).length, 0);
+    assert.equal(calls.filter((c) => c.href.includes('api.line.me/v2/bot/message/push')).length, 1);
+    const failedLog = db.tables.line_push_logs.find(
+      (row) => row.message_type === 'secondary_daily_reminder'
+    );
+    assert.ok(failedLog);
+    assert.equal(failedLog.error_message, 'unresolved_official_group');
+    const audit = JSON.parse(
+      db.tables.audit_logs.filter((row) => row.action === 'reminder_send').at(-1).detail
+    );
+    assert.deepEqual(audit, { targetGroupId: officialGroupId, via: 'official' });
+  });
+
+  it('maps an uppercase official group id case-insensitively before calling the bridge', async () => {
+    const { admin } = await setupBridgeConfigured(db, env, app);
+    const officialGroupId = 'C1E1BD43BEA89A2157A868C8E2C94E592';
+    const bridgeGroupId = 'c0123456789abcdef0123456789abcdef';
+    db.tables.settings.set('line_group_id', officialGroupId);
+    db.tables.settings.set('secondary_bot_target', bridgeGroupId);
+    // D1 may store the group row with a different hex casing.
+    putLineGroup(db, officialGroupId.toLowerCase(), 'Test1');
+    invalidateSettingsCache();
+
+    const calls = [];
+    globalThis.fetch = async (url, init) => {
+      const href = String(url);
+      calls.push({ href, body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (href === `${BRIDGE_URL}/trigger`) {
+        return jsonResponse({
+          success: true,
+          data: {
+            success: true,
+            target: 'Test1',
+            unsendAfterMs: 2500,
+            result: { messageId: 'msg_upper', chatName: 'Test1' },
+          },
+        });
+      }
+      if (href.includes('api.line.me/v2/bot/message/push')) return jsonResponse({});
+      return weatherResponse();
+    };
+
+    const res = await app.fetch(
+      new Request('https://morrow.test/api/reminder/send', {
+        method: 'POST',
+        headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ date: '2026-09-23', targetGroupId: officialGroupId }),
+      }),
+      env
+    );
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.success, true);
+    assert.equal(json.targetGroupId, officialGroupId);
+    const trigger = calls.find((c) => c.href === `${BRIDGE_URL}/trigger`);
+    assert.ok(trigger);
+    assert.equal(trigger.body.target, 'Test1');
+    assert.equal(trigger.body.force, true);
+    assert.equal(calls.filter((c) => c.href.includes('api.line.me/v2/bot/message/push')).length, 0);
+    const audit = JSON.parse(
+      db.tables.audit_logs.filter((row) => row.action === 'reminder_send').at(-1).detail
+    );
+    assert.deepEqual(audit, { targetGroupId: officialGroupId, via: 'secondary' });
+  });
+
+  it('cron reminder keeps a lowercase bridge mid as the bridge target', async () => {
+    const bridgeGroupId = 'c0123456789abcdef0123456789abcdef';
+    db.tables.settings.set('secondary_bot_enabled', '1');
+    db.tables.settings.set('secondary_bot_url', BRIDGE_URL);
+    db.tables.settings.set('secondary_bot_target', bridgeGroupId);
+    db.tables.settings.set('line_group_id', 'C1e1bd43bea89a2157a868c8e2c94e592');
+    // A stale/conflicting line_groups row must not rewrite a bridge mid.
+    putLineGroup(db, bridgeGroupId, 'WrongMappedName');
+    db.tables.settings.delete('last_daily_schedule_date');
+    invalidateSettingsCache();
+
+    const calls = [];
+    globalThis.fetch = async (url, init) => {
+      const href = String(url);
+      calls.push({ href, body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (href === `${BRIDGE_URL}/trigger`) {
+        return jsonResponse({
+          success: true,
+          data: {
+            success: true,
+            target: bridgeGroupId,
+            unsendAfterMs: 2500,
+            result: { messageId: 'msg_cron_mid', chatName: '副帳號群組' },
+          },
+        });
+      }
+      if (href.includes('api.line.me/v2/bot/message/push')) return jsonResponse({});
+      return weatherResponse();
+    };
+
+    const res = await sendDailyReminder(env, {
+      referenceDate: new Date('2026-09-22T10:00:00.000Z'),
+      targetDate: '2026-09-23',
+    });
+    assert.equal(res.skipped, false);
+    if (res.skipped) return;
+    assert.equal(res.via, 'secondary');
+    assert.equal(res.targetGroupId, bridgeGroupId);
+    const trigger = calls.find((c) => c.href === `${BRIDGE_URL}/trigger`);
+    assert.ok(trigger);
+    assert.equal(trigger.body.target, bridgeGroupId);
+    assert.equal(trigger.body.force, true);
+    assert.equal(calls.filter((c) => c.href.includes('api.line.me')).length, 0);
+    assert.equal(db.readSql.some((sql) => /FROM line_groups/i.test(sql)), false);
+    assert.equal(db.tables.settings.get('last_daily_schedule_date'), '2026-09-22');
+  });
+
+  it('cron reminder maps the official group id to a name while returning the official target id', async () => {
+    const officialGroupId = 'C1e1bd43bea89a2157a868c8e2c94e592';
+    db.tables.settings.set('secondary_bot_enabled', '1');
+    db.tables.settings.set('secondary_bot_url', BRIDGE_URL);
+    db.tables.settings.set('secondary_bot_target', '');
+    db.tables.settings.set('line_group_id', officialGroupId);
+    putLineGroup(db, officialGroupId, 'Test1');
+    db.tables.settings.delete('last_daily_schedule_date');
+    invalidateSettingsCache();
+
+    const calls = [];
+    globalThis.fetch = async (url, init) => {
+      const href = String(url);
+      calls.push({ href, body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (href === `${BRIDGE_URL}/trigger`) {
+        return jsonResponse({
+          success: true,
+          data: {
+            success: true,
+            target: 'Test1',
+            unsendAfterMs: 2500,
+            result: { messageId: 'msg_cron_name', chatName: 'Test1' },
+          },
+        });
+      }
+      if (href.includes('api.line.me/v2/bot/message/push')) return jsonResponse({});
+      return weatherResponse();
+    };
+
+    const res = await sendDailyReminder(env, {
+      referenceDate: new Date('2026-09-22T10:00:00.000Z'),
+      targetDate: '2026-09-23',
+    });
+    assert.equal(res.skipped, false);
+    if (res.skipped) return;
+    assert.equal(res.via, 'secondary');
+    assert.equal(res.targetGroupId, officialGroupId);
+    assert.match(res.message, /副帳號/);
+    const trigger = calls.find((c) => c.href === `${BRIDGE_URL}/trigger`);
+    assert.ok(trigger);
+    assert.equal(trigger.body.target, 'Test1');
+    assert.equal(trigger.body.force, true);
+    assert.equal(calls.filter((c) => c.href.includes('api.line.me')).length, 0);
+  });
+
+  it('cron reminder maps a configured official group id to a name before calling the bridge', async () => {
+    const mainGroupId = 'C1e1bd43bea89a2157a868c8e2c94e592';
+    const configuredGroupId = 'C2e1bd43bea89a2157a868c8e2c94e592';
+    const mainBridgeMid = 'c0123456789abcdef0123456789abcdef';
+    db.tables.settings.set('secondary_bot_enabled', '1');
+    db.tables.settings.set('secondary_bot_url', BRIDGE_URL);
+    db.tables.settings.set('secondary_bot_target', configuredGroupId);
+    db.tables.settings.set('line_group_id', mainGroupId);
+    putLineGroup(db, mainGroupId, 'Test1');
+    putLineGroup(db, configuredGroupId, 'Test2');
+    db.tables.settings.delete('last_daily_schedule_date');
+    invalidateSettingsCache();
+
+    const calls = [];
+    globalThis.fetch = async (url, init) => {
+      const href = String(url);
+      calls.push({ href, body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (href === `${BRIDGE_URL}/trigger`) {
+        return jsonResponse({
+          success: true,
+          data: {
+            success: true,
+            target: 'Test2',
+            unsendAfterMs: 2500,
+            result: { messageId: 'msg_cron_configured_name', chatName: 'Test2' },
+          },
+        });
+      }
+      if (href.includes('api.line.me/v2/bot/message/push')) return jsonResponse({});
+      return weatherResponse();
+    };
+
+    const res = await sendDailyReminder(env, {
+      referenceDate: new Date('2026-09-22T10:00:00.000Z'),
+      targetDate: '2026-09-23',
+    });
+    assert.equal(res.skipped, false);
+    if (res.skipped) return;
+    assert.equal(res.via, 'secondary');
+    assert.equal(res.targetGroupId, configuredGroupId);
+    const trigger = calls.find((c) => c.href === `${BRIDGE_URL}/trigger`);
+    assert.ok(trigger);
+    assert.equal(trigger.body.target, 'Test2');
+    assert.equal(trigger.body.force, true);
+    assert.equal(calls.filter((c) => c.href.includes('api.line.me')).length, 0);
+    assert.notEqual(trigger.body.target, mainBridgeMid);
+  });
+
+  it('does not call the bridge when no target is configured and errors on the official fallback', async () => {
+    db.tables.settings.set('secondary_bot_enabled', '1');
+    db.tables.settings.set('secondary_bot_url', BRIDGE_URL);
+    db.tables.settings.set('secondary_bot_target', '');
+    db.tables.settings.set('line_group_id', '');
+    db.tables.settings.delete('last_daily_schedule_date');
+    invalidateSettingsCache();
+
+    const calls = [];
+    globalThis.fetch = async (url) => {
+      calls.push(String(url));
+      return weatherResponse();
+    };
+
+    await assert.rejects(
+      () =>
+        sendDailyReminder(env, {
+          referenceDate: new Date('2026-09-22T10:00:00.000Z'),
+          targetDate: '2026-09-23',
+        }),
+      /未設定完整的 LINE Token 或目標 Group ID/
+    );
+    assert.equal(calls.filter((c) => c.startsWith(BRIDGE_URL)).length, 0);
+    const failedLog = db.tables.line_push_logs.find(
+      (row) => row.message_type === 'secondary_daily_reminder'
+    );
+    assert.ok(failedLog);
+    assert.equal(failedLog.status, 'failed');
+    assert.equal(failedLog.error_message, 'no_target');
   });
 });
 

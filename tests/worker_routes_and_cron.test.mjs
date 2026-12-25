@@ -1351,7 +1351,10 @@ describe('worker routes, contributions, caching, assets & cron', () => {
     const sendAudit = db.tables.audit_logs.find((l) => l.action === 'reminder_send');
     assert.ok(sendAudit);
     assert.equal(sendAudit.target, '2026-09-29');
-    assert.deepEqual(JSON.parse(sendAudit.detail), { targetGroupId: 'C_MAIN_GROUP' });
+    assert.deepEqual(JSON.parse(sendAudit.detail), {
+      targetGroupId: 'C_MAIN_GROUP',
+      via: 'official',
+    });
 
     // Admin GET endpoints are not cacheable.
     for (const path of [

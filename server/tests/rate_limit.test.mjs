@@ -288,6 +288,44 @@ describe('secondaryBot adaptive rate limiter and message variant gating', () => 
     assert.match(sendBody, /message: variantMsg,/);
   });
 
+  it('only uses deterministic schedule command variants that the Worker webhook replies to', () => {
+    const declaration = source.match(/const MESSAGE_VARIANTS = \[([^\]]*)\];/);
+    assert.ok(declaration, 'MESSAGE_VARIANTS declaration not found');
+    const variants = [...declaration[1].matchAll(/'([^']*)'/g)].map((m) => m[1]);
+
+    assert.ok(variants.length >= 2, `expected at least 2 variants, got ${variants.length}`);
+    assert.equal(variants.length, new Set(variants).size, 'variants must be unique');
+
+    for (const variant of variants) {
+      const trimmed = variant.trim();
+      assert.ok(
+        trimmed.startsWith('/') || trimmed.startsWith('／'),
+        `variant must start with / or ／ after trim: ${JSON.stringify(variant)}`
+      );
+      // Mirror worker/src/routes/webhook.ts slash branch: trim -> strip leading / or ／ -> trim.
+      const command = trimmed.replace(/^[/／]/, '').trim();
+      assert.equal(
+        command,
+        '課表',
+        `variant must map to the deterministic 課表 schedule command: ${JSON.stringify(variant)}`
+      );
+    }
+
+    assert.equal(variants.includes('查課表'), false, '查課表 is not a schedule command and gets no reply');
+    assert.equal(variants.includes('課表'), false, 'bare 課表 falls into non-deterministic AI Q&A');
+  });
+
+  it('triggerScheduleViaSecondaryBot keeps useVariant: true for schedule variants', () => {
+    const triggerStart = source.indexOf('async function triggerScheduleViaSecondaryBot');
+    const triggerEnd = source.indexOf('async function getSecondaryBotJoinedGroups', triggerStart);
+    assert.ok(triggerStart !== -1 && triggerEnd !== -1, 'triggerScheduleViaSecondaryBot not found');
+    const triggerBody = source.slice(triggerStart, triggerEnd);
+    const call = triggerBody.match(/await sendViaSecondaryBot\(([\s\S]*?)\);/);
+    assert.ok(call, 'sendViaSecondaryBot call not found in triggerScheduleViaSecondaryBot');
+    assert.match(call[1], /useVariant\s*:\s*true/, 'trigger must pass useVariant: true');
+    assert.match(call[1], /['"]\/課表['"]/, 'trigger must still request the schedule command');
+  });
+
   it('guards @All mention ranges consistently with user mention ranges', () => {
     const sendStart = source.indexOf('async function sendViaSecondaryBot');
     const sendEnd = source.indexOf('async function resolveSecondaryBotTarget', sendStart);

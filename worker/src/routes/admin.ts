@@ -377,7 +377,6 @@ export function createAdminRoutes(): Hono<AppEnv> {
         forceSend: true,
         targetDate,
         targetGroupId,
-        forceOfficialPush: true,
       });
       if (res.skipped) {
         return c.json({ success: false, error: '推播略過', code: 'SKIPPED' }, 400);
@@ -386,7 +385,7 @@ export function createAdminRoutes(): Hono<AppEnv> {
         actorUserId: c.get('user')!.userId,
         action: 'reminder_send',
         target: targetDate ?? 'auto',
-        detail: { targetGroupId: targetGroupId ?? null },
+        detail: { targetGroupId: targetGroupId ?? null, via: res.via },
       });
       return c.json(
         SendReminderResponseSchema.parse({

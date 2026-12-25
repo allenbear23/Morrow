@@ -1726,8 +1726,11 @@ async function logoutSecondaryBot() {
 let lastSentSecBotTime = 0;
 let lastSentSecBotKey = '';
 
-// 訊息變體 (避免完全相同特徵)
-const MESSAGE_VARIANTS = ['/課表', '/課表 ', '課表', '查課表'];
+// 訊息變體 (避免完全相同特徵)。
+// 每個變體都必須是主帳號 Worker webhook 會確定回覆課表的指令：webhook 會 trim 後
+// 去掉開頭 ASCII `/` 或全形 `／`，再比對 SCHEDULE_COMMANDS（`課表`）。
+// 不可使用無斜線的「課表」（會落入 AI 問答、非確定性）或「查課表」（非指令、不會回覆）。
+const MESSAGE_VARIANTS = ['/課表', '／課表'];
 
 function pickMessageVariant() {
   return MESSAGE_VARIANTS[Math.floor(Math.random() * MESSAGE_VARIANTS.length)];

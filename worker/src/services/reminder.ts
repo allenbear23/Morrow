@@ -9,6 +9,10 @@ import {
   setSetting,
 } from '../db/repositories.ts';
 import {
+  OFFICIAL_LINE_GROUP_ID_PATTERN,
+  resolveBridgeTargetName,
+} from './bridgeTarget.ts';
+import {
   bridgeTrigger,
   resolveSecondaryBotConfig,
   sanitizeBridgeText,
@@ -178,12 +182,16 @@ export async function sendDailyReminder(
     readonly targetDate?: string | undefined;
     readonly targetGroupId?: string | undefined;
     readonly forceSend?: boolean;
-    /** Skip the secondary bot bridge and always push from the official LINE account. */
-    readonly forceOfficialPush?: boolean;
   } = {}
 ): Promise<
   | { skipped: true; reason: string; date: string }
-  | { skipped: false; targetDate: string; targetGroupId: string; message: string }
+  | {
+      skipped: false;
+      targetDate: string;
+      targetGroupId: string;
+      via: 'secondary' | 'official';
+      message: string;
+    }
 > {
   const now = options.referenceDate ?? new Date();
   const todayKey = getTaipeiNowParts(now).dateKey;
@@ -208,17 +216,39 @@ export async function sendDailyReminder(
 
   // Preferred path: ask the secondary account bridge to send the query command so the
   // main bot replies with the schedule. Falls back to the official LINE push on any failure.
-  if (!options.forceOfficialPush) {
-    const secondary = await resolveSecondaryBotConfig(env).catch(() => null);
-    if (secondary && secondary.enabled && secondary.ready) {
-      const target = options.targetGroupId?.trim() || secondary.targetGroupId || '';
-      const result = await bridgeTrigger(secondary, { target: target || undefined, force: true });
+  const secondary = await resolveSecondaryBotConfig(env).catch(() => null);
+  if (secondary && secondary.enabled && secondary.ready) {
+    const requested = (options.targetGroupId ?? '').trim();
+    const settings = await getSettings(env);
+    const mainGroupId = (settings.line_group_id ?? '').trim();
+    const configuredTarget = (secondary.configuredTargetGroupId ?? '').trim();
+    let target = requested || configuredTarget || mainGroupId || '';
+    // The bridge cannot resolve official LINE `C…` group ids (its local group list is
+    // empty), so translate a known official id to its D1-stored group name first.
+    // The helper leaves bridge mids (lowercase `c…`) and plain group names untouched.
+    if (target) {
+      target = await resolveBridgeTargetName(env, target);
+    }
+
+    if (!target || OFFICIAL_LINE_GROUP_ID_PATTERN.test(target)) {
+      // Empty target or an official id the bridge cannot resolve: skip the bridge
+      // entirely instead of letting it time out, and fall back to the official push.
+      await recordLinePushLog(env, {
+        targetId: target || null,
+        messageType: 'secondary_daily_reminder',
+        status: 'failed',
+        errorMessage: target ? 'unresolved_official_group' : 'no_target',
+      }).catch(() => undefined);
+    } else {
+      const result = await bridgeTrigger(secondary, { target, force: true });
       if (result.ok && !result.data.skipped) {
         await setSetting(env, 'last_daily_schedule_date', todayKey);
         return {
           skipped: false,
           targetDate: targetDateKey,
-          targetGroupId: result.data.target || target,
+          targetGroupId:
+            requested || configuredTarget || mainGroupId || result.data.target,
+          via: 'secondary',
           message: '明日課表與提醒已透過副帳號觸發推播',
         };
       }
@@ -227,7 +257,7 @@ export async function sendDailyReminder(
         messageType: 'secondary_daily_reminder',
         status: 'failed',
         errorMessage: result.ok
-          ? `skipped:${result.data.reason ?? 'unknown'}`
+          ? sanitizeBridgeText(`skipped:${result.data.reason ?? 'unknown'}`, secondary.token)
           : sanitizeBridgeText(result.error, secondary.token),
       }).catch(() => undefined);
     }
@@ -247,6 +277,7 @@ export async function sendDailyReminder(
     skipped: false,
     targetDate: targetDateKey,
     targetGroupId: groupId,
+    via: 'official',
     message: '明日課表與提醒已成功推播至 LINE 群組',
   };
 }
