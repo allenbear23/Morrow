@@ -125,71 +125,55 @@ class AdaptiveRateLimiter {
   constructor() {
     this.minIntervalMs = 2000;      // 最小間隔 2 秒
     this.maxIntervalMs = 120000;    // 最大間隔 2 分鐘
-    this.currentIntervalMs = 5000;  // 初始 5 秒
+    // 程序啟動一律從 5000ms 開始，不還原任何持久化狀態（舊版 D1 膨脹值不可影響行為）。
+    this.currentIntervalMs = 5000;
     this.successStreak = 0;
     this.failureStreak = 0;
     this.lastRequestTime = 0;
-    this.pendingQueue = [];
-    this.processing = false;
-    // 從持久化載入
-    this.loadState();
-  }
-
-  async loadState() {
-    try {
-      const saved = await getSetting('secondary_bot_ratelimit_state');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        this.currentIntervalMs = parsed.currentIntervalMs || this.currentIntervalMs;
-        this.successStreak = parsed.successStreak || 0;
-        this.failureStreak = parsed.failureStreak || 0;
-      }
-    } catch {}
-  }
-
-  async saveState() {
-    try {
-      await setSetting('secondary_bot_ratelimit_state', JSON.stringify({
-        currentIntervalMs: this.currentIntervalMs,
-        successStreak: this.successStreak,
-        failureStreak: this.failureStreak,
-        updatedAt: Date.now(),
-      }));
-    } catch {}
   }
 
   onSuccess() {
     this.successStreak++;
     this.failureStreak = 0;
-    // 加法增長：成功後緩慢降低間隔 (提高吞吐)
-    if (this.successStreak >= 3) {
-      this.currentIntervalMs = Math.max(this.minIntervalMs, this.currentIntervalMs - 500);
-      this.successStreak = 0;
-    }
+    // 每次成功都朝 minIntervalMs 衰減（乘性減少，floor 到最小間隔）。
+    this.currentIntervalMs = Math.max(this.minIntervalMs, Math.round(this.currentIntervalMs * 0.75));
   }
 
   onFailure(error) {
+    const msg = String(error?.message || error || '');
+    const status = Number(error?.status ?? error?.data?.status);
+    // 只認真正的限流訊號（結構化 status=429、明確的 rate limit 字樣或 status=429 文字）；
+    // 不可用裸的 "429" 子字串，否則 request-id / header 含 429 會誤判。
+    const rateLimited = status === 429
+      || /rate.?limit|too.?many|retry-after/i.test(msg)
+      || /(?:^|[\s(=])(?:http\s*)?(?:status\s*[=:]?\s*)?429(?=$|[\s),;])/i.test(msg);
+    if (!rateLimited) {
+      // 403 / 裝置未授權仍要計入裝置失敗（供裝置輪換），但不得改變 interval。
+      if (/NOT_AUTHORIZED_DEVICE|(?:^|\s)403(?:\s|$)|HTTP\s*403\b|Forbidden/i.test(msg)) {
+        recordDeviceFailure(error);
+      }
+      return;
+    }
     this.failureStreak++;
     this.successStreak = 0;
-    const msg = String(error?.message || error || '');
-    let multiplier = 2.0; // 預設乘法減半
-    if (/rate.?limit|too.?many|429/i.test(msg)) multiplier = 3.0;
-    else if (/NOT_AUTHORIZED_DEVICE|403|Forbidden/i.test(msg)) multiplier = 4.0;
-    this.currentIntervalMs = Math.min(this.maxIntervalMs, Math.round(this.currentIntervalMs * multiplier));
-    this.failureStreak = 0;
+    this.currentIntervalMs = Math.min(this.maxIntervalMs, Math.round(this.currentIntervalMs * 2));
     recordDeviceFailure(error);
-    this.saveState();
     console.warn(`[SecondaryBot][RateLimiter] 偵測限流/錯誤，間隔調整為 ${this.currentIntervalMs}ms (${msg.slice(0,80)})`);
   }
 
-  async waitForSlot() {
-    const now = Date.now();
-    const elapsed = now - this.lastRequestTime;
-    if (elapsed < this.currentIntervalMs) {
-      const waitMs = this.currentIntervalMs - elapsed;
-      // 加入抖動 ±15%
-      const jitter = waitMs * 0.15 * (Math.random() * 2 - 1);
-      await new Promise(r => setTimeout(r, waitMs + jitter));
+  async waitForSlot(maxWaitMs = 5000) {
+    // 單次等待上限為 maxWaitMs：interval 再大也不得超過，避免 bridge 請求逾時。
+    const cap = Number.isFinite(maxWaitMs) && maxWaitMs > 0 ? maxWaitMs : 0;
+    const elapsed = Date.now() - this.lastRequestTime;
+    const needed = this.currentIntervalMs - elapsed;
+    if (cap > 0 && needed > 0) {
+      const baseWait = Math.min(needed, cap);
+      // 加入抖動 ±15%，但總等待（含 jitter）不超過 maxWaitMs 與 needed。
+      const jitter = baseWait * 0.15 * (Math.random() * 2 - 1);
+      const waitMs = Math.max(0, Math.min(cap, needed, baseWait + jitter));
+      if (waitMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+      }
     }
     this.lastRequestTime = Date.now();
   }
@@ -356,9 +340,6 @@ function createRealisticFetch(deviceProfile) {
       await new Promise(r => setTimeout(r, networkLatency));
     }
 
-    // 等待限流器槽位
-    await rateLimiter.waitForSlot();
-
     const fetchOptions = {
       ...init,
       headers,
@@ -377,30 +358,14 @@ function createRealisticFetch(deviceProfile) {
       const response = await fetch(input, fetchOptions);
       const latency = Date.now() - startTime;
 
-      // 記錄成功延遲樣本
+      // 記錄成功延遲樣本；限流器只由 sendViaSecondaryBot 的訊息發送路徑驅動，
+      // 不在一般 HTTP 請求（登入、抓群組、getChats 等）上等待或懲罰。
       recordLatencySample(latency, true);
-
-      // 檢查回應標頭中的限流提示
-      const retryAfter = response.headers.get('retry-after');
-      if (retryAfter) {
-        const waitSec = parseInt(retryAfter, 10);
-        if (!isNaN(waitSec)) {
-          rateLimiter.onFailure(new Error(`Retry-After: ${waitSec}s`));
-        }
-      }
-
-      // 429/403 觸發限流器
-      if (response.status === 429 || response.status === 403) {
-        rateLimiter.onFailure(new Error(`HTTP ${response.status}`));
-      } else if (response.ok) {
-        rateLimiter.onSuccess();
-      }
 
       return response;
     } catch (err) {
       const latency = Date.now() - startTime;
       recordLatencySample(latency, false);
-      rateLimiter.onFailure(err);
       throw err;
     }
   };
@@ -445,6 +410,9 @@ class HumanBehaviorSimulator {
     this.lastActionTime = 0;
     this.actionCount = 0;
     this.sessionStartTime = Date.now();
+    // 管理員/自動訊息必須在 Worker 的 15 秒逾時內完成；思考與打字模擬都要設上限。
+    this.maxThinkMs = 1500;
+    this.maxTypingMs = 1500;
   }
 
   // 思考時間：log-normal，模擬人類閱讀/決定
@@ -453,7 +421,7 @@ class HumanBehaviorSimulator {
     const sigma = variance;
     const u = Math.random();
     const z = Math.sqrt(2) * erfinv(2 * u - 1);
-    const delay = Math.max(100, Math.round(Math.exp(mu + sigma * z)));
+    const delay = Math.min(this.maxThinkMs, Math.max(100, Math.round(Math.exp(mu + sigma * z))));
     await new Promise(r => setTimeout(r, delay));
     return delay;
   }
@@ -470,7 +438,7 @@ class HumanBehaviorSimulator {
       if (Math.random() < pauseChance) total += 200 + Math.random() * 500;
     }
     const jitter = total * 0.2 * (Math.random() * 2 - 1);
-    const delay = Math.max(300, Math.round(total + jitter));
+    const delay = Math.min(this.maxTypingMs, Math.max(300, Math.round(total + jitter)));
     await new Promise(r => setTimeout(r, delay));
     return delay;
   }
@@ -1977,7 +1945,25 @@ async function sendViaSecondaryBot(target, message, options = {}) {
 
     for (const m of options.mentions) {
       if (m.all) {
-        mentionees.push({ S: String(m.start || 0), E: String(m.end || 4), A: "1" });
+        let s = Number(m.start);
+        let e = Number(m.end);
+        const allAt = (start, end) => !isNaN(start) && !isNaN(end) && start >= 0 && end > start
+          && end <= cleanMsg.length && cleanMsg.slice(start, end) === '@All'
+          && isAllMentionBoundary(cleanMsg, start);
+        // 與 user mention 相同的區間防護：區間超出訊息、不是完整 '@All' token 時，
+        // 重新定位合法的 '@All'；找不到就不加入 mentionee，避免送出壞 metadata。
+        if (!allAt(s, e)) {
+          const idx = findAllMentionIndex(cleanMsg);
+          if (idx !== -1) {
+            s = idx;
+            e = idx + '@All'.length;
+          }
+        }
+        if (allAt(s, e)) {
+          mentionees.push({ S: String(s), E: String(e), A: "1" });
+        } else {
+          console.warn(`[SecondaryBot] 標記區間 [${s}, ${e}) 不是有效的 @All 區間，略過 MENTION metadata 防護崩潰`);
+        }
       } else {
         const targetMid = String(m.mid || '').trim().toLowerCase();
         const targetName = String(m.name || options.mentionName || '').trim();
@@ -1989,15 +1975,17 @@ async function sendViaSecondaryBot(target, message, options = {}) {
             console.log(`[SecondaryBot] 成功智慧比對 (${matchResult.method})「${targetName}」-> ${matchedMid} (${matchResult.displayName})`);
           }
 
+          const cleanName = targetName.replace(/^[0-9\s號]+/, '').trim();
+          const displayName = String(matchResult.displayName || '').trim();
+          const allowedTags = [`@${targetName}`, `@${cleanName}`, `@${displayName}`].filter((t) => t.length > 1);
+          const tagAt = (start, end) => !isNaN(start) && !isNaN(end) && start >= 0 && end > start
+            && end <= cleanMsg.length && allowedTags.includes(cleanMsg.slice(start, end));
           let s = Number(m.start);
           let e = Number(m.end);
-          if (isNaN(s) || isNaN(e) || s < 0 || e > cleanMsg.length || e <= s || !cleanMsg.slice(s, e).startsWith('@')) {
-            const cleanName = targetName.replace(/^[0-9\s號]+/, '').trim();
-            const searchCandidates = [`@${targetName}`, `@${cleanName}`];
+          if (!tagAt(s, e)) {
             let foundIdx = -1;
             let tagLen = 0;
-            for (const cand of searchCandidates) {
-              if (!cand || cand === '@') continue;
+            for (const cand of allowedTags) {
               const idx = cleanMsg.indexOf(cand);
               if (idx !== -1) {
                 foundIdx = idx;
@@ -2011,10 +1999,10 @@ async function sendViaSecondaryBot(target, message, options = {}) {
             }
           }
 
-          if (s >= 0 && e > s && e <= cleanMsg.length && cleanMsg.slice(s, e).startsWith('@')) {
+          if (tagAt(s, e)) {
             mentionees.push({ S: String(s), E: String(e), M: matchedMid });
           } else {
-            console.warn(`[SecondaryBot] 標記區間 [${s}, ${e}) 未以 @ 開頭，略過 MENTION metadata 防護崩潰`);
+            console.warn(`[SecondaryBot] 標記區間 [${s}, ${e}) 與標註名稱「${targetName}」不符，略過 MENTION metadata 防護崩潰`);
           }
         } else {
           console.warn(`[SecondaryBot] 無法在群組中比對到成員「${targetName || targetMid}」，保留純文字標註`);
@@ -2042,8 +2030,12 @@ async function sendViaSecondaryBot(target, message, options = {}) {
   // 人類行為模擬：發送前思考 + 打字
   await behaviorSim.beforeSend(cleanMsg);
 
-  // 隨機化：使用訊息變體
-  const variantMsg = options.useVariant !== false ? pickMessageVariant() : cleanMsg;
+  // 隨機化：只有明確 useVariant === true 且沒有任何 mention 時才使用訊息變體（預設不替換）
+  const variantMsg = (options.useVariant === true && !(Array.isArray(options.mentions) && options.mentions.length > 0)) ? pickMessageVariant() : cleanMsg;
+
+  // 真正送出前才等待限流槽位（dryRun 已在上面提前 return）；單次等待有上限（3 秒），
+  // 留足夠預算給 behaviorSim 與 LINE API，避免超過 Worker 的 15 秒逾時。
+  await rateLimiter.waitForSlot(3000);
 
   console.log(`[SecondaryBot] 找到群組: "${targetChat.name || targetChat.mid}"，發送訊息: "${variantMsg}" (裝置: ${currentDeviceProfile.id})`);
   let sent;
@@ -2132,6 +2124,22 @@ async function getSecondaryBotJoinedGroups() {
     id: c.mid,
     name: c.name || c.raw?.chatName || c.mid,
   })).filter(g => Boolean(g.id && g.name));
+}
+
+// @All 必須是獨立 token（避免把 "@Allison" 的前 4 字當成全體標註）
+function isAllMentionBoundary(text, idx) {
+  const before = idx > 0 ? text[idx - 1] : '';
+  const after = idx + 4 < text.length ? text[idx + 4] : '';
+  return (!before || !/[A-Za-z0-9_]/.test(before)) && (!after || !/[A-Za-z0-9_]/.test(after));
+}
+
+function findAllMentionIndex(text) {
+  const re = /@All(?![A-Za-z0-9_])/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    if (isAllMentionBoundary(text, m.index)) return m.index;
+  }
+  return -1;
 }
 
 // 成員名稱正規化
@@ -2234,6 +2242,8 @@ module.exports = {
   unsendSecondaryBotMessage,
   normalizeMemberName,
   matchGroupMember,
+  isAllMentionBoundary,
+  findAllMentionIndex,
   resolveSecondaryBotTarget,
   DbSettingsStorage,
   dbStorage,
@@ -2255,4 +2265,5 @@ module.exports = {
   rateLimiter,
   riskLearner,
   behaviorSim,
+  AdaptiveRateLimiter,
 };

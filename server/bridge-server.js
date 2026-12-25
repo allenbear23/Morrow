@@ -306,6 +306,17 @@ function normalizeQrState(raw, fallback = {}) {
   };
 }
 
+// '@All' 必須是獨立 token；避免把 "@Allison" 的前 4 字當成全體標註。
+function findAllMentionIndex(text) {
+  const re = /@All(?![A-Za-z0-9_])/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const before = m.index > 0 ? text[m.index - 1] : '';
+    if (!before || !/[A-Za-z0-9_]/.test(before)) return m.index;
+  }
+  return -1;
+}
+
 function normalizeMentions(rawMentions) {
   const mentions = [];
   for (const item of rawMentions) {
@@ -422,7 +433,9 @@ function buildRoutes() {
           return validationError('message 必須為字串');
         }
         let message = typeof body.message === 'string' ? body.message : '';
-        if (message.length > 2000) return validationError('message 長度不可超過 2000 字元');
+        // Trim before computing mention offsets so start/end match the text
+        // secondaryBot actually sends (it trims messages itself).
+        message = message.trim();
 
         const mentionNameField = optionalStringField(body.mentionName, 'mentionName', 100);
         if (!mentionNameField.ok) return validationError(mentionNameField.error);
@@ -457,10 +470,11 @@ function buildRoutes() {
 
         if (mentions.length === 0) {
           if (mentionType === 'all') {
-            if (!message.includes('@All')) {
+            let idx = findAllMentionIndex(message);
+            if (idx === -1) {
               message = `@All ${message}`.trim();
+              idx = findAllMentionIndex(message);
             }
-            const idx = message.indexOf('@All');
             mentions.push({ start: idx, end: idx + 4, all: true });
           } else if (
             mentionType === 'user' ||
@@ -484,6 +498,8 @@ function buildRoutes() {
         if (!message.trim()) {
           message = DEFAULT_SEND_MESSAGE;
         }
+        // 長度上限以實際送出的最終文字（trim + mention 前綴之後）為準。
+        if (message.length > 2000) return validationError('message 長度不可超過 2000 字元');
 
         if (!target) {
           target = await bot.resolveSecondaryBotTarget();
@@ -503,6 +519,9 @@ function buildRoutes() {
         if (mentions.length > 0) sendOptions.mentions = mentions;
         if (mentionName) sendOptions.mentionName = mentionName;
         if (unsendAfterMs > 0) sendOptions.unsendAfterMs = unsendAfterMs;
+        // Admin/test sends must go out verbatim; never let secondaryBot's
+        // random message variants overwrite them.
+        sendOptions.useVariant = false;
 
         const result = await bot.sendViaSecondaryBot(target, message, sendOptions);
         return ok(result);

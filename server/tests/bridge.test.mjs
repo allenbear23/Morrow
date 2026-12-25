@@ -254,6 +254,7 @@ describe('server/bridge-server.js', () => {
       const allCall = calls.filter((c) => c[0] === 'send').at(-1)[1];
       assert.equal(allCall.message, '@All 哈囉');
       assert.deepEqual(allCall.options.mentions, [{ start: 0, end: 4, all: true }]);
+      assert.equal(allCall.options.useVariant, false);
 
       const sendUser = await fetch(`${base}/send`, {
         method: 'POST',
@@ -278,6 +279,7 @@ describe('server/bridge-server.js', () => {
       ]);
       assert.equal(userCall.options.mentionName, '小明');
       assert.equal(userCall.options.unsendAfterMs, 1000);
+      assert.equal(userCall.options.useVariant, false);
 
       const unsend = await fetch(`${base}/unsend`, {
         method: 'POST',
@@ -314,6 +316,168 @@ describe('server/bridge-server.js', () => {
         body: JSON.stringify({ message: 'x'.repeat(70 * 1024) }),
       });
       assert.equal(oversized.status, 413);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('trims /send messages before computing mention offsets and disables variants', async () => {
+    const calls = [];
+    const bot = {
+      async sendViaSecondaryBot(target, message, options) {
+        calls.push({ target, message, options });
+        return {
+          success: true,
+          messageId: 'm3',
+          chatId: target,
+          chatName: '班級群組',
+          message,
+          deviceProfile: 'chrome',
+        };
+      },
+      async resolveSecondaryBotTarget() {
+        return 'C1';
+      },
+    };
+    const server = createBridgeServer({
+      token,
+      bot,
+      logger: { log() {}, error() {} },
+      getSetting: async () => null,
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    const base = `http://127.0.0.1:${address.port}`;
+    const postSend = (payload) =>
+      fetch(`${base}/send`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      });
+    try {
+      // Leading/trailing whitespace with mentionType 'all': offsets are based
+      // on the trimmed message that secondaryBot actually sends.
+      const sendAll = await postSend({
+        target: 'C1',
+        message: '   @All 哈囉  ',
+        mentionType: 'all',
+      });
+      assert.equal(sendAll.status, 200);
+      await sendAll.arrayBuffer();
+      assert.deepEqual(calls.at(-1), {
+        target: 'C1',
+        message: '@All 哈囉',
+        options: { mentions: [{ start: 0, end: 4, all: true }], useVariant: false },
+      });
+
+      // Leading/trailing whitespace with mentionType 'user'.
+      const sendUser = await postSend({
+        target: 'C1',
+        message: '   @小明 點名  ',
+        mentionType: 'user',
+        mentionMid: 'uABCDEF',
+        mentionName: '小明',
+      });
+      assert.equal(sendUser.status, 200);
+      await sendUser.arrayBuffer();
+      assert.deepEqual(calls.at(-1), {
+        target: 'C1',
+        message: '@小明 點名',
+        options: {
+          mentions: [{ start: 0, end: 3, name: '小明', mid: 'uabcdef' }],
+          mentionName: '小明',
+          useVariant: false,
+        },
+      });
+
+      // Plain text without mentionType: still trimmed and still variant-free.
+      const sendPlain = await postSend({ target: 'C1', message: '  純文字訊息  ' });
+      assert.equal(sendPlain.status, 200);
+      await sendPlain.arrayBuffer();
+      assert.deepEqual(calls.at(-1), {
+        target: 'C1',
+        message: '純文字訊息',
+        options: { useVariant: false },
+      });
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('treats @All as a token and validates the 2000-char limit after trim and prefixing', async () => {
+    const calls = [];
+    const bot = {
+      async sendViaSecondaryBot(target, message, options) {
+        calls.push({ target, message, options });
+        return {
+          success: true,
+          messageId: 'm4',
+          chatId: target,
+          chatName: '班級群組',
+          message,
+          deviceProfile: 'chrome',
+        };
+      },
+      async resolveSecondaryBotTarget() {
+        return 'C1';
+      },
+    };
+    const server = createBridgeServer({
+      token,
+      bot,
+      logger: { log() {}, error() {} },
+      getSetting: async () => null,
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    const base = `http://127.0.0.1:${address.port}`;
+    const postSend = (payload) =>
+      fetch(`${base}/send`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      });
+    try {
+      // "@Allison" is not an @All token: prepend a real @All mention at offset 0.
+      const prefixCase = await postSend({
+        target: 'C1',
+        message: '@Allison 大家好',
+        mentionType: 'all',
+      });
+      assert.equal(prefixCase.status, 200);
+      await prefixCase.arrayBuffer();
+      assert.deepEqual(calls.at(-1), {
+        target: 'C1',
+        message: '@All @Allison 大家好',
+        options: { mentions: [{ start: 0, end: 4, all: true }], useVariant: false },
+      });
+
+      // Whitespace padding is trimmed before the 2000-char limit is checked.
+      const paddedMax = await postSend({
+        target: 'C1',
+        message: `${'a'.repeat(2000)}   `,
+      });
+      assert.equal(paddedMax.status, 200);
+      await paddedMax.arrayBuffer();
+      assert.equal(calls.at(-1).message.length, 2000);
+
+      // Prefixing "@All " must not push the final message over 2000 chars.
+      const tooLongAfterPrefix = await postSend({
+        target: 'C1',
+        message: 'a'.repeat(2000),
+        mentionType: 'all',
+      });
+      assert.equal(tooLongAfterPrefix.status, 400);
+      const tooLongJson = await tooLongAfterPrefix.json();
+      assert.equal(tooLongJson.success, false);
+      assert.match(tooLongJson.error, /2000/);
+      assert.equal(calls.at(-1).message.length, 2000, 'invalid message must not be sent');
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
