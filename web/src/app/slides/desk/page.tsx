@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { InlineError } from '../../../components/Controls';
 import { Icon } from '../../../components/Icon';
 import { Scene } from '../../../components/Scene';
-import { ListSkeleton } from '../../../components/Skeleton';
+import { BlankSay, ListSkeleton } from '../../../components/Skeleton';
 import { nameOf } from '../../../components/slides/HandedIn';
 import { findEntries, quickEntry, reportEntry, type Entry, type Filter } from '../../../components/slides/entries';
 import { api, ApiError } from '../../../lib/api';
@@ -39,6 +39,7 @@ export default function ClassroomDeskPage() {
   const [busyId, setBusyId] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const list = useRef<HTMLUListElement>(null);
+  const reportSeqRef = useRef(0);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), CLOCK_MS);
@@ -46,6 +47,7 @@ export default function ClassroomDeskPage() {
   }, []);
 
   const forget = useCallback(() => {
+    reportSeqRef.current += 1;
     setAccess(null);
     setQuick([]);
     setReports([]);
@@ -85,11 +87,14 @@ export default function ClassroomDeskPage() {
 
   const loadReport = useCallback(
     async (id: number) => {
+      const seq = ++reportSeqRef.current;
       setError('');
       try {
         const res = await api<ClassroomDeskSubmissionsResponse>(`/api/classroom-desk/presentations/${id}/submissions`, { auth: false });
+        if (seq !== reportSeqRef.current) return;
         setSubmissions(res.data.submissions);
       } catch (e) {
+        if (seq !== reportSeqRef.current) return;
         fail(e);
       }
     },
@@ -102,6 +107,7 @@ export default function ClassroomDeskPage() {
 
   const isOpen = access !== null;
   useEffect(() => {
+    reportSeqRef.current += 1;
     setSubmissions(null);
     if (isOpen && source !== 'quick') void loadReport(source);
   }, [isOpen, source, loadReport]);
@@ -178,9 +184,17 @@ export default function ClassroomDeskPage() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen]);
 
-  let say = '';
-  if (!checking && !access) say = '輸入金鑰';
-  else if (access && entries) say = next ? `換 ${next.who}` : entries.length === 0 ? '還沒有人交' : '都報告完了';
+  const say = checking
+    ? <BlankSay />
+    : !access
+      ? '輸入金鑰'
+      : entries
+        ? next
+          ? `換 ${next.who}`
+          : entries.length === 0
+            ? '還沒有人交'
+            : '都報告完了'
+        : <BlankSay />;
 
   return (
     <main className="page">
@@ -276,10 +290,10 @@ export default function ClassroomDeskPage() {
                     {`全部 ${entries.length}`}
                   </button>
                   <button type="button" role="tab" aria-selected={filter === 'pending'} onClick={() => setFilter('pending')}>
-                    {`還沒報 ${entries.length - done}`}
+                    {`未報 ${entries.length - done}`}
                   </button>
                   <button type="button" role="tab" aria-selected={filter === 'presented'} onClick={() => setFilter('presented')}>
-                    {`報過 ${done}`}
+                    {`已報 ${done}`}
                   </button>
                 </div>
                 <ul className="list" ref={list}>
@@ -324,9 +338,16 @@ export default function ClassroomDeskPage() {
 }
 
 function kindOf({ item }: Entry): string {
-  if (item.submissionType === 'link') return detectLinkProvider(item.linkUrl);
-  if (!item.hasFile) return '檔案清掉了';
-  return item.fileName.split('.').pop()?.toUpperCase() ?? '檔案';
+  if (item.submissionType === 'link') {
+    const provider = detectLinkProvider(item.linkUrl);
+    if (provider === 'PowerPoint / OneDrive') return 'OneDrive';
+    if (provider === 'Google 簡報') return 'Google';
+    if (provider === 'Figma Slides') return 'Figma';
+    if (provider.length > 10) return '連結';
+    return provider;
+  }
+  if (!item.hasFile) return '已清除';
+  return (item.fileName.split('.').pop()?.toUpperCase() ?? '檔案').slice(0, 6);
 }
 
 /** Opens a link or a PDF in a new tab. Any other file cannot be shown by the browser, so it is downloaded. */

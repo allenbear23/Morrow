@@ -39,14 +39,19 @@ import {
   setMusicUserBan,
   updateMusicSettings,
 } from '../db/music.ts';
-import { getClassroomAccessKeyById } from '../db/presentations.ts';
+import {
+  findActiveClassroomAccessKeyByHash,
+  getClassroomAccessKeyById,
+} from '../db/presentations.ts';
 import { recordAuditLog } from '../services/auditLog.ts';
 import { readEnvString, type WorkerEnv } from '../env.ts';
 import {
   buildClassroomDeskCookieHeader,
   createRateLimiter,
   extractClassroomDeskCookie,
+  hashClassroomKeyCode,
   isCrossSiteCookieMutation,
+  normalizeClassroomKeyCode,
   requireAdmin,
   timingSafeEqualStrings,
   verifyClassroomDeskToken,
@@ -169,29 +174,65 @@ async function fetchVideoMetadata(
   return { error: '暫時無法讀取 YouTube 影片資訊，請稍後再試' };
 }
 
+async function hasValidClassroomDeskAccess(
+  c: Context<AppEnv>
+): Promise<{ ok: boolean; csrfFailed?: boolean }> {
+  // Support explicit X-Desk-Key header (classroom projector/API callers)
+  const rawDeskKey = (c.req.header('X-Desk-Key') ?? '').trim();
+  if (rawDeskKey) {
+    const normalized = normalizeClassroomKeyCode(rawDeskKey);
+    if (normalized.length >= 4) {
+      const keyHash = await hashClassroomKeyCode(c.env, normalized);
+      const activeKey = await findActiveClassroomAccessKeyByHash(c.env, keyHash, Date.now());
+      if (activeKey && activeKey.isActive) {
+        return { ok: true };
+      }
+    }
+  }
+
+  // Support HttpOnly classroom desk cookie unlocked via /api/classroom-desk/unlock
+  const cookieToken = extractClassroomDeskCookie(c);
+  if (!cookieToken) return { ok: false };
+
+  if (isCrossSiteCookieMutation(c)) {
+    return { ok: false, csrfFailed: true };
+  }
+  const verified = await verifyClassroomDeskToken(c.env, cookieToken);
+  if (verified) {
+    const key = await getClassroomAccessKeyById(c.env, verified.keyId);
+    if (key && key.isActive) return { ok: true };
+  }
+  c.header('Set-Cookie', buildClassroomDeskCookieHeader(null));
+  return { ok: false };
+}
+
 async function hasMusicControlAccess(
   c: Context<AppEnv>
 ): Promise<{ ok: boolean; isAdmin: boolean; csrfFailed?: boolean }> {
   const user = c.get('user');
   if (user?.isAdmin) return { ok: true, isAdmin: true };
 
-  const cookieToken = extractClassroomDeskCookie(c);
-  if (!cookieToken) return { ok: false, isAdmin: false };
+  const desk = await hasValidClassroomDeskAccess(c);
+  if (desk.csrfFailed) return { ok: false, isAdmin: false, csrfFailed: true };
+  return { ok: desk.ok, isAdmin: false };
+}
 
-  if (isCrossSiteCookieMutation(c)) {
-    return { ok: false, isAdmin: false, csrfFailed: true };
-  }
-  const verified = await verifyClassroomDeskToken(c.env, cookieToken);
-  if (verified) {
-    const key = await getClassroomAccessKeyById(c.env, verified.keyId);
-    if (key && key.isActive) return { ok: true, isAdmin: false };
-  }
-  c.header('Set-Cookie', buildClassroomDeskCookieHeader(null));
-  return { ok: false, isAdmin: false };
+async function hasMusicDisplayAccess(
+  c: Context<AppEnv>
+): Promise<{ ok: boolean; isAdmin: boolean; csrfFailed?: boolean }> {
+  const user = c.get('user');
+  if (user) return { ok: true, isAdmin: Boolean(user.isAdmin) };
+
+  const desk = await hasValidClassroomDeskAccess(c);
+  if (desk.csrfFailed) return { ok: false, isAdmin: false, csrfFailed: true };
+  return { ok: desk.ok, isAdmin: false };
 }
 
 const MUSIC_QR_ROTATE_SEC = 180; // Rotate every 3 minutes
 const QR_CLIENT_ID_RE = /^[A-Za-z0-9_-]{8,48}$/;
+
+// Per-isolate fallback secret when env secrets are unset (never a hardcoded constant).
+let ephemeralMusicQrSecret: string | null = null;
 
 function bytesToBase64Url(bytes: Uint8Array): string {
   let bin = '';
@@ -202,12 +243,17 @@ function bytesToBase64Url(bytes: Uint8Array): string {
 }
 
 function getMusicQrSecret(env: WorkerEnv): string {
-  return (
+  const configured =
     readEnvString(env, 'SESSION_SECRET') ||
     readEnvString(env, 'LINE_CHANNEL_SECRET') ||
-    readEnvString(env, 'ADMIN_KEY') ||
-    'morrow-music-qr-dev-secret'
-  );
+    readEnvString(env, 'ADMIN_KEY');
+  if (configured) return configured;
+  if (!ephemeralMusicQrSecret) {
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
+    ephemeralMusicQrSecret = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return ephemeralMusicQrSecret;
 }
 
 async function signMusicQrBucket(env: WorkerEnv, bucket: number): Promise<string> {
@@ -280,21 +326,62 @@ async function resolveMusicActor(
   const bodyToken = typeof opts?.bodyQrToken === 'string' ? opts.bodyQrToken : '';
   const qrToken = (headerToken || bodyToken).trim();
 
-  if (!qrToken) {
+  if (qrToken) {
+    if (isCrossSiteCookieMutation(c)) {
+      return {
+        ok: false,
+        resp: c.json(
+          { success: false, error: '跨站請求已被拒絕', code: 'CSRF_ORIGIN_MISMATCH' },
+          403
+        ),
+      };
+    }
+
+    const valid = await verifyMusicQrToken(c.env, qrToken);
+    if (!valid) {
+      return {
+        ok: false,
+        resp: c.json(
+          {
+            success: false,
+            error: 'QR Code 已過期，請重新掃描大螢幕上的最新 QR Code',
+            code: 'QR_TOKEN_REQUIRED_OR_EXPIRED',
+          },
+          401
+        ),
+      };
+    }
+
+    const clientId = sanitizeQrClientId(c.req.header('X-Music-Client-Id'));
+    if (!clientId) {
+      return {
+        ok: false,
+        resp: c.json(
+          {
+            success: false,
+            error: '缺少有效的裝置識別碼，請重新整理頁面後再試',
+            code: 'CLIENT_ID_REQUIRED',
+          },
+          400
+        ),
+      };
+    }
+
     return {
-      ok: false,
-      resp: c.json(
-        {
-          success: false,
-          error: '請先掃描大螢幕上的最新 QR Code，即可免登入點歌或投票切歌',
-          code: 'QR_TOKEN_REQUIRED_OR_EXPIRED',
-        },
-        401
-      ),
+      ok: true,
+      actor: {
+        userId: `qr:${clientId}`,
+        displayName: sanitizeNickname(opts?.nickname),
+        pictureUrl: '',
+        isAdmin: false,
+        isQr: true,
+      },
     };
   }
 
-  if (isCrossSiteCookieMutation(c)) {
+  // Allow an unlocked classroom desk (e.g. big-screen "play again") even without LINE login.
+  const desk = await hasValidClassroomDeskAccess(c);
+  if (desk.csrfFailed) {
     return {
       ok: false,
       resp: c.json(
@@ -303,33 +390,29 @@ async function resolveMusicActor(
       ),
     };
   }
-
-  const valid = await verifyMusicQrToken(c.env, qrToken);
-  if (!valid) {
+  if (desk.ok) {
     return {
-      ok: false,
-      resp: c.json(
-        {
-          success: false,
-          error: 'QR Code 已過期，請重新掃描大螢幕上的最新 QR Code',
-          code: 'QR_TOKEN_REQUIRED_OR_EXPIRED',
-        },
-        401
-      ),
+      ok: true,
+      actor: {
+        userId: 'desk:stage',
+        displayName: sanitizeNickname(opts?.nickname ?? '大螢幕'),
+        pictureUrl: '',
+        isAdmin: false,
+        isQr: false,
+      },
     };
   }
 
-  const rawClientId = sanitizeQrClientId(c.req.header('X-Music-Client-Id'));
-  const clientId = rawClientId || 'anon';
   return {
-    ok: true,
-    actor: {
-      userId: `qr:${clientId}`,
-      displayName: sanitizeNickname(opts?.nickname),
-      pictureUrl: '',
-      isAdmin: false,
-      isQr: true,
-    },
+    ok: false,
+    resp: c.json(
+      {
+        success: false,
+        error: '請先掃描大螢幕上的最新 QR Code，即可免登入點歌或投票切歌',
+        code: 'QR_TOKEN_REQUIRED_OR_EXPIRED',
+      },
+      401
+    ),
   };
 }
 
@@ -354,8 +437,20 @@ export function createMusicRoutes(): Hono<AppEnv> {
   });
 
   // Rotating QR Code token endpoint for classroom big-screen display
+  // Requires an authenticated class member/admin session OR a valid Classroom Desk key/cookie.
   router.get('/api/music/qr', qrLimiter, async (c) => {
     c.header('Cache-Control', 'no-store');
+    const access = await hasMusicDisplayAccess(c);
+    if (!access.ok) {
+      return c.json(
+        {
+          success: false,
+          error: '需要班級成員登入或有效的班級電腦限時金鑰',
+          code: 'UNAUTHORIZED',
+        },
+        401
+      );
+    }
     const nowBucket = Math.floor(Date.now() / (MUSIC_QR_ROTATE_SEC * 1000));
     const token = await signMusicQrBucket(c.env, nowBucket);
     const expiresAt = (nowBucket + 1) * MUSIC_QR_ROTATE_SEC * 1000;
@@ -426,6 +521,22 @@ export function createMusicRoutes(): Hono<AppEnv> {
 
   router.get('/api/music/search', searchLimiter, async (c) => {
     c.header('Cache-Control', 'no-store');
+    const displayAccess = await hasMusicDisplayAccess(c);
+    if (!displayAccess.ok) {
+      const qrToken = (c.req.header('X-Music-Qr-Token') ?? c.req.query('k') ?? '').trim();
+      const validQr = qrToken ? await verifyMusicQrToken(c.env, qrToken) : false;
+      if (!validQr) {
+        return c.json(
+          {
+            success: false,
+            error: '請先登入或掃描大螢幕上的最新 QR Code 再搜尋歌曲',
+            code: 'QR_TOKEN_REQUIRED_OR_EXPIRED',
+          },
+          401
+        );
+      }
+    }
+
     const q = (c.req.query('q') ?? '').trim().slice(0, 80);
     const ytKey = getYouTubeApiKey(c.env);
     if (!q) {
@@ -673,47 +784,52 @@ export function createMusicRoutes(): Hono<AppEnv> {
   });
 
   router.post('/api/music/finish', autoAdvanceLimiter, async (c) => {
-    const access = await hasMusicControlAccess(c);
+    const access = await hasMusicDisplayAccess(c);
     if (access.csrfFailed) {
       return c.json(
         { success: false, error: '跨站請求已被拒絕', code: 'CSRF_ORIGIN_MISMATCH' },
         403
       );
     }
-    if (access.ok) {
-      const popped = await popFirstQueueItemToHistory(c.env);
-      return c.json({ success: true, data: popped });
+    if (!access.ok) {
+      return c.json(
+        {
+          success: false,
+          error: '需要班級成員登入或有效的班級電腦限時金鑰',
+          code: 'UNAUTHORIZED',
+        },
+        401
+      );
     }
 
-    // Unlocked display fallback: allow the classroom player page to advance
-    // the queue idempotently when the currently playing video finishes or errors,
-    // strictly guarded by same-origin check + exact head videoId match.
-    if (isCrossSiteCookieMutation(c)) {
-      return c.json(
-        { success: false, error: '跨站請求已被拒絕', code: 'CSRF_ORIGIN_MISMATCH' },
-        403
-      );
-    }
-    let videoId = '';
+    let rawVideoId: unknown = undefined;
     try {
-      const body = (await c.req.json()) as { videoId?: unknown };
-      if (typeof body?.videoId === 'string') {
-        videoId = body.videoId.trim();
+      const body = (await c.req.json()) as { videoId?: unknown } | null;
+      if (body && typeof body === 'object' && 'videoId' in body) {
+        rawVideoId = body.videoId;
       }
     } catch {
-      // handled below
+      // Empty or non-JSON body is allowed for authorized callers.
     }
-    if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
-      return c.json(
-        { success: false, error: '缺少有效的 videoId', code: 'VALIDATION_ERROR' },
-        400
-      );
+
+    if (rawVideoId !== undefined && rawVideoId !== null && rawVideoId !== '') {
+      const videoId = typeof rawVideoId === 'string' ? rawVideoId.trim() : '';
+      if (!VIDEO_ID_RE.test(videoId)) {
+        return c.json(
+          { success: false, error: '缺少有效的 videoId', code: 'VALIDATION_ERROR' },
+          400
+        );
+      }
+      // Idempotent advance: only pops if the ended video is still at the head of the queue.
+      const result = await popQueueItemIfVideoMatches(c.env, videoId);
+      if (result.status !== 'popped') {
+        return c.json({ success: true, data: null, alreadyAdvanced: true });
+      }
+      return c.json({ success: true, data: result.item });
     }
-    const result = await popQueueItemIfVideoMatches(c.env, videoId);
-    if (result.status !== 'popped') {
-      return c.json({ success: true, data: null, alreadyAdvanced: true });
-    }
-    return c.json({ success: true, data: result.item });
+
+    const popped = await popFirstQueueItemToHistory(c.env);
+    return c.json({ success: true, data: popped });
   });
 
   router.post('/api/music/skip', async (c) => {

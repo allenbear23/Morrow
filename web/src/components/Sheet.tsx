@@ -1,8 +1,21 @@
 'use client';
 
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { sheetExitDelay } from '../lib/motion';
 import { Icon } from './Icon';
+
+type SavedBodyStyles = {
+  position: string;
+  top: string;
+  width: string;
+  overflow: string;
+  paddingRight: string;
+};
+
+let activeScrollLocks = 0;
+let lockedScrollY = 0;
+let lockedStartHref = '';
+let savedBodyStyles: SavedBodyStyles | null = null;
 
 /**
  * Lets sheet content dismiss itself through the same animated close path as
@@ -16,6 +29,7 @@ export function useSheetClose(): () => void {
 
 /** A card in the middle of the screen, built on the native dialog, so focus and Escape work without extra code. */
 export function Sheet({ title, onClose, children, actions }: { title: ReactNode; onClose: () => void; children: ReactNode; actions?: ReactNode }) {
+  const titleId = useId();
   const ref = useRef<HTMLDialogElement>(null);
   const closeRequested = useRef(false);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -26,24 +40,30 @@ export function Sheet({ title, onClose, children, actions }: { title: ReactNode;
     if (!dialog) return;
 
     // Capture the opener before showModal() moves focus into the dialog, and
-    // lock the page so the frosted sheet never scrolls the content behind it.
+    // reference-count body scroll locking so nested sheets never clobber scrollY.
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const scrollY = window.scrollY;
-    const startHref = window.location.href;
     const body = document.body;
-    const previous = {
-      position: body.style.position,
-      top: body.style.top,
-      width: body.style.width,
-      overflow: body.style.overflow,
-      paddingRight: body.style.paddingRight,
-    };
-    const scrollbar = Math.max(0, window.innerWidth - document.documentElement.clientWidth);
-    body.style.position = 'fixed';
-    body.style.top = `-${scrollY}px`;
-    body.style.width = '100%';
-    body.style.overflow = 'hidden';
-    if (scrollbar > 0) body.style.paddingRight = `${scrollbar}px`;
+    if (activeScrollLocks === 0) {
+      const scrollY = window.scrollY;
+      const startHref = window.location.href;
+      const previous: SavedBodyStyles = {
+        position: body.style.position,
+        top: body.style.top,
+        width: body.style.width,
+        overflow: body.style.overflow,
+        paddingRight: body.style.paddingRight,
+      };
+      lockedScrollY = scrollY;
+      lockedStartHref = startHref;
+      savedBodyStyles = previous;
+      const scrollbar = Math.max(0, window.innerWidth - document.documentElement.clientWidth);
+      body.style.position = 'fixed';
+      body.style.top = `-${scrollY}px`;
+      body.style.width = '100%';
+      body.style.overflow = 'hidden';
+      if (scrollbar > 0) body.style.paddingRight = `${scrollbar}px`;
+    }
+    activeScrollLocks += 1;
 
     if (!dialog.open) dialog.showModal();
 
@@ -53,12 +73,19 @@ export function Sheet({ title, onClose, children, actions }: { title: ReactNode;
         closeTimer.current = null;
       }
 
-      body.style.position = previous.position;
-      body.style.top = previous.top;
-      body.style.width = previous.width;
-      body.style.overflow = previous.overflow;
-      body.style.paddingRight = previous.paddingRight;
-      if (window.location.href === startHref) window.scrollTo(0, scrollY);
+      activeScrollLocks = Math.max(0, activeScrollLocks - 1);
+      if (activeScrollLocks === 0 && savedBodyStyles) {
+        const previous = savedBodyStyles;
+        const scrollY = lockedScrollY;
+        const startHref = lockedStartHref;
+        savedBodyStyles = null;
+        body.style.position = previous.position;
+        body.style.top = previous.top;
+        body.style.width = previous.width;
+        body.style.overflow = previous.overflow;
+        body.style.paddingRight = previous.paddingRight;
+        if (window.location.href === startHref) window.scrollTo(0, scrollY);
+      }
 
       if (dialog.open) dialog.close();
       if (opener?.isConnected) opener.focus({ preventScroll: true });
@@ -85,25 +112,29 @@ export function Sheet({ title, onClose, children, actions }: { title: ReactNode;
     const view = window.visualViewport;
     if (!view) return;
     const place = () => {
-      ref.current?.style.setProperty('--keyboard', `${Math.max(0, window.innerHeight - view.height)}px`);
+      ref.current?.style.setProperty('--keyboard', `${Math.max(0, window.innerHeight - view.height - view.offsetTop)}px`);
     };
     place();
     view.addEventListener('resize', place);
-    return () => view.removeEventListener('resize', place);
+    view.addEventListener('scroll', place);
+    return () => {
+      view.removeEventListener('resize', place);
+      view.removeEventListener('scroll', place);
+    };
   }, []);
 
   return (
     <dialog
       ref={ref}
       className={`sheet${closing ? ' is-closing' : ''}`}
-      aria-labelledby="sheet-title"
+      aria-labelledby={titleId}
       onCancel={(e) => { e.preventDefault(); requestClose(); }}
       onClick={(e) => { if (e.target === ref.current) requestClose(); }}
     >
       <SheetCloseContext.Provider value={requestClose}>
         <div className="sheet-inner">
           <header className="sheet-head">
-            <h2 id="sheet-title">{title}</h2>
+            <h2 id={titleId}>{title}</h2>
             <button type="button" className="icon-button" onClick={requestClose} aria-label="關閉">
               <Icon name="close" />
             </button>

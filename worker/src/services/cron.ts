@@ -4,15 +4,23 @@
 
 import { readEnvString, type WorkerEnv } from '../env.ts';
 import {
+  cleanupExpiredClassroomKeys,
   cleanupExpiredPendingTasks,
   cleanupExpiredSessions,
+  cleanupOldAuditLogs,
   cleanupOldPushLogs,
   getSettings,
+  setSetting,
 } from '../db/repositories.ts';
 import { getAllSeatReminders, executeSeatReminder } from './seatReminders.ts';
 import { invalidateDutiesTodayCache } from './edgeCache.ts';
 import { sendDailyReminder } from './reminder.ts';
-import { getTaipeiNowParts, isHoliday, isWeekend } from '../../../shared/dates.ts';
+import { diffDays, getTaipeiNowParts, isHoliday, isValidDateKey, isWeekend } from '../../../shared/dates.ts';
+
+// Skip scanning seat_reminders during overnight hours (22:00–05:59 Asia/Taipei)
+// to avoid unnecessary D1 reads on every 15-minute cron tick.
+const SEAT_REMINDER_START_HOUR = 6;
+const SEAT_REMINDER_END_HOUR = 22;
 
 function parseHHMMToMinutes(hhmm: string): number | null {
   const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(hhmm.trim());
@@ -24,6 +32,20 @@ function isInCronWindow(currentMinutes: number, targetHHMM: string): boolean {
   const targetMinutes = parseHHMMToMinutes(targetHHMM);
   if (targetMinutes === null) return false;
   return currentMinutes >= targetMinutes && currentMinutes < targetMinutes + 15;
+}
+
+function shouldRunWeeklyCleanup(
+  taipei: { readonly dateKey: string; readonly dayOfWeek: number; readonly hour: number; readonly minute: number },
+  lastCleanupDate: string
+): boolean {
+  if (taipei.hour !== 23 || taipei.minute < 45) return false;
+  if (lastCleanupDate === taipei.dateKey) return false;
+  if (taipei.dayOfWeek === 5) return true;
+  // If a Friday was a national holiday (cron returned early), catch up on the next weekday 23:45.
+  if (isValidDateKey(lastCleanupDate) && diffDays(lastCleanupDate, taipei.dateKey) >= 7) {
+    return true;
+  }
+  return false;
 }
 
 export interface CronRunSummary {
@@ -73,58 +95,80 @@ export async function runScheduledCron(
     const lineCredential = readEnvString(env, 'LINE_CHANNEL_ACCESS_TOKEN');
     const groupId = settings.line_group_id || '';
     if (lineCredential && groupId) {
-      const res = await sendDailyReminder(env, { referenceDate: refDate }).catch(() => null);
+      const res = await sendDailyReminder(env, { referenceDate: refDate }).catch((err) => {
+        console.error('[cron] sendDailyReminder failed', err);
+        return null;
+      });
       if (res && !res.skipped) {
         dailyPushSent = true;
       }
     }
   }
 
-  // 2. Active seat reminders matching current 15-minute window
+  // 2. Active seat reminders matching current 15-minute window (school-day active hours only)
   let seatRemindersDispatched = 0;
-  const reminders = await getAllSeatReminders(env, taipei.dateKey);
+  if (taipei.hour >= SEAT_REMINDER_START_HOUR && taipei.hour < SEAT_REMINDER_END_HOUR) {
+    const reminders = await getAllSeatReminders(env, taipei.dateKey);
 
-  for (const reminder of reminders) {
-    if (!reminder.is_active) continue;
-    const days = reminder.schedule_days
-      .split(',')
-      .map((s) => parseInt(s.trim(), 10))
-      .filter((n) => !Number.isNaN(n));
-    if (!days.includes(taipei.dayOfWeek)) continue;
-    if (!isInCronWindow(currentMinutes, reminder.schedule_time)) continue;
+    for (const reminder of reminders) {
+      if (!reminder.is_active) continue;
+      const days = reminder.schedule_days
+        .split(',')
+        .map((s) => parseInt(s.trim(), 10))
+        .filter((n) => !Number.isNaN(n));
+      if (!days.includes(taipei.dayOfWeek)) continue;
+      if (!isInCronWindow(currentMinutes, reminder.schedule_time)) continue;
 
-    // Idempotency: skip if already assigned today
-    if (reminder.current_state.last_assigned_date === taipei.dateKey) {
-      continue;
+      // Idempotency: skip if already assigned today
+      if (reminder.current_state.last_assigned_date === taipei.dateKey) {
+        continue;
+      }
+
+      try {
+        // executeSeatReminder persists the assignment before LINE delivery, so a
+        // push failure still advances the rota and blocks duplicate same-day runs.
+        await executeSeatReminder(env, reminder.id, {
+          sendLine: true,
+          dryRun: false,
+          targetDate: refDate,
+          targetDateKey: taipei.dateKey,
+        });
+        seatRemindersDispatched += 1;
+      } catch (err) {
+        // Picking or persistence failed; keep state untouched for a later attempt.
+        console.error('[cron] executeSeatReminder failed', { reminderId: reminder.id, err });
+      }
     }
-
-    try {
-      // executeSeatReminder persists the assignment before LINE delivery, so a
-      // push failure still advances the rota and blocks duplicate same-day runs.
-      await executeSeatReminder(env, reminder.id, {
-        sendLine: true,
-        dryRun: false,
-        targetDate: refDate,
-        targetDateKey: taipei.dateKey,
-      });
-      seatRemindersDispatched += 1;
-    } catch {
-      // Picking or persistence failed; keep state untouched for a later attempt.
+    if (seatRemindersDispatched > 0) {
+      // Duty labels/schedules may have advanced; publish the new state to edge caches.
+      await invalidateDutiesTodayCache(taipei.dateKey);
     }
   }
-  if (seatRemindersDispatched > 0) {
-    // Duty labels/schedules may have advanced; publish the new state to edge caches.
-    await invalidateDutiesTodayCache(taipei.dateKey);
-  }
 
-  // 3. Weekly retention cleanup (Friday 23:45 Asia/Taipei window)
+  // 3. Weekly retention cleanup (Friday 23:45 Asia/Taipei, or catch-up on next weekday 23:45 if Friday was a holiday)
   let cleanedUp = false;
-  if (taipei.dayOfWeek === 5 && taipei.hour === 23 && taipei.minute >= 45) {
+  const lastCleanupDate = settings.last_weekly_cleanup_date || '';
+  if (shouldRunWeeklyCleanup(taipei, lastCleanupDate)) {
     await Promise.all([
-      cleanupExpiredSessions(env, scheduledTimeMs),
-      cleanupExpiredPendingTasks(env, scheduledTimeMs),
-      cleanupOldPushLogs(env, 90, scheduledTimeMs),
+      cleanupExpiredSessions(env, scheduledTimeMs).catch((err) => {
+        console.error('[cron] cleanupExpiredSessions failed', err);
+      }),
+      cleanupExpiredPendingTasks(env, scheduledTimeMs).catch((err) => {
+        console.error('[cron] cleanupExpiredPendingTasks failed', err);
+      }),
+      cleanupOldPushLogs(env, 90, scheduledTimeMs).catch((err) => {
+        console.error('[cron] cleanupOldPushLogs failed', err);
+      }),
+      cleanupOldAuditLogs(env, 90, scheduledTimeMs).catch((err) => {
+        console.error('[cron] cleanupOldAuditLogs failed', err);
+      }),
+      cleanupExpiredClassroomKeys(env, 30, scheduledTimeMs).catch((err) => {
+        console.error('[cron] cleanupExpiredClassroomKeys failed', err);
+      }),
     ]);
+    await setSetting(env, 'last_weekly_cleanup_date', taipei.dateKey).catch((err) => {
+      console.error('[cron] failed to record last_weekly_cleanup_date', err);
+    });
     cleanedUp = true;
   }
 

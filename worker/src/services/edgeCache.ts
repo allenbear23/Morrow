@@ -94,6 +94,7 @@ export function trackDutiesCacheDateKey(dateKey: string): void {
 }
 
 // Per-isolate dedupe + invalidation generation guard for background refreshes.
+const MAX_KEY_GENERATIONS = 256;
 const inFlightRefreshes = new Map<string, Promise<void>>();
 const keyGenerations = new Map<string, number>();
 
@@ -102,7 +103,14 @@ function currentGeneration(key: string): number {
 }
 
 function bumpGeneration(key: string): void {
-  keyGenerations.set(key, currentGeneration(key) + 1);
+  const next = currentGeneration(key) + 1;
+  keyGenerations.delete(key);
+  while (keyGenerations.size >= MAX_KEY_GENERATIONS) {
+    const oldest = keyGenerations.keys().next().value;
+    if (oldest === undefined) break;
+    keyGenerations.delete(oldest);
+  }
+  keyGenerations.set(key, next);
 }
 
 function totalRetentionMs(policy: EdgeCachePolicy): number {

@@ -13,6 +13,7 @@ import {
   UpdateUserRequestSchema,
 } from '../../../shared/contracts.ts';
 import { ENV_ONLY_REQUEST_KEYS, readEnvString } from '../env.ts';
+import { getCached, setCached } from '../db/cache.ts';
 import {
   deleteUserByAdmin,
   getMonthlyPushCount,
@@ -135,21 +136,34 @@ export function createAdminRoutes(): Hono<AppEnv> {
 
   router.get('/api/groups', requireAdmin, async (c) => {
     c.header('Cache-Control', 'no-store');
-    const settings = await getSettings(c.env);
+    const [settings, initialGroups] = await Promise.all([
+      getSettings(c.env),
+      listLineGroups(c.env),
+    ]);
     const lineCred = readEnvString(c.env, 'LINE_CHANNEL_ACCESS_TOKEN');
     const selectedGroupId = (settings.line_group_id ?? '').trim();
+    const forceRefresh = c.req.query('refresh') === '1';
 
+    let groups = initialGroups;
     if (selectedGroupId) {
-      const summary = lineCred ? await getGroupSummary(lineCred, selectedGroupId) : null;
-      await upsertLineGroup(
-        c.env,
-        selectedGroupId,
-        summary?.groupName ?? null,
-        summary?.pictureUrl ?? null
-      );
+      const existing = initialGroups.find((g) => g.group_id === selectedGroupId);
+      const cacheKey = `admin_group_summary:${selectedGroupId}`;
+      const recentlySynced = Boolean(getCached<boolean>(cacheKey));
+      if (forceRefresh || !existing || !existing.group_name || !recentlySynced) {
+        const summary = lineCred ? await getGroupSummary(lineCred, selectedGroupId) : null;
+        if (!existing || summary?.groupName || summary?.pictureUrl) {
+          await upsertLineGroup(
+            c.env,
+            selectedGroupId,
+            summary?.groupName ?? null,
+            summary?.pictureUrl ?? null
+          );
+          groups = await listLineGroups(c.env);
+        }
+        setCached(cacheKey, true, 10 * 60_000);
+      }
     }
 
-    const groups = await listLineGroups(c.env);
     return c.json(
       ListGroupsResponseSchema.parse({
         success: true,

@@ -19,7 +19,7 @@
   --slide: cubic-bezier(0.32, 0.72, 0, 1);
   --key-depth: 5px;
   --page-side: 16px; --page-width: 560px;
-  --period-width: 20px; --cell-gap: 5px; --row-gap: 9px; --cell-height: 42px;
+  --period-width: 20px; --cell-gap: 5px; --row-gap: 9px; --cell-height: 44px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -87,7 +87,7 @@
 
 /* Their controls take the shape of a key and their panels lie flat, until each page gets its own scene. */
 .segmented { padding: 4px; border-radius: 16px; background: var(--face); box-shadow: none; }
-.segmented > button { min-height: 44px; font-size: 16px; border-radius: 12px; color: var(--ink-soft); font-weight: 700; }
+.segmented > button { min-height: 44px; font-size: 16px; border-radius: 12px; color: var(--ink-soft); font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
 .segmented > [aria-selected="true"], .segmented > [aria-checked="true"] { background: var(--ink); color: var(--ground); box-shadow: none; }
 .input { border: 0; border-radius: 16px; background: var(--face); box-shadow: none; color: var(--ink); }
 /* The grey of the arrow is readable on the light and the dark face. */
@@ -121,7 +121,14 @@ textarea.input { min-height: 112px; resize: none; }
 
 .page { min-height: 100dvh; background: var(--ground); color: var(--ink); }
 /* Drawn inside the control, so a sheet or a week that clips its content cannot cut the ring off. */
-.app-shell :focus-visible, .sheet :focus-visible, .dock :focus-visible { outline: 3px solid var(--ink); outline-offset: -3px; }
+.app-shell :focus-visible, .sheet :focus-visible, .dock :focus-visible, .alert :focus-visible { outline: 3px solid var(--ink); outline-offset: -3px; }
+.segmented > :is([aria-selected="true"], [aria-checked="true"]):focus-visible,
+.toast :focus-visible { outline: 3px solid var(--ground); outline-offset: -3px; }
+.key.is-main:focus-visible,
+.sidebar-link[aria-current="page"]:focus-visible,
+.dock-tab[aria-current]:focus-visible { outline: 3px solid #ffffff; outline-offset: -4px; }
+label.key:has(> input:focus-visible) { outline: 3px solid var(--ink); outline-offset: -3px; }
+label.key.is-main:has(> input:focus-visible) { outline: 3px solid #ffffff; outline-offset: -4px; }
 
 .app-shell:has(.scene) { max-width: none; padding: 0; }
 
@@ -177,6 +184,9 @@ textarea.input { min-height: 112px; resize: none; }
 
 .key-pair { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 14px; }
 .key-pair > .key { gap: 8px; }
+.handed-keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.handed-keys:has(> :only-child) > :only-child,
+.handed-keys:has(> :nth-child(3)) > :first-child { grid-column: 1 / -1; }
 .ground .input, .ground select.input { min-height: 56px; padding: 0 18px; font-size: 17px; }
 .ground select.input, .sheet select.input { padding-right: 44px; }
 .group-head { min-height: 44px; margin-bottom: 4px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -192,6 +202,7 @@ textarea.input { min-height: 112px; resize: none; }
   appearance: none; -webkit-appearance: none; position: relative; width: 60px; height: 36px; margin: 0; border-radius: 14px; background: var(--edge);
   transition: background-color 0.2s;
 }
+.switch::after { content: ""; position: absolute; inset: -4px 0; }
 .switch::before { content: ""; position: absolute; inset: 4px auto 4px 4px; width: 28px; border-radius: 10px; background: #ffffff; transition: transform 0.2s var(--slide); }
 .switch:checked { background: var(--main); }
 .switch:checked::before { transform: translateX(24px); }
@@ -220,8 +231,8 @@ textarea.input { min-height: 112px; resize: none; }
 .keys-by-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .set-block { padding: 14px 0; border-top: 2px solid var(--face); display: grid; gap: 12px; }
 .set-block + .set-row { border-top: 2px solid var(--face); }
-.weekdays { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
-.weekdays .key { min-height: 44px; padding: 0; border-radius: 13px; }
+.weekdays { display: grid; grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); gap: 6px; }
+.weekdays .key { min-width: 44px; min-height: 44px; padding: 0; border-radius: 13px; }
 .login-code { display: grid; justify-items: center; gap: 16px; text-align: center; }
 .login-code img { border-radius: 16px; }
 .login-pin { font-size: 32px; letter-spacing: 0.12em; font-variant-numeric: tabular-nums; }
@@ -380,6 +391,10 @@ a.list-main { text-decoration: none; }
   touch-action: manipulation; -webkit-tap-highlight-color: transparent;
 }
 .dock-tab[aria-current] { flex: 0 0 118px; color: #ffffff; }
+@media (max-width: 359px) {
+  .dock { width: calc(100% - 16px); padding: 8px 6px 12px; gap: 2px; }
+  .dock-tab[aria-current] { flex: 0 0 100px; gap: 6px; }
+}
 .dock-key { position: absolute; inset: 0; border-radius: 18px; background: var(--main); box-shadow: 0 4px 0 var(--main-edge); }
 .dock-icon, .dock-name { position: relative; }
 .dock-icon .icon { display: block; width: 27px; height: 27px; }

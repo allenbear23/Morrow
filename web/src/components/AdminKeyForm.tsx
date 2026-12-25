@@ -2,12 +2,12 @@
 
 import { useState } from 'react';
 import { InlineError } from './Controls';
-import { loginWithAdminKey } from '../lib/auth';
+import { loginWithAdminKey, type User } from '../lib/auth';
 import { useApp } from '../lib/store';
 import { useTurnstile } from '../lib/useTurnstile';
 
 /** Signs an administrator in with the class's key. */
-export function AdminKeyForm() {
+export function AdminKeyForm({ onSuccess }: { onSuccess?: (user: User) => void } = {}) {
   const app = useApp();
   const [adminKey, setAdminKey] = useState('');
   const [adminName, setAdminName] = useState('');
@@ -21,7 +21,9 @@ export function AdminKeyForm() {
     setBusy(true);
     setError('');
     try {
-      app.setUser(await loginWithAdminKey(adminKey, adminName.trim() || '管理員', turnstile.token || undefined), true);
+      const adminUser = await loginWithAdminKey(adminKey, adminName.trim() || '管理員', turnstile.token || undefined);
+      app.setUser(adminUser, true);
+      onSuccess?.(adminUser);
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);

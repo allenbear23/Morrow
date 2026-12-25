@@ -6,18 +6,21 @@
 
 ## 功能與介面
 
-- **三分頁導覽（支援手機底部 TabBar 與電腦左側 Sidebar）**：
+- **五分頁導覽（支援手機底部 TabBar 與電腦左側 Sidebar）**：
   - **課表首頁（`/`）**：天空那一句話說出現在最重要的事（正在上的課、明天考什麼），下面是週一至週五的週課表與段考倒數；點「共幾件」可看當天的事項與值日；支援左右滑動或箭頭切換第 1–21 週、假日與段考標示，點選節次可新增／編輯／完成／刪除課堂事項（含 6 秒復原提示）。`/timetable` 為相容別名。
-  - **Mo 助理（`/mo`）**：獨立 AI 貼上解析工作區，支援貼上文字、圖片或 PDF 經 Gemini 解析並預覽核對後登記（與 LINE 卡片跳轉頁 `/confirm-task` 共用核對元件）。
-  - **我的（`/me`）**：LINE LIFF 登入與座號設定（1–99）、外觀深淺模式切換（跟隨系統／淺色／深色）、可展開班級貢獻排行榜（考試 +3、作業／帶東西 +2、其他 +1）、使用教學（`/guide`，舊路徑 `/tutorial` 自動 301 轉址）、隱私權政策（`/privacy`）、服務條款（`/terms`）與管理員登入。
-- **管理後台（`/admin`）**：分為「推播與課表（含明日 Flex 卡片預覽與 LINE 額度）」、「值日提醒（支援依序、隨機、循環抽籤、固定分組 4 種模式及 AI 規則建立）」、「成員管理」、「副帳號（掃碼登入、橋接設定、測試發課表與 @標記）」四個分區；推播頁與副帳號頁的群組清單都會自動更新（每 30 秒、回到頁面或視窗 focus 時重抓）。
+  - **Mo 助理（`/mo/`）**：獨立 AI 貼上解析工作區，支援貼上文字、圖片或 PDF 經 Gemini 解析並預覽核對後登記（與 LINE 卡片跳轉頁 `/confirm-task` 共用核對元件）。
+  - **簡報繳交與班級講台（`/slides/`、`/slides/admin/`、`/slides/desk/`）**：
+    - 同學可依報告場次或快速上傳模式繳交簡報檔（`.pptx`、`.ppt`、`.pdf`、`.key`、`.odp`）或外部簡報連結；檔案採用純 D1 分塊（750 KiB／塊 base64）儲存，單檔上限 **15 MiB**、全站原始檔總量上限 **300 MiB**（約 400 MB base64，安全落在 D1 免費 500 MB 內）。
+    - **班級講台（`/slides/desk/`，短網址 `/d` 與 `/desk` 皆 302 導向）**：支援限時講台通行碼（`classroom_access_keys`）與管理員操作，方便教室電腦免登入個人 LINE 即可快速開啟、下載與標記已報告；管理員可於 `/slides/admin/` 建立報告場次、檢視繳交狀況、管理通行碼與批次匯出／清理檔案。
+  - **班級點歌系統（`/music/`、`/music/play/`、`/music/admin/`）**：
+    - 單一班級房間、低讀取量設計；`/music/play/`（短網址 `/m` 302 導向）為教室播放端，顯示每 3 分鐘自動輪替的限時點歌 QR Code 與目前播放佇列；支援直接貼上 YouTube 連結／影片 ID（透過 YouTube oEmbed 解析，免金鑰）或設定選用 `YT_API_KEY` 進行關鍵字搜尋（未設定時自動退回班級歷史曲庫搜尋）、投票切歌（vote-skip）與播放紀錄／排行榜。
+    - **權限模型**：`/api/music/qr` 與 `/api/music/finish` 僅允許已登入的班級成員／管理員或持有效教室講台通行碼的裝置呼叫；`/api/music/search`、點歌、投票切歌與取消自己點的歌需為已登入班級成員／管理員或持有效輪替 QR Token（且帶穩定的用戶端識別碼）。管理員可於 `/music/admin/` 調整投票切歌門檻／逾時、音量、禁用字詞與封鎖名單。
+  - **我的（`/me/`）**：LINE LIFF 登入與座號設定（1–99）、可展開班級貢獻排行榜（考試 +3、作業／帶東西 +2、其他 +1）、使用教學（`/guide`，舊路徑 `/tutorial` 自動 301 轉址）、隱私權政策（`/privacy`）、服務條款（`/terms`）與管理員登入。
+- **管理後台（`/admin/`）**：分為「推播與課表（含明日 Flex 卡片預覽與 LINE 額度）」、「值日提醒（支援依序、隨機、循環抽籤、固定分組 4 種模式及 AI 規則建立）」、「成員管理」、「副帳號（掃碼登入、橋接設定、測試發課表與 @標記）」四個分區；推播頁與副帳號頁的群組清單都會自動更新（每 30 秒、回到頁面或視窗 focus 時重抓）。電腦版管理員側邊欄另提供 `/slides/admin/`（簡報管理）與 `/admin/` 捷徑，點歌管理位於 `/music/admin/`。
 - **LINE 機器人（Mo）**：於班級群組支援 `@Mo 課表`、`/課表`、自然語言問答與新增／刪除待辦確認卡片，並內建 Prompt Injection 防護。
+  - **刻意設計的 `/課表` 防重複推播機制**：在已設定的班級群組中觸發 `/課表`（或 `@Mo 課表`）回覆明日課表時，會**刻意寫入**當日的 `last_daily_schedule_date`，避免當晚 18:00 排程再次重複推播打擾全班；私訊（DM）或其他非班級群組觸發則**不會**影響班級排程推播。
 - **每日定時推播與值日輪替**：由 Cloudflare Cron Triggers 統一排程（Asia/Taipei 週一至週五每 15 分鐘檢查一次），週末與國定假日不推播且零資料庫寫入。
-- **自託管字體與跨瀏覽器深淺模式**：內建本地 `.woff2` 字體（Google Sans 與 Noto Sans TC），不連線外部 CDN；使用跨瀏覽器 CSS 語義變數與渲染前初始化腳本消除閃白。
-- **「Morrow 全新改版」開場動畫**：首次載入時播放一次，以 Apple HIG 風格彈簧進場、約 2.8 秒後自動以抽屜式上滑退場；可點擊／點按任意處、按 Esc／Enter／Space，或按「跳過開場」立即進入。
-  - 以 `localStorage` 鍵 `morrow_redesign_intro_v1` 記憶已看過；網址加 `?intro=1` 可強制重播、`?intro=0` 可略過（僅該次載入）。
-  - 在 `prefers-reduced-motion` 下改為 140ms 透明度淡入淡出、總長約 1.3 秒。
-  - 由 `web/public/redesign-intro-boot.js` 在首次繪製前預先掛載，避免開場閃爍；開場期間延後自動登入提示，結束後才顯示；若 hydration 失敗有 9 秒失效保險。
+- **自託管字體與跟隨系統深淺模式**：內建本地 `.woff2` 字體（Google Sans 與 Noto Sans TC），不連線外部 CDN；使用跨瀏覽器 CSS 語義變數與跟隨系統深淺色設計（詳見 `design.md`）。
 
 ---
 
@@ -25,22 +28,25 @@
 
 | 路徑 | 說明 |
 |---|---|
-| `worker/src/` | Cloudflare Workers 後端（Hono 路由、D1 資料存取與快取、Web Crypto 驗簽、LINE Flex 卡片、Gemini AI 解析、座號提醒、Cron 排程） |
+| `worker/src/` | Cloudflare Workers 後端（Hono 路由、D1 資料存取與快取、`edgeCache.ts` SWR/SIE 邊緣快取、Web Crypto 驗簽、LINE Flex 卡片、Gemini AI 解析、座號提醒、簡報與點歌系統、Cron 排程） |
+| `worker/src/testSite.ts` | 測試站專用 Worker 進入點（提供 `/test-login` 測試帳號登入，不會打包進正式站） |
 | `web/` | Next.js 靜態匯出前端（輸出至 `web/out`，由 Workers Static Assets `ASSETS` 託管） |
-| `shared/` | 前後端共用的單一資料來源：課表／假日／段考（`school.ts`）、Taipei 時區日期工具（`dates.ts`）、API Zod 合約（`contracts.ts`）、官方與 bridge 群組合併／目標對應（`adminGroups.ts`） |
-| `migrations/` | Cloudflare D1 資料庫結構遷移檔（`0001_initial.sql`、`0002_line_group_members.sql`、`0003_audit_logs.sql`、`0004_webhook_events.sql`、`0005_bridge_settings.sql`） |
-| `scripts/` | 供應鏈白名單檢查（`check-deps.mjs`）、Worker 打包體積檢查（`check-bundle.mjs`）、靜態頁 CSP hash 產生器（`generate-static-csp-hashes.mjs`）、Supabase 匯入轉換工具（`migrate-from-supabase.mjs`） |
+| `shared/` | 前後端共用的單一資料來源：課表／假日／段考（`school.ts`）、Taipei 時區日期工具（`dates.ts`）、天空情境文案（`scene.ts`）、簡報檔案常數（`slideFiles.ts`）、API Zod 合約（`contracts.ts`）、官方與 bridge 群組合併／目標對應（`adminGroups.ts`） |
+| `migrations/` | Cloudflare D1 資料庫結構遷移檔（`0001_initial.sql`、`0002_line_group_members.sql`、`0003_audit_logs.sql`、`0004_webhook_events.sql`、`0005_bridge_settings.sql`、`0006_presentations.sql`、`0007_classroom_desk_and_quick_slides.sql`、`0008_music_requests.sql`、`0009_performance_indexes.sql` 僅新增索引之效能遷移） |
+| `scripts/` | 供應鏈白名單檢查（`check-deps.mjs`）、Worker 打包體積檢查（`check-bundle.mjs`）、靜態頁 CSP hash 產生器（`generate-static-csp-hashes.mjs`）、Apple HIG 彈簧動態 Token 生成器（`motion-tokens.mjs`）、Supabase 匯入轉換工具（`migrate-from-supabase.mjs`） |
 | `tests/` | Node 22 內建 `node:test` 自動化測試（零第三方測試套件依賴） |
+| `design.md` | 全站視覺與動態設計規範（天空／地平線／Mo、字體、色彩、觸控與無障礙準則，與版面改動同步維護） |
 | `server/secondaryBot.js` | 既有副帳號 LINE 機器人程式（保留不動）：由外部 Node 程序執行，Worker 不直接載入 |
 | `server/bridge-server.js` | 副帳號外部橋接服務（Node 內建模組，Bearer Token 保護）：包裝 `secondaryBot.js` 供 Worker 以 HTTP 呼叫，不引入 Worker 依賴 |
 | `wrangler.toml` | Cloudflare Workers、Static Assets、D1 與 Cron Triggers（主排程＋Render keep-alive）設定檔 |
+| `test-site/wrangler.toml` | 測試站專用 Wrangler 設定檔（獨立 `morrow-test` 本機 D1，與正式設定隔離） |
 | `.github/workflows/ci.yml` | GitHub Actions CI（供應鏈檢查、`npm audit`、嚴格 TypeScript 檢查、`node:test`、`next build`、`wrangler deploy --dry-run` 體積檢查） |
 
 ---
 
-## 部署到自己的 Cloudflare 帳號（給 Allen 的設定步驟）
+## 部署到自己的 Cloudflare 帳號（給 Allen 或 Fork 部署者的設定步驟）
 
-> 本倉庫 `wrangler.toml` 刻意不寫入 `account_id`，並將 `database_id` 設為 `REPLACE_WITH_D1_DATABASE_ID`，請在**你自己的 Cloudflare 帳號**執行以下步驟完成部署。
+> 本倉庫 `wrangler.toml` 刻意不寫入 `account_id`，但目前保留了本班正式站所綁定的 `database_id` 與非機敏 `[vars]`（例如 `SITE_URL`、`SECONDARY_BOT_URL`、`CLOUDFLARE_TURNSTILE_SITE_KEY`）。若你要 Fork 並部署到**另一個 Cloudflare 帳號**，請務必依以下步驟建立自己的 D1 資料庫並替換 `wrangler.toml` 中的 `database_id` 與 `[vars]`（**所有機敏金鑰均不在倉庫中，必須透過 Secrets 設定**）。
 
 ### 前置需求
 
@@ -48,6 +54,7 @@
 - Cloudflare 帳號（免費方案即可）
 - LINE Developers Console 頻道（Messaging API + LINE Login / LIFF）
 - Google AI Studio API Key（選用，供 AI 解析使用）
+- YouTube Data API v3 Key（選用，供點歌系統關鍵字搜尋使用）
 - Cloudflare Turnstile Widget（正式環境建議設定，供 AI 解析人機驗證）
 
 ### 步驟 1：安裝依賴與登入 Wrangler
@@ -64,13 +71,7 @@ npx wrangler login
 npx wrangler d1 create morrow-db
 ```
 
-指令輸出會顯示新的 `database_id`（UUID）。請打開 `wrangler.toml`，將：
-
-```toml
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
-```
-
-替換成你剛剛取得的新 `database_id`（**請勿提交個人帳號專用設定時外洩任何金鑰**）。
+指令輸出會顯示新的 `database_id`（UUID）。若是全新帳號或 Fork 部署，請打開 `wrangler.toml`，將 `[[d1_databases]]` 區塊中的 `database_id` 替換成你剛剛取得的新 UUID，並視需要更新 `[vars]` 內的 `SITE_URL`、`CLOUDFLARE_TURNSTILE_SITE_KEY` 與 `SECONDARY_BOT_URL`（**切勿把任何機敏金鑰寫入 `wrangler.toml` 或提交到 Git**）。
 
 ### 步驟 3：執行 D1 資料表結構遷移
 
@@ -103,6 +104,10 @@ npx wrangler secret put SESSION_SECRET
 npx wrangler secret put ADMIN_KEY
 npx wrangler secret put GEMINI_API_KEY
 npx wrangler secret put CLOUDFLARE_TURNSTILE_SECRET_KEY
+
+# 選用功能機敏金鑰
+npx wrangler secret put SECONDARY_BOT_TOKEN   # 若啟用副帳號外部橋接，須與橋接端 SECONDARY_BOT_BRIDGE_TOKEN 相同
+npx wrangler secret put YT_API_KEY            # 若啟用點歌系統 YouTube 關鍵字搜尋
 
 # 公開或設定型變數（可用 secret put 或於 wrangler.toml 的 [vars] 設定）
 npx wrangler secret put LINE_CHANNEL_ID
@@ -172,12 +177,12 @@ npm run check:bundle             # 驗證 Worker 打包體積 <= 1.5 MiB gzip
 
 | 資源項目 | Cloudflare 免費上限 | 本專案 50% 預算天花板 | 架構落實方式 |
 |---|---|---|---|
-| **Worker 請求數** | 100,000 次／日 | **≤ 50,000 次／日** | 靜態頁面、字體與圖片由 Workers Static Assets 直接提供；僅 `/api/*`、`/health`、`/tutorial*` 先經 Worker |
+| **Worker 請求數** | 100,000 次／日 | **≤ 50,000 次／日** | 靜態頁面、字體與圖片由 Workers Static Assets 直接提供；僅 `/api/*`、`/health`、`/tutorial*`、`/d`、`/desk`、`/m` 先經 Worker |
 | **單次 CPU 時間** | 10 ms／次 | **≤ 5 ms／次** | 零肥大套件；LINE 驗簽與 Session 簽章改用硬體加速 Web Crypto API |
 | **Worker 打包體積** | 3 MiB（gzip） | **≤ 1.5 MiB（gzip）** | 僅含 `hono`、`zod` 與精簡 TypeScript 程式；CI 以 `npm run check:bundle` 自動把關 |
-| **D1 每日讀取列數** | 5,000,000 列／日 | **≤ 2,500,000 列／日** | `settings`、公開設定與天氣預報使用短時快取；高頻查詢皆建立索引避免全表掃描 |
+| **D1 每日讀取列數** | 5,000,000 列／日 | **≤ 2,500,000 列／日** | 以 Cloudflare Cache API（`caches.default`）實作 SWR/SIE 邊緣快取（`worker/src/services/edgeCache.ts`，涵蓋 `/api/todos`、`/api/duties/today`、`/api/public-config`）；`settings` 與天氣預報採短時快取；登入 Session 支援滾動續期（成員 30 天／管理員 7 天）；高頻查詢皆建立索引（含 `0009_performance_indexes.sql`）避免全表掃描 |
 | **D1 每日寫入列數** | 100,000 列／日 | **≤ 50,000 列／日** | `users.last_seen` 節流為每小時最多更新 1 次；Cron 於週末／國定假日與非推播時段保持 0 寫入 |
-| **D1 儲存容量** | 5 GB | **≤ 2.5 GB** | Cron 每週自動清理過期 Session 與超過 90 天的推播紀錄 |
+| **D1 儲存容量** | 500 MB／資料庫 | **≤ 250 MB**（常規資料）＋ 簡報總量硬上限 **300 MiB 原始檔（約 400 MB base64）** | 對齊 `shared/contracts.ts` `SLIDE_TOTAL_STORAGE_LIMIT_BYTES` 避免觸及 500 MB 上限；Cron 每週自動清理過期 Session、過期 `pending_tasks`、過期／撤銷的 `classroom_access_keys`、超過 90 天的推播紀錄與舊 `audit_logs` |
 | **Cron Triggers** | 5 個排程 | **≤ 2 個排程** | 僅註冊 **2 個**排程：主排程 `*/15 * * * SUN-FRI` UTC（UTC 週日至週五，涵蓋台北時間週一 00:00 至週六 07:45 全部推播與清理任務；Cloudflare 星期編號為 1=週日…7=週六，`0` 無效）＋ `*/10 * * * *` keep-alive（每 10 分鐘 ping Render 免費橋接 `/health`，避免 15 分鐘休眠） |
 
 ---
@@ -191,7 +196,7 @@ npm run check:bundle             # 驗證 Worker 打包體積 <= 1.5 MiB gzip
    - 測試全面使用 Node.js 22 內建 `node:test`。
 3. **確定性安裝與漏洞掃描**：CI 一律執行 `npm ci --ignore-scripts` 與 `npm audit --audit-level=high`。
 4. **GitHub Actions 最小權限與雜湊鎖定**：CI 工作流程外部 Action 皆鎖定 40 碼完整 Commit SHA，並限制 `permissions: contents: read`。
-5. **機敏金鑰嚴格隔離**：`LINE_CHANNEL_ACCESS_TOKEN`、`LINE_CHANNEL_SECRET`、`LINE_LIFF_ID`、`GEMINI_API_KEY`、`ADMIN_KEY`、`SESSION_SECRET`、`CLOUDFLARE_TURNSTILE_SECRET_KEY`、`SECONDARY_BOT_TOKEN` 僅能從 Worker 環境變數／Secrets 讀取，D1 `settings` 資料表與 `/api/settings` 明確拒絕讀取與寫入這些鍵值；管理員登入改用 `Authorization: Bearer` 標頭與 `HttpOnly` Cookie，移除舊版會外洩憑證的 `?admin_token=` 網址參數。
+5. **機敏金鑰嚴格隔離**：`LINE_CHANNEL_ACCESS_TOKEN`、`LINE_CHANNEL_SECRET`、`LINE_LIFF_ID`、`GEMINI_API_KEY`、`YT_API_KEY`、`ADMIN_KEY`、`SESSION_SECRET`、`CLOUDFLARE_TURNSTILE_SECRET_KEY`、`SECONDARY_BOT_TOKEN` 與 `secondary_bot_storage` 僅能由環境變數／Secrets 或專屬隔離通道管理，D1 `settings` 資料表與 `/api/settings` 明確拒絕讀取與寫入這些鍵值；管理員登入改用 `Authorization: Bearer` 標頭與 `HttpOnly` Cookie，移除舊版會外洩憑證的 `?admin_token=` 網址參數。
 6. **同源部署**：前端靜態檔與 Worker API 必須同源提供（同一 Worker 或同源反向代理）；會話 Cookie 為 `HttpOnly; Secure; SameSite=Lax`，且 Worker 阻擋跨來源的 Cookie 寫入請求，`NEXT_PUBLIC_API_BASE` 僅能用於同源路徑前綴，不可指向另一個來源。
 
 ---
@@ -207,7 +212,7 @@ npm run check:bundle             # 驗證 Worker 打包體積 <= 1.5 MiB gzip
 - **啟動方式**：於可執行 `server/`（已安裝 `@evex-dev/linejs`、`qrcode`）的外部主機設定 `SECONDARY_BOT_BRIDGE_TOKEN`（必填，未設定拒絕啟動），選填 `PORT`（預設 8790）、`HOST`（預設 `127.0.0.1`；Render 設 `0.0.0.0`），執行 `npm --prefix server run start:bridge`；正式環境請置於 HTTPS 反向代理後方（Render 已內建 TLS）。
 - **Render 免費部署（正式站）**：
   - 服務：`https://smartreminder-cwaw.onrender.com`（Web Service、Free plan、region oregon、repo `allenbear23/Morrow` branch `main`、Root Directory `server`、Build `npm ci`、Start `node bridge-server.js`、Health Check `/health`）。
-  - 環境變數：`HOST=0.0.0.0`、`TRUST_PROXY=1`、`TZ=Asia/Taipei`、`NODE_VERSION=24.x`、`SECONDARY_BOT_BRIDGE_TOKEN=<與 Worker SECONDARY_BOT_TOKEN 相同>`、`BRIDGE_REMOTE_SETTINGS_URL=https://morrow.allenwesu.workers.dev`、`BRIDGE_REMOTE_SETTINGS_TOKEN=<同上>`。不需要 `SECONDARY_BOT_DB_PATH` 或磁碟。
+  - 環境變數：`HOST=0.0.0.0`、`TRUST_PROXY=1`、`TZ=Asia/Taipei`、`NODE_VERSION=24.21.0`、`SECONDARY_BOT_BRIDGE_TOKEN=<與 Worker SECONDARY_BOT_TOKEN 相同>`、`BRIDGE_REMOTE_SETTINGS_URL=https://morrow.allenwesu.workers.dev`、`BRIDGE_REMOTE_SETTINGS_TOKEN=<同上>`。不需要 `SECONDARY_BOT_DB_PATH` 或磁碟。
   - **憑證持久化（D1 `bridge_settings`）**：Render 免費方案沒有持久磁碟、重啟或重新部署會清空檔案；`server/config.js` 在遠端模式會把 `secondary_bot_token`、`secondary_bot_storage`、`secondary_bot_ratelimit_state`、`secondary_bot_risk_patterns`、`secondary_bot_qr_restricted_until` 透過 Worker 內部 API `GET/PUT /api/internal/bridge-settings/:key` 存到 D1 新表 `bridge_settings`（migration `0005_bridge_settings.sql`），並保留本地 SQLite/JSON 作 fallback。內部 API 僅接受 `Authorization: Bearer <Worker SECONDARY_BOT_TOKEN>`（限流 300 次/分/IP、金鑰白名單、value 上限 64KB、`Cache-Control: no-store`；PUT 回應不回傳 value；`secondary_bot_token` 等密鑰永不寫入 `settings` 表或回傳前端）。遠端 PUT 失敗時該鍵在目前 process 以本地新值為準並標記為 pending，較慢的舊寫入不會清除或覆蓋較新的 pending 值；`secondary_bot_enabled` 與 `secondary_bot_qr_restricted_until` 遠端讀取失敗時 fail-closed；環境變數只設一半會警告並停用遠端模式。遠端寫入失敗（token 清除、storage 清除、冷卻設定）會暫存 pending 並在清除流程重試 flush；若全部重試仍失敗，bridge log 會警告，但 logout 仍回成功，D1 可能保留舊憑證，Render 重啟後可能自動還原；此時需於管理後台再次登出，或手動清除 D1 `bridge_settings` 的 `secondary_bot_token`／`secondary_bot_storage`。遠端設定服務很慢或不可用時，`/logout` 可能超過 Worker 等待逾時，但橋接服務會繼續完成清除。
   - **登入狀態保存與掃碼冷卻**：依 linejs 官方 `docs/docs/auth.md`，所有 `update:authtoken` 事件都會先把新 token 寫回 `base.authToken`（避免下一個請求仍帶已被輪替的舊 token 而被 LINE 回 `V3_TOKEN_CLIENT_LOGGED_OUT`），再依事件順序序列化寫入 D1（`secondary_bot_token`）；重啟後優先以儲存的 `refreshToken`（`tryRefreshToken()` + `loginProcess.ready()`）恢復，失敗才退回 access token。若 LINE 明確回覆 `NOT_AUTHORIZED_DEVICE`／`V3_TOKEN_CLIENT_LOGGED_OUT`，視為工作階段已被撤銷，立即停止重試並自動清除 D1 憑證，要求管理員重新掃碼登入。
   - **掃碼身分驗證受限冷卻**：當 LINE 回覆 `E2EE_GROUP_TOO_MANY_MEMBERS`／「本人確認が一時的にできません」等條碼身分驗證風控時，橋接服務會將冷卻到期時間（epoch ms）持久化到 D1 `secondary_bot_qr_restricted_until`，冷卻期間（15 分鐘起，連續失敗 30／60／120 分鐘上限）即使帶 `?force=1` 也不再呼叫 LINE，改回傳剩餘等待分鐘數；成功登入後自動清除。冷卻到期時間上限 clamp 為 24 小時（異常遠未來值不再造成永久封鎖）；`secondary_bot_qr_restricted_until` 遠端讀取失敗時採用 60 秒安全冷卻（fail-safe）且不永久快取，遠端恢復後重新讀取。
@@ -227,6 +232,7 @@ npm run check:bundle             # 驗證 Worker 打包體積 <= 1.5 MiB gzip
 
 ## 金鑰外洩更換程序
 
-1. **立即輪替高權限密鑰**：透過 `npx wrangler secret put` 重新產生並覆寫 `SESSION_SECRET`（使所有既有登入 Session 立即失效）、`ADMIN_KEY` 與 `LINE_CHANNEL_SECRET`。
-2. **更新第三方服務憑證**：於 LINE Developers Console 重新發行 `LINE_CHANNEL_ACCESS_TOKEN`，於 Google AI Studio 重新發行 `GEMINI_API_KEY`，並於 Cloudflare Turnstile 更新 `CLOUDFLARE_TURNSTILE_SECRET_KEY`，各自執行 `npx wrangler secret put <KEY>`。
-3. **驗證服務**：確認 LINE Webhook 驗簽正常、管理員重新登入成功、Mo AI 助理可正常驗證與解析。
+1. **立即輪替高權限密鑰與橋接權杖**：透過 `npx wrangler secret put` 重新產生並覆寫 `SESSION_SECRET`（使所有既有登入 Session 與點歌 QR 簽章立即失效）、`ADMIN_KEY`、`LINE_CHANNEL_SECRET` 與 `SECONDARY_BOT_TOKEN`（若使用副帳號橋接，需同步更新 Render／橋接端的 `SECONDARY_BOT_BRIDGE_TOKEN` 與 `BRIDGE_REMOTE_SETTINGS_TOKEN`）。
+2. **撤銷教室講台通行碼**：若懷疑教室講台通行碼外洩，請於 `/slides/admin/` 撤銷所有作用中的 `classroom_access_keys`（或於 D1 標記 `revoked_at`），使舊通行碼立即無法存取講台與點歌播放控制。
+3. **更新第三方服務憑證**：於 LINE Developers Console 重新發行 `LINE_CHANNEL_ACCESS_TOKEN`，於 Google AI Studio 重新發行 `GEMINI_API_KEY`，於 Google Cloud Console 重新發行 `YT_API_KEY`（若有使用），並於 Cloudflare Turnstile 更新 `CLOUDFLARE_TURNSTILE_SECRET_KEY`，各自執行 `npx wrangler secret put <KEY>`。
+4. **驗證服務**：確認 LINE Webhook 驗簽正常、管理員重新登入成功、Mo AI 助理可正常驗證與解析、點歌搜尋與副帳號橋接（若有啟用）皆正常運作。

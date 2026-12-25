@@ -14,10 +14,9 @@ import { useConfirm } from '../../components/Confirm';
 import { InlineError } from '../../components/Controls';
 import { Facts, Group } from '../../components/Group';
 import { Icon } from '../../components/Icon';
-import { StatusLine } from '../../components/Overlays';
 import { Scene } from '../../components/Scene';
 import { Sheet } from '../../components/Sheet';
-import { BlankKey, GroupSkeleton, useLikelySignedIn, useRowMemory } from '../../components/Skeleton';
+import { BlankKey, BlankSay, GroupSkeleton, useLikelySignedIn, useRowMemory } from '../../components/Skeleton';
 import { HandedIn, nameOf, type HandedInItem } from '../../components/slides/HandedIn';
 import { api, apiUpload, preload } from '../../lib/api';
 import {
@@ -87,10 +86,13 @@ export default function SlidesPage() {
   const close = () => setPanel(null);
   const sendFile = (file: File | null) => setPanel({ show: 'send', kind: 'file', file, report: null });
 
-  let say = '要交什麼？';
-  if (!app.sessionReady) say = '';
-  else if (!app.user) say = '你是誰？';
-  else if (missing > 0) say = `還有 ${missing} 份要交`;
+  const say = !app.sessionReady
+    ? <BlankSay />
+    : !app.user
+      ? '你是誰？'
+      : missing > 0
+        ? `還有 ${missing} 份要交`
+        : '要交什麼？';
 
   return (
     <main className="page">
@@ -119,7 +121,6 @@ export default function SlidesPage() {
           if (app.user) sendFile(e.dataTransfer.files[0] ?? null);
         }}
       >
-        <StatusLine />
         {!app.sessionReady ? (
           <>
             {likelySignedIn && (

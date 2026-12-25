@@ -101,16 +101,16 @@ interface RawStorageStatsRow {
   chunk_count: number | null;
 }
 
+const CHUNKS_PER_WRITE_BATCH = 4;
+
 export function uint8ArrayToBase64(bytes: Uint8Array): string {
-  const SLICE = 0x8000;
+  // 16 KiB slices keep String.fromCharCode.apply well below V8's argument limit
+  // while avoiding millions of per-byte string concatenations on multi-MB slides.
+  const SLICE = 0x4000;
   const parts: string[] = [];
   for (let i = 0; i < bytes.length; i += SLICE) {
     const sub = bytes.subarray(i, Math.min(i + SLICE, bytes.length));
-    let chunk = '';
-    for (let j = 0; j < sub.length; j += 1) {
-      chunk += String.fromCharCode(sub[j]!);
-    }
-    parts.push(chunk);
+    parts.push(String.fromCharCode.apply(null, sub as unknown as number[]));
   }
   return btoa(parts.join(''));
 }
@@ -269,7 +269,7 @@ export async function listPresentations(
   env: WorkerEnv,
   viewerUserId: string
 ): Promise<PresentationSession[]> {
-  const [presRes, aggRes, mineRes] = await Promise.all([
+  const stmts: D1PreparedStatement[] = [
     env.DB.prepare(
       `SELECT * FROM presentations
        ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END ASC,
@@ -277,7 +277,7 @@ export async function listPresentations(
                 presentation_date ASC,
                 created_at DESC,
                 id DESC`
-    ).all<RawPresentationRow>(),
+    ),
     env.DB.prepare(
       `SELECT presentation_id,
               COUNT(*) AS submission_count,
@@ -285,24 +285,26 @@ export async function listPresentations(
               COALESCE(SUM(CASE WHEN submission_type = 'file' AND file_cleared = 0 AND chunk_count > 0 THEN file_size ELSE 0 END), 0) AS total_file_bytes
        FROM presentation_submissions
        GROUP BY presentation_id`
-    ).all<RawAggregateRow>(),
-    env.DB.prepare(
-      `SELECT * FROM presentation_submissions WHERE user_id = ?`
-    )
-      .bind(viewerUserId)
-      .all<RawSubmissionRow>(),
-  ]);
+    ),
+  ];
+  if (viewerUserId) {
+    stmts.push(
+      env.DB.prepare(`SELECT * FROM presentation_submissions WHERE user_id = ?`).bind(viewerUserId)
+    );
+  }
+
+  const [presRes, aggRes, mineRes] = await env.DB.batch<unknown>(stmts);
 
   const aggMap = new Map<number, RawAggregateRow>();
-  for (const row of aggRes.results ?? []) {
+  for (const row of (aggRes?.results ?? []) as RawAggregateRow[]) {
     aggMap.set(Number(row.presentation_id), row);
   }
   const mineMap = new Map<number, PresentationSubmission>();
-  for (const row of mineRes.results ?? []) {
+  for (const row of (mineRes?.results ?? []) as RawSubmissionRow[]) {
     mineMap.set(Number(row.presentation_id), mapSubmissionRow(row));
   }
 
-  return (presRes.results ?? []).map((p) =>
+  return ((presRes?.results ?? []) as RawPresentationRow[]).map((p) =>
     mapPresentationRow(p, aggMap.get(Number(p.id)), mineMap.get(Number(p.id)) ?? null)
   );
 }
@@ -312,34 +314,35 @@ export async function getPresentationById(
   id: number,
   viewerUserId?: string
 ): Promise<PresentationSession | null> {
-  const row = await env.DB.prepare('SELECT * FROM presentations WHERE id = ?')
-    .bind(id)
-    .first<RawPresentationRow>();
-  if (!row) return null;
-
-  const agg = await env.DB.prepare(
-    `SELECT presentation_id,
-            COUNT(*) AS submission_count,
-            COALESCE(SUM(CASE WHEN presented = 1 THEN 1 ELSE 0 END), 0) AS presented_count,
-            COALESCE(SUM(CASE WHEN submission_type = 'file' AND file_cleared = 0 AND chunk_count > 0 THEN file_size ELSE 0 END), 0) AS total_file_bytes
-     FROM presentation_submissions
-     WHERE presentation_id = ?
-     GROUP BY presentation_id`
-  )
-    .bind(id)
-    .first<RawAggregateRow>();
-
-  let mySubmission: PresentationSubmission | null = null;
+  const stmts: D1PreparedStatement[] = [
+    env.DB.prepare('SELECT * FROM presentations WHERE id = ?').bind(id),
+    env.DB.prepare(
+      `SELECT presentation_id,
+              COUNT(*) AS submission_count,
+              COALESCE(SUM(CASE WHEN presented = 1 THEN 1 ELSE 0 END), 0) AS presented_count,
+              COALESCE(SUM(CASE WHEN submission_type = 'file' AND file_cleared = 0 AND chunk_count > 0 THEN file_size ELSE 0 END), 0) AS total_file_bytes
+       FROM presentation_submissions
+       WHERE presentation_id = ?
+       GROUP BY presentation_id`
+    ).bind(id),
+  ];
   if (viewerUserId) {
-    const mine = await env.DB.prepare(
-      'SELECT * FROM presentation_submissions WHERE presentation_id = ? AND user_id = ?'
-    )
-      .bind(id, viewerUserId)
-      .first<RawSubmissionRow>();
-    if (mine) mySubmission = mapSubmissionRow(mine);
+    stmts.push(
+      env.DB.prepare(
+        'SELECT * FROM presentation_submissions WHERE presentation_id = ? AND user_id = ?'
+      ).bind(id, viewerUserId)
+    );
   }
 
-  return mapPresentationRow(row, agg ?? undefined, mySubmission);
+  const [presRes, aggRes, mineRes] = await env.DB.batch<unknown>(stmts);
+  const row = (presRes?.results?.[0] ?? null) as RawPresentationRow | null;
+  if (!row) return null;
+
+  const agg = (aggRes?.results?.[0] ?? undefined) as RawAggregateRow | undefined;
+  const mineRow = (mineRes?.results?.[0] ?? null) as RawSubmissionRow | null;
+  const mySubmission = mineRow ? mapSubmissionRow(mineRow) : null;
+
+  return mapPresentationRow(row, agg, mySubmission);
 }
 
 export async function createPresentation(
@@ -485,17 +488,30 @@ export async function listPresentationSubmissions(
   return (res.results ?? []).map(mapSubmissionRow);
 }
 
-export async function getSubmissionById(
+export async function getSubmissionWithChunkCount(
   env: WorkerEnv,
   presentationId: number,
   submissionId: number
-): Promise<PresentationSubmission | null> {
+): Promise<{ submission: PresentationSubmission; chunkCount: number } | null> {
   const row = await env.DB.prepare(
     'SELECT * FROM presentation_submissions WHERE id = ? AND presentation_id = ?'
   )
     .bind(submissionId, presentationId)
     .first<RawSubmissionRow>();
-  return row ? mapSubmissionRow(row) : null;
+  if (!row) return null;
+  return {
+    submission: mapSubmissionRow(row),
+    chunkCount: Number(row.chunk_count ?? 0),
+  };
+}
+
+export async function getSubmissionById(
+  env: WorkerEnv,
+  presentationId: number,
+  submissionId: number
+): Promise<PresentationSubmission | null> {
+  const found = await getSubmissionWithChunkCount(env, presentationId, submissionId);
+  return found ? found.submission : null;
 }
 
 export async function getSubmissionByUser(
@@ -525,17 +541,90 @@ export interface UpsertSubmissionParams {
   fileName: string;
   fileMime: string;
   fileBytes?: Uint8Array | null;
+  /** Optional known submission id from an earlier lookup to skip a redundant SELECT. */
+  existingSubmissionId?: number | null;
+}
+
+async function writeSubmissionChunksBatched(
+  env: WorkerEnv,
+  submissionId: number,
+  chunks: readonly string[]
+): Promise<void> {
+  for (let i = 0; i < chunks.length; i += CHUNKS_PER_WRITE_BATCH) {
+    const batch = chunks.slice(i, i + CHUNKS_PER_WRITE_BATCH).map((data, offset) =>
+      env.DB.prepare(
+        'INSERT INTO presentation_file_chunks (submission_id, chunk_index, data) VALUES (?, ?, ?)'
+      ).bind(submissionId, i + offset, data)
+    );
+    await env.DB.batch(batch);
+  }
+}
+
+async function updateExistingSubmissionWithChunks(
+  env: WorkerEnv,
+  submissionId: number,
+  params: UpsertSubmissionParams,
+  fileSize: number,
+  chunks: readonly string[]
+): Promise<void> {
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM presentation_file_chunks WHERE submission_id = ?').bind(
+      submissionId
+    ),
+    env.DB.prepare(
+      `UPDATE presentation_submissions
+       SET display_name = ?,
+           seat_number = ?,
+           group_label = ?,
+           members_text = ?,
+           title = ?,
+           note = ?,
+           submission_type = ?,
+           link_url = ?,
+           file_name = ?,
+           file_mime = ?,
+           file_size = ?,
+           chunk_count = ?,
+           file_cleared = 0,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`
+    ).bind(
+      params.displayName,
+      params.seatNumber,
+      params.groupLabel,
+      params.membersText,
+      params.title,
+      params.note,
+      params.submissionType,
+      params.submissionType === 'link' ? params.linkUrl : '',
+      params.submissionType === 'file' ? params.fileName : '',
+      params.submissionType === 'file' ? params.fileMime : '',
+      fileSize,
+      chunks.length,
+      submissionId
+    ),
+  ]);
+
+  if (chunks.length > 0) {
+    await writeSubmissionChunksBatched(env, submissionId, chunks);
+  }
 }
 
 export async function upsertPresentationSubmission(
   env: WorkerEnv,
   params: UpsertSubmissionParams
 ): Promise<PresentationSubmission> {
-  const existing = await env.DB.prepare(
-    'SELECT * FROM presentation_submissions WHERE presentation_id = ? AND user_id = ?'
-  )
-    .bind(params.presentationId, params.userId)
-    .first<RawSubmissionRow>();
+  let existingId: number | null;
+  if (params.existingSubmissionId !== undefined) {
+    existingId = params.existingSubmissionId;
+  } else {
+    const existing = await env.DB.prepare(
+      'SELECT * FROM presentation_submissions WHERE presentation_id = ? AND user_id = ?'
+    )
+      .bind(params.presentationId, params.userId)
+      .first<RawSubmissionRow>();
+    existingId = existing ? Number(existing.id) : null;
+  }
 
   const chunks: string[] = [];
   let fileSize = 0;
@@ -551,101 +640,64 @@ export async function upsertPresentationSubmission(
   }
 
   let submissionId: number;
-  if (existing) {
-    submissionId = Number(existing.id);
-    const statements: D1PreparedStatement[] = [
-      env.DB.prepare('DELETE FROM presentation_file_chunks WHERE submission_id = ?').bind(
-        submissionId
-      ),
-      env.DB.prepare(
-        `UPDATE presentation_submissions
-         SET display_name = ?,
-             seat_number = ?,
-             group_label = ?,
-             members_text = ?,
-             title = ?,
-             note = ?,
-             submission_type = ?,
-             link_url = ?,
-             file_name = ?,
-             file_mime = ?,
-             file_size = ?,
-             chunk_count = ?,
-             file_cleared = 0,
-             updated_at = CURRENT_TIMESTAMP
-         WHERE id = ?`
-      ).bind(
-        params.displayName,
-        params.seatNumber,
-        params.groupLabel,
-        params.membersText,
-        params.title,
-        params.note,
-        params.submissionType,
-        params.submissionType === 'link' ? params.linkUrl : '',
-        params.submissionType === 'file' ? params.fileName : '',
-        params.submissionType === 'file' ? params.fileMime : '',
-        fileSize,
-        chunks.length,
-        submissionId
-      ),
-    ];
-
-    for (let i = 0; i < chunks.length; i += 1) {
-      statements.push(
-        env.DB.prepare(
-          'INSERT INTO presentation_file_chunks (submission_id, chunk_index, data) VALUES (?, ?, ?)'
-        ).bind(submissionId, i, chunks[i]!)
-      );
-    }
-
-    await env.DB.batch(statements);
+  if (existingId !== null) {
+    submissionId = existingId;
+    await updateExistingSubmissionWithChunks(env, submissionId, params, fileSize, chunks);
   } else {
-    const insertRes = await env.DB.prepare(
-      `INSERT INTO presentation_submissions
-         (presentation_id, user_id, display_name, seat_number, group_label, members_text, title, note,
-          submission_type, link_url, file_name, file_mime, file_size, chunk_count, file_cleared,
-          presented, presented_order, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
-    )
-      .bind(
-        params.presentationId,
-        params.userId,
-        params.displayName,
-        params.seatNumber,
-        params.groupLabel,
-        params.membersText,
-        params.title,
-        params.note,
-        params.submissionType,
-        params.submissionType === 'link' ? params.linkUrl : '',
-        params.submissionType === 'file' ? params.fileName : '',
-        params.submissionType === 'file' ? params.fileMime : '',
-        fileSize,
-        chunks.length
+    try {
+      const insertRes = await env.DB.prepare(
+        `INSERT INTO presentation_submissions
+           (presentation_id, user_id, display_name, seat_number, group_label, members_text, title, note,
+            submission_type, link_url, file_name, file_mime, file_size, chunk_count, file_cleared,
+            presented, presented_order, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
       )
-      .run();
+        .bind(
+          params.presentationId,
+          params.userId,
+          params.displayName,
+          params.seatNumber,
+          params.groupLabel,
+          params.membersText,
+          params.title,
+          params.note,
+          params.submissionType,
+          params.submissionType === 'link' ? params.linkUrl : '',
+          params.submissionType === 'file' ? params.fileName : '',
+          params.submissionType === 'file' ? params.fileMime : '',
+          fileSize,
+          chunks.length
+        )
+        .run();
 
-    submissionId = Number(insertRes.meta?.last_row_id ?? 0);
+      submissionId = Number(insertRes.meta?.last_row_id ?? 0);
 
-    if (chunks.length > 0) {
-      try {
-        const chunkStmts = chunks.map((data, i) =>
-          env.DB.prepare(
-            'INSERT INTO presentation_file_chunks (submission_id, chunk_index, data) VALUES (?, ?, ?)'
-          ).bind(submissionId, i, data)
-        );
-        await env.DB.batch(chunkStmts);
-      } catch (err) {
-        // Roll back the metadata row if chunk persistence failed.
-        await env.DB.batch([
-          env.DB.prepare('DELETE FROM presentation_file_chunks WHERE submission_id = ?').bind(
-            submissionId
-          ),
-          env.DB.prepare('DELETE FROM presentation_submissions WHERE id = ?').bind(submissionId),
-        ]).catch(() => undefined);
-        throw err;
+      if (chunks.length > 0) {
+        try {
+          await writeSubmissionChunksBatched(env, submissionId, chunks);
+        } catch (err) {
+          // Roll back the metadata row if chunk persistence failed.
+          await env.DB.batch([
+            env.DB.prepare('DELETE FROM presentation_file_chunks WHERE submission_id = ?').bind(
+              submissionId
+            ),
+            env.DB.prepare('DELETE FROM presentation_submissions WHERE id = ?').bind(submissionId),
+          ]).catch(() => undefined);
+          throw err;
+        }
       }
+    } catch (err) {
+      // Concurrent double-submit can hit UNIQUE(presentation_id, user_id); recover via update.
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!/unique/i.test(msg)) throw err;
+      const raced = await env.DB.prepare(
+        'SELECT * FROM presentation_submissions WHERE presentation_id = ? AND user_id = ?'
+      )
+        .bind(params.presentationId, params.userId)
+        .first<RawSubmissionRow>();
+      if (!raced) throw err;
+      submissionId = Number(raced.id);
+      await updateExistingSubmissionWithChunks(env, submissionId, params, fileSize, chunks);
     }
   }
 
@@ -777,14 +829,26 @@ export async function listQuickSlides(
   return (res.results ?? []).map(mapQuickSlideRow);
 }
 
+export async function getQuickSlideWithChunkCount(
+  env: WorkerEnv,
+  slideId: number
+): Promise<{ slide: QuickSlide; chunkCount: number } | null> {
+  const row = await env.DB.prepare('SELECT * FROM quick_slides WHERE id = ?')
+    .bind(slideId)
+    .first<RawQuickSlideRow>();
+  if (!row) return null;
+  return {
+    slide: mapQuickSlideRow(row),
+    chunkCount: Number(row.chunk_count ?? 0),
+  };
+}
+
 export async function getQuickSlideById(
   env: WorkerEnv,
   slideId: number
 ): Promise<QuickSlide | null> {
-  const row = await env.DB.prepare('SELECT * FROM quick_slides WHERE id = ?')
-    .bind(slideId)
-    .first<RawQuickSlideRow>();
-  return row ? mapQuickSlideRow(row) : null;
+  const found = await getQuickSlideWithChunkCount(env, slideId);
+  return found ? found.slide : null;
 }
 
 export interface CreateQuickSlideParams {
@@ -843,12 +907,14 @@ export async function createQuickSlide(
   const slideId = Number(insertRes.meta?.last_row_id ?? 0);
   if (chunks.length > 0) {
     try {
-      const chunkStmts = chunks.map((data, i) =>
-        env.DB.prepare(
-          'INSERT INTO quick_slide_chunks (slide_id, chunk_index, data) VALUES (?, ?, ?)'
-        ).bind(slideId, i, data)
-      );
-      await env.DB.batch(chunkStmts);
+      for (let i = 0; i < chunks.length; i += CHUNKS_PER_WRITE_BATCH) {
+        const batch = chunks.slice(i, i + CHUNKS_PER_WRITE_BATCH).map((data, offset) =>
+          env.DB.prepare(
+            'INSERT INTO quick_slide_chunks (slide_id, chunk_index, data) VALUES (?, ?, ?)'
+          ).bind(slideId, i + offset, data)
+        );
+        await env.DB.batch(batch);
+      }
     } catch (err) {
       await env.DB.batch([
         env.DB.prepare('DELETE FROM quick_slide_chunks WHERE slide_id = ?').bind(slideId),

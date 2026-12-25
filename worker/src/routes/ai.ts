@@ -6,7 +6,7 @@ import {
   ConfirmPendingTaskResponseSchema,
   GetPendingTaskResponseSchema,
 } from '../../../shared/contracts.ts';
-import { deletePendingTask, getPendingTask, recordUser } from '../db/repositories.ts';
+import { deletePendingTask, getPendingTask } from '../db/repositories.ts';
 import {
   createRateLimiter,
   getClientIp,
@@ -169,6 +169,15 @@ export function createAiRoutes(): Hono<AppEnv> {
       );
     }
 
+    // Atomically claim the pending task before appending to prevent duplicate commits on concurrent clicks.
+    const claimed = await deletePendingTask(c.env, parsed.data.taskId);
+    if (!claimed) {
+      return c.json(
+        { success: false, error: '此事項已過期或已由其他成員處理完畢', code: 'NOT_FOUND' },
+        404
+      );
+    }
+
     const tasksToCommit =
       parsed.data.selectedTasks && parsed.data.selectedTasks.length > 0
         ? parsed.data.selectedTasks
@@ -180,13 +189,7 @@ export function createAiRoutes(): Hono<AppEnv> {
     const finalUid = sessionUser.userId;
     const finalSeat = sessionUser.seatNumber;
 
-    await recordUser(c.env, {
-      userId: finalUid,
-      displayName: finalName,
-      pictureUrl: finalPic,
-      seatNumber: finalSeat,
-    });
-
+    // appendTasksToTodos already records the user and contributions.
     const count = await appendTasksToTodos(c.env, tasksToCommit, {
       userId: finalUid,
       name: finalName,
@@ -195,7 +198,6 @@ export function createAiRoutes(): Hono<AppEnv> {
       seatNumber: finalSeat,
     });
     await invalidateTodosCache();
-    await deletePendingTask(c.env, parsed.data.taskId);
 
     return c.json(
       ConfirmPendingTaskResponseSchema.parse({

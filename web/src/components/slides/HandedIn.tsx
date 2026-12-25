@@ -23,7 +23,7 @@ export function HandedIn({ item, preview, download, children }: { item: HandedIn
         {!isLink && <span>{item.fileCleared ? '檔案已清掉' : formatBytes(item.fileSize)}</span>}
       </p>
       {item.note && <p>{item.note}</p>}
-      <div className="key-pair">
+      <div className="handed-keys">
         {isLink && (
           <a className="key is-main" href={item.linkUrl} target="_blank" rel="noopener noreferrer">
             {'打開'}

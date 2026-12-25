@@ -8,9 +8,17 @@ const TICK_MS = 60_000;
 export function useNow() {
   const [now, setNow] = useState<Date | null>(null);
   useEffect(() => {
-    setNow(new Date());
-    const id = window.setInterval(() => setNow(new Date()), TICK_MS);
-    return () => window.clearInterval(id);
+    const tick = () => setNow(new Date());
+    tick();
+    const id = window.setInterval(tick, TICK_MS);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') tick();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, []);
   return now;
 }

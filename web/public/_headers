@@ -25,14 +25,6 @@
   Cache-Control: public, max-age=604800
 /mo/Mo-Avatar.svg
   Cache-Control: public, max-age=604800
-/mo/Mo-Dark.svg
-  Cache-Control: public, max-age=604800
-/mo/Mo-Light.svg
-  Cache-Control: public, max-age=604800
-/mo/Mo-Small-Dark.svg
-  Cache-Control: public, max-age=604800
-/mo/Mo-Small-Light.svg
-  Cache-Control: public, max-age=604800
 /mo/Mo-Tab.svg
   Cache-Control: public, max-age=604800
 /mo/app-180.png

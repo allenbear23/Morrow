@@ -1,11 +1,11 @@
 // Morrow service worker.
-// - /_next/static/*: content-hashed build output, cache first (immutable per build).
-// - /fonts/* and /mo/* images: stale-while-revalidate, refreshed in the background.
+// - /_next/static/* and /fonts/*: immutable assets, cache first.
+// - /mo/* images: stale-while-revalidate, refreshed in the background.
 // - HTML navigations, Next.js RSC payloads (.txt / ?_rsc) and other same-origin GETs:
 //   network first with cache fallback, so new releases show promptly and offline still works.
 // - /api/*, non-GET, Range and cross-origin requests are never intercepted or cached.
 // Bump CACHE when caching behavior changes; activate deletes every older cache.
-const CACHE = 'morrow-v3';
+const CACHE = 'morrow-v4';
 
 const IMAGE_PATH = /\.(?:png|svg|ico|webp|jpe?g|gif)$/i;
 
@@ -96,9 +96,9 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/') || url.pathname === '/sw.js') return;
 
   const path = url.pathname;
-  if (path.startsWith('/_next/static/')) {
+  if (path.startsWith('/_next/static/') || path.startsWith('/fonts/')) {
     event.respondWith(cacheFirst(event, request));
-  } else if (path.startsWith('/fonts/') || (path.startsWith('/mo/') && IMAGE_PATH.test(path))) {
+  } else if (path.startsWith('/mo/') && IMAGE_PATH.test(path)) {
     event.respondWith(staleWhileRevalidate(event, request));
   } else {
     // HTML navigations (/ and /mo/ included), RSC payloads (.txt, ?_rsc), manifest.json, etc.

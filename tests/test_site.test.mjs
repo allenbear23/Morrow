@@ -47,7 +47,7 @@ describe('test site sign-in', () => {
   it('signs a student in through the normal session check', async () => {
     const response = await signIn(local, { account: 'student' });
     assert.equal(response.status, 303);
-    assert.equal(response.headers.get('location'), '/?intro=0');
+    assert.equal(response.headers.get('location'), '/');
     const { status, body } = await sessionOf(local, response);
     assert.equal(status, 200);
     assert.equal(body.user.seatNumber, 10);

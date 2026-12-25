@@ -173,9 +173,9 @@ export const ClaimAdminRequestSchema = z.object({
 });
 export type ClaimAdminRequest = z.infer<typeof ClaimAdminRequestSchema>;
 
+// Display names come from LINE OAuth or admin updates; members only update their own seat number here.
 export const UserProfileUpdateRequestSchema = z.object({
   seatNumber: z.number().int().min(1).max(99).nullable(),
-  displayName: z.string().trim().min(1).max(30).optional(),
 });
 export type UserProfileUpdateRequest = z.infer<typeof UserProfileUpdateRequestSchema>;
 
@@ -268,6 +268,7 @@ export type GetTodosResponse = z.infer<typeof GetTodosResponseSchema>;
 
 export const SaveTodosRequestSchema = z.object({
   todos: TodoStoreSchema,
+  baseUpdatedAt: z.string().max(64).optional(),
 });
 export type SaveTodosRequest = z.infer<typeof SaveTodosRequestSchema>;
 
@@ -1354,6 +1355,8 @@ export const MusicStateResponseSchema = z.object({
     settings: MusicSettingsSchema,
     queue: z.array(MusicQueueItemSchema).optional(),
     canControl: z.boolean().optional(),
+    isAdmin: z.boolean().optional(),
+    searchConfigured: z.boolean().optional(),
   }),
 });
 export type MusicStateResponse = z.infer<typeof MusicStateResponseSchema>;

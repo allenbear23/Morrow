@@ -345,7 +345,7 @@ describe('worker security & access control', () => {
     assert.doesNotMatch(csp, /script-src[^;]*'unsafe-inline'/);
     assert.match(
       csp,
-      /img-src 'self' data: blob: https:\/\/static\.line-scdn\.net https:\/\/profile\.line-scdn\.net(?:;|$)/
+      /img-src 'self' data: blob: https:\/\/static\.line-scdn\.net https:\/\/profile\.line-scdn\.net https:\/\/i\.ytimg\.com https:\/\/yt3\.ggpht\.com(?:;|$)/
     );
   });
 

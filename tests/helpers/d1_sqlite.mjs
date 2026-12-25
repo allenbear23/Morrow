@@ -9,22 +9,29 @@ export function createSqliteD1() {
   for (const file of readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql')).sort()) {
     sqlite.exec(readFileSync(new URL(file, MIGRATIONS), 'utf8'));
   }
-  const prepare = (sql, args = []) => ({
-    bind: (...values) => prepare(sql, values),
-    first: async () => sqlite.prepare(sql).get(...args) ?? null,
-    all: async () => ({ success: true, results: sqlite.prepare(sql).all(...args) }),
-    run: async () => {
-      const { changes, lastInsertRowid } = sqlite.prepare(sql).run(...args);
-      return { success: true, meta: { changes, last_row_id: Number(lastInsertRowid) } };
-    },
-  });
+  const prepare = (sql, args = []) => {
+    const execForBatch = () => {
+      const stmt = sqlite.prepare(sql);
+      if (stmt.columns().length > 0) {
+        return { success: true, results: stmt.all(...args), meta: {} };
+      }
+      const { changes, lastInsertRowid } = stmt.run(...args);
+      return { success: true, results: [], meta: { changes: Number(changes), last_row_id: Number(lastInsertRowid) } };
+    };
+    return {
+      bind: (...values) => prepare(sql, values),
+      first: async () => sqlite.prepare(sql).get(...args) ?? null,
+      all: async () => ({ success: true, results: sqlite.prepare(sql).all(...args) }),
+      run: async () => {
+        const { changes, lastInsertRowid } = sqlite.prepare(sql).run(...args);
+        return { success: true, meta: { changes: Number(changes), last_row_id: Number(lastInsertRowid) } };
+      },
+      _batchRun: execForBatch,
+    };
+  };
   return {
     sqlite,
     prepare: (sql) => prepare(sql),
-    batch: async (statements) => {
-      const results = [];
-      for (const statement of statements) results.push(await statement.run());
-      return results;
-    },
+    batch: async (statements) => statements.map((statement) => statement._batchRun()),
   };
 }

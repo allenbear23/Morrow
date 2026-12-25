@@ -12,7 +12,7 @@ import { WeekGrid, WeekSkeleton } from './WeekGrid';
 import { clampWeek, fullKey, getTaipeiNowParts } from '../lib/dates';
 import { categoryOf, type ItemStore } from '../lib/items';
 import { ALL_PERIODS, DAYS, TOTAL_WEEKS, examOn, nextExamCountdown, type Day, type ExamPeriod, type Period } from '../lib/school';
-import { useApp } from '../lib/store';
+import { useApp, useOverlays } from '../lib/store';
 import { useDuties } from '../lib/useDuties';
 import { useNow } from '../lib/useNow';
 
@@ -173,8 +173,8 @@ export function TimetableView() {
         )}
       </div>
 
-      {app.user && !app.user.seatNumber && !app.isAdmin && !app.sheet && app.online && askSeat && !seatSkipped && (
-        <SeatSheet
+      {app.user && !app.user.seatNumber && !app.isAdmin && app.online && askSeat && !seatSkipped && (
+        <SeatPrompt
           user={app.user}
           onClose={() => {
             seatSkipped = true;
@@ -209,4 +209,10 @@ export function TimetableView() {
       )}
     </main>
   );
+}
+
+function SeatPrompt({ user, onClose }: { user: NonNullable<ReturnType<typeof useApp>['user']>; onClose: () => void }) {
+  const { sheet } = useOverlays();
+  if (sheet) return null;
+  return <SeatSheet user={user} onClose={onClose} />;
 }

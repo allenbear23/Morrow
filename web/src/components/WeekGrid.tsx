@@ -7,6 +7,7 @@ import { flow, useRemembered } from './Skeleton';
 import { momentOf, type Moment } from '@shared/scene';
 import { CATEGORY_LABEL, categoryOf, cleanText, parseStore, sortByImportance, type ItemStore } from '../lib/items';
 import { prefersReducedMotion } from '../lib/motion';
+import { swipeWeekDelta } from '../lib/swipe';
 import {
   DAY_SHORT,
   DAYS,
@@ -193,13 +194,23 @@ function WeekPage({ week, moment, items, active, waiting = false, onOpen }: Week
 
 const nothing = () => undefined;
 
-/** The timetable before it is known: every line and column already stands where it will stay. */
+let cachedRawItems: string | null = null;
+let cachedParsedItems: ItemStore = {};
+
+function readCachedItems(raw: string | null): ItemStore {
+  if (raw === cachedRawItems) return cachedParsedItems;
+  cachedRawItems = raw;
+  cachedParsedItems = parseStore(raw);
+  return cachedParsedItems;
+}
+
 /**
  * The table before the lessons are known. The day it is about and the holidays come from the date. What was kept
  * from last time only says whether a holiday has something on it, and so stands as lessons; none of it is shown.
  */
 export function WeekSkeleton({ week, moment }: { week: number | null; moment: Moment | null }) {
-  const items = parseStore(useRemembered(() => readLocal(KEYS.items), null));
+  const raw = useRemembered(() => readLocal(KEYS.items), null);
+  const items = readCachedItems(raw);
   return (
     <div className="week" aria-hidden="true" inert>
       <div className="week-track is-still">
@@ -223,6 +234,7 @@ export function WeekGrid({ week, now, items, enterDirection = 0, motionToken = 0
   const springGenRef = useRef(0);
   const pointerIdRef = useRef<number | null>(null);
   const dragRef = useRef<DragState | null>(null);
+  const reducedSwipeRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const suppressClick = useRef(false);
   const suppressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTokenRef = useRef(motionToken);
@@ -453,7 +465,10 @@ export function WeekGrid({ week, now, items, enterDirection = 0, motionToken = 0
     // A new gesture starts: the previous swipe's suppressed-click window ends,
     // so a legitimate tap right after a swipe is never swallowed.
     clearClickSuppression();
-    if (prefersReducedMotion()) return;
+    if (prefersReducedMotion()) {
+      reducedSwipeRef.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
+      return;
+    }
     if (widthRef.current <= 0) return;
 
     // Interrupt any spring from its live presentation value and velocity.
@@ -516,6 +531,17 @@ export function WeekGrid({ week, now, items, enterDirection = 0, motionToken = 0
   };
 
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const reduced = reducedSwipeRef.current;
+    if (reduced && reduced.pointerId === e.pointerId) {
+      reducedSwipeRef.current = null;
+      const delta = swipeWeekDelta(e.clientX - reduced.x, e.clientY - reduced.y);
+      if (delta !== null && onSwipeRef.current) {
+        armClickSuppression();
+        onSwipeRef.current(delta);
+      }
+      return;
+    }
+
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     releasePointer(drag, e.pointerId);
@@ -560,6 +586,9 @@ export function WeekGrid({ week, now, items, enterDirection = 0, motionToken = 0
   };
 
   const onPointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (reducedSwipeRef.current?.pointerId === e.pointerId) {
+      reducedSwipeRef.current = null;
+    }
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     releasePointer(drag, e.pointerId);
@@ -587,6 +616,9 @@ export function WeekGrid({ week, now, items, enterDirection = 0, motionToken = 0
   };
 
   const onPointerLeave = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (reducedSwipeRef.current?.pointerId === e.pointerId) {
+      reducedSwipeRef.current = null;
+    }
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== e.pointerId || drag.captured) return;
     // Mouse pointers that leave before a capture can miss pointerup.

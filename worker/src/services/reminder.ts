@@ -90,7 +90,19 @@ export async function buildScheduleDataForTargetDate(
   const countdown = nextExamCountdown(targetDateKey);
   const title = displayDateTitle(targetDateKey);
 
-  const todosAll = await getAllTodos(env);
+  const [todosAll, settingsWithWeather, duties] = await Promise.all([
+    getAllTodos(env),
+    getSettings(env).then(async (settings) => {
+      const weatherEnabled = (settings.weather_enabled ?? '1') !== '0';
+      const weatherLocation = settings.weather_location || '臺北市';
+      const weather = weatherEnabled
+        ? await getWeatherForecast(targetDateKey, weatherLocation)
+        : null;
+      return { settings, weather };
+    }),
+    getScheduledDutiesForDate(env, targetDateKey).catch(() => []),
+  ]);
+  const { settings, weather } = settingsWithWeather;
   const classes: ScheduleCardClassInput[] = [];
 
   if (!weekend && !holiday && schoolDay !== null) {
@@ -112,14 +124,6 @@ export async function buildScheduleDataForTargetDate(
     }
   }
 
-  const settings = await getSettings(env);
-  const weatherEnabled = (settings.weather_enabled ?? '1') !== '0';
-  const weatherLocation = settings.weather_location || '臺北市';
-  const weather = weatherEnabled
-    ? await getWeatherForecast(targetDateKey, weatherLocation)
-    : null;
-
-  const duties = await getScheduledDutiesForDate(env, targetDateKey).catch(() => []);
   const siteUrl = settings.site_url || readEnvString(env, 'SITE_URL') || 'https://morrow.example.com';
 
   const examCountdown =

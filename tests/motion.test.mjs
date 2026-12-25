@@ -559,7 +559,8 @@ describe('component motion wiring (source regression)', () => {
       weekGridSource.indexOf('const onPointerDown'),
       weekGridSource.indexOf('const onPointerMove')
     );
-    assert.match(down, /if \(prefersReducedMotion\(\)\) return;/);
+    assert.match(down, /if \(prefersReducedMotion\(\)\)\s*\{[\s\S]*?return;/);
+    assert.match(weekGridSource, /swipeWeekDelta\(/);
 
     const effect = weekGridSource.slice(
       weekGridSource.indexOf('// Recenter after a committed swipe'),

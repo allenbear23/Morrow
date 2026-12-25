@@ -187,7 +187,7 @@ describe('add, delete and Mo paste wiring', () => {
   });
 
   it('celebrates delete with revoked points only for the item author, keeping the undo toast', () => {
-    const remove = slotSheetSource.slice(slotSheetSource.indexOf('const remove = (item: Item)'));
+    const remove = slotSheetSource.slice(slotSheetSource.indexOf('const remove = (item: Item'));
     const end = remove.indexOf('const save =');
     const removeBody = remove.slice(0, end);
     assert.match(removeBody, /const ok = await run\('刪除'/);
