@@ -23,38 +23,46 @@ type Tab = 'queue' | 'history' | 'leaderboard';
 
 const PENDING_MUSIC_KEY = 'morrow_pending_music';
 const QR_TOKEN_KEY = 'morrow_music_qr_key';
-const QR_CLIENT_KEY = 'morrow_music_client_id';
 const QR_NICK_KEY = 'morrow_music_nickname';
-const CLIENT_ID_RE = /^[A-Za-z0-9_-]{8,48}$/;
+const LEGACY_CLIENT_KEY = 'morrow_music_client_id';
+const GUEST_BADGE_KEY = 'morrow_music_guest_badge';
+const GUEST_BADGE_MARGIN_MS = 30_000;
 
-let memoryClientId = '';
-
-function generateClientId(): string {
-  const bytes = new Uint8Array(9);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+interface GuestBadge {
+  guestId: string;
+  guestToken: string;
+  expiresAt: number;
 }
 
-function getOrCreateClientId(): string {
+function isUsableGuestBadge(badge: Partial<GuestBadge> | null | undefined): badge is GuestBadge {
+  return Boolean(
+    badge &&
+      typeof badge.guestId === 'string' &&
+      badge.guestId.startsWith('qr:') &&
+      typeof badge.guestToken === 'string' &&
+      badge.guestToken &&
+      typeof badge.expiresAt === 'number' &&
+      badge.expiresAt > Date.now() + GUEST_BADGE_MARGIN_MS
+  );
+}
+
+function readStoredGuestBadge(): GuestBadge | null {
   try {
-    const existing = localStorage.getItem(QR_CLIENT_KEY);
-    if (existing && CLIENT_ID_RE.test(existing)) return existing;
-    const id = memoryClientId || generateClientId();
-    memoryClientId = id;
-    localStorage.setItem(QR_CLIENT_KEY, id);
-    return id;
+    const raw = localStorage.getItem(GUEST_BADGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<GuestBadge> | null;
+    return isUsableGuestBadge(parsed) ? parsed : null;
   } catch {
-    try {
-      const existing = sessionStorage.getItem(QR_CLIENT_KEY);
-      if (existing && CLIENT_ID_RE.test(existing)) return existing;
-      const id = memoryClientId || generateClientId();
-      memoryClientId = id;
-      sessionStorage.setItem(QR_CLIENT_KEY, id);
-      return id;
-    } catch {
-      if (!memoryClientId) memoryClientId = generateClientId();
-      return memoryClientId;
-    }
+    return null;
+  }
+}
+
+function writeStoredGuestBadge(badge: GuestBadge | null): void {
+  try {
+    if (badge) localStorage.setItem(GUEST_BADGE_KEY, JSON.stringify(badge));
+    else localStorage.removeItem(GUEST_BADGE_KEY);
+  } catch {
+    // Storage can be disabled in restricted WebViews; in-memory state still works.
   }
 }
 
@@ -121,7 +129,8 @@ export default function MusicPage() {
   const [leaders, setLeaders] = useState<{ users: MusicUserLeader[]; songs: MusicSongLeader[] } | null>(null);
   const [busyId, setBusyId] = useState<number | string | null>(null);
   const [qrToken, setQrToken] = useState('');
-  const [clientId, setClientId] = useState('');
+  const [guestId, setGuestId] = useState('');
+  const [guestToken, setGuestToken] = useState('');
   const [nickname, setNickname] = useState('');
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const noteTimerRef = useRef<number | null>(null);
@@ -132,23 +141,18 @@ export default function MusicPage() {
   }, []);
 
   const qrTokenRef = useRef('');
-  const clientIdRef = useRef('');
+  const guestTokenRef = useRef('');
   useEffect(() => {
     qrTokenRef.current = qrToken;
   }, [qrToken]);
   useEffect(() => {
-    clientIdRef.current = clientId;
-  }, [clientId]);
+    guestTokenRef.current = guestToken;
+  }, [guestToken]);
 
   const buildMusicHeaders = useCallback((): Record<string, string> => {
     const h: Record<string, string> = {};
     if (qrTokenRef.current) h['X-Music-Qr-Token'] = qrTokenRef.current;
-    let cid = clientIdRef.current;
-    if (!cid && typeof window !== 'undefined') {
-      cid = getOrCreateClientId();
-      clientIdRef.current = cid;
-    }
-    if (cid) h['X-Music-Client-Id'] = cid;
+    if (guestTokenRef.current) h['X-Music-Guest-Token'] = guestTokenRef.current;
     return h;
   }, []);
 
@@ -162,20 +166,57 @@ export default function MusicPage() {
     }
   }, []);
 
-  // Capture ?k=<rotating-token> from scanned classroom QR code
+  const applyGuestBadge = useCallback((badge: GuestBadge | null) => {
+    guestTokenRef.current = badge?.guestToken ?? '';
+    setGuestId(badge?.guestId ?? '');
+    setGuestToken(badge?.guestToken ?? '');
+    writeStoredGuestBadge(badge);
+  }, []);
+
+  const mintGuestBadge = useCallback(
+    async (qr: string): Promise<GuestBadge | null> => {
+      const clean = qr.trim();
+      if (!clean) return null;
+      try {
+        const res = await api<{ success: true; data: GuestBadge }>('/api/music/guest', {
+          method: 'POST',
+          auth: false,
+          headers: { 'X-Music-Qr-Token': clean },
+        });
+        if (!isUsableGuestBadge(res.data)) return null;
+        applyGuestBadge(res.data);
+        return res.data;
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'QR_TOKEN_REQUIRED_OR_EXPIRED') {
+          clearExpiredQr();
+          showNote('QR Code 已過期，請重新掃描大螢幕上的最新 QR Code。', false);
+        } else {
+          showNote('無法取得訪客身分，請重新整理頁面再試。', false);
+        }
+        return null;
+      }
+    },
+    [applyGuestBadge, clearExpiredQr, showNote]
+  );
+
+  // Capture ?k=<rotating-token> from a scanned classroom QR code and make sure this
+  // browser holds a server-issued guest badge (reused while still valid).
   useEffect(() => {
-    const cid = getOrCreateClientId();
-    setClientId(cid);
-    clientIdRef.current = cid;
     try {
+      localStorage.removeItem(LEGACY_CLIENT_KEY);
       const savedNick = localStorage.getItem(QR_NICK_KEY);
       if (savedNick) setNickname(savedNick);
     } catch {
       // ignore
     }
+    const storedBadge = readStoredGuestBadge();
+    applyGuestBadge(storedBadge);
+
     const params = new URLSearchParams(window.location.search);
     const k = params.get('k')?.trim() ?? '';
+    let activeQr = '';
     if (k) {
+      activeQr = k;
       setQrToken(k);
       qrTokenRef.current = k;
       try {
@@ -187,18 +228,22 @@ export default function MusicPage() {
       const nextQs = params.toString();
       window.history.replaceState(null, '', nextQs ? `${window.location.pathname}?${nextQs}` : window.location.pathname);
       showNote('掃到了，可以點歌了。', true);
-      return;
-    }
-    try {
-      const stored = sessionStorage.getItem(QR_TOKEN_KEY);
-      if (stored) {
-        setQrToken(stored);
-        qrTokenRef.current = stored;
+    } else {
+      try {
+        const stored = sessionStorage.getItem(QR_TOKEN_KEY);
+        if (stored) {
+          activeQr = stored.trim();
+          setQrToken(stored);
+          qrTokenRef.current = stored;
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
     }
-  }, [showNote]);
+    if (activeQr && !storedBadge) {
+      void mintGuestBadge(activeQr);
+    }
+  }, [applyGuestBadge, mintGuestBadge, showNote]);
 
   const versionRef = useRef(0);
   const pollTimerRef = useRef<number | null>(null);
@@ -240,6 +285,17 @@ export default function MusicPage() {
     }
   }, [buildMusicHeaders]);
 
+  // The state API decides which requester IDs to show from the viewer's identity, so
+  // refetch the full queue whenever that identity changes (login, badge mint or clear).
+  const viewerKey = app.user?.userId ?? guestId;
+  const lastViewerKeyRef = useRef(viewerKey);
+  useEffect(() => {
+    if (lastViewerKeyRef.current === viewerKey) return;
+    lastViewerKeyRef.current = viewerKey;
+    versionRef.current = 0;
+    void fetchState(true);
+  }, [viewerKey, fetchState]);
+
   const loadHistory = useCallback(async () => {
     try {
       const res = await api<{ success: true; data: MusicHistoryItem[] }>('/api/music/history', {
@@ -262,6 +318,34 @@ export default function MusicPage() {
       showNote('無法載入排行榜', false);
     }
   }, [showNote]);
+
+  // When the server rejects a stale/unknown guest badge, drop it and try once more with
+  // the QR token still in hand (a fresh badge is minted only if that QR is still valid).
+  const refreshGuestBadge = useCallback(async (): Promise<boolean> => {
+    applyGuestBadge(null);
+    const qr = qrTokenRef.current.trim();
+    if (!qr) {
+      showNote('訪客身分已失效，請重新掃描大螢幕上的 QR Code。', false);
+      return false;
+    }
+    return Boolean(await mintGuestBadge(qr));
+  }, [applyGuestBadge, mintGuestBadge, showNote]);
+
+  const withGuestRetry = useCallback(
+    async <T,>(run: () => Promise<T>): Promise<T> => {
+      try {
+        return await run();
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'GUEST_TOKEN_REQUIRED' && !app.user) {
+          if (await refreshGuestBadge()) {
+            return await run();
+          }
+        }
+        throw err;
+      }
+    },
+    [app.user, refreshGuestBadge]
+  );
 
   // Restore pending song URL / intent after LINE login redirect
   useEffect(() => {
@@ -341,21 +425,23 @@ export default function MusicPage() {
 
   const submitSong = useCallback(
     async (urlOrId: string) => {
-      if (!app.user && !qrTokenRef.current) {
+      if (!app.user && !qrTokenRef.current && !guestTokenRef.current) {
         showNote('先掃大螢幕上的 QR Code，或用 LINE 登入。', false);
         return;
       }
       setSubmitting(true);
       try {
-        await api('/api/music/request', {
-          method: 'POST',
-          auth: false,
-          headers: buildMusicHeaders(),
-          body: {
-            url: urlOrId.trim(),
-            requesterName: !app.user && nickname.trim() ? nickname.trim() : undefined,
-          },
-        });
+        await withGuestRetry(() =>
+          api('/api/music/request', {
+            method: 'POST',
+            auth: false,
+            headers: buildMusicHeaders(),
+            body: {
+              url: urlOrId.trim(),
+              requesterName: !app.user && nickname.trim() ? nickname.trim() : undefined,
+            },
+          })
+        );
         setQuery('');
         setSearchResults(null);
         showNote('排進去了', true);
@@ -369,7 +455,7 @@ export default function MusicPage() {
         setSubmitting(false);
       }
     },
-    [app.user, buildMusicHeaders, clearExpiredQr, fetchState, nickname, showNote]
+    [app.user, buildMusicHeaders, clearExpiredQr, fetchState, nickname, showNote, withGuestRetry]
   );
 
   const handleFormSubmit = async (e: FormEvent) => {
@@ -380,7 +466,7 @@ export default function MusicPage() {
       await submitSong(val);
       return;
     }
-    if (!app.user && !qrTokenRef.current) {
+    if (!app.user && !qrTokenRef.current && !guestTokenRef.current) {
       showNote('先掃大螢幕上的 QR Code，或用 LINE 登入。', false);
       return;
     }
@@ -398,7 +484,9 @@ export default function MusicPage() {
       setSearchResults(res.data);
     } catch (err) {
       if (err instanceof ApiError && err.code === 'QR_TOKEN_REQUIRED_OR_EXPIRED') {
+        // Search rejects the request only when both the QR token and guest badge are stale.
         clearExpiredQr();
+        applyGuestBadge(null);
       }
       showNote(err instanceof ApiError ? err.message : '搜尋失敗', false);
     } finally {
@@ -416,11 +504,13 @@ export default function MusicPage() {
     if (!ok) return;
     setBusyId(item.id);
     try {
-      await api(`/api/music/queue/${item.id}`, {
-        method: 'DELETE',
-        auth: false,
-        headers: buildMusicHeaders(),
-      });
+      await withGuestRetry(() =>
+        api(`/api/music/queue/${item.id}`, {
+          method: 'DELETE',
+          auth: false,
+          headers: buildMusicHeaders(),
+        })
+      );
       showNote('收回來了', true);
       await fetchState(true);
     } catch (err) {
@@ -434,17 +524,19 @@ export default function MusicPage() {
   };
 
   const handleVoteSkip = async () => {
-    if (!app.user && !qrTokenRef.current) {
+    if (!app.user && !qrTokenRef.current && !guestTokenRef.current) {
       showNote('先掃大螢幕上的 QR Code，或用 LINE 登入。', false);
       return;
     }
     setBusyId('vote');
     try {
-      const res = await api<{ success: true; message: string }>('/api/music/vote-skip', {
-        method: 'POST',
-        auth: false,
-        headers: buildMusicHeaders(),
-      });
+      const res = await withGuestRetry(() =>
+        api<{ success: true; message: string }>('/api/music/vote-skip', {
+          method: 'POST',
+          auth: false,
+          headers: buildMusicHeaders(),
+        })
+      );
       showNote(res.message, true);
       await fetchState(true);
     } catch (err) {
@@ -460,8 +552,8 @@ export default function MusicPage() {
   const current = queue[0] ?? null;
   const waiting = queue.slice(1);
   useRowMemory('queue', loading || loadError ? null : waiting.length);
-  const canAsk = Boolean(app.user || qrToken);
-  const myId = app.user?.userId ?? (clientId ? `qr:${clientId}` : '');
+  const canAsk = Boolean(app.user || qrToken || guestToken);
+  const myId = app.user?.userId ?? guestId;
 
   const rename = (name: string) => {
     setNickname(name);
@@ -547,7 +639,7 @@ export default function MusicPage() {
             </button>
           </form>
           <Note note={note} />
-          {app.sessionReady && !app.user && qrToken && (
+          {app.sessionReady && !app.user && (qrToken || guestToken) && (
             <input
               type="text"
               className="input"
@@ -628,7 +720,7 @@ export default function MusicPage() {
                 <ol className="list">
                   {waiting.length === 0 && <li className="board-empty">{'沒有人在排隊'}</li>}
                   {waiting.map((item, i) => {
-                    const isMine = Boolean(myId && item.requesterId === myId);
+                    const isMine = item.isMine || Boolean(myId && item.requesterId === myId);
                     return (
                       <li key={item.id} className={isMine ? 'is-me' : undefined}>
                         <span className="board-rank">{i + 1}</span>
@@ -697,7 +789,7 @@ function Ranking({ title, rows }: { title: string; rows: { id: string; name: str
       <ol className="list">
         {rows.length === 0 && <li className="board-empty">{'還沒有'}</li>}
         {rows.map((row, i) => (
-          <li key={row.id}>
+          <li key={`${row.id || 'row'}-${i}`}>
             <span className="board-rank">{i + 1}</span>
             <span className="song-name">{row.name}</span>
             <strong>{row.count}</strong>

@@ -46,6 +46,23 @@ function withDeviceSnapshot(fn) {
   }
 }
 
+async function withCapturedTimeouts(fn) {
+  const originalSetTimeout = globalThis.setTimeout;
+  const delays = [];
+  globalThis.setTimeout = (callback, delay, ...args) => {
+    delays.push(Number(delay));
+    // Resolve on a microtask so the test never depends on real timer scheduling.
+    queueMicrotask(() => callback(...args));
+    return 0;
+  };
+  try {
+    const result = await fn();
+    return { result, delays };
+  } finally {
+    globalThis.setTimeout = originalSetTimeout;
+  }
+}
+
 describe('secondaryBot adaptive rate limiter and message variant gating', () => {
   before(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'morrow-secondary-rate-limit-'));
@@ -229,10 +246,12 @@ describe('secondaryBot adaptive rate limiter and message variant gating', () => 
     const beforeWait = Date.now();
     limiter.lastRequestTime = beforeWait;
 
-    const started = Date.now();
-    await limiter.waitForSlot(40);
-    const elapsed = Date.now() - started;
-    assert.ok(elapsed < 300, `waitForSlot(40) should finish under 300ms, took ${elapsed}ms`);
+    const { delays } = await withCapturedTimeouts(() => limiter.waitForSlot(40));
+    assert.equal(delays.length, 1, `waitForSlot(40) should schedule exactly one wait, got: ${delays.join(', ')}`);
+    assert.ok(
+      delays[0] > 0 && delays[0] <= 40,
+      `waitForSlot(40) must cap the requested wait at 40ms, requested ${delays[0]}ms`
+    );
     assert.ok(limiter.lastRequestTime >= beforeWait, 'lastRequestTime must be updated after waiting');
   });
 
@@ -242,10 +261,8 @@ describe('secondaryBot adaptive rate limiter and message variant gating', () => 
     const oldLastRequest = Date.now() - 30000;
     limiter.lastRequestTime = oldLastRequest;
 
-    const started = Date.now();
-    await limiter.waitForSlot(5000);
-    const elapsed = Date.now() - started;
-    assert.ok(elapsed < 100, `expected no wait when elapsed is sufficient, took ${elapsed}ms`);
+    const { delays } = await withCapturedTimeouts(() => limiter.waitForSlot(5000));
+    assert.deepEqual(delays, [], 'expected no wait when elapsed is sufficient');
     assert.ok(limiter.lastRequestTime > oldLastRequest, 'lastRequestTime must be updated');
   });
 
@@ -369,14 +386,13 @@ describe('secondaryBot adaptive rate limiter and message variant gating', () => 
 
   it('caps typing simulation so long admin messages stay inside the bridge timeout', async () => {
     const text = '長'.repeat(400);
-    const started = Date.now();
-    const delay = await bot.behaviorSim.typingTime(text);
-    const elapsed = Date.now() - started;
+    const { result: delay, delays } = await withCapturedTimeouts(() => bot.behaviorSim.typingTime(text));
     assert.equal(typeof bot.behaviorSim.maxThinkMs, 'number');
     assert.ok(bot.behaviorSim.maxThinkMs <= 2000, 'think cap must leave room under the 15s bridge timeout');
     assert.equal(typeof bot.behaviorSim.maxTypingMs, 'number');
     assert.ok(bot.behaviorSim.maxTypingMs <= 2000, 'typing cap must leave room under the 15s bridge timeout');
     assert.ok(delay <= bot.behaviorSim.maxTypingMs, `typing delay ${delay}ms must not exceed the cap`);
-    assert.ok(elapsed < 3000, `typingTime must return quickly, took ${elapsed}ms`);
+    assert.equal(delays.length, 1, `typingTime should schedule exactly one wait, got: ${delays.join(', ')}`);
+    assert.equal(delays[0], delay, 'typingTime must wait for the capped delay it returns');
   });
 });

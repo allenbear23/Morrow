@@ -1277,6 +1277,7 @@ export const MusicQueueItemSchema = z.object({
   requesterPicture: z.string(),
   votes: z.number().int().min(0),
   votedByMe: z.boolean().optional().default(false),
+  isMine: z.boolean(),
   voteStartedAt: z.number().int().positive().nullable(),
   sortOrder: z.number().int(),
   createdAt: z.string(),

@@ -1,12 +1,11 @@
 name: CI
 
-# server/ is the secondary bot. It runs elsewhere, so nothing here installs, checks or tests it.
+# server/ is the secondary bot. It runs separately from the Worker and web app,
+# so it gets its own job that checks dependencies, installs, audits and tests it.
 on:
   push:
     branches: ['**']
-    paths-ignore: ['server/**']
   pull_request:
-    paths-ignore: ['server/**']
 
 permissions:
   contents: read
@@ -52,3 +51,26 @@ jobs:
 
       - name: Verify Cloudflare Worker bundle and 50% size ceiling
         run: npm run check:bundle
+
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+
+      - name: Enforce server dependency allowlist and .npmrc supply-chain policy
+        run: node scripts/check-deps.mjs server
+
+      - name: Install server dependencies (scripts disabled)
+        run: npm --prefix server ci --ignore-scripts
+
+      - name: Audit server dependencies
+        run: npm --prefix server audit --omit=dev --audit-level=high
+
+      - name: Run server tests
+        run: node --test server/tests/*.test.mjs

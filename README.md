@@ -14,7 +14,7 @@
     - **班級講台（`/slides/desk/`，短網址 `/d` 與 `/desk` 皆 302 導向）**：支援限時講台通行碼（`classroom_access_keys`）與管理員操作，方便教室電腦免登入個人 LINE 即可快速開啟、下載與標記已報告；管理員可於 `/slides/admin/` 建立報告場次、檢視繳交狀況、管理通行碼與批次匯出／清理檔案。
   - **班級點歌系統（`/music/`、`/music/play/`、`/music/admin/`）**：
     - 單一班級房間、低讀取量設計；`/music/play/`（短網址 `/m` 302 導向）為教室播放端，顯示每 3 分鐘自動輪替的限時點歌 QR Code 與目前播放佇列；支援直接貼上 YouTube 連結／影片 ID（透過 YouTube oEmbed 解析，免金鑰）或設定選用 `YT_API_KEY` 進行關鍵字搜尋（未設定時自動退回班級歷史曲庫搜尋）、投票切歌（vote-skip）與播放紀錄／排行榜。
-    - **權限模型**：`/api/music/qr` 與 `/api/music/finish` 僅允許已登入的班級成員／管理員或持有效教室講台通行碼的裝置呼叫；`/api/music/search`、點歌、投票切歌與取消自己點的歌需為已登入班級成員／管理員或持有效輪替 QR Token（且帶穩定的用戶端識別碼）。管理員可於 `/music/admin/` 調整投票切歌門檻／逾時、音量、禁用字詞與封鎖名單。
+    - **權限模型**：`/api/music/qr` 與 `/api/music/finish` 僅允許已登入的班級成員／管理員或持有效教室講台通行碼的裝置呼叫；點歌、投票切歌與取消自己點的歌需為已登入班級成員／管理員、持有效教室講台通行碼的裝置，或持有效輪替 QR Token 向 `POST /api/music/guest` 換取由伺服器 HMAC 簽章、12 小時有效的訪客徽章（`X-Music-Guest-Token`）；`/api/music/search` 接受上述身分或有效的輪替 QR Token／訪客徽章。公開端點（`state`／`history`／`leaderboards`）對非管理員不回傳他人的 LINE 使用者識別碼與頭像（管理員仍可看到完整資料）。管理員可於 `/music/admin/` 調整投票切歌門檻／逾時、音量、禁用字詞與封鎖名單。
   - **我的（`/me/`）**：LINE LIFF 登入與座號設定（1–99）、可展開班級貢獻排行榜（考試 +3、作業／帶東西 +2、其他 +1）、使用教學（`/guide`，舊路徑 `/tutorial` 自動 301 轉址）、隱私權政策（`/privacy`）、服務條款（`/terms`）與管理員登入。
 - **管理後台（`/admin/`）**：分為「推播與課表（含明日 Flex 卡片預覽與 LINE 額度）」、「值日提醒（支援依序、隨機、循環抽籤、固定分組 4 種模式及 AI 規則建立）」、「成員管理」、「副帳號（掃碼登入、橋接設定、測試發課表與 @標記）」四個分區；推播頁與副帳號頁的群組清單都會自動更新（每 30 秒、回到頁面或視窗 focus 時重抓）。電腦版管理員側邊欄另提供 `/slides/admin/`（簡報管理）與 `/admin/` 捷徑，點歌管理位於 `/music/admin/`。
 - **LINE 機器人（Mo）**：於班級群組支援 `@Mo 課表`、`/課表`、自然語言問答與新增／刪除待辦確認卡片，並內建 Prompt Injection 防護。
@@ -165,7 +165,7 @@ npm run check:deps               # 檢查供應鏈白名單與 .npmrc
 npm run typecheck                # Worker + shared 嚴格型別檢查
 npm run typecheck:web            # Web 前端嚴格型別檢查
 npm test                         # 執行網站的 node:test 單元與安全測試
-npm run test:server              # 執行副帳號（server/）自己的測試，CI 不會跑；要先 npm --prefix server ci
+npm run test:server              # 執行副帳號（server/）的測試；CI 的 server job 也會跑（Node 24），先 npm --prefix server ci --ignore-scripts
 npm run check:bundle             # 驗證 Worker 打包體積 <= 1.5 MiB gzip
 ```
 

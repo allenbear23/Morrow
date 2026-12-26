@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../worker/src/index.ts';
 import { clearIsolateCache } from '../worker/src/db/cache.ts';
@@ -216,6 +216,47 @@ describe('Music auth hardening & moderation', () => {
       )
       .run(videoId, title, requesterId, order);
 
+  const qrTokenFor = async (authToken) => {
+    const res = await app.fetch(
+      new Request('https://morrow.test/api/music/qr', {
+        headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
+      }),
+      env
+    );
+    assert.equal(res.status, 200);
+    return (await res.json()).data.token;
+  };
+
+  const mintGuestBadge = async (qrToken) => {
+    const res = await app.fetch(
+      new Request('https://morrow.test/api/music/guest', {
+        method: 'POST',
+        headers: qrToken ? { 'X-Music-Qr-Token': qrToken } : {},
+      }),
+      env
+    );
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.success, true);
+    return body.data;
+  };
+
+  const requestSong = (headers, url, extraBody = {}) =>
+    app.fetch(
+      new Request('https://morrow.test/api/music/request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({ url, ...extraBody }),
+      }),
+      env
+    );
+
+  const stateFor = async (headers = {}) => {
+    const res = await app.fetch(new Request('https://morrow.test/api/music/state', { headers }), env);
+    assert.equal(res.status, 200);
+    return MusicStateResponseSchema.parse(await res.json());
+  };
+
   it('rejects unauthenticated callers on /qr, /finish (even with matching videoId), and /search', async () => {
     seedQueueSong('aaaaaaaaaaa', 'Song A', 1);
 
@@ -317,6 +358,23 @@ describe('Music auth hardening & moderation', () => {
     );
     assert.equal(cookieQr.status, 200);
 
+    // The unlocked big screen submits as its stable desk identity, not a throwaway guest badge.
+    const deskRequest = await app.fetch(
+      new Request('https://morrow.test/api/music/request', {
+        method: 'POST',
+        headers: {
+          Cookie: deskCookie,
+          Origin: 'https://morrow.test',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ url: 'eeeeeeeeeee', requesterName: '大螢幕' }),
+      }),
+      env
+    );
+    assert.equal(deskRequest.status, 201);
+    const deskItem = (await deskRequest.json()).data;
+    assert.equal(deskItem.requesterId, 'desk:stage');
+
     const cookieFinish = await app.fetch(
       new Request('https://morrow.test/api/music/finish', {
         method: 'POST',
@@ -393,69 +451,61 @@ describe('Music auth hardening & moderation', () => {
     assert.equal(validSearch.status, 200);
   });
 
-  it('enforces valid X-Music-Client-Id on QR guest mutations and isolates QR guest ownership', async () => {
+  it('requires a server-issued guest badge for QR guest mutations and isolates QR guest ownership', async () => {
     const member = await createMemberSession(env, db);
-    const qrRes = await app.fetch(
-      new Request('https://morrow.test/api/music/qr', {
-        headers: { Authorization: `Bearer ${member.token}` },
-      }),
-      env
+    const qrToken = await qrTokenFor(member.token);
+
+    // A bare QR token (even with a self-reported client ID) can no longer mutate.
+    const bareReq = await requestSong(
+      { 'X-Music-Qr-Token': qrToken, 'X-Music-Client-Id': 'client_alpha_1234' },
+      'aaaaaaaaaaa',
+      { requesterName: '小王' }
     );
-    const qrToken = (await qrRes.json()).data.token;
+    assert.equal(bareReq.status, 401);
+    assert.equal((await bareReq.json()).code, 'GUEST_TOKEN_REQUIRED');
 
-    // Missing or too-short/invalid X-Music-Client-Id rejected with 400 CLIENT_ID_REQUIRED
-    for (const badClientId of [undefined, '', 'anon', 'short', 'bad id!']) {
-      const headers = { 'Content-Type': 'application/json', 'X-Music-Qr-Token': qrToken };
-      if (badClientId !== undefined) headers['X-Music-Client-Id'] = badClientId;
-      const res = await app.fetch(
-        new Request('https://morrow.test/api/music/request', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ url: 'aaaaaaaaaaa' }),
-        }),
-        env
-      );
-      assert.equal(res.status, 400);
-      const body = await res.json();
-      assert.equal(body.code, 'CLIENT_ID_REQUIRED');
-    }
-
-    // Also rejected on vote-skip without client ID
     seedQueueSong('00000000001', 'Playing Now', 1);
-    const badVote = await app.fetch(
+    const bareVote = await app.fetch(
       new Request('https://morrow.test/api/music/vote-skip', {
         method: 'POST',
-        headers: { 'X-Music-Qr-Token': qrToken },
+        headers: { 'X-Music-Qr-Token': qrToken, 'X-Music-Client-Id': 'client_alpha_1234' },
       }),
       env
     );
-    assert.equal(badVote.status, 400);
-    assert.equal((await badVote.json()).code, 'CLIENT_ID_REQUIRED');
+    assert.equal(bareVote.status, 401);
+    assert.equal((await bareVote.json()).code, 'GUEST_TOKEN_REQUIRED');
+    assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM music_queue').get().n, 1);
 
-    // Valid client A requests a song; client B cannot withdraw it, client A can
-    const reqA = await app.fetch(
-      new Request('https://morrow.test/api/music/request', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Music-Qr-Token': qrToken,
-          'X-Music-Client-Id': 'client_alpha_1234',
-        },
-        body: JSON.stringify({ url: 'aaaaaaaaaaa', requesterName: '小王' }),
-      }),
-      env
+    // A valid QR token exchanges for a server-signed badge with a random hex identity.
+    const badgeA = await mintGuestBadge(qrToken);
+    const badgeB = await mintGuestBadge(qrToken);
+    assert.match(badgeA.guestId, /^qr:[a-f0-9]{32}$/);
+    assert.match(badgeA.guestToken, /^g1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/);
+    assert.notEqual(badgeA.guestId, badgeB.guestId);
+    assert.ok(badgeA.expiresAt > Date.now() + 11 * 60 * 60 * 1000);
+    assert.ok(badgeA.expiresAt <= Date.now() + 12 * 60 * 60 * 1000 + 1000);
+
+    // Guest A requests a song; the response describes the caller's own item.
+    const reqA = await requestSong(
+      {
+        'X-Music-Qr-Token': qrToken,
+        'X-Music-Guest-Token': badgeA.guestToken,
+        'X-Music-Client-Id': 'client_alpha_1234',
+      },
+      'aaaaaaaaaaa',
+      { requesterName: '小王' }
     );
     assert.equal(reqA.status, 201);
     const itemA = (await reqA.json()).data;
-    assert.equal(itemA.requesterId, 'qr:client_alpha_1234');
+    assert.equal(itemA.requesterId, badgeA.guestId);
+    assert.equal(itemA.isMine, true);
+    assert.equal(itemA.requesterName, '小王');
 
+    // Guest B (another badge) cannot withdraw A's song; guest A can.
     const delByB = await app.fetch(
       new Request(`https://morrow.test/api/music/queue/${itemA.id}`, {
         method: 'DELETE',
-        headers: {
-          'X-Music-Qr-Token': qrToken,
-          'X-Music-Client-Id': 'client_beta_5678',
-        },
+        headers: { 'X-Music-Qr-Token': qrToken, 'X-Music-Guest-Token': badgeB.guestToken },
       }),
       env
     );
@@ -464,14 +514,594 @@ describe('Music auth hardening & moderation', () => {
     const delByA = await app.fetch(
       new Request(`https://morrow.test/api/music/queue/${itemA.id}`, {
         method: 'DELETE',
-        headers: {
-          'X-Music-Qr-Token': qrToken,
-          'X-Music-Client-Id': 'client_alpha_1234',
-        },
+        headers: { 'X-Music-Qr-Token': qrToken, 'X-Music-Guest-Token': badgeA.guestToken },
       }),
       env
     );
     assert.equal(delByA.status, 200);
+    assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM music_queue').get().n, 1);
+  });
+
+  it('refuses QR-token-only mutations with client-reported IDs and gives classroom-stage no privilege', async () => {
+    const member = await createMemberSession(env, db);
+    const qrToken = await qrTokenFor(member.token);
+    const seeded = seedQueueSong('aaaaaaaaaaa', 'Owned by claimed id', 1, 'qr:client_alpha_1234');
+
+    // Create: valid QR token + self-reported IDs (including the old classroom-stage id) -> 401.
+    for (const clientId of ['client_alpha_1234', 'classroom-stage']) {
+      const res = await requestSong(
+        { 'X-Music-Qr-Token': qrToken, 'X-Music-Client-Id': clientId },
+        'bbbbbbbbbbb'
+      );
+      assert.equal(res.status, 401);
+      assert.equal((await res.json()).code, 'GUEST_TOKEN_REQUIRED');
+    }
+    // Same when the QR token is supplied in the JSON body instead of the header.
+    const bodyQr = await app.fetch(
+      new Request('https://morrow.test/api/music/request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Music-Client-Id': 'classroom-stage' },
+        body: JSON.stringify({ url: 'bbbbbbbbbbb', qrToken }),
+      }),
+      env
+    );
+    assert.equal(bodyQr.status, 401);
+    assert.equal((await bodyQr.json()).code, 'GUEST_TOKEN_REQUIRED');
+
+    // Withdraw: claiming the owner's client ID without a badge -> 401, row untouched.
+    const del = await app.fetch(
+      new Request(`https://morrow.test/api/music/queue/${Number(seeded.lastInsertRowid)}`, {
+        method: 'DELETE',
+        headers: { 'X-Music-Qr-Token': qrToken, 'X-Music-Client-Id': 'client_alpha_1234' },
+      }),
+      env
+    );
+    assert.equal(del.status, 401);
+    assert.equal((await del.json()).code, 'GUEST_TOKEN_REQUIRED');
+    assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM music_queue').get().n, 1);
+
+    // Vote: classroom-stage without a badge -> 401.
+    const vote = await app.fetch(
+      new Request('https://morrow.test/api/music/vote-skip', {
+        method: 'POST',
+        headers: { 'X-Music-Qr-Token': qrToken, 'X-Music-Client-Id': 'classroom-stage' },
+      }),
+      env
+    );
+    assert.equal(vote.status, 401);
+    assert.equal((await vote.json()).code, 'GUEST_TOKEN_REQUIRED');
+
+    // State: QR token + client ID without a badge is anonymous, never classroom-stage.
+    const st = await stateFor({ 'X-Music-Qr-Token': qrToken, 'X-Music-Client-Id': 'classroom-stage' });
+    assert.equal(st.data.canControl, false);
+    assert.equal(st.data.queue.length, 1);
+    assert.equal(st.data.queue[0].requesterId, '');
+    assert.equal(st.data.queue[0].isMine, false);
+    assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM music_queue').get().n, 1);
+  });
+
+  it('isolates guest ownership and redacts other guests identifiers in state', async () => {
+    const member = await createMemberSession(env, db);
+    const admin = await createAdminSession(env, db);
+    const qrToken = await qrTokenFor(member.token);
+    const badgeA = await mintGuestBadge(qrToken);
+    const badgeB = await mintGuestBadge(qrToken);
+
+    // Guest A queues first, guest B second.
+    const reqA = await requestSong(
+      { 'X-Music-Guest-Token': badgeA.guestToken },
+      'aaaaaaaaaaa',
+      { requesterName: '小美' }
+    );
+    assert.equal(reqA.status, 201);
+    const itemA = (await reqA.json()).data;
+    const reqB = await requestSong(
+      { 'X-Music-Guest-Token': badgeB.guestToken },
+      'bbbbbbbbbbb',
+      { requesterName: '小華' }
+    );
+    assert.equal(reqB.status, 201);
+    const itemB = (await reqB.json()).data;
+
+    db.sqlite
+      .prepare('UPDATE music_queue SET requester_picture = ? WHERE id = ?')
+      .run('https://example.test/avatar-a.png', itemA.id);
+
+    // Guest A sees only their own requesterId; B and pictures are hidden.
+    const stA = await stateFor({ 'X-Music-Guest-Token': badgeA.guestToken });
+    assert.equal(stA.data.queue[0].id, itemA.id);
+    assert.equal(stA.data.queue[0].requesterId, badgeA.guestId);
+    assert.equal(stA.data.queue[0].isMine, true);
+    assert.equal(stA.data.queue[0].requesterName, '小美');
+    assert.equal(stA.data.queue[0].requesterPicture, '');
+    assert.equal(stA.data.queue[1].id, itemB.id);
+    assert.equal(stA.data.queue[1].requesterId, '');
+    assert.equal(stA.data.queue[1].isMine, false);
+    assert.equal(stA.data.queue[1].requesterName, '小華');
+
+    // Guest B cannot see A's requesterId (nor A's picture) and cannot withdraw A's song.
+    const stB = await stateFor({ 'X-Music-Guest-Token': badgeB.guestToken });
+    assert.equal(stB.data.queue[0].requesterId, '');
+    assert.equal(stB.data.queue[0].isMine, false);
+    assert.equal(stB.data.queue[0].requesterPicture, '');
+    assert.equal(stB.data.queue[1].requesterId, badgeB.guestId);
+    assert.equal(stB.data.queue[1].isMine, true);
+
+    // Guest B still cannot withdraw A's song: A's song is currently playing, so
+    // the playing guard answers first and nothing is deleted.
+    const delByB = await app.fetch(
+      new Request(`https://morrow.test/api/music/queue/${itemA.id}`, {
+        method: 'DELETE',
+        headers: { 'X-Music-Guest-Token': badgeB.guestToken },
+      }),
+      env
+    );
+    assert.equal(delByB.status, 400);
+    assert.equal((await delByB.json()).code, 'CANNOT_WITHDRAW_PLAYING');
+
+    // And guest A cannot withdraw B's queued song: ownership is checked per badge.
+    const delOtherByA = await app.fetch(
+      new Request(`https://morrow.test/api/music/queue/${itemB.id}`, {
+        method: 'DELETE',
+        headers: { 'X-Music-Guest-Token': badgeA.guestToken },
+      }),
+      env
+    );
+    assert.equal(delOtherByA.status, 403);
+    assert.equal((await delOtherByA.json()).code, 'FORBIDDEN');
+    assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM music_queue').get().n, 2);
+
+    // Anonymous viewers see no requesterId and nothing flagged as theirs.
+    const anon = await stateFor();
+    assert.ok(anon.data.queue.every((item) => item.requesterId === '' && item.isMine === false));
+    assert.ok(anon.data.queue.every((item) => item.requesterPicture === ''));
+    assert.deepEqual(anon.data.queue.map((item) => item.requesterName), ['小美', '小華']);
+    // An invalid guest token on the public state endpoint is simply anonymous.
+    const stale = await stateFor({ 'X-Music-Guest-Token': 'g1.invalid.token' });
+    assert.ok(stale.data.queue.every((item) => item.requesterId === '' && item.isMine === false));
+
+    // Admin viewers still see full requester identifiers and pictures.
+    const stAdmin = await stateFor({ Authorization: `Bearer ${admin.token}` });
+    assert.equal(stAdmin.data.queue[0].requesterId, badgeA.guestId);
+    assert.equal(stAdmin.data.queue[0].requesterPicture, 'https://example.test/avatar-a.png');
+    assert.equal(stAdmin.data.queue[1].requesterId, badgeB.guestId);
+
+    // Vote-skip identity: A's vote is keyed by A's badge; only A sees votedByMe.
+    const voteA = await app.fetch(
+      new Request('https://morrow.test/api/music/vote-skip', {
+        method: 'POST',
+        headers: { 'X-Music-Guest-Token': badgeA.guestToken },
+      }),
+      env
+    );
+    assert.equal(voteA.status, 200);
+    assert.equal((await voteA.json()).votes, 1);
+    const votedRow = db.sqlite.prepare('SELECT votes, voted_ids FROM music_queue WHERE id = ?').get(itemA.id);
+    assert.equal(votedRow.votes, 1);
+    assert.deepEqual(JSON.parse(votedRow.voted_ids), [badgeA.guestId]);
+
+    const stA2 = await stateFor({ 'X-Music-Guest-Token': badgeA.guestToken });
+    const stB2 = await stateFor({ 'X-Music-Guest-Token': badgeB.guestToken });
+    const anon2 = await stateFor();
+    assert.equal(stA2.data.queue[0].votedByMe, true);
+    assert.equal(stB2.data.queue[0].votedByMe, false);
+    assert.equal(anon2.data.queue[0].votedByMe, false);
+  });
+
+  it('redacts requester identifiers from history and leaderboards for everyone except admins', async () => {
+    const member = await createMemberSession(env, db, 'U_MEMBER_SECRET', '班級成員');
+    const admin = await createAdminSession(env, db, 'U_ADMIN_SECRET', '管理員');
+    await createDeskKey(env, 'H7K2M9');
+    const qrToken = await qrTokenFor(member.token);
+    const badge = await mintGuestBadge(qrToken);
+
+    // One LINE member request and one QR guest request (both become music_users rows).
+    const memberReq = await app.fetch(
+      new Request('https://morrow.test/api/music/request', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${member.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ url: 'aaaaaaaaaaa' }),
+      }),
+      env
+    );
+    assert.equal(memberReq.status, 201);
+    const guestReq = await requestSong(
+      { 'X-Music-Guest-Token': badge.guestToken },
+      'bbbbbbbbbbb',
+      { requesterName: '小王' }
+    );
+    assert.equal(guestReq.status, 201);
+
+    db.sqlite
+      .prepare('UPDATE music_users SET picture_url = ? WHERE user_id = ?')
+      .run('https://example.test/member.png', 'U_MEMBER_SECRET');
+
+    // Move both songs to history through the classroom desk (non-admin: identifier redacted).
+    for (let i = 0; i < 2; i += 1) {
+      const skip = await app.fetch(
+        new Request('https://morrow.test/api/music/skip', {
+          method: 'POST',
+          headers: { 'X-Desk-Key': 'H7K2M9' },
+        }),
+        env
+      );
+      assert.equal(skip.status, 200);
+      assert.equal((await skip.json()).data.requesterId, '');
+    }
+
+    const historyRes = await app.fetch(new Request('https://morrow.test/api/music/history'), env);
+    assert.equal(historyRes.status, 200);
+    const anonHistoryText = await historyRes.text();
+    assert.ok(!anonHistoryText.includes('U_MEMBER_SECRET'));
+    assert.ok(!anonHistoryText.includes(badge.guestId));
+    assert.ok(!anonHistoryText.includes('qr:'));
+    const anonHistory = JSON.parse(anonHistoryText).data;
+    assert.equal(anonHistory.length, 2);
+    assert.ok(anonHistory.every((item) => item.requesterId === ''));
+    assert.deepEqual(
+      anonHistory.map((item) => item.requesterName).sort(),
+      ['班級成員', '小王'].sort()
+    );
+
+    const memberHistory = await (
+      await app.fetch(
+        new Request('https://morrow.test/api/music/history', {
+          headers: { Authorization: `Bearer ${member.token}` },
+        }),
+        env
+      )
+    ).json();
+    assert.ok(memberHistory.data.every((item) => item.requesterId === ''));
+
+    const adminHistory = await (
+      await app.fetch(
+        new Request('https://morrow.test/api/music/history', {
+          headers: { Authorization: `Bearer ${admin.token}` },
+        }),
+        env
+      )
+    ).json();
+    assert.ok(adminHistory.data.some((item) => item.requesterId === 'U_MEMBER_SECRET'));
+    assert.ok(adminHistory.data.some((item) => item.requesterId === badge.guestId));
+
+    // Leaderboards: anonymous/member see names and counts only; admin sees IDs and pictures.
+    const boardRes = await app.fetch(new Request('https://morrow.test/api/music/leaderboards'), env);
+    assert.equal(boardRes.status, 200);
+    assert.equal(boardRes.headers.get('cache-control'), 'no-store');
+    const anonBoardText = await boardRes.text();
+    assert.ok(!anonBoardText.includes('U_MEMBER_SECRET'));
+    assert.ok(!anonBoardText.includes('U_ADMIN_SECRET'));
+    assert.ok(!anonBoardText.includes('qr:'));
+    assert.ok(!anonBoardText.includes('example.test'));
+    const anonBoard = JSON.parse(anonBoardText).data;
+    assert.equal(anonBoard.users.length, 2);
+    assert.ok(
+      anonBoard.users.every((u) => u.userId === '' && u.pictureUrl === '' && u.requestCount === 1)
+    );
+    assert.deepEqual(
+      anonBoard.users.map((u) => u.displayName).sort(),
+      ['班級成員', '小王'].sort()
+    );
+    assert.equal(anonBoard.songs.length, 2);
+
+    const memberBoard = await (
+      await app.fetch(
+        new Request('https://morrow.test/api/music/leaderboards', {
+          headers: { Authorization: `Bearer ${member.token}` },
+        }),
+        env
+      )
+    ).json();
+    assert.ok(memberBoard.data.users.every((u) => u.userId === '' && u.pictureUrl === ''));
+
+    const adminBoard = await (
+      await app.fetch(
+        new Request('https://morrow.test/api/music/leaderboards', {
+          headers: { Authorization: `Bearer ${admin.token}` },
+        }),
+        env
+      )
+    ).json();
+    const adminMemberRow = adminBoard.data.users.find((u) => u.userId === 'U_MEMBER_SECRET');
+    assert.ok(adminMemberRow);
+    assert.equal(adminMemberRow.pictureUrl, 'https://example.test/member.png');
+    assert.ok(adminBoard.data.users.some((u) => u.userId === badge.guestId));
+
+    // /finish: a non-admin member never receives the requesterId; an admin does.
+    seedQueueSong('ccccccccccc', 'Member finishing', 1, 'U_OTHER_SECRET');
+    const memberFinish = await app.fetch(
+      new Request('https://morrow.test/api/music/finish', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${member.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ videoId: 'ccccccccccc' }),
+      }),
+      env
+    );
+    assert.equal(memberFinish.status, 200);
+    assert.equal((await memberFinish.json()).data.requesterId, '');
+
+    seedQueueSong('ddddddddddd', 'Admin finishing', 1, 'U_OTHER_SECRET_2');
+    const adminFinish = await app.fetch(
+      new Request('https://morrow.test/api/music/finish', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${admin.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ videoId: 'ddddddddddd' }),
+      }),
+      env
+    );
+    assert.equal(adminFinish.status, 200);
+    assert.equal((await adminFinish.json()).data.requesterId, 'U_OTHER_SECRET_2');
+  });
+
+  it('rejects forged, tampered, expired, or cross-domain guest badges', async () => {
+    const member = await createMemberSession(env, db);
+    const qrToken = await qrTokenFor(member.token);
+
+    // Minting requires a valid QR token.
+    const noQr = await app.fetch(
+      new Request('https://morrow.test/api/music/guest', { method: 'POST' }),
+      env
+    );
+    assert.equal(noQr.status, 401);
+    assert.equal(noQr.headers.get('cache-control'), 'no-store');
+    assert.equal((await noQr.json()).code, 'QR_TOKEN_REQUIRED_OR_EXPIRED');
+
+    for (const badQr of ['', 'garbage', 'zzzzz.bad']) {
+      const res = await app.fetch(
+        new Request('https://morrow.test/api/music/guest', {
+          method: 'POST',
+          headers: badQr ? { 'X-Music-Qr-Token': badQr } : {},
+        }),
+        env
+      );
+      assert.equal(res.status, 401);
+      assert.equal((await res.json()).code, 'QR_TOKEN_REQUIRED_OR_EXPIRED');
+    }
+
+    const badge = await mintGuestBadge(qrToken);
+    const [prefix, payloadPart, sigPart] = badge.guestToken.split('.');
+    assert.equal(prefix, 'g1');
+
+    // The QR token may also be supplied in the JSON body.
+    const bodyMint = await app.fetch(
+      new Request('https://morrow.test/api/music/guest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ qrToken }),
+      }),
+      env
+    );
+    assert.equal(bodyMint.status, 200);
+    const bodyBadge = (await bodyMint.json()).data;
+    assert.match(bodyBadge.guestId, /^qr:[a-f0-9]{32}$/);
+    assert.notEqual(bodyBadge.guestToken, badge.guestToken);
+
+    // Guest tokens are not accepted as QR tokens (domain separation).
+    const guestAsQr = await app.fetch(
+      new Request('https://morrow.test/api/music/guest', {
+        method: 'POST',
+        headers: { 'X-Music-Qr-Token': badge.guestToken },
+      }),
+      env
+    );
+    assert.equal(guestAsQr.status, 401);
+    assert.equal((await guestAsQr.json()).code, 'QR_TOKEN_REQUIRED_OR_EXPIRED');
+
+    const payload = JSON.parse(Buffer.from(payloadPart, 'base64url').toString('utf8'));
+    const tamperedPayload = Buffer.from(
+      JSON.stringify({ ...payload, id: 'f'.repeat(32) })
+    ).toString('base64url');
+    const flippedSig = `${sigPart.slice(0, -1)}${sigPart.endsWith('A') ? 'B' : 'A'}`;
+    const secret = env.SESSION_SECRET;
+    const signWithKey = (keyPrefix, payloadObj) => {
+      const encoded = Buffer.from(JSON.stringify(payloadObj)).toString('base64url');
+      const input = `g1.${encoded}`;
+      const sig = createHmac('sha256', `${keyPrefix}${secret}`).update(input).digest('base64url');
+      return `${input}.${sig}`;
+    };
+    const qrDomainSigned = signWithKey('music-qr:v1:', payload);
+
+    const rejected = [
+      `${prefix}.${tamperedPayload}.${sigPart}`, // id swapped, old signature
+      `${prefix}.${payloadPart}.${flippedSig}`, // signature tampered
+      `${prefix}.${payloadPart}`, // missing signature
+      'g1.only-two.parts.extra', // malformed shape
+      'not-a-token', // garbage
+      `g0.${payloadPart}.${sigPart}`, // wrong version prefix
+      qrDomainSigned, // signed with the QR key domain instead of the guest key
+      signWithKey('music-guest:v1:', {
+        ...payload,
+        exp: payload.exp - 12 * 60 * 60 * 1000 - 60_000,
+      }), // expired
+      signWithKey('music-guest:v1:', { ...payload, id: 'NOT-HEX-ID' }), // bad id format
+      signWithKey('music-guest:v1:', {
+        ...payload,
+        exp: payload.exp + 365 * 24 * 60 * 60 * 1000,
+      }), // exp beyond the allowed TTL
+      qrToken, // raw QR token is not a guest badge
+    ];
+
+    for (const token of rejected) {
+      const res = await app.fetch(
+        new Request('https://morrow.test/api/music/request', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Music-Guest-Token': token },
+          body: JSON.stringify({ url: 'aaaaaaaaaaa' }),
+        }),
+        env
+      );
+      assert.equal(res.status, 401, `token should be rejected: ${token.slice(0, 24)}`);
+      assert.equal((await res.json()).code, 'GUEST_TOKEN_REQUIRED');
+
+      // The same rejection table must hold for keyword search (no auth bypass there either).
+      const searchRes = await app.fetch(
+        new Request('https://morrow.test/api/music/search?q=Song', {
+          headers: { 'X-Music-Guest-Token': token },
+        }),
+        env
+      );
+      assert.equal(searchRes.status, 401, `search should reject: ${token.slice(0, 24)}`);
+      assert.equal((await searchRes.json()).code, 'QR_TOKEN_REQUIRED_OR_EXPIRED');
+    }
+    // Cross-site cookie-style mutation is rejected before anything else.
+    const crossSite = await app.fetch(
+      new Request('https://morrow.test/api/music/request', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://evil.example',
+          'X-Music-Guest-Token': badge.guestToken,
+        },
+        body: JSON.stringify({ url: 'bbbbbbbbbbb' }),
+      }),
+      env
+    );
+    assert.equal(crossSite.status, 403);
+    assert.equal((await crossSite.json()).code, 'CSRF_ORIGIN_MISMATCH');
+    const crossSiteMint = await app.fetch(
+      new Request('https://morrow.test/api/music/guest', {
+        method: 'POST',
+        headers: { Origin: 'https://evil.example', 'X-Music-Qr-Token': qrToken },
+      }),
+      env
+    );
+    assert.equal(crossSiteMint.status, 403);
+    assert.equal((await crossSiteMint.json()).code, 'CSRF_ORIGIN_MISMATCH');
+
+    assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM music_queue').get().n, 0);
+
+    // The real badge still works for the same request.
+    const okReq = await requestSong(
+      { 'X-Music-Guest-Token': badge.guestToken },
+      'aaaaaaaaaaa',
+      { requesterName: '小明' }
+    );
+    assert.equal(okReq.status, 201);
+  });
+
+  it('keeps guest badges usable after the QR token expires, enforces badge TTL, and keys votes by badge identity', async () => {
+    const member = await createMemberSession(env, db);
+    const start = Date.now();
+    mock.timers.enable({ apis: ['Date'], now: start });
+    try {
+      const qrToken = await qrTokenFor(member.token);
+      const badgeA = await mintGuestBadge(qrToken);
+      const badgeB = await mintGuestBadge(qrToken);
+      assert.equal(badgeA.expiresAt, start + 12 * 60 * 60 * 1000);
+
+      // 10 minutes later every QR bucket (current + previous 3-minute bucket) is stale.
+      mock.timers.tick(10 * 60 * 1000);
+      const staleQrMint = await app.fetch(
+        new Request('https://morrow.test/api/music/guest', {
+          method: 'POST',
+          headers: { 'X-Music-Qr-Token': qrToken },
+        }),
+        env
+      );
+      assert.equal(staleQrMint.status, 401);
+      assert.equal((await staleQrMint.json()).code, 'QR_TOKEN_REQUIRED_OR_EXPIRED');
+
+      // Badge-only mutations still work without any QR token.
+      const reqA = await requestSong(
+        { 'X-Music-Guest-Token': badgeA.guestToken },
+        'aaaaaaaaaaa',
+        { requesterName: '小美' }
+      );
+      assert.equal(reqA.status, 201);
+      assert.equal((await reqA.json()).data.requesterId, badgeA.guestId);
+
+      // Even when a stale QR token is also sent, the valid badge is what counts.
+      const reqStaleQr = await requestSong(
+        { 'X-Music-Qr-Token': qrToken, 'X-Music-Guest-Token': badgeA.guestToken },
+        'bbbbbbbbbbb'
+      );
+      assert.equal(reqStaleQr.status, 201);
+      assert.equal((await reqStaleQr.json()).data.requesterId, badgeA.guestId);
+
+      // Keyword search accepts the valid badge after every QR bucket has expired...
+      const searchWithBadge = await app.fetch(
+        new Request('https://morrow.test/api/music/search?q=Song', {
+          headers: { 'X-Music-Guest-Token': badgeA.guestToken },
+        }),
+        env
+      );
+      assert.equal(searchWithBadge.status, 200);
+
+      // ...but refuses an invalid badge when no valid QR token or session is present.
+      const searchWithBadgeFor = (guestToken) =>
+        app.fetch(
+          new Request('https://morrow.test/api/music/search?q=Song', {
+            headers: { 'X-Music-Guest-Token': guestToken },
+          }),
+          env
+        );
+      const forgedBadgeSearch = await searchWithBadgeFor('g1.invalid.signature');
+      assert.equal(forgedBadgeSearch.status, 401);
+      const tamperedBadgeSearch = await searchWithBadgeFor(
+        badgeA.guestToken.replace(/\.[^.]+$/, `.${'A'.repeat(43)}`)
+      );
+      assert.equal(tamperedBadgeSearch.status, 401);
+
+      // Votes are keyed by the badge's qr:<id>, so the same badge cannot vote twice...
+      const voteA1 = await app.fetch(
+        new Request('https://morrow.test/api/music/vote-skip', {
+          method: 'POST',
+          headers: { 'X-Music-Guest-Token': badgeA.guestToken },
+        }),
+        env
+      );
+      assert.equal(voteA1.status, 200);
+      assert.equal((await voteA1.json()).votes, 1);
+
+      const voteA2 = await app.fetch(
+        new Request('https://morrow.test/api/music/vote-skip', {
+          method: 'POST',
+          headers: { 'X-Music-Guest-Token': badgeA.guestToken },
+        }),
+        env
+      );
+      assert.equal(voteA2.status, 409);
+      assert.equal((await voteA2.json()).code, 'ALREADY_VOTED');
+
+      // ...while another badge counts as another voter.
+      const voteB = await app.fetch(
+        new Request('https://morrow.test/api/music/vote-skip', {
+          method: 'POST',
+          headers: { 'X-Music-Guest-Token': badgeB.guestToken },
+        }),
+        env
+      );
+      assert.equal(voteB.status, 200);
+      assert.equal((await voteB.json()).votes, 2);
+      const votedIds = JSON.parse(
+        db.sqlite
+          .prepare('SELECT voted_ids FROM music_queue ORDER BY sort_order ASC LIMIT 1')
+          .get().voted_ids
+      );
+      assert.deepEqual(votedIds.sort(), [badgeA.guestId, badgeB.guestId].sort());
+
+      // Once the 12-hour badge TTL passes, the same token is rejected (by mutations and search).
+      mock.timers.tick(12 * 60 * 60 * 1000);
+      const expiredReq = await requestSong(
+        { 'X-Music-Guest-Token': badgeA.guestToken },
+        'ccccccccccc'
+      );
+      assert.equal(expiredReq.status, 401);
+      assert.equal((await expiredReq.json()).code, 'GUEST_TOKEN_REQUIRED');
+      const expiredSearch = await app.fetch(
+        new Request('https://morrow.test/api/music/search?q=Song', {
+          headers: { 'X-Music-Guest-Token': badgeA.guestToken },
+        }),
+        env
+      );
+      assert.equal(expiredSearch.status, 401);
+      assert.equal((await expiredSearch.json()).code, 'QR_TOKEN_REQUIRED_OR_EXPIRED');
+    } finally {
+      mock.timers.reset();
+    }
   });
 
   it('enforces duplicate song, banned word, and banned user guards and admin moderation', async () => {

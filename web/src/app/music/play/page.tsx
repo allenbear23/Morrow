@@ -54,8 +54,6 @@ interface StateResp {
   };
 }
 
-/** The screen asks for songs as itself, with the code it is showing. */
-const STAGE_CLIENT_ID = 'classroom-stage';
 const STAGE_NAME = '大螢幕';
 const QR_BACKOFF_BASE_MS = 2_000;
 const QR_BACKOFF_MAX_MS = 60_000;
@@ -178,6 +176,8 @@ export default function MusicPlayPage() {
   const qrRefreshTimerRef = useRef<number | null>(null);
   const qrExpiresAtRef = useRef(0);
   const qrAuthRequiredRef = useRef(false);
+  const qrTokenRef = useRef('');
+  const stageGuestRef = useRef<{ guestToken: string; expiresAt: number } | null>(null);
   const stateInFlightRef = useRef(false);
   const pendingStateForceRef = useRef(false);
 
@@ -196,6 +196,10 @@ export default function MusicPlayPage() {
   useEffect(() => {
     qrAuthRequiredRef.current = qrAuthRequired;
   }, [qrAuthRequired]);
+
+  useEffect(() => {
+    qrTokenRef.current = qrToken;
+  }, [qrToken]);
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.location.origin) {
@@ -786,20 +790,83 @@ export default function MusicPlayPage() {
     };
   }, [tab, currentItemId, showNotice]);
 
+  // Exchange the display's current QR token for a server-signed guest badge (cached
+  // in memory until shortly before it expires).
+  const mintStageGuestBadge = useCallback(
+    async (qr: string): Promise<string> => {
+      try {
+        const res = await api<{
+          success: true;
+          data: { guestId: string; guestToken: string; expiresAt: number };
+        }>('/api/music/guest', {
+          method: 'POST',
+          auth: false,
+          headers: { 'X-Music-Qr-Token': qr },
+        });
+        if (!res.data.guestToken || !(res.data.expiresAt > Date.now())) return '';
+        stageGuestRef.current = { guestToken: res.data.guestToken, expiresAt: res.data.expiresAt };
+        return res.data.guestToken;
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'QR_TOKEN_REQUIRED_OR_EXPIRED') {
+          showNotice('QR Code 已過期，請重新整理大螢幕');
+          return '';
+        }
+        throw err;
+      }
+    },
+    [showNotice]
+  );
+
   const playAgain = async (song: MusicHistoryItem) => {
     setBusy(true);
     try {
-      const headers: Record<string, string> = {};
-      if (qrToken) {
-        headers['X-Music-Qr-Token'] = qrToken;
-        headers['X-Music-Client-Id'] = STAGE_CLIENT_ID;
+      const send = (headers: Record<string, string> = {}) =>
+        api('/api/music/request', {
+          method: 'POST',
+          auth: false,
+          headers,
+          body: { url: song.videoId, requesterName: STAGE_NAME },
+        });
+
+      // Operators (LINE session or classroom desk cookie) submit as themselves — the
+      // stable `desk:stage` / LINE identity — never as a throwaway guest badge.
+      if (canControlRef.current || app.user) {
+        try {
+          await send();
+          showNotice('排進去了');
+          await fetchState(true);
+          return;
+        } catch (err) {
+          // The session may have expired between polls. With no credentials left the
+          // server asks for a QR token, so accept both auth refusals and try the guest path.
+          if (
+            !(err instanceof ApiError) ||
+            (err.code !== 'GUEST_TOKEN_REQUIRED' && err.code !== 'QR_TOKEN_REQUIRED_OR_EXPIRED')
+          ) {
+            throw err;
+          }
+        }
       }
-      await api('/api/music/request', {
-        method: 'POST',
-        auth: false,
-        headers,
-        body: { url: song.videoId, requesterName: STAGE_NAME },
-      });
+
+      const cached = stageGuestRef.current;
+      let guestToken = cached && cached.expiresAt > Date.now() + 60_000 ? cached.guestToken : '';
+      if (!guestToken && qrTokenRef.current) {
+        guestToken = await mintStageGuestBadge(qrTokenRef.current);
+      }
+      if (!guestToken) {
+        showNotice('請先掃描 QR Code 解鎖點歌');
+        return;
+      }
+      try {
+        await send({ 'X-Music-Guest-Token': guestToken });
+      } catch (err) {
+        if (!(err instanceof ApiError) || err.code !== 'GUEST_TOKEN_REQUIRED') throw err;
+        // Cached badge expired or was rejected: drop it and mint a fresh one from the current QR token.
+        stageGuestRef.current = null;
+        const fresh = qrTokenRef.current ? await mintStageGuestBadge(qrTokenRef.current) : '';
+        if (!fresh) throw err;
+        await send({ 'X-Music-Guest-Token': fresh });
+      }
       showNotice('排進去了');
       await fetchState(true);
     } catch (err) {

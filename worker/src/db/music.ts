@@ -92,6 +92,7 @@ function mapQueueRow(r: MusicQueueRow, viewerUserId?: string | null): MusicQueue
     requesterPicture: r.requester_picture ?? '',
     votes: Number(r.votes ?? 0),
     votedByMe: Boolean(viewerUserId && votedIds.includes(viewerUserId)),
+    isMine: Boolean(viewerUserId && (r.requester_id ?? '') === viewerUserId),
     voteStartedAt:
       r.vote_started_at === null || r.vote_started_at === undefined
         ? null

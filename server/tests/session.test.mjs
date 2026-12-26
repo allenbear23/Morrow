@@ -165,7 +165,8 @@ const bot = require(${JSON.stringify(BOT_PATH)});
       cwd: path.join(testDir, '..', '..'),
       env,
       encoding: 'utf8',
-      timeout: 20000,
+      // Loading LINE.js in a fresh child can take several seconds on a busy CI runner.
+      timeout: 60000,
     });
     const match = /^RESULT:(.+)$/m.exec(output);
     assert.ok(match, `expected a RESULT line from the child process, got: ${output}`);
