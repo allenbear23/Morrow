@@ -8,8 +8,14 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 
-const ENV_KEYS = ['SECONDARY_BOT_SETTINGS_PATH', 'SECONDARY_BOT_DB_PATH'];
+const ENV_KEYS = [
+  'SECONDARY_BOT_SETTINGS_PATH',
+  'SECONDARY_BOT_DB_PATH',
+  'BRIDGE_REMOTE_SETTINGS_URL',
+  'BRIDGE_REMOTE_SETTINGS_TOKEN',
+];
 const originalEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
+const originalFetch = globalThis.fetch;
 
 let tmpDir;
 let bot;
@@ -63,6 +69,12 @@ describe('secondaryBot auth token sync and credential helpers', () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'morrow-secondary-auth-'));
     process.env.SECONDARY_BOT_SETTINGS_PATH = path.join(tmpDir, 'settings.json');
     process.env.SECONDARY_BOT_DB_PATH = path.join(tmpDir, 'database.sqlite');
+    // 本檔完全離線：不允許開發機既有的遠端 bridge-settings 設定把測試資料寫到正式 Worker/D1。
+    delete process.env.BRIDGE_REMOTE_SETTINGS_URL;
+    delete process.env.BRIDGE_REMOTE_SETTINGS_TOKEN;
+    globalThis.fetch = async () => {
+      throw new Error('unexpected network call in secondary auth test');
+    };
     bot = require('../secondaryBot.js');
   });
 
@@ -70,6 +82,7 @@ describe('secondaryBot auth token sync and credential helpers', () => {
     try {
       bot?.stopKeepAliveTimer?.();
     } catch {}
+    globalThis.fetch = originalFetch;
     for (const key of ENV_KEYS) {
       if (originalEnv[key] === undefined) delete process.env[key];
       else process.env[key] = originalEnv[key];
@@ -526,6 +539,161 @@ describe('secondaryBot auth token sync and credential helpers', () => {
           false,
           `expected revoked=false for ${describeInput(error)}`
         );
+      }
+    });
+
+    it('isLineRestrictionError / getLineRestrictionCode match only LINE restriction codes as tokens', () => {
+      const matched = [
+        [new Error('ABUSE_BLOCK'), 'ABUSE_BLOCK'],
+        ['BANNED', 'BANNED'],
+        ['Request internal failed, getAllChatMids(/S4) -> {"code":"EXCESSIVE_ACCESS","reason":"too fast"}', 'EXCESSIVE_ACCESS'],
+        [new Error('prefix ABUSE_BLOCK suffix'), 'ABUSE_BLOCK'],
+        [{ message: 'Request failed: {"code":"BANNED"}' }, 'BANNED'],
+        [{ code: 'ABUSE_BLOCK' }, 'ABUSE_BLOCK'],
+        [{ data: { code: 'EXCESSIVE_ACCESS' } }, 'EXCESSIVE_ACCESS'],
+        [{ message: new Error('BANNED') }, 'BANNED'],
+      ];
+      for (const [error, expectedCode] of matched) {
+        assert.equal(
+          bot.isLineRestrictionError(error),
+          true,
+          `expected restriction=true for ${describeInput(error)}`
+        );
+        assert.equal(
+          bot.getLineRestrictionCode(error),
+          expectedCode,
+          `expected restriction code ${expectedCode} for ${describeInput(error)}`
+        );
+      }
+
+      const falsy = [
+        new Error('NOT_AUTHORIZED_DEVICE'),
+        'NOT_AUTHORIZED_DEVICE',
+        'V3_TOKEN_CLIENT_LOGGED_OUT',
+        new Error('Request failed: {"code":"NOT_AUTHORIZED_DEVICE","reason":"V3_TOKEN_CLIENT_LOGGED_OUT"}'),
+        'MUST_REFRESH_V3_TOKEN',
+        { code: 'MUST_REFRESH_V3_TOKEN' },
+        'E2EE_GROUP_TOO_MANY_MEMBERS',
+        new Error('network error ETIMEDOUT'),
+        new Error('request timeout'),
+        'token expired',
+        '401',
+        new Error('request failed with status 401'),
+        { code: 'UNBANNED' },
+        'NOT_BANNED',
+      ];
+      for (const error of falsy) {
+        assert.equal(
+          bot.isLineRestrictionError(error),
+          false,
+          `expected restriction=false for ${describeInput(error)}`
+        );
+        assert.equal(
+          bot.getLineRestrictionCode(error),
+          '',
+          `expected empty restriction code for ${describeInput(error)}`
+        );
+      }
+    });
+
+    it('isDefinitiveLoggedOutError requires the explicit V3_TOKEN_CLIENT_LOGGED_OUT marker', () => {
+      const truthy = [
+        new Error('V3_TOKEN_CLIENT_LOGGED_OUT'),
+        'Request internal failed, getAllChatMids(/S4) -> {"code":"NOT_AUTHORIZED_DEVICE","reason":"V3_TOKEN_CLIENT_LOGGED_OUT"}',
+        { code: 'V3_TOKEN_CLIENT_LOGGED_OUT' },
+        { data: { code: 'V3_TOKEN_CLIENT_LOGGED_OUT' } },
+        { message: 'reason: V3_TOKEN_CLIENT_LOGGED_OUT' },
+      ];
+      for (const error of truthy) {
+        assert.equal(
+          bot.isDefinitiveLoggedOutError(error),
+          true,
+          `expected definitive logged out=true for ${describeInput(error)}`
+        );
+      }
+
+      const falsy = [
+        new Error('NOT_AUTHORIZED_DEVICE'),
+        'NOT_AUTHORIZED_DEVICE',
+        { code: 'NOT_AUTHORIZED_DEVICE' },
+        { data: { code: 'NOT_AUTHORIZED_DEVICE' } },
+        'MUST_REFRESH_V3_TOKEN',
+        'ABUSE_BLOCK',
+        new Error('token expired'),
+        '401',
+        new Error('request timeout'),
+      ];
+      for (const error of falsy) {
+        assert.equal(
+          bot.isDefinitiveLoggedOutError(error),
+          false,
+          `expected definitive logged out=false for ${describeInput(error)}`
+        );
+      }
+      assert.equal(bot.isDefinitiveLoggedOutError(null), false);
+      assert.equal(bot.isDefinitiveLoggedOutError(undefined), false);
+      assert.equal(bot.isDefinitiveLoggedOutError({}), false);
+    });
+
+    it('keeps isCredentialRevokedError for revoked markers only, separate from restriction codes', () => {
+      assert.equal(bot.isCredentialRevokedError(new Error('NOT_AUTHORIZED_DEVICE')), true);
+      assert.equal(bot.isCredentialRevokedError({ code: 'V3_TOKEN_CLIENT_LOGGED_OUT' }), true);
+      for (const error of [
+        new Error('ABUSE_BLOCK'),
+        { code: 'BANNED' },
+        { data: { code: 'EXCESSIVE_ACCESS' } },
+      ]) {
+        assert.equal(
+          bot.isCredentialRevokedError(error),
+          false,
+          `revoked should stay false for ${describeInput(error)}`
+        );
+        assert.equal(bot.isLineRestrictionError(error), true);
+      }
+    });
+
+    it('RESTRICTION_QR_COOLDOWN_MS is exactly 24 hours', () => {
+      assert.equal(bot.RESTRICTION_QR_COOLDOWN_MS, 24 * 60 * 60 * 1000);
+      assert.equal(bot.RESTRICTION_QR_COOLDOWN_MS, 86400000);
+    });
+
+    it('treats LINE restriction errors as high-risk device failures with a halt-and-reauth mitigation', () => {
+      const restrictionError = Object.assign(new Error('Request internal failed: {"code":"ABUSE_BLOCK"}'), {
+        code: 'ABUSE_BLOCK',
+        data: { code: 'ABUSE_BLOCK' },
+      });
+      const profile = bot.getCurrentDeviceProfile();
+      const beforeScore = profile.banScore;
+      const beforeConsecutiveFails = profile.consecutiveFails;
+      const beforePatterns = new Map(bot.riskLearner.patterns);
+      try {
+        const learning = bot.riskLearner.analyzeError(restrictionError, { phase: 'test' });
+        assert.equal(learning.key, 'ABUSE_BLOCK');
+        assert.equal(learning.mitigation, 'halt_and_wait_manual_reauth');
+        assert.ok(learning.mitigations.includes('halt_and_wait_manual_reauth'));
+
+        const structured = bot.riskLearner.analyzeError({
+          message: 'status=403 forbidden',
+          data: { code: 'EXCESSIVE_ACCESS' },
+        });
+        assert.equal(structured.key, 'EXCESSIVE_ACCESS');
+        assert.equal(structured.mitigation, 'halt_and_wait_manual_reauth');
+
+        const revoked = bot.riskLearner.analyzeError(new Error('NOT_AUTHORIZED_DEVICE'));
+        assert.equal(revoked.key, 'NOT_AUTHORIZED_DEVICE');
+        assert.equal(revoked.mitigation, 'rotate_device_and_reauth');
+
+        const limiter = new bot.AdaptiveRateLimiter();
+        const beforeInterval = limiter.currentIntervalMs;
+        limiter.onFailure(restrictionError);
+        assert.equal(profile.banScore - beforeScore, 50);
+        assert.equal(limiter.currentIntervalMs, beforeInterval, 'restriction is not a rate-limit signal');
+      } finally {
+        // 還原全域風控狀態，避免影響同檔後續測試。
+        profile.banScore = beforeScore;
+        profile.consecutiveFails = beforeConsecutiveFails;
+        bot.riskLearner.patterns.clear();
+        for (const [key, value] of beforePatterns) bot.riskLearner.patterns.set(key, value);
       }
     });
 

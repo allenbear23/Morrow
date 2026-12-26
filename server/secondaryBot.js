@@ -102,8 +102,8 @@ function recordDeviceSuccess() {
 function recordDeviceFailure(error) {
   currentDeviceProfile.consecutiveFails++;
   const msg = String(error?.message || error || '');
-  // 不同錯誤加分不同
-  if (/NOT_AUTHORIZED_DEVICE|V3_TOKEN_CLIENT_LOGGED_OUT|403|Forbidden/i.test(msg)) {
+  // 不同錯誤加分不同（LINE 帳號限制與憑證失效同等嚴重，列為裝置高風險）
+  if (isLineRestrictionError(error) || isCredentialRevokedError(error) || /NOT_AUTHORIZED_DEVICE|V3_TOKEN_CLIENT_LOGGED_OUT|403|Forbidden/i.test(msg)) {
     currentDeviceProfile.banScore += 50;
   } else if (/rate.?limit|too.?many|429/i.test(msg)) {
     currentDeviceProfile.banScore += 30;
@@ -148,8 +148,8 @@ class AdaptiveRateLimiter {
       || /rate.?limit|too.?many|retry-after/i.test(msg)
       || /(?:^|[\s(=])(?:http\s*)?(?:status\s*[=:]?\s*)?429(?=$|[\s),;])/i.test(msg);
     if (!rateLimited) {
-      // 403 / 裝置未授權仍要計入裝置失敗（供裝置輪換），但不得改變 interval。
-      if (/NOT_AUTHORIZED_DEVICE|(?:^|\s)403(?:\s|$)|HTTP\s*403\b|Forbidden/i.test(msg)) {
+      // 403 / 裝置未授權 / LINE 帳號限制仍要計入裝置失敗（供裝置輪換），但不得改變 interval。
+      if (isLineRestrictionError(error) || /NOT_AUTHORIZED_DEVICE|(?:^|\s)403(?:\s|$)|HTTP\s*403\b|Forbidden/i.test(msg)) {
         recordDeviceFailure(error);
       }
       return;
@@ -221,7 +221,7 @@ class RiskControlLearner {
     const msg = String(error?.message || error || '');
     const statusMatch = msg.match(/status=(\d+)/);
     const status = statusMatch ? parseInt(statusMatch[1], 10) : null;
-    const key = this.extractPatternKey(msg, status);
+    const key = this.extractPatternKey(msg, status, error);
 
     const entry = this.patterns.get(key) || { count: 0, lastSeen: 0, mitigations: [] };
     entry.count++;
@@ -230,7 +230,9 @@ class RiskControlLearner {
 
     // 根據錯誤類型推薦緩解策略
     let mitigation = 'wait_and_retry';
-    if (/NOT_AUTHORIZED_DEVICE|V3_TOKEN_CLIENT_LOGGED_OUT/i.test(msg)) {
+    if (isLineRestrictionError(error) || getLineRestrictionCodeFromText(msg)) {
+      mitigation = 'halt_and_wait_manual_reauth';
+    } else if (/NOT_AUTHORIZED_DEVICE|V3_TOKEN_CLIENT_LOGGED_OUT/i.test(msg)) {
       mitigation = 'rotate_device_and_reauth';
     } else if (/403|Forbidden/i.test(msg)) {
       mitigation = 'rotate_device_check_ip';
@@ -249,8 +251,10 @@ class RiskControlLearner {
     return { key, count: entry.count, mitigation, mitigations: entry.mitigations };
   }
 
-  extractPatternKey(msg, status) {
-    // 將錯誤歸類為模式鍵
+  extractPatternKey(msg, status, error) {
+    // 將錯誤歸類為模式鍵（LINE 帳號限制代碼優先於 HTTP status 分類）
+    const restrictionCode = getLineRestrictionCode(error) || getLineRestrictionCodeFromText(msg);
+    if (restrictionCode) return restrictionCode;
     if (status) return `HTTP_${status}`;
     if (/NOT_AUTHORIZED_DEVICE/i.test(msg)) return 'NOT_AUTHORIZED_DEVICE';
     if (/V3_TOKEN_CLIENT_LOGGED_OUT/i.test(msg)) return 'V3_TOKEN_CLIENT_LOGGED_OUT';
@@ -261,7 +265,7 @@ class RiskControlLearner {
 
   getMitigationForError(error) {
     const msg = String(error?.message || error || '');
-    const key = this.extractPatternKey(msg, null);
+    const key = this.extractPatternKey(msg, null, error);
     const entry = this.patterns.get(key);
     return entry?.mitigations?.[0] || 'wait_and_retry';
   }
@@ -624,15 +628,56 @@ function collectErrorCodeTexts(error) {
   if (typeof error === 'string') return [error];
   if (!error || typeof error !== 'object') return [];
   const texts = [];
-  if (typeof error.message === 'string') texts.push(error.message);
+  const message = error.message;
+  if (typeof message === 'string') {
+    texts.push(message);
+  } else if (message && typeof message === 'object') {
+    if (typeof message.message === 'string') texts.push(message.message);
+    if (typeof message.code === 'string') texts.push(message.code);
+    if (message.data && typeof message.data.code === 'string') texts.push(message.data.code);
+  }
   if (typeof error.code === 'string') texts.push(error.code);
   if (error.data && typeof error.data.code === 'string') texts.push(error.data.code);
   return texts;
 }
 
+function getErrorDetailText(error) {
+  if (typeof error === 'string') return error;
+  if (error && typeof error.message === 'string' && error.message.trim()) return error.message;
+  const codeTexts = collectErrorCodeTexts(error).map((text) => String(text).trim()).filter(Boolean);
+  if (codeTexts.length > 0) return codeTexts.join(' | ');
+  if (error === null || error === undefined) return '';
+  return String(error);
+}
+
 function isCredentialRevokedError(error) {
   const text = collectErrorCodeTexts(error).join('\n');
   return /NOT_AUTHORIZED_DEVICE|V3_TOKEN_CLIENT_LOGGED_OUT/.test(text);
+}
+
+// LINE 明確回報 refresh token 已登出（V3_TOKEN_CLIENT_LOGGED_OUT）：續期必定失敗，不可再送請求。
+function isDefinitiveLoggedOutError(error) {
+  const text = collectErrorCodeTexts(error).join('\n');
+  return /V3_TOKEN_CLIENT_LOGGED_OUT/.test(text);
+}
+
+// LINE 帳號層級限制代碼：出現時必須立刻停止所有自動操作（不續期、不重試、不重連）。
+const LINE_RESTRICTION_CODE_PATTERN = /(?:^|[^A-Za-z0-9_])(ABUSE_BLOCK|BANNED|EXCESSIVE_ACCESS)(?=$|[^A-Za-z0-9_])/;
+const RESTRICTION_QR_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
+function getLineRestrictionCodeFromText(text) {
+  if (typeof text !== 'string' || !text) return '';
+  const match = text.match(LINE_RESTRICTION_CODE_PATTERN);
+  return match ? match[1] : '';
+}
+
+function isLineRestrictionError(error) {
+  return getLineRestrictionCodeFromText(collectErrorCodeTexts(error).join('\n')) !== '';
+}
+
+function getLineRestrictionCode(error) {
+  const code = getLineRestrictionCodeFromText(collectErrorCodeTexts(error).join('\n'));
+  return code || (isLineRestrictionError(error) ? 'RESTRICTED' : '');
 }
 
 function isQrIdentityRestrictionError(error) {
@@ -645,6 +690,36 @@ function getQrRestrictionBackoffMinutes(failures) {
     ? failures
     : 1;
   return Math.min(15 * Math.pow(2, count - 1), 120);
+}
+
+/**
+ * 共用副帳號認證失敗處理：限制或憑證失效時清除 session（限制另啟動 24h QR 冷卻）。
+ * 回傳 true 表示屬於認證類失敗（呼叫端應停止操作），false 表示非認證錯誤。
+ * session 已變更（epoch 不同或 client 已被替換）時不觸碰新 session，仍回傳 true 讓呼叫端重拋。
+ */
+async function handleSecondaryBotSessionFailure(error, { opEpoch, opClient } = {}) {
+  const restriction = isLineRestrictionError(error);
+  const revoked = !restriction && isCredentialRevokedError(error);
+  if (!restriction && !revoked) return false;
+
+  const sameEpoch = opEpoch === sessionEpoch;
+  const sameClient = opClient === undefined || client === opClient;
+  if (!sameEpoch || !sameClient) return true;
+
+  if (restriction) {
+    const code = getLineRestrictionCode(error) || 'RESTRICTED';
+    console.warn(`[SecondaryBot] 偵測到 LINE 帳號限制（${code}），停止自動操作、清除登入狀態並暫停掃碼 24 小時`);
+    void setQrRestrictionUntil(Date.now() + RESTRICTION_QR_COOLDOWN_MS);
+    await clearSecondaryBotSession({ error: `LINE 限制了此副帳號（${code}），已停止自動操作並清除登入狀態，請稍後再重新掃碼。` });
+    return true;
+  }
+
+  // 直接路徑（send/unsend/init/keepalive/QR）遇 revoked（含裸 NOT_AUTHORIZED_DEVICE）採保守策略直接清除；
+  // 具重試語意的操作（fetchJoinedChats 等）走 withSecondaryBotAuthRetry 才有單次強制續期 + 重試，
+  // 避免非冪等操作（例如 sendMessage）自動重送造成重複訊息。
+  console.warn('[SecondaryBot] 偵測到登入憑證已失效（revoked），清除副帳號登入狀態');
+  await clearSecondaryBotSession({ error: getErrorDetailText(error) });
+  return true;
 }
 
 // ============================================
@@ -966,11 +1041,24 @@ function startKeepAliveTimer() {
     if (!keepAliveActive) return;
     const interval = getNextKeepAliveInterval();
     const timer = setTimeout(async () => {
+      // 本次 keepalive 所屬 session：若續期失敗時 session 已變更（logout/替換），不可清除新 session。
+      const kaEpoch = sessionEpoch;
+      const kaClient = client;
       try {
         if (!keepAliveActive) return;
         if (isLoggingIn) return;
         if (client && qrStatus.status === 'logged_in') {
           await refreshSecondaryBotTokenIfNeeded(client).catch(async (err) => {
+            if (isLineRestrictionError(err)) {
+              console.warn('[SecondaryBot] 背景 Token 續期偵測到 LINE 帳號限制，停止自動操作並清除登入狀態（不再自動重連）:', err?.message || String(err));
+              await handleSecondaryBotSessionFailure(err, { opEpoch: kaEpoch, opClient: kaClient });
+              return;
+            }
+            if (isCredentialRevokedError(err)) {
+              console.warn('[SecondaryBot] 背景 Token 續期偵測到登入狀態已失效（revoked），清除登入狀態（不再自動重連）:', err?.message || String(err));
+              await handleSecondaryBotSessionFailure(err, { opEpoch: kaEpoch, opClient: kaClient });
+              return;
+            }
             console.warn('[SecondaryBot] 背景 Token 續期失敗，嘗試重新連線:', err.message);
             await initSecondaryBot({ forceReconnect: true });
           });
@@ -1029,6 +1117,28 @@ async function initSecondaryBot(options = {}) {
       if (sessionClearing || startEpoch !== sessionEpoch) return;
       if (!savedToken || !savedToken.trim()) {
         console.log('[SecondaryBot] 尚未設定副機器人 Token，處於待掃碼狀態');
+        return;
+      }
+
+      // LINE 限制冷卻（持久化於 secondary_bot_qr_restricted_until，重啟後仍生效）：
+      // 冷卻期間不可用已保存 token 或 env token 自動還原，也不可建立任何 LINE client 或送請求，
+      // 避免限制期間（ABUSE_BLOCK / BANNED / EXCESSIVE_ACCESS）持續用同一副帳號打 LINE。
+      await ensureQrRestrictionLoaded();
+      if (sessionClearing || startEpoch !== sessionEpoch) return;
+      if (Date.now() < qrRestrictionUntil) {
+        initCooldownUntil = qrRestrictionUntil;
+        const cooldownMsg = getRestrictionCooldownMessage();
+        if (!client) {
+          qrStatus = {
+            status: 'error',
+            url: null,
+            qrDataUrl: null,
+            pin: null,
+            error: cooldownMsg,
+            updatedAt: new Date().toISOString(),
+          };
+        }
+        console.warn('[SecondaryBot] 處於 LINE 限制冷卻期間，略過自動還原（不呼叫 LINE）:', cooldownMsg);
         return;
       }
 
@@ -1117,7 +1227,8 @@ async function initSecondaryBot(options = {}) {
       }
 
       // 嘗試 2：重新讀取最新 storage，以最新 accessToken（優先使用嘗試 1 續期取得者）還原。
-      if (!restoredClient) {
+      // 嘗試 1 若已回報 LINE 帳號限制代碼，立刻停止（不可再用 accessToken 多打一次 LINE）。
+      if (!restoredClient && !isLineRestrictionError(attempt1Error)) {
         if (sessionClearing || startEpoch !== sessionEpoch) return;
         const latestSnapshot = await dbStorage.getAll();
         if (sessionClearing || startEpoch !== sessionEpoch) return;
@@ -1154,7 +1265,9 @@ async function initSecondaryBot(options = {}) {
 
       if (!restoredClient) {
         const attemptErrors = [attempt1Error, attempt2Error].filter(Boolean);
-        const finalError = attemptErrors.find((e) => isCredentialRevokedError(e))
+        // 限制代碼最優先（即使另一次嘗試是其他錯誤），其次才是憑證失效（revoked）。
+        const finalError = attemptErrors.find((e) => isLineRestrictionError(e))
+          || attemptErrors.find((e) => isCredentialRevokedError(e))
           || attempt2Error
           || attempt1Error
           || new Error('副帳號憑證無法還原，請重新掃碼登入');
@@ -1204,19 +1317,31 @@ async function initSecondaryBot(options = {}) {
         }
         return;
       }
-      const errMsg = err?.message || String(err);
-      console.warn('[SecondaryBot] Token 登入失效或過期，請重新掃碼登入:', errMsg);
+      const errMsg = getErrorDetailText(err);
+      const lineRestricted = isLineRestrictionError(err);
+      if (lineRestricted) {
+        console.warn('[SecondaryBot] LINE 限制了此副帳號，已停止自動操作並清除登入狀態（不再自動重試）:', errMsg);
+      } else {
+        console.warn('[SecondaryBot] Token 登入失效或過期，請重新掃碼登入:', errMsg);
+      }
       riskLearner.analyzeError(err, { phase: 'token_login' });
       if (activeBase) {
         await discardAuthTokenSync(activeBase);
         activeBase = null;
       }
+      // await 期間若 session 已被清除/替換，不可再覆寫新 session 狀態。
+      if (sessionClearing || startEpoch !== sessionEpoch) return;
       client = null;
       currentProfile = null;
       qrStatus.status = 'idle';
       qrStatus.error = errMsg;
       qrStatus.updatedAt = new Date().toISOString();
-      if (isCredentialRevokedError(err)) {
+      if (lineRestricted) {
+        // LINE 限制帳號：清除憑證並暫停 QR 掃碼 24 小時，不設定短 retry 冷卻避免恢復自動流量。
+        void setQrRestrictionUntil(Date.now() + RESTRICTION_QR_COOLDOWN_MS);
+        await clearSecondaryBotSession({ error: `LINE 限制了此副帳號（${getLineRestrictionCode(err) || 'RESTRICTED'}），已停止自動操作並清除登入狀態，請稍後再重新掃碼。` });
+        console.log('[SecondaryBot] 已因 LINE 帳號限制清除副帳號登入狀態並暫停掃碼 24 小時');
+      } else if (isCredentialRevokedError(err)) {
         await clearSecondaryBotSession({ error: errMsg });
         console.log('[SecondaryBot] 已自動清除失效的登出狀態 Token，避免重複請求');
       } else if (/403|Forbidden/i.test(errMsg)) {
@@ -1269,6 +1394,9 @@ async function ensureQrRestrictionLoaded() {
     qrRestrictionLoadPromise = (async () => {
       try {
         const raw = await getSetting('secondary_bot_qr_restricted_until');
+        // 等待遠端 GET 期間若有 setQrRestrictionUntil() 同步寫入新的冷卻（qrRestrictionLoaded=true），
+        // 不可用較舊的遠端值覆寫它（否則併發的 24h 限制冷卻會被清掉）。
+        if (qrRestrictionLoaded) return qrRestrictionUntil;
         if (raw === null || raw === undefined) {
           // 尚未設定（或本地模式）：視為無冷卻，但不永久快取，下次重新讀取。
           qrRestrictionUntil = 0;
@@ -1280,6 +1408,7 @@ async function ensureQrRestrictionLoaded() {
           qrRestrictionLoaded = true;
         }
       } catch {
+        if (qrRestrictionLoaded) return qrRestrictionUntil;
         // 遠端讀取失敗（fail-closed）：先套 60 秒 fail-safe 冷卻，不標記已載入，下次重試。
         qrRestrictionUntil = Math.max(qrRestrictionUntil, Date.now() + 60 * 1000);
         qrRestrictionLoaded = false;
@@ -1291,6 +1420,12 @@ async function ensureQrRestrictionLoaded() {
     })();
   }
   return qrRestrictionLoadPromise;
+}
+
+function getRestrictionCooldownMessage() {
+  const remainingMs = Math.max(0, qrRestrictionUntil - Date.now());
+  const minutes = Math.max(1, Math.ceil(remainingMs / 60000));
+  return `LINE 暫時限制了副帳號登入（常見於短時間多次掃碼或多次嘗試），已暫停自動操作，請靜候 ${minutes} 分鐘後再重新掃碼。`;
 }
 
 /**
@@ -1560,10 +1695,35 @@ async function startSecondaryBotQrLoginInner(force = false) {
         if (resolveQr) resolveQr({ ...qrStatus });
         return;
       }
-      const rawMsg = err?.message || String(err);
+      const rawMsg = getErrorDetailText(err);
       const restrictionError = isQrIdentityRestrictionError(err);
+      const lineRestricted = isLineRestrictionError(err);
       isLoggingIn = false;
       riskLearner.analyzeError(err, { phase: 'qr_login' });
+      if (lineRestricted) {
+        // LINE 帳號層級限制：無論是否有 in-memory client 都清除已保存憑證（避免下次 restore 再打 LINE）、
+        // 停止所有自動流量並暫停掃碼 24 小時。
+        consecutiveQrFailures = 0;
+        const qrEpoch = sessionEpoch;
+        const lineRestrictionMsg = `LINE 限制了此副帳號（${getLineRestrictionCode(err) || 'RESTRICTED'}），已暫停掃碼，請稍後再試。`;
+        void setQrRestrictionUntil(Date.now() + RESTRICTION_QR_COOLDOWN_MS);
+        await clearSecondaryBotSession({ error: lineRestrictionMsg });
+        // 只有本次 clear 造成的 epoch 遞增且 QR flow 未被取代時，才可寫入限制錯誤訊息；
+        // 期間若有新的 QR flow / 其他清除，保留現有狀態。
+        if (qrFlowSeq === loginFlow && sessionEpoch === qrEpoch + 1) {
+          qrStatus = {
+            status: 'error',
+            url: null,
+            qrDataUrl: null,
+            pin: null,
+            error: lineRestrictionMsg,
+            updatedAt: new Date().toISOString(),
+          };
+        }
+        console.error('[SecondaryBot] 登入過程失敗（LINE 限制了此副帳號，已停止自動操作）:', rawMsg);
+        if (resolveQr) resolveQr(qrStatus);
+        return;
+      }
 
       if (previousLoggedInQr && client) {
         // 已登入 client 仍可用：force QR 失敗不可讓 /status 掉成 offline，維持 logged_in 並附上錯誤。
@@ -1624,8 +1784,26 @@ async function startSecondaryBotQrLoginInner(force = false) {
     // 只有目前 flow 的同步錯誤才可改狀態；舊 flow 不可覆寫新 flow。
     if (isCurrentFlow()) {
       isLoggingIn = false;
-      const errMsg = err?.message || String(err);
-      if (previousLoggedInQr && client) {
+      const errMsg = getErrorDetailText(err);
+      if (isLineRestrictionError(err)) {
+        // LINE 帳號層級限制：無論是否有 in-memory client 都清除已保存憑證並暫停掃碼 24 小時
+        // （同步套用 in-memory 冷卻，背景持久化）。
+        consecutiveQrFailures = 0;
+        const qrEpoch = sessionEpoch;
+        void setQrRestrictionUntil(Date.now() + RESTRICTION_QR_COOLDOWN_MS);
+        const lineRestrictionMsg = `LINE 限制了此副帳號（${getLineRestrictionCode(err) || 'RESTRICTED'}），已暫停掃碼，請稍後再試。`;
+        await clearSecondaryBotSession({ error: lineRestrictionMsg });
+        if (qrFlowSeq === loginFlow && sessionEpoch === qrEpoch + 1) {
+          qrStatus = {
+            status: 'error',
+            url: null,
+            qrDataUrl: null,
+            pin: null,
+            error: lineRestrictionMsg,
+            updatedAt: new Date().toISOString(),
+          };
+        }
+      } else if (previousLoggedInQr && client) {
         qrStatus = { ...previousLoggedInQr, error: errMsg, updatedAt: new Date().toISOString() };
       } else {
         qrStatus.status = 'error';
@@ -1738,6 +1916,8 @@ function pickMessageVariant() {
 
 async function unsendSecondaryBotMessage(messageId) {
   if (!client || !messageId) return false;
+  const opEpoch = sessionEpoch;
+  const opClient = client;
   try {
     await behaviorSim.beforeUnsend();
     const seq = await client.base.getReqseq();
@@ -1748,7 +1928,9 @@ async function unsendSecondaryBotMessage(messageId) {
     console.log(`[SecondaryBot] 已成功收回訊息 (ID: ${messageId})`);
     return true;
   } catch (err) {
-    console.warn(`[SecondaryBot] 收回訊息失敗 (ID: ${messageId}):`, err.message);
+    console.warn(`[SecondaryBot] 收回訊息失敗 (ID: ${messageId}):`, err?.message || String(err));
+    // 收回失敗若為憑證失效/帳號限制，仍清除 session（不重試），維持回傳 false。
+    await handleSecondaryBotSessionFailure(err, { opEpoch, opClient });
     return false;
   }
 }
@@ -1764,6 +1946,14 @@ async function ensureSecondaryBotClient() {
     }
     if (!savedToken || !savedToken.trim()) {
       throw new Error('副帳號尚未登入，請先於管理後台點選「掃碼登入副帳號」完成登入。');
+    }
+    // 限制冷卻期間不可觸發 restore / env token fallback（避免對 LINE 發出任何請求），並回報冷卻訊息。
+    await ensureQrRestrictionLoaded();
+    if (sessionClearing) {
+      throw new Error('副帳號正在登出中，請稍後再試');
+    }
+    if (Date.now() < qrRestrictionUntil) {
+      throw new Error(getRestrictionCooldownMessage());
     }
     await initSecondaryBot();
     if (sessionClearing) {
@@ -1791,14 +1981,27 @@ async function withSecondaryBotAuthRetry(operation) {
   try {
     return await operation(activeClient);
   } catch (err) {
+    // LINE 帳號層級限制（ABUSE_BLOCK / BANNED / EXCESSIVE_ACCESS）：不續期、不重試、不重連，
+    // 立刻清除登入狀態並暫停 QR 掃碼 24 小時。
+    if (isLineRestrictionError(err)) {
+      if (isStale()) throw err;
+      await handleSecondaryBotSessionFailure(err, { opEpoch, opClient });
+      throw new Error(`LINE 限制了此副帳號（${getLineRestrictionCode(err) || 'RESTRICTED'}），已停止自動操作並清除登入狀態，請稍後再重新掃碼。`);
+    }
     if (!isAuthRetryableError(err)) throw err;
 
     // 憑證已被 LINE 登出/裝置未授權：只嘗試一次續期，失敗就清除狀態並要求重新掃碼，
     // 不呼叫 initSecondaryBot({ forceReconnect: true }) 反覆用同一組失效憑證登入。
     if (isCredentialRevokedError(err)) {
-      const errMsg = err?.message || String(err);
+      const errMsg = getErrorDetailText(err);
       // 過期請求（已 logout / 已被新 session 取代）不可再續期或清除任何狀態。
       if (isStale()) throw err;
+      if (isDefinitiveLoggedOutError(err)) {
+        // LINE 已明確回報 V3_TOKEN_CLIENT_LOGGED_OUT：refresh token 已失效，強制續期必定失敗且多打一次 LINE。
+        console.warn('[SecondaryBot] 偵測到 Token 已被 LINE 強制登出（V3_TOKEN_CLIENT_LOGGED_OUT），直接清除登入狀態:', errMsg);
+        await handleSecondaryBotSessionFailure(err, { opEpoch, opClient });
+        throw new Error('副帳號登入狀態已失效，請於管理後台重新掃碼登入。');
+      }
       console.warn('[SecondaryBot] 偵測到登入狀態已失效（revoked），嘗試強制續期一次:', errMsg);
       const refreshed = await refreshSecondaryBotTokenIfNeeded(activeClient, { force: true })
         .then((ok) => ok === true)
@@ -1814,17 +2017,21 @@ async function withSecondaryBotAuthRetry(operation) {
           return await operation(activeClient);
         } catch (retryErr) {
           if (isStale()) throw retryErr;
+          if (isLineRestrictionError(retryErr)) {
+            await handleSecondaryBotSessionFailure(retryErr, { opEpoch, opClient });
+            throw new Error(`LINE 限制了此副帳號（${getLineRestrictionCode(retryErr) || 'RESTRICTED'}），已停止自動操作並清除登入狀態，請稍後再重新掃碼。`);
+          }
           if (isCredentialRevokedError(retryErr)) {
             // 續期後重試仍被登出：清除 session 並要求重新掃碼（log 不含 token 值）。
             console.warn('[SecondaryBot] 強制續期後重試仍偵測到登入狀態失效（revoked），將清除副帳號登入狀態');
-            await clearSecondaryBotSession({ error: retryErr?.message || String(retryErr) });
+            await handleSecondaryBotSessionFailure(retryErr, { opEpoch, opClient });
             throw new Error('副帳號登入狀態已失效，請於管理後台重新掃碼登入。');
           }
           throw retryErr;
         }
       }
       if (isStale()) throw err;
-      await clearSecondaryBotSession({ error: errMsg });
+      await handleSecondaryBotSessionFailure(err, { opEpoch, opClient });
       throw new Error('副帳號登入狀態已失效，請於管理後台重新掃碼登入。');
     }
 
@@ -1867,6 +2074,23 @@ async function sendViaSecondaryBot(target, message, options = {}) {
   }
 
   const activeClient = await ensureSecondaryBotClient();
+  const opEpoch = sessionEpoch;
+  const opClient = client;
+
+  // 認證類失敗（憑證失效 / LINE 帳號限制）：交共用 helper 清除 session，並停止本次操作。
+  // 先記錄失敗當下 session 是否仍屬於本次操作：clear 會同步遞增 epoch 並清空 client，
+  // 所以必須在任何 await 前判斷，才能在清除成功時回傳 friendly error、session 已被替換時重拋原錯誤。
+  const throwIfAuthFailure = async (error) => {
+    const isAuthFailure = isLineRestrictionError(error) || isCredentialRevokedError(error);
+    if (!isAuthFailure) return;
+    const wasCurrent = sessionEpoch === opEpoch && client === opClient;
+    await handleSecondaryBotSessionFailure(error, { opEpoch, opClient });
+    if (!wasCurrent) throw error;
+    if (isLineRestrictionError(error)) {
+      throw new Error(`LINE 限制了此副帳號（${getLineRestrictionCode(error) || 'RESTRICTED'}），已停止自動操作並清除登入狀態，請稍後再重新掃碼。`);
+    }
+    throw new Error('副帳號登入狀態已失效，請於管理後台重新掃碼登入。');
+  };
 
   console.log(`[SecondaryBot] 正在搜尋目標群組: "${cleanTarget}"...`);
   let chats;
@@ -1914,7 +2138,9 @@ async function sendViaSecondaryBot(target, message, options = {}) {
   if (!targetChat && (cleanTarget.startsWith('c') || cleanTarget.startsWith('u') || cleanTarget.startsWith('r'))) {
     try {
       targetChat = await client.getChat(cleanTarget);
-    } catch (e) {}
+    } catch (e) {
+      await throwIfAuthFailure(e);
+    }
   }
 
   if (!targetChat) {
@@ -1942,6 +2168,7 @@ async function sendViaSecondaryBot(target, message, options = {}) {
           }
         }
       } catch (e) {
+        await throwIfAuthFailure(e);
         console.warn('[SecondaryBot] 取得群組成員聯絡資訊略過:', e.message);
       }
     }
@@ -2054,6 +2281,7 @@ async function sendViaSecondaryBot(target, message, options = {}) {
   } catch (err) {
     riskLearner.analyzeError(err, { phase: 'send_message', target: cleanTarget });
     rateLimiter.onFailure(err);
+    await throwIfAuthFailure(err);
     throw err;
   }
 
@@ -2255,6 +2483,10 @@ module.exports = {
   attachClientPersistence,
   mergeCredentialPayload,
   isCredentialRevokedError,
+  isDefinitiveLoggedOutError,
+  isLineRestrictionError,
+  getLineRestrictionCode,
+  RESTRICTION_QR_COOLDOWN_MS,
   isQrIdentityRestrictionError,
   getQrRestrictionBackoffMinutes,
   buildLineClientOptions,

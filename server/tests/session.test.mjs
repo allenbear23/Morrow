@@ -99,6 +99,20 @@ describe('secondaryBot QR restriction cooldown and session reset', () => {
     assert.equal(fetchStubCalls, 0);
   });
 
+  it('reports a pinned friendly restriction message from getSecondaryBotQrStatus after clear', async () => {
+    await config.setSetting('secondary_bot_token', TOKEN_PAYLOAD);
+    const restrictionMessage = `LINE 限制了此副帳號（${bot.getLineRestrictionCode({ code: 'ABUSE_BLOCK' })}），已停止自動操作並清除登入狀態，請稍後再重新掃碼。`;
+
+    await bot.clearSecondaryBotSession({ error: restrictionMessage });
+
+    assert.equal(await config.getSetting('secondary_bot_token'), '');
+    const status = await bot.getSecondaryBotQrStatus();
+    assert.equal(status.status, 'idle');
+    assert.equal(status.error, restrictionMessage);
+    assert.match(status.error, /LINE 限制了此副帳號（ABUSE_BLOCK）/);
+    assert.equal(fetchStubCalls, 0, 'clearing the session must not make network calls');
+  });
+
   it('logoutSecondaryBot succeeds and resets the token and QR status', async () => {
     await bot.clearSecondaryBotSession({ error: 'staged-error' });
     await config.setSetting('secondary_bot_token', TOKEN_PAYLOAD);

@@ -321,7 +321,181 @@ describe('secondaryBot LEGY transport hardening', () => {
     assert.match(retryBody, /const isStale = \(\) => sessionEpoch !== opEpoch \|\| client !== opClient;/);
     assert.match(retryBody, /if \(isCredentialRevokedError\(retryErr\)\)/);
     assert.match(retryBody, /if \(isStale\(\)\) throw retryErr;/);
-    assert.match(retryBody, /clearSecondaryBotSession\(\{ error: retryErr\?\.message \|\| String\(retryErr\) \}\);/);
+    assert.match(retryBody, /if \(isCredentialRevokedError\(retryErr\)\) \{\s*\/\/[^\n]*\n\s*console\.warn\([^\n]*\);\s*await handleSecondaryBotSessionFailure\(retryErr, \{ opEpoch, opClient \}\);\s*throw new Error\('副帳號登入狀態已失效，請於管理後台重新掃碼登入。'\);/);
     assert.match(retryBody, /if \(sessionEpoch !== opEpoch\) throw err;/);
+  });
+
+  it('handles LINE restriction / definitive logout without extra LINE requests', () => {
+    const source = fs.readFileSync(path.join(testDir, '..', 'secondaryBot.js'), 'utf8');
+    const STOPPED_MSG_RE = /LINE 限制了此副帳號（\$\{getLineRestrictionCode\((?:err|error)\) \|\| 'RESTRICTED'\}），已停止自動操作並清除登入狀態，請稍後再重新掃碼。/;
+    const QR_MSG_RE = /LINE 限制了此副帳號（\$\{getLineRestrictionCode\(err\) \|\| 'RESTRICTED'\}），已暫停掃碼，請稍後再試。/;
+
+    // 共用認證失敗 helper：stale guard（epoch/client 已變）不觸碰新 session；
+    // 限制時先同步啟動 24h QR 冷卻（背景持久化），再清除 session 寫入含代碼的 friendly error。
+    const helperStart = source.indexOf('async function handleSecondaryBotSessionFailure');
+    const helperEnd = source.indexOf('let credentialPersistQueue', helperStart);
+    assert.ok(helperStart !== -1 && helperEnd !== -1, 'shared session failure helper not found');
+    const helperBody = source.slice(helperStart, helperEnd);
+    assert.match(helperBody, /if \(!restriction && !revoked\) return false;/);
+    assert.match(helperBody, /const sameEpoch = opEpoch === sessionEpoch;/);
+    assert.match(helperBody, /const sameClient = opClient === undefined \|\| client === opClient;/);
+    assert.match(helperBody, /if \(!sameEpoch \|\| !sameClient\) return true;/);
+    const helperRestrictIdx = helperBody.indexOf('if (restriction) {');
+    const helperCooldownIdx = helperBody.indexOf('void setQrRestrictionUntil(Date.now() + RESTRICTION_QR_COOLDOWN_MS);');
+    const helperClearIdx = helperBody.indexOf('await clearSecondaryBotSession({ error: `LINE 限制了此副帳號（${code}），已停止自動操作並清除登入狀態，請稍後再重新掃碼。` });');
+    assert.ok(helperRestrictIdx !== -1 && helperCooldownIdx !== -1 && helperClearIdx !== -1,
+      'restriction handling in shared helper not found');
+    assert.ok(helperRestrictIdx < helperCooldownIdx && helperCooldownIdx < helperClearIdx,
+      'restriction must set the 24h QR cooldown before clearing the session');
+    assert.match(helperBody, /await clearSecondaryBotSession\(\{ error: getErrorDetailText\(error\) \}\);/);
+
+    // 限制冷卻持久化後必須擋住自動還原（含重啟後 token 仍在 D1 / env token fallback），不可用限制中的帳號打 LINE。
+    // 非字串 message（linejs 物件型錯誤）也要正規化成字串，避免 /status 正規化時把錯誤丟掉。
+    assert.match(
+      source,
+      /function getErrorDetailText\(error\) \{\s*if \(typeof error === 'string'\) return error;\s*if \(error && typeof error\.message === 'string'[\s\S]*?collectErrorCodeTexts\(error\)/
+    );
+    // 遠端 GET 期間若已同步寫入新冷卻，ensureQrRestrictionLoaded 不可用舊值覆寫（race guard）。
+    const loadStart = source.indexOf('async function ensureQrRestrictionLoaded');
+    const loadEnd = source.indexOf('function setQrRestrictionUntil', loadStart);
+    assert.ok(loadStart !== -1 && loadEnd !== -1);
+    const loadBody = source.slice(loadStart, loadEnd);
+    const loadAwaitIdx = loadBody.indexOf("await getSetting('secondary_bot_qr_restricted_until')");
+    const loadRaceIdx = loadBody.indexOf('if (qrRestrictionLoaded) return qrRestrictionUntil;', loadAwaitIdx);
+    assert.ok(loadAwaitIdx !== -1 && loadRaceIdx !== -1 && loadAwaitIdx < loadRaceIdx,
+      'ensureQrRestrictionLoaded must re-check in-memory cooldown after awaiting the remote read');
+
+    // withSecondaryBotAuthRetry：限制分支在 isAuthRetryableError 之前，走共用 helper、不續期不重試，
+    // 並丟出含代碼的 pinned friendly error。
+    const retryStart = source.indexOf('async function withSecondaryBotAuthRetry');
+    const retryEnd = source.indexOf('async function sendViaSecondaryBot', retryStart);
+    assert.ok(retryStart !== -1 && retryEnd !== -1);
+    const retryBody = source.slice(retryStart, retryEnd);
+    const restrictBranchIdx = retryBody.indexOf('if (isLineRestrictionError(err)) {');
+    const authRetryableIdx = retryBody.indexOf('if (!isAuthRetryableError(err)) throw err;');
+    assert.ok(restrictBranchIdx !== -1 && authRetryableIdx !== -1 && restrictBranchIdx < authRetryableIdx,
+      'restriction branch must run before the generic auth-retryable gate');
+    const restrictionBranch = retryBody.slice(restrictBranchIdx, authRetryableIdx);
+    assert.match(restrictionBranch, /handleSecondaryBotSessionFailure\(err, \{ opEpoch, opClient \}\)/);
+    assert.match(restrictionBranch, STOPPED_MSG_RE);
+    assert.doesNotMatch(restrictionBranch, /refreshSecondaryBotTokenIfNeeded|initSecondaryBot/);
+
+    // 明確 V3_TOKEN_CLIENT_LOGGED_OUT：在強制續期之前就清除 session 並丟 friendly error，跳過 forced refresh。
+    const revokedIdx = retryBody.indexOf('if (isCredentialRevokedError(err)) {');
+    const definitiveIdx = retryBody.indexOf('if (isDefinitiveLoggedOutError(err)) {');
+    const forcedRefreshIdx = retryBody.indexOf('refreshSecondaryBotTokenIfNeeded(activeClient, { force: true })');
+    assert.ok(revokedIdx !== -1 && definitiveIdx !== -1 && forcedRefreshIdx !== -1,
+      'revoked / definitive logout / forced refresh wiring not found');
+    assert.ok(revokedIdx < definitiveIdx && definitiveIdx < forcedRefreshIdx,
+      'isDefinitiveLoggedOutError must be checked before the forced refresh');
+    const revokedPrefix = retryBody.slice(revokedIdx, definitiveIdx);
+    assert.match(revokedPrefix, /if \(isStale\(\)\) throw err;/, 'revoked branch must guard stale requests before handling');
+    const definitiveBranch = retryBody.slice(definitiveIdx, forcedRefreshIdx);
+    assert.match(definitiveBranch, /handleSecondaryBotSessionFailure\(err, \{ opEpoch, opClient \}\)/);
+    assert.match(definitiveBranch, /throw new Error\('副帳號登入狀態已失效，請於管理後台重新掃碼登入。'\);/);
+    assert.doesNotMatch(definitiveBranch, /refreshSecondaryBotTokenIfNeeded/);
+
+    // keepalive：先擷取 kaEpoch/kaClient；revoked/restriction 只清除 session，不再 initSecondaryBot({ forceReconnect: true })。
+    const keepAliveStart = source.indexOf('function startKeepAliveTimer()');
+    const keepAliveEnd = source.indexOf('function stopKeepAliveTimer()', keepAliveStart);
+    assert.ok(keepAliveStart !== -1 && keepAliveEnd !== -1);
+    const keepAliveBody = source.slice(keepAliveStart, keepAliveEnd);
+    assert.match(keepAliveBody, /const kaEpoch = sessionEpoch;\s*const kaClient = client;/);
+    const kaCatchIdx = keepAliveBody.indexOf('refreshSecondaryBotTokenIfNeeded(client).catch(');
+    const kaCatchEnd = keepAliveBody.indexOf('} else {', kaCatchIdx);
+    assert.ok(kaCatchIdx !== -1 && kaCatchEnd !== -1, 'keepalive refresh catch not found');
+    const kaCatchBody = keepAliveBody.slice(kaCatchIdx, kaCatchEnd);
+    assert.match(kaCatchBody, /if \(isLineRestrictionError\(err\)\) \{/);
+    assert.match(kaCatchBody, /if \(isCredentialRevokedError\(err\)\) \{/);
+    assert.match(kaCatchBody, /handleSecondaryBotSessionFailure\(err, \{ opEpoch: kaEpoch, opClient: kaClient \}\)/);
+    assert.equal((kaCatchBody.match(/initSecondaryBot\(\{ forceReconnect: true \}\)/g) || []).length, 1,
+      'keepalive catch must only force-reconnect for non-auth failures');
+    const kaReconnectIdx = kaCatchBody.indexOf('initSecondaryBot({ forceReconnect: true })');
+    const kaRevokedIdx = kaCatchBody.indexOf('if (isCredentialRevokedError(err)) {');
+    assert.ok(kaRevokedIdx !== -1 && kaRevokedIdx < kaReconnectIdx,
+      'keepalive catch must not force-reconnect on revoked/restriction errors');
+
+    // initSecondaryBot：限制時設定 24h QR 冷卻並清除 session（沿用 epoch/sessionClearing guard），
+    // 不設定短 retry 冷卻；原有 revoked 清除流程保留。
+    const initStart = source.indexOf('async function initSecondaryBot');
+    const initEnd = source.indexOf('async function checkSecondaryBotStatus', initStart);
+    assert.ok(initStart !== -1 && initEnd !== -1);
+    const initBody = source.slice(initStart, initEnd);
+    // 自動還原前先載入並檢查持久化限制冷卻：冷卻期間不建立 BaseClient、不呼叫 LINE。
+    assert.match(
+      initBody,
+      /await ensureQrRestrictionLoaded\(\);\s*if \(sessionClearing \|\| startEpoch !== sessionEpoch\) return;\s*if \(Date\.now\(\) < qrRestrictionUntil\) \{\s*initCooldownUntil = qrRestrictionUntil;/
+    );
+    assert.match(
+      source,
+      /function getRestrictionCooldownMessage\(\) \{[\s\S]*?LINE 暫時限制了副帳號登入（常見於短時間多次掃碼或多次嘗試），已暫停自動操作，請靜候 \$\{minutes\} 分鐘後再重新掃碼。/
+    );
+    assert.match(initBody, /const cooldownMsg = getRestrictionCooldownMessage\(\);/);
+    // ensureSecondaryBotClient 也要在 restore / env fallback 前擋下冷卻，並回報冷卻訊息。
+    const ensureStart = source.indexOf('async function ensureSecondaryBotClient');
+    const ensureEnd = source.indexOf('function isAuthRetryableError', ensureStart);
+    assert.ok(ensureStart !== -1 && ensureEnd !== -1);
+    const ensureBody = source.slice(ensureStart, ensureEnd);
+    assert.match(
+      ensureBody,
+      /await ensureQrRestrictionLoaded\(\);[\s\S]*?if \(Date\.now\(\) < qrRestrictionUntil\) \{\s*throw new Error\(getRestrictionCooldownMessage\(\)\);/
+    );
+    // restore：限制優先於其他錯誤，且嘗試 1 遇限制就不再嘗試 2（避免多打一次 LINE）。
+    assert.match(initBody, /if \(!restoredClient && !isLineRestrictionError\(attempt1Error\)\) \{/);
+    assert.match(
+      initBody,
+      /const finalError = attemptErrors\.find\(\(e\) => isLineRestrictionError\(e\)\)\s*\|\| attemptErrors\.find\(\(e\) => isCredentialRevokedError\(e\)\)\s*\|\| attempt2Error\s*\|\| attempt1Error/
+    );
+    const initCatchIdx = initBody.indexOf('const lineRestricted = isLineRestrictionError(err);');
+    assert.ok(initCatchIdx !== -1, 'initSecondaryBot must detect line restriction');
+    const initCatchTail = initBody.slice(initCatchIdx);
+    assert.match(initCatchTail, /void setQrRestrictionUntil\(Date\.now\(\) \+ RESTRICTION_QR_COOLDOWN_MS\);/);
+    assert.match(initCatchTail, STOPPED_MSG_RE);
+    assert.match(initCatchTail, /else if \(isCredentialRevokedError\(err\)\) \{\s*await clearSecondaryBotSession\(\{ error: errMsg \}\);/);
+    const initRestrictBranchStart = initCatchTail.indexOf('if (lineRestricted) {\n        // LINE 限制帳號');
+    const initRestrictBranchEnd = initCatchTail.indexOf('} else if (isCredentialRevokedError(err))', initRestrictBranchStart);
+    assert.ok(initRestrictBranchStart !== -1 && initRestrictBranchEnd !== -1,
+      'initSecondaryBot restriction branch not found');
+    assert.doesNotMatch(
+      initCatchTail.slice(initRestrictBranchStart, initRestrictBranchEnd),
+      /initCooldownUntil\s*=/,
+      'restriction branch must not set a short retry cooldown'
+    );
+
+    // sendViaSecondaryBot：getChat / mentions / sendMessage 的 catch 都走共用 helper，認證失敗即停送。
+    const sendStart = source.indexOf('async function sendViaSecondaryBot');
+    const sendEnd = source.indexOf('async function resolveSecondaryBotTarget', sendStart);
+    assert.ok(sendStart !== -1 && sendEnd !== -1);
+    const sendBody = source.slice(sendStart, sendEnd);
+    assert.match(sendBody, /const opEpoch = sessionEpoch;\s*const opClient = client;/);
+    // wasCurrent 必須在 helper 清除 session（遞增 epoch、清空 client）之前擷取，否則 friendly error 永遠到不了。
+    assert.match(
+      sendBody,
+      /const wasCurrent = sessionEpoch === opEpoch && client === opClient;\s*await handleSecondaryBotSessionFailure\(error, \{ opEpoch, opClient \}\);\s*if \(!wasCurrent\) throw error;/
+    );
+    assert.doesNotMatch(sendBody, /handleSecondaryBotSessionFailure\(error, \{ opEpoch, opClient \}\)\) return;/);
+    assert.match(sendBody, /const isAuthFailure = isLineRestrictionError\(error\) \|\| isCredentialRevokedError\(error\);\s*if \(!isAuthFailure\) return;/);
+    assert.match(sendBody, /try \{\s*targetChat = await client\.getChat\(cleanTarget\);\s*\} catch \(e\) \{\s*await throwIfAuthFailure\(e\);\s*\}/);
+    assert.match(sendBody, /await throwIfAuthFailure\(e\);\s*console\.warn\('\[SecondaryBot\] 取得群組成員聯絡資訊略過:'/);
+    assert.match(sendBody, /riskLearner\.analyzeError\(err, \{ phase: 'send_message', target: cleanTarget \}\);\s*rateLimiter\.onFailure\(err\);\s*await throwIfAuthFailure\(err\);\s*throw err;/);
+    assert.match(sendBody, STOPPED_MSG_RE);
+    assert.match(sendBody, /throw new Error\('副帳號登入狀態已失效，請於管理後台重新掃碼登入。'\);/);
+
+    // unsend：擷取 epoch/client，認證失敗交 helper 處理但仍回傳 false。
+    const unsendStart = source.indexOf('async function unsendSecondaryBotMessage');
+    const unsendEnd = source.indexOf('async function ensureSecondaryBotClient', unsendStart);
+    assert.ok(unsendStart !== -1 && unsendEnd !== -1);
+    const unsendBody = source.slice(unsendStart, unsendEnd);
+    assert.match(unsendBody, /if \(!client \|\| !messageId\) return false;\s*const opEpoch = sessionEpoch;\s*const opClient = client;/);
+    assert.match(unsendBody, /handleSecondaryBotSessionFailure\(err, \{ opEpoch, opClient \}\);\s*return false;/);
+
+    // QR 登入失敗：LINE 帳號限制時暫停掃碼 24h 並回報含代碼的 pinned error（兩種分支都適用）。
+    const qrStart = source.indexOf('async function startSecondaryBotQrLoginInner');
+    const qrEnd = source.indexOf('async function getSecondaryBotQrStatus', qrStart);
+    assert.ok(qrStart !== -1 && qrEnd !== -1);
+    const qrBody = source.slice(qrStart, qrEnd);
+    assert.match(qrBody, QR_MSG_RE);
+    assert.equal((qrBody.match(/void setQrRestrictionUntil\(Date\.now\(\) \+ RESTRICTION_QR_COOLDOWN_MS\);/g) || []).length, 2,
+      'both async and sync QR failure paths must set the 24h restriction cooldown');
   });
 });
