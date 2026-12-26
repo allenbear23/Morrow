@@ -313,7 +313,7 @@ export function GoogleClassroomTab() {
             ['OAuth 金鑰', data.configured ? '已設定' : '尚未設定（需設定 GOOGLE_OAUTH_CLIENT_ID / SECRET）'],
             ['連結狀態', data.connected ? `已連結（${data.email || 'Google 帳號'}）` : '未連結'],
             data.connected && ['最後同步', formatTime(data.lastSyncedAt)],
-            data.connected && ['快取資料', `${data.courseCount} 門課程・${data.itemCount} 筆作業／公告`],
+            data.connected && ['保留資料', `${data.courseCount} 門課程・${data.itemCount} 筆作業／公告`],
             data.connected && ['已加入課表', `${addedRecords.length} 筆紀錄`],
             data.lastError && ['最近錯誤', data.lastError],
           ]}
@@ -402,6 +402,9 @@ export function GoogleClassroomTab() {
 
       {data.connected && data.recentItems.length > 0 && (
         <Group title={`課堂公告與作業（${filteredItems.length}）`}>
+          <p className="hint" style={{ marginBottom: 10 }}>
+            {'僅保留今天起尚未截止的作業、近 30 天內更新的無截止日作業與近 14 天內的公告；已加入課表的紀錄不受影響。'}
+          </p>
           <div className="gc-filters" role="group" aria-label="篩選課堂內容">
             {(
               [

@@ -6,11 +6,13 @@ import { getAllTodos, saveAllTodos } from '../db/repositories.ts';
 import {
   clearGoogleClassroomAuth,
   getGoogleClassroomAuth,
+  isStaleClassroomItem,
   listGoogleClassroomCourses,
   listRecentGoogleClassroomItems,
   listSyncedGoogleClassroomItems,
   listUnsyncedGoogleClassroomItems,
   markGoogleClassroomItemsSynced,
+  pruneStaleGoogleClassroomItems,
   recordGoogleClassroomSyncStatus,
   saveGoogleClassroomAuth,
   updateGoogleClassroomTokens,
@@ -22,7 +24,7 @@ import {
 import { timingSafeEqualStrings } from '../security.ts';
 import { appendTasksToTodos, parseTasksWithGemini, type TaskToAppend } from './aiParser.ts';
 import { invalidateTodosCache } from './edgeCache.ts';
-import { clampWeek, diffDays, getTaipeiNowParts, weekOf } from '../../../shared/dates.ts';
+import { clampWeek, getTaipeiNowParts, weekOf } from '../../../shared/dates.ts';
 import {
   DAY_NAMES,
   PERIOD_NAME,
@@ -661,18 +663,36 @@ export async function syncGoogleClassroom(
       }
     }
 
+    // Cache retention: only upcoming/recent items survive the sync. Stale API
+    // items are still upserted first so cached rows reflect Classroom (e.g. a
+    // due date moved into the past), then pruneStaleGoogleClassroomItems removes
+    // them unless they were already added to the timetable.
+    const freshItems = fetchedItems.filter(
+      (it) => !isStaleClassroomItem(it, taipeiNow.dateKey)
+    );
+
     await upsertGoogleClassroomItems(env, fetchedItems);
 
+    // Backfill from every API-fetched item (including stale ones) so timetable
+    // todos created for old items still pick up edits made by the teacher.
     const fetchedByKey = new Map(fetchedItems.map((it) => [it.itemKey, it]));
     await backfillClassroomTodoDetails(env, fetchedByKey).catch(() => undefined);
 
+    // Remove stale cached rows that were never turned into timetable todos;
+    // items already added to the timetable (synced_task_count > 0) are kept.
+    // Runs before AI sync so stale rows can never be sent to Gemini.
+    await pruneStaleGoogleClassroomItems(env, taipeiNow.dateKey);
+
     let tasksAdded = 0;
     if (options.addTodos !== false && readEnvString(env, 'GEMINI_API_KEY')) {
-      const unsynced = await listUnsyncedGoogleClassroomItems(
-        env,
-        taipeiNow.dateKey,
-        MAX_AI_TASKS_PER_SYNC
-      );
+      // Defense in depth: even if pruning fails, stale rows must not reach Gemini.
+      const unsynced = (
+        await listUnsyncedGoogleClassroomItems(
+          env,
+          taipeiNow.dateKey,
+          MAX_AI_TASKS_PER_SYNC
+        )
+      ).filter((it) => !isStaleClassroomItem(it, taipeiNow.dateKey));
       if (unsynced.length > 0) {
         const allTodos = await getAllTodos(env);
         const syncedMarks: Array<{
@@ -692,15 +712,6 @@ export async function syncGoogleClassroom(
         }
 
         for (const item of unsynced) {
-          // Skip stale announcements older than 14 days so initial sync doesn't flood old posts.
-          if (item.itemType === 'announcement' && item.updatedAt) {
-            const updatedDateKey = item.updatedAt.slice(0, 10);
-            if (/^\d{4}-\d{2}-\d{2}$/.test(updatedDateKey) && diffDays(updatedDateKey, taipeiNow.dateKey) > 14) {
-              syncedMarks.push({ itemKey: item.itemKey, taskCount: 0, syncedTasks: [] });
-              continue;
-            }
-          }
-
           const kindLabel = item.itemType === 'coursework' ? '作業' : '公告';
           const dueLabel = item.dueDate
             ? `（截止 ${item.dueDate}${item.dueTime ? ` ${item.dueTime}` : ''}）`
@@ -788,7 +799,8 @@ export async function syncGoogleClassroom(
     await recordGoogleClassroomSyncStatus(env, { lastSyncedAt: nowMs, lastError: '' });
     return {
       coursesSynced: enabledCourses.length,
-      itemsFetched: fetchedItems.length,
+      // Fresh (recent/upcoming) API items actually written to the cache; stale ones are excluded.
+      itemsFetched: freshItems.length,
       tasksAdded,
     };
   } catch (err) {

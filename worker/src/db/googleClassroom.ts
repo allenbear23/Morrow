@@ -1,6 +1,7 @@
 // D1 repository for Google Classroom OAuth state, synced courses, and cached coursework/announcements.
 
 import type { WorkerEnv } from '../env.ts';
+import { addDaysToKey, isValidDateKey } from '../../../shared/dates.ts';
 
 export interface GoogleClassroomAuthRow {
   readonly account_email: string;
@@ -437,6 +438,118 @@ export async function countGoogleClassroomItems(env: WorkerEnv): Promise<number>
     ).first<{ cnt: number }>();
     return Number(row?.cnt ?? 0);
   } catch {
+    return 0;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Cache retention policy for cached Google Classroom items.
+// Shared by the sync service (to filter items before ingest/AI context) and by
+// pruneStaleGoogleClassroomItems (to delete stale rows from D1).
+// ---------------------------------------------------------------------------
+
+export const GOOGLE_CLASSROOM_ANNOUNCEMENT_RETENTION_DAYS = 14;
+export const GOOGLE_CLASSROOM_UNDATED_COURSEWORK_RETENTION_DAYS = 30;
+
+export interface GoogleClassroomRetentionItem {
+  readonly itemType: 'coursework' | 'announcement';
+  readonly dueDate: string | null;
+  readonly updatedAt: string;
+  readonly publishedAt: string;
+}
+
+function extractDateKeyPrefix(value: string | null | undefined): string | null {
+  if (typeof value !== 'string' || value.length < 10) return null;
+  const prefix = value.slice(0, 10);
+  return isValidDateKey(prefix) ? prefix : null;
+}
+
+/** Date key from updatedAt, falling back to publishedAt when updatedAt has no valid date. */
+function itemDateKeyPrefix(item: Pick<GoogleClassroomRetentionItem, 'updatedAt' | 'publishedAt'>): string | null {
+  return extractDateKeyPrefix(item.updatedAt) ?? extractDateKeyPrefix(item.publishedAt);
+}
+
+export function isStaleClassroomItem(
+  item: GoogleClassroomRetentionItem,
+  todayKey: string
+): boolean {
+  if (item.itemType === 'announcement') {
+    const dateKey = itemDateKeyPrefix(item);
+    if (!dateKey) return true;
+    const cutoff = addDaysToKey(todayKey, -GOOGLE_CLASSROOM_ANNOUNCEMENT_RETENTION_DAYS);
+    return dateKey < cutoff;
+  }
+
+  const dueKey = extractDateKeyPrefix(item.dueDate);
+  if (dueKey) return dueKey < todayKey;
+
+  const dateKey = itemDateKeyPrefix(item);
+  if (!dateKey) return true;
+  const cutoff = addDaysToKey(todayKey, -GOOGLE_CLASSROOM_UNDATED_COURSEWORK_RETENTION_DAYS);
+  return dateKey < cutoff;
+}
+
+// SQL mirrors of the helpers above. A valid prefix is exactly "YYYY-MM-DD" for a
+// real calendar date in years 0100-9999 (matching isValidDateKey), so SQL and JS
+// classify every row identically.
+const SQL_ISO_DATE_PREFIX_GLOB = '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]';
+
+function sqlDatePrefix(column: string): string {
+  return `substr(${column}, 1, 10)`;
+}
+
+/** Evaluates to 1 when the column's first 10 chars are a valid YYYY-MM-DD date key, else 0. */
+function sqlHasValidDatePrefix(column: string): string {
+  const prefix = sqlDatePrefix(column);
+  return `COALESCE((${prefix} GLOB '${SQL_ISO_DATE_PREFIX_GLOB}' AND substr(${prefix}, 1, 4) >= '0100' AND date(${prefix}) = ${prefix}), 0)`;
+}
+
+/** Evaluates to the valid date prefix of updated_at, else published_at, else ''. */
+function sqlItemDatePrefix(): string {
+  return `COALESCE(
+    CASE WHEN ${sqlHasValidDatePrefix('updated_at')} = 1 THEN ${sqlDatePrefix('updated_at')} END,
+    CASE WHEN ${sqlHasValidDatePrefix('published_at')} = 1 THEN ${sqlDatePrefix('published_at')} END,
+    ''
+  )`;
+}
+
+export async function pruneStaleGoogleClassroomItems(
+  env: WorkerEnv,
+  todayKey: string
+): Promise<number> {
+  try {
+    const announcementCutoff = addDaysToKey(
+      todayKey,
+      -GOOGLE_CLASSROOM_ANNOUNCEMENT_RETENTION_DAYS
+    );
+    const undatedCutoff = addDaysToKey(
+      todayKey,
+      -GOOGLE_CLASSROOM_UNDATED_COURSEWORK_RETENTION_DAYS
+    );
+    const itemDatePrefix = sqlItemDatePrefix();
+    const validDueDate = sqlHasValidDatePrefix('due_date');
+    const res = await env.DB.prepare(
+      `DELETE FROM google_classroom_items
+       WHERE synced_task_count = 0
+         AND (
+           (
+             item_type = 'announcement'
+             AND ${itemDatePrefix} < ?
+           )
+           OR (
+             item_type = 'coursework'
+             AND (
+               (${validDueDate} = 1 AND ${sqlDatePrefix('due_date')} < ?)
+               OR (${validDueDate} = 0 AND ${itemDatePrefix} < ?)
+             )
+           )
+         )`
+    )
+      .bind(announcementCutoff, todayKey, undatedCutoff)
+      .run();
+    return Number(res.meta?.changes ?? 0);
+  } catch (err) {
+    console.error('[google-classroom] prune failed', err);
     return 0;
   }
 }
