@@ -156,13 +156,18 @@ export function createTodoRoutes(): Hono<AppEnv> {
       item: TodoItem,
       author: TodoAuthor,
       createdAt: string | undefined
-    ): TodoItem => ({
-      text: item.text,
-      ...(item.category !== undefined ? { category: item.category } : {}),
-      ...(item.done !== undefined ? { done: item.done } : {}),
-      author,
-      createdAt: createdAt ?? fallbackCreatedAt,
-    });
+    ): TodoItem => {
+      const detail = typeof item.detail === 'string' ? item.detail.trim() : '';
+      return {
+        text: item.text,
+        ...(item.category !== undefined ? { category: item.category } : {}),
+        ...(item.done !== undefined ? { done: item.done } : {}),
+        ...(detail ? { detail } : {}),
+        ...(item.source ? { source: item.source } : {}),
+        author,
+        createdAt: createdAt ?? fallbackCreatedAt,
+      };
+    };
 
     const fingerprint = (item: TodoItem): string =>
       `${item.createdAt ?? ''}|${item.text}|${item.category ?? ''}`;

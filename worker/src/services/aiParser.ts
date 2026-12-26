@@ -39,6 +39,7 @@ import {
   type AiParsedTask,
   type TodoAuthor,
   type TodoItem,
+  type TodoSource,
   type TodoStore,
 } from '../../../shared/contracts.ts';
 
@@ -607,9 +608,14 @@ export async function parseTasksWithGemini(
   throw lastErr ?? new Error('AI 解析服務異常');
 }
 
+export type TaskToAppend = AiParsedTask & {
+  readonly detail?: string;
+  readonly source?: TodoSource;
+};
+
 export async function appendTasksToTodos(
   env: WorkerEnv,
-  tasks: readonly AiParsedTask[],
+  tasks: readonly TaskToAppend[],
   authorInfo: TodoAuthor
 ): Promise<number> {
   const currentTodos = await getAllTodos(env);
@@ -632,10 +638,13 @@ export async function appendTasksToTodos(
         ? `${cleanSubject}：${cleanContent}`
         : cleanContent;
 
+    const detail = typeof t.detail === 'string' ? t.detail.trim().slice(0, 4000) : '';
     const item: TodoItem = {
       text: formatStoredTaskText(textToStore, cat),
       category: cat,
       done: false,
+      ...(detail ? { detail } : {}),
+      ...(t.source ? { source: t.source } : {}),
       author: {
         userId: authorInfo.userId ?? '',
         name: authorInfo.displayName ?? authorInfo.name ?? '班級成員',

@@ -2,12 +2,13 @@
 // scheduled coursework/announcement sync into Morrow todos, and AI Q&A context builder.
 
 import { readEnvString, type WorkerEnv } from '../env.ts';
-import { getAllTodos } from '../db/repositories.ts';
+import { getAllTodos, saveAllTodos } from '../db/repositories.ts';
 import {
   clearGoogleClassroomAuth,
   getGoogleClassroomAuth,
   listGoogleClassroomCourses,
   listRecentGoogleClassroomItems,
+  listSyncedGoogleClassroomItems,
   listUnsyncedGoogleClassroomItems,
   markGoogleClassroomItemsSynced,
   recordGoogleClassroomSyncStatus,
@@ -15,12 +16,27 @@ import {
   updateGoogleClassroomTokens,
   upsertGoogleClassroomCourses,
   upsertGoogleClassroomItems,
+  type GoogleClassroomItem,
+  type GoogleClassroomSyncedTaskRecord,
 } from '../db/googleClassroom.ts';
 import { timingSafeEqualStrings } from '../security.ts';
-import { appendTasksToTodos, parseTasksWithGemini } from './aiParser.ts';
+import { appendTasksToTodos, parseTasksWithGemini, type TaskToAppend } from './aiParser.ts';
 import { invalidateTodosCache } from './edgeCache.ts';
 import { clampWeek, diffDays, getTaipeiNowParts, weekOf } from '../../../shared/dates.ts';
-import type { AiParsedTask } from '../../../shared/contracts.ts';
+import {
+  DAY_NAMES,
+  PERIOD_NAME,
+  formatStoredTaskText,
+  isPeriod,
+  isSchoolDayNumber,
+  subjectFor,
+  type TodoCategory,
+} from '../../../shared/school.ts';
+import {
+  isPublicHttpsUrl,
+  type TodoSource,
+  type TodoStore,
+} from '../../../shared/contracts.ts';
 
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -36,8 +52,10 @@ export const GOOGLE_CLASSROOM_SCOPES = [
 ] as const;
 
 const OAUTH_STATE_TTL_MS = 10 * 60_000;
-const MAX_SYNC_COURSES = 12;
+const MAX_SYNC_COURSES = 18;
 const MAX_AI_TASKS_PER_SYNC = 5;
+const MAX_STORED_DESCRIPTION_CHARS = 6000;
+const MAX_TODO_DETAIL_CHARS = 3500;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
@@ -394,6 +412,134 @@ function cleanSnippet(raw: string, maxLen: number): string {
   return (raw || '').replace(/\s+/g, ' ').trim().slice(0, maxLen);
 }
 
+function cleanMultilineText(raw: string, maxLen: number): string {
+  if (!raw) return '';
+  return raw
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.trimEnd())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function deriveAnnouncementTitle(fullText: string): string {
+  const firstLine = fullText.split('\n').find((line) => line.trim().length > 0) ?? fullText;
+  const firstClause = firstLine.split(/[。！？]/)[0] ?? firstLine;
+  return cleanSnippet(firstClause, 80) || cleanSnippet(firstLine, 80);
+}
+
+function buildTodoSourceFromItem(item: {
+  itemKey: string;
+  courseName: string;
+  itemType: 'coursework' | 'announcement';
+  title: string;
+  alternateLink: string;
+  dueDate: string | null;
+  dueTime: string | null;
+  publishedAt: string;
+}): TodoSource {
+  const link = item.alternateLink && isPublicHttpsUrl(item.alternateLink) ? item.alternateLink : '';
+  return {
+    type: 'google_classroom',
+    itemKey: item.itemKey,
+    courseName: item.courseName,
+    itemType: item.itemType,
+    title: item.title.slice(0, 200),
+    ...(link ? { link } : {}),
+    ...(item.dueDate ? { dueDate: item.dueDate } : {}),
+    ...(item.dueTime ? { dueTime: item.dueTime } : {}),
+    ...(item.publishedAt ? { publishedAt: item.publishedAt } : {}),
+  };
+}
+
+function buildTodoDetailFromItem(item: { title: string; description: string }): string {
+  const body = (item.description || '').trim();
+  if (body) return body.slice(0, MAX_TODO_DETAIL_CHARS);
+  return item.title.trim().slice(0, MAX_TODO_DETAIL_CHARS);
+}
+
+function parseSlotKeyMeta(slotKey: string): {
+  week: number;
+  period: number;
+  dayOfWeek: number;
+  dayName: string;
+  periodName: string;
+  subject: string;
+} {
+  const m = slotKey.match(/^w(\d+)_(\d+)-(\d+)$/);
+  const week = m?.[1] ? parseInt(m[1], 10) : 1;
+  const period = m?.[2] ? parseInt(m[2], 10) : 9;
+  const dayOfWeek = m?.[3] ? parseInt(m[3], 10) : 1;
+  const dayName = isSchoolDayNumber(dayOfWeek) ? `週${DAY_NAMES[dayOfWeek]}` : `週${dayOfWeek}`;
+  const periodName = isPeriod(period) ? PERIOD_NAME[period] : `第${period}節`;
+  const subject =
+    isSchoolDayNumber(dayOfWeek) && isPeriod(period) ? subjectFor(week, dayOfWeek, period).full : '';
+  return { week, period, dayOfWeek, dayName, periodName, subject };
+}
+
+async function backfillClassroomTodoDetails(
+  env: WorkerEnv,
+  itemsByKey: ReadonlyMap<string, {
+    itemKey: string;
+    courseName: string;
+    itemType: 'coursework' | 'announcement';
+    title: string;
+    description: string;
+    dueDate: string | null;
+    dueTime: string | null;
+    alternateLink: string;
+    publishedAt: string;
+  }>
+): Promise<boolean> {
+  if (itemsByKey.size === 0) return false;
+  const allTodos = await getAllTodos(env);
+  const allItems = Array.from(itemsByKey.values());
+  let changed = false;
+
+  for (const list of Object.values(allTodos)) {
+    if (!Array.isArray(list)) continue;
+    for (let i = 0; i < list.length; i += 1) {
+      const todo = list[i]!;
+      const isClassroomTodo =
+        todo.author?.userId === 'google_classroom' || todo.source?.type === 'google_classroom';
+      if (!isClassroomTodo) continue;
+
+      let matched = todo.source?.itemKey ? itemsByKey.get(todo.source.itemKey) : undefined;
+      if (!matched) {
+        const cleanTodo = todo.text.replace(/^\[[^\]]+\]\s*/, '').replace(/\s+/g, '');
+        matched = allItems.find((it) => {
+          const titleClean = it.title.replace(/\s+/g, '');
+          const descClean = it.description.replace(/\s+/g, '');
+          return (
+            (titleClean.length >= 3 && (cleanTodo.includes(titleClean) || titleClean.includes(cleanTodo))) ||
+            (descClean.length >= 4 && cleanTodo.length >= 4 && descClean.includes(cleanTodo))
+          );
+        });
+      }
+      if (!matched) continue;
+
+      const nextDetail = buildTodoDetailFromItem(matched);
+      const nextSource = buildTodoSourceFromItem(matched);
+      if (todo.detail !== nextDetail || !todo.source?.itemKey) {
+        list[i] = {
+          ...todo,
+          ...(nextDetail ? { detail: nextDetail } : {}),
+          source: nextSource,
+        };
+        changed = true;
+      }
+    }
+  }
+
+  if (changed) {
+    await saveAllTodos(env, allTodos);
+    await invalidateTodosCache();
+  }
+  return changed;
+}
+
 async function classroomGet<T>(accessToken: string, path: string): Promise<T> {
   const resp = await fetch(`${CLASSROOM_API_BASE}${path}`, {
     headers: { Authorization: `Bearer ${accessToken}` },
@@ -484,7 +630,7 @@ export async function syncGoogleClassroom(
           courseName: course.name,
           itemType: 'coursework',
           title: cleanSnippet(cw.title, 120),
-          description: cleanSnippet(cw.description ?? '', 500),
+          description: cleanMultilineText(cw.description ?? '', MAX_STORED_DESCRIPTION_CHARS),
           dueDate: due.dueDate,
           dueTime: due.dueTime,
           alternateLink: cw.alternateLink ?? course.alternateLink,
@@ -496,15 +642,15 @@ export async function syncGoogleClassroom(
 
       for (const ann of annRes.announcements ?? []) {
         if (!ann.id || !ann.text) continue;
-        const textClean = cleanSnippet(ann.text, 500);
-        if (!textClean) continue;
+        const fullText = cleanMultilineText(ann.text, MAX_STORED_DESCRIPTION_CHARS);
+        if (!fullText) continue;
         fetchedItems.push({
           itemKey: `ann:${course.courseId}:${ann.id}`,
           courseId: course.courseId,
           courseName: course.name,
           itemType: 'announcement',
-          title: cleanSnippet(textClean.split(/[。！？\n]/)[0] ?? textClean, 80),
-          description: textClean,
+          title: deriveAnnouncementTitle(fullText),
+          description: fullText,
           dueDate: null,
           dueTime: null,
           alternateLink: ann.alternateLink ?? course.alternateLink,
@@ -517,6 +663,9 @@ export async function syncGoogleClassroom(
 
     await upsertGoogleClassroomItems(env, fetchedItems);
 
+    const fetchedByKey = new Map(fetchedItems.map((it) => [it.itemKey, it]));
+    await backfillClassroomTodoDetails(env, fetchedByKey).catch(() => undefined);
+
     let tasksAdded = 0;
     if (options.addTodos !== false && readEnvString(env, 'GEMINI_API_KEY')) {
       const unsynced = await listUnsyncedGoogleClassroomItems(
@@ -526,9 +675,14 @@ export async function syncGoogleClassroom(
       );
       if (unsynced.length > 0) {
         const allTodos = await getAllTodos(env);
-        const syncedMarks: Array<{ itemKey: string; taskCount: number }> = [];
-        const tasksToCommit: AiParsedTask[] = [];
+        const syncedMarks: Array<{
+          itemKey: string;
+          taskCount: number;
+          syncedTasks: GoogleClassroomSyncedTaskRecord[];
+        }> = [];
+        const tasksToCommit: TaskToAppend[] = [];
         const existingSignatures = new Set<string>();
+        const syncIso = new Date(nowMs).toISOString();
 
         for (const [slotKey, list] of Object.entries(allTodos)) {
           if (!Array.isArray(list)) continue;
@@ -542,7 +696,7 @@ export async function syncGoogleClassroom(
           if (item.itemType === 'announcement' && item.updatedAt) {
             const updatedDateKey = item.updatedAt.slice(0, 10);
             if (/^\d{4}-\d{2}-\d{2}$/.test(updatedDateKey) && diffDays(updatedDateKey, taipeiNow.dateKey) > 14) {
-              syncedMarks.push({ itemKey: item.itemKey, taskCount: 0 });
+              syncedMarks.push({ itemKey: item.itemKey, taskCount: 0, syncedTasks: [] });
               continue;
             }
           }
@@ -558,7 +712,10 @@ export async function syncGoogleClassroom(
 
           try {
             const parsed = await parseTasksWithGemini(env, promptInput, [], { allTodos });
-            let addedForItem = 0;
+            const itemRecords: GoogleClassroomSyncedTaskRecord[] = [];
+            const detailText = buildTodoDetailFromItem(item);
+            const sourceMeta = buildTodoSourceFromItem(item);
+
             if (parsed.action === 'add' && parsed.tasks.length > 0) {
               for (const t of parsed.tasks) {
                 // Only add upcoming tasks (not already in the past)
@@ -571,11 +728,44 @@ export async function syncGoogleClassroom(
                 );
                 if (alreadyExists) continue;
                 existingSignatures.add(`${key}:${cleanText}`);
-                tasksToCommit.push(t);
-                addedForItem += 1;
+
+                const cat: TodoCategory =
+                  t.category === 'exam' || t.category === 'homework' || t.category === 'bring'
+                    ? t.category
+                    : 'other';
+                const cleanContent = t.content.trim();
+                const cleanSubject = t.subject.trim();
+                const textToStore =
+                  cleanSubject && cleanSubject !== '其他事項' && !cleanContent.includes(cleanSubject)
+                    ? `${cleanSubject}：${cleanContent}`
+                    : cleanContent;
+                const storedText = formatStoredTaskText(textToStore, cat);
+
+                tasksToCommit.push({
+                  ...t,
+                  detail: detailText,
+                  source: sourceMeta,
+                });
+                itemRecords.push({
+                  slotKey: key,
+                  date: t.date,
+                  week: wk,
+                  dayOfWeek: t.day_of_week,
+                  dayName: t.day_name || `週${DAY_NAMES[t.day_of_week] ?? t.day_of_week}`,
+                  period: t.period,
+                  periodName: t.period_name || PERIOD_NAME[t.period] || `第${t.period}節`,
+                  subject: cleanSubject,
+                  category: cat,
+                  text: storedText,
+                  addedAt: syncIso,
+                });
               }
             }
-            syncedMarks.push({ itemKey: item.itemKey, taskCount: addedForItem });
+            syncedMarks.push({
+              itemKey: item.itemKey,
+              taskCount: itemRecords.length,
+              syncedTasks: itemRecords,
+            });
           } catch (err) {
             console.error('[google-classroom] AI parse failed for item', item.itemKey, err);
           }
@@ -613,6 +803,138 @@ export async function syncGoogleClassroom(
   }
 }
 
+export interface GoogleClassroomAddedRecord {
+  readonly id: string;
+  readonly slotKey: string;
+  readonly date: string;
+  readonly week: number;
+  readonly dayOfWeek: number;
+  readonly dayName: string;
+  readonly period: number;
+  readonly periodName: string;
+  readonly subject: string;
+  readonly category: string;
+  readonly text: string;
+  readonly addedAt: string;
+  readonly status: 'active' | 'done' | 'removed';
+  readonly itemKey: string;
+  readonly courseName: string;
+  readonly itemType: 'coursework' | 'announcement';
+  readonly sourceTitle: string;
+  readonly detail: string;
+  readonly dueDate: string | null;
+  readonly dueTime: string | null;
+  readonly alternateLink: string;
+}
+
+export async function getGoogleClassroomAddedRecords(
+  env: WorkerEnv,
+  recentItems: readonly GoogleClassroomItem[] = []
+): Promise<GoogleClassroomAddedRecord[]> {
+  const [allTodos, syncedItems] = await Promise.all([
+    getAllTodos(env),
+    listSyncedGoogleClassroomItems(env, 60),
+  ]);
+
+  const itemByKey = new Map<string, GoogleClassroomItem>();
+  for (const it of recentItems) itemByKey.set(it.itemKey, it);
+  for (const it of syncedItems) itemByKey.set(it.itemKey, it);
+
+  const liveBySlotText = new Map<string, { done: boolean; createdAt: string }>();
+  for (const [slotKey, list] of Object.entries(allTodos as TodoStore)) {
+    if (!Array.isArray(list)) continue;
+    for (const todo of list) {
+      liveBySlotText.set(`${slotKey}|${todo.text}`, {
+        done: Boolean(todo.done),
+        createdAt: todo.createdAt ?? '',
+      });
+    }
+  }
+
+  const records: GoogleClassroomAddedRecord[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const item of syncedItems) {
+    for (let idx = 0; idx < item.syncedTasks.length; idx += 1) {
+      const task = item.syncedTasks[idx]!;
+      const sig = `${task.slotKey}|${task.text}`;
+      seenKeys.add(sig);
+      const live = liveBySlotText.get(sig);
+      const status: 'active' | 'done' | 'removed' = live
+        ? live.done
+          ? 'done'
+          : 'active'
+        : 'removed';
+      records.push({
+        id: `${item.itemKey}:${idx}`,
+        slotKey: task.slotKey,
+        date: task.date,
+        week: task.week,
+        dayOfWeek: task.dayOfWeek,
+        dayName: task.dayName,
+        period: task.period,
+        periodName: task.periodName,
+        subject: task.subject,
+        category: task.category,
+        text: task.text,
+        addedAt: task.addedAt || live?.createdAt || item.updatedAt,
+        status,
+        itemKey: item.itemKey,
+        courseName: item.courseName,
+        itemType: item.itemType,
+        sourceTitle: item.title,
+        detail: item.description || item.title,
+        dueDate: item.dueDate,
+        dueTime: item.dueTime,
+        alternateLink: item.alternateLink,
+      });
+    }
+  }
+
+  // Also include any live Google Classroom todos added before migration 0011 (no synced_tasks_json yet)
+  for (const [slotKey, list] of Object.entries(allTodos as TodoStore)) {
+    if (!Array.isArray(list)) continue;
+    for (let i = 0; i < list.length; i += 1) {
+      const todo = list[i]!;
+      const isClassroom =
+        todo.author?.userId === 'google_classroom' || todo.source?.type === 'google_classroom';
+      if (!isClassroom) continue;
+      const sig = `${slotKey}|${todo.text}`;
+      if (seenKeys.has(sig)) continue;
+      seenKeys.add(sig);
+
+      const meta = parseSlotKeyMeta(slotKey);
+      const linkedItem = todo.source?.itemKey ? itemByKey.get(todo.source.itemKey) : undefined;
+      records.push({
+        id: `todo:${slotKey}:${i}:${todo.createdAt ?? ''}`,
+        slotKey,
+        date: '',
+        week: meta.week,
+        dayOfWeek: meta.dayOfWeek,
+        dayName: meta.dayName,
+        period: meta.period,
+        periodName: meta.periodName,
+        subject: meta.subject,
+        category: todo.category ?? 'other',
+        text: todo.text,
+        addedAt: todo.createdAt ?? '',
+        status: todo.done ? 'done' : 'active',
+        itemKey: linkedItem?.itemKey ?? todo.source?.itemKey ?? '',
+        courseName: linkedItem?.courseName ?? todo.source?.courseName ?? 'Google Classroom',
+        itemType: linkedItem?.itemType ?? todo.source?.itemType ?? 'coursework',
+        sourceTitle: linkedItem?.title ?? todo.source?.title ?? todo.text,
+        detail: linkedItem?.description || todo.detail || linkedItem?.title || todo.text,
+        dueDate: linkedItem?.dueDate ?? todo.source?.dueDate ?? null,
+        dueTime: linkedItem?.dueTime ?? todo.source?.dueTime ?? null,
+        alternateLink: linkedItem?.alternateLink ?? todo.source?.link ?? '',
+      });
+    }
+  }
+
+  records.sort((a, b) => (b.addedAt || '').localeCompare(a.addedAt || ''));
+  return records.slice(0, 60);
+}
+
 export async function buildClassroomContextForAi(env: WorkerEnv): Promise<string> {
   const items = await listRecentGoogleClassroomItems(env, 20);
   if (items.length === 0) return '';
@@ -626,7 +948,7 @@ export async function buildClassroomContextForAi(env: WorkerEnv): Promise<string
       : '';
     const desc =
       item.description && item.description !== item.title
-        ? ` — ${cleanSnippet(item.description, 100)}`
+        ? ` — ${cleanSnippet(item.description, 120)}`
         : '';
     const line = `- [${item.courseName}｜${kind}${dueStr}] ${item.title}${desc}`;
     if (totalChars + line.length > 1800) break;

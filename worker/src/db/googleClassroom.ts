@@ -23,6 +23,20 @@ export interface GoogleClassroomCourse {
   readonly updatedAt: string;
 }
 
+export interface GoogleClassroomSyncedTaskRecord {
+  readonly slotKey: string;
+  readonly date: string;
+  readonly week: number;
+  readonly dayOfWeek: number;
+  readonly dayName: string;
+  readonly period: number;
+  readonly periodName: string;
+  readonly subject: string;
+  readonly category: string;
+  readonly text: string;
+  readonly addedAt: string;
+}
+
 export interface GoogleClassroomItem {
   readonly itemKey: string;
   readonly courseId: string;
@@ -37,6 +51,7 @@ export interface GoogleClassroomItem {
   readonly updatedAt: string;
   readonly todoSynced: boolean;
   readonly syncedTaskCount: number;
+  readonly syncedTasks: readonly GoogleClassroomSyncedTaskRecord[];
   readonly fetchedAt: number;
 }
 
@@ -64,7 +79,22 @@ interface RawItemRow {
   updated_at: string;
   todo_synced: number;
   synced_task_count: number;
+  synced_tasks_json?: string | null;
   fetched_at: number;
+}
+
+function parseSyncedTasksJson(raw?: string | null): GoogleClassroomSyncedTaskRecord[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (x): x is GoogleClassroomSyncedTaskRecord =>
+        Boolean(x && typeof x === 'object' && typeof (x as Record<string, unknown>).text === 'string')
+    );
+  } catch {
+    return [];
+  }
 }
 
 function mapCourse(r: RawCourseRow): GoogleClassroomCourse {
@@ -94,6 +124,7 @@ function mapItem(r: RawItemRow): GoogleClassroomItem {
     updatedAt: r.updated_at ?? '',
     todoSynced: Number(r.todo_synced ?? 0) === 1,
     syncedTaskCount: Number(r.synced_task_count ?? 0),
+    syncedTasks: parseSyncedTasksJson(r.synced_tasks_json),
     fetchedAt: Number(r.fetched_at ?? 0),
   };
 }
@@ -338,22 +369,28 @@ export async function listUnsyncedGoogleClassroomItems(
 
 export async function markGoogleClassroomItemsSynced(
   env: WorkerEnv,
-  entries: ReadonlyArray<{ itemKey: string; taskCount: number }>
+  entries: ReadonlyArray<{
+    itemKey: string;
+    taskCount: number;
+    syncedTasks?: readonly GoogleClassroomSyncedTaskRecord[];
+  }>
 ): Promise<void> {
   if (entries.length === 0) return;
   const stmts = entries.map((e) =>
     env.DB.prepare(
       `UPDATE google_classroom_items
-       SET todo_synced = 1, synced_task_count = ?
+       SET todo_synced = 1,
+           synced_task_count = ?,
+           synced_tasks_json = ?
        WHERE item_key = ?`
-    ).bind(e.taskCount, e.itemKey)
+    ).bind(e.taskCount, JSON.stringify(e.syncedTasks ?? []), e.itemKey)
   );
   await env.DB.batch(stmts);
 }
 
 export async function listRecentGoogleClassroomItems(
   env: WorkerEnv,
-  limit = 25
+  limit = 40
 ): Promise<GoogleClassroomItem[]> {
   try {
     const res = await env.DB.prepare(
@@ -361,9 +398,28 @@ export async function listRecentGoogleClassroomItems(
        FROM google_classroom_items i
        INNER JOIN google_classroom_courses c ON c.course_id = i.course_id AND c.enabled = 1
        ORDER BY
-         CASE WHEN i.due_date IS NOT NULL THEN 0 ELSE 1 END ASC,
-         COALESCE(i.due_date, '') DESC,
-         i.updated_at DESC
+         COALESCE(NULLIF(i.updated_at, ''), NULLIF(i.published_at, ''), '') DESC,
+         i.fetched_at DESC
+       LIMIT ?`
+    )
+      .bind(limit)
+      .all<RawItemRow>();
+    return (res.results ?? []).map(mapItem);
+  } catch {
+    return [];
+  }
+}
+
+export async function listSyncedGoogleClassroomItems(
+  env: WorkerEnv,
+  limit = 60
+): Promise<GoogleClassroomItem[]> {
+  try {
+    const res = await env.DB.prepare(
+      `SELECT i.*
+       FROM google_classroom_items i
+       WHERE i.synced_task_count > 0
+       ORDER BY i.fetched_at DESC, i.updated_at DESC
        LIMIT ?`
     )
       .bind(limit)

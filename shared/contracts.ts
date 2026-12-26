@@ -248,10 +248,29 @@ export const TodoAuthorSchema = z.object({
 });
 export type TodoAuthor = z.infer<typeof TodoAuthorSchema>;
 
+export const TodoSourceSchema = z.object({
+  type: z.enum(['google_classroom']),
+  itemKey: z.string().max(180).optional(),
+  courseName: z.string().max(120).optional(),
+  itemType: z.enum(['coursework', 'announcement']).optional(),
+  title: z.string().max(200).optional(),
+  link: z
+    .string()
+    .max(1024)
+    .refine((v) => !v || isPublicHttpsUrl(v), 'Expected HTTPS URL')
+    .optional(),
+  dueDate: z.string().max(32).optional(),
+  dueTime: z.string().max(16).optional(),
+  publishedAt: z.string().max(64).optional(),
+});
+export type TodoSource = z.infer<typeof TodoSourceSchema>;
+
 export const TodoItemSchema = z.object({
   text: z.string().trim().min(1).max(300),
   category: z.string().max(24).optional(),
   done: z.boolean().optional(),
+  detail: z.string().max(4000).optional(),
+  source: TodoSourceSchema.nullable().optional(),
   author: TodoAuthorSchema.nullable().optional(),
   createdAt: z.string().optional(),
 });

@@ -15,6 +15,7 @@ import {
   buildGoogleClassroomAuthUrl,
   disconnectGoogleClassroom,
   exchangeGoogleClassroomCode,
+  getGoogleClassroomAddedRecords,
   getGoogleClassroomRedirectUri,
   isGoogleClassroomOAuthConfigured,
   syncGoogleClassroom,
@@ -36,9 +37,10 @@ export function createGoogleClassroomRoutes(): Hono<AppEnv> {
       getGoogleClassroomAuth(c.env),
       getSettings(c.env),
       listGoogleClassroomCourses(c.env),
-      listRecentGoogleClassroomItems(c.env, 15),
+      listRecentGoogleClassroomItems(c.env, 50),
       countGoogleClassroomItems(c.env),
     ]);
+    const addedRecords = await getGoogleClassroomAddedRecords(c.env, recentItems);
 
     return c.json({
       success: true,
@@ -55,6 +57,7 @@ export function createGoogleClassroomRoutes(): Hono<AppEnv> {
         redirectUri: getGoogleClassroomRedirectUri(c.env, c.req.url),
         courses,
         recentItems,
+        addedRecords,
       },
     });
   });

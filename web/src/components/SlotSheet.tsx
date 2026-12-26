@@ -14,9 +14,11 @@ import {
 } from '../lib/school';
 import { useApp, type Slot } from '../lib/store';
 import { CategoryPicker, InlineError } from './Controls';
+import { Facts } from './Group';
 import { Icon } from './Icon';
 import { Tag } from './Mark';
 import { MoPaste } from './MoPaste';
+import { RichText } from './RichText';
 import { Sheet } from './Sheet';
 
 type Mode = 'manual' | 'mo';
@@ -27,6 +29,38 @@ function sameItem(a: Item, b: Item): boolean {
 
 function itemKey(item: Item, index: number): string {
   return item.createdAt ? `${item.createdAt}-${index}` : `legacy-${index}-${item.text}`;
+}
+
+function hasDetailView(item: Item): boolean {
+  return Boolean((item.detail && item.detail.trim().length > 0) || item.source);
+}
+
+function formatPublishedAt(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  try {
+    return new Intl.DateTimeFormat('zh-TW', {
+      timeZone: 'Asia/Taipei',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(d);
+  } catch {
+    return d.toLocaleString();
+  }
+}
+
+function itemSubtitle(item: Item): string {
+  if (item.source?.type === 'google_classroom') {
+    const kind = item.source.itemType === 'announcement' ? '公告' : '作業';
+    const course = item.source.courseName ? `${item.source.courseName} · ` : '';
+    return `Classroom · ${course}${kind}（點擊看內文）`;
+  }
+  const firstLine = (item.detail ?? '').split('\n').find((l) => l.trim().length > 0) ?? '';
+  return firstLine.trim();
 }
 
 function replaceOne(items: Item[], target: Item, fallbackIndex: number, map: (it: Item) => Item | null): Item[] {
@@ -86,9 +120,85 @@ export function SlotSheet({ slot, mode = 'manual' }: { slot: Slot; mode?: Mode }
   );
 }
 
+function ItemDetailSheet({
+  item,
+  writable,
+  onClose,
+  onEdit,
+}: {
+  item: Item;
+  writable: boolean;
+  onClose: () => void;
+  onEdit: () => void;
+}) {
+  const category = categoryOf(item);
+  const src = item.source;
+  const heading =
+    src?.itemType === 'announcement'
+      ? '課堂公告內容'
+      : src?.itemType === 'coursework'
+        ? '課堂作業內容'
+        : '事項詳細內容';
+  const displayTitle = cleanText(item.text) || item.text;
+  const bodyText = (item.detail ?? '').trim() || src?.title || displayTitle;
+  const dueText = src?.dueDate ? `${src.dueDate}${src.dueTime ? ` ${src.dueTime}` : ''}` : '';
+  const pubText = formatPublishedAt(src?.publishedAt);
+
+  return (
+    <Sheet
+      title={heading}
+      onClose={onClose}
+      actions={
+        <div className="button-row" style={{ width: '100%' }}>
+          {src?.link && (
+            <a
+              className="key is-main"
+              href={src.link}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {'在 Classroom 開啟'}
+            </a>
+          )}
+          {writable && (
+            <button type="button" className="key" onClick={onEdit}>
+              {'編輯事項'}
+            </button>
+          )}
+        </div>
+      }
+    >
+      <div className="detail-head">
+        <strong>{displayTitle}</strong>
+        <Tag category={category} />
+      </div>
+
+      {src && (
+        <Facts
+          rows={[
+            src.courseName && ['課程', src.courseName],
+            src.itemType && ['類型', src.itemType === 'announcement' ? '課堂公告' : '課堂作業'],
+            dueText && ['截止時間', dueText],
+            pubText && ['發布時間', pubText],
+            src.title && src.title !== displayTitle && ['原始標題', src.title],
+          ]}
+        />
+      )}
+
+      <div className="answer">
+        <strong>{src?.itemType === 'announcement' ? '公告內文' : '詳細內容'}</strong>
+        <p>
+          <RichText text={bodyText} />
+        </p>
+      </div>
+    </Sheet>
+  );
+}
+
 function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
   const app = useApp();
   const [editing, setEditing] = useState<{ item: Item; index: number } | null>(null);
+  const [viewing, setViewing] = useState<{ item: Item; index: number } | null>(null);
   const [error, setError] = useState<{ message: string; retry: () => void } | null>(null);
   const writable = app.online;
 
@@ -135,12 +245,18 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
     void go();
   };
 
-  const save = (item: Item, index: number, words: string, category: Category) => {
+  const save = (item: Item, index: number, words: string, category: Category, detail: string) => {
+    const trimmedDetail = detail.trim();
     const go = async () => {
       const ok = await run(
         '修改',
         (items) =>
-          replaceOne(items, item, index, (it) => ({ ...it, text: storedText(words, category), category })),
+          replaceOne(items, item, index, (it) => {
+            const next: Item = { ...it, text: storedText(words, category), category };
+            if (trimmedDetail) next.detail = trimmedDetail;
+            else delete next.detail;
+            return next;
+          }),
         go
       );
       if (ok) setEditing(null);
@@ -156,13 +272,19 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
         {list.map((item, i) => {
           const category = categoryOf(item);
           const key = itemKey(item, i);
+          const detailed = hasDetailView(item);
           if (editing && editing.index === i && sameItem(editing.item, item)) {
             return (
               <li key={key}>
-                <EditItem item={item} onCancel={() => setEditing(null)} onSave={(w, c) => save(item, i, w, c)} />
+                <EditItem
+                  item={item}
+                  onCancel={() => setEditing(null)}
+                  onSave={(w, c, d) => save(item, i, w, c, d)}
+                />
               </li>
             );
           }
+          const sub = detailed ? itemSubtitle(item) : '';
           return (
             <li key={key} className={item.done ? 'is-done' : undefined}>
               <label className="check">
@@ -171,14 +293,23 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
               </label>
               <button
                 type="button"
-                className="list-main"
-                disabled={!writable}
+                className={`list-main${detailed ? ' is-two' : ''}`}
+                disabled={!detailed && !writable}
                 onClick={() => {
+                  if (detailed) {
+                    setViewing({ item, index: i });
+                    return;
+                  }
                   if (!app.needLogin('修改要先用 LINE 登入。')) setEditing({ item, index: i });
                 }}
-                aria-label={`修改「${cleanText(item.text) || item.text}」`}
+                aria-label={
+                  detailed
+                    ? `查看「${cleanText(item.text) || item.text}」詳細內容`
+                    : `修改「${cleanText(item.text) || item.text}」`
+                }
               >
-                {cleanText(item.text) || item.text}
+                <span>{cleanText(item.text) || item.text}</span>
+                {sub && <span className="detail-sub">{sub}</span>}
               </button>
               <Tag category={category} />
               <button
@@ -195,6 +326,20 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
         })}
       </ul>
       {error && <InlineError message={error.message} onRetry={error.retry} />}
+      {viewing && (
+        <ItemDetailSheet
+          item={viewing.item}
+          writable={writable}
+          onClose={() => setViewing(null)}
+          onEdit={() => {
+            const target = viewing;
+            setViewing(null);
+            if (!app.needLogin('修改要先用 LINE 登入。')) {
+              setEditing(target);
+            }
+          }}
+        />
+      )}
     </>
   );
 }
@@ -205,17 +350,19 @@ function EditItem({
   onCancel,
 }: {
   item: Item;
-  onSave: (words: string, c: Category) => void;
+  onSave: (words: string, c: Category, detail: string) => void;
   onCancel: () => void;
 }) {
   const [words, setWords] = useState(cleanText(item.text));
   const [category, setCategory] = useState<Category>(categoryOf(item));
+  const [detail, setDetail] = useState(item.detail ?? '');
+  const [showDetail, setShowDetail] = useState(Boolean(item.detail));
   return (
     <form
       className="edit"
       onSubmit={(e) => {
         e.preventDefault();
-        if (words.trim()) onSave(words, category);
+        if (words.trim()) onSave(words, category, detail);
       }}
     >
       <input
@@ -227,6 +374,25 @@ function EditItem({
         maxLength={200}
       />
       <CategoryPicker value={category} onChange={setCategory} />
+      {showDetail ? (
+        <textarea
+          className="input"
+          rows={4}
+          value={detail}
+          onChange={(e) => setDetail(e.target.value)}
+          aria-label="詳細內文"
+          placeholder="詳細內文或備註（選填）"
+          maxLength={3500}
+        />
+      ) : (
+        <button
+          type="button"
+          className="slot-other"
+          onClick={() => setShowDetail(true)}
+        >
+          {'＋ 加入詳細內文'}
+        </button>
+      )}
       <div className="button-row">
         <button type="button" className="key" onClick={onCancel}>
           {'取消'}

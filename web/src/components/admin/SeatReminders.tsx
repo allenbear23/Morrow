@@ -12,6 +12,7 @@ import { Note, useConfirm } from '../Confirm';
 import { InlineError } from '../Controls';
 import { Facts, SetRow, Switch } from '../Group';
 import { Icon } from '../Icon';
+import { MoThinking } from '../MoThinking';
 import { Sheet } from '../Sheet';
 import { ListSkeleton } from '../Skeleton';
 
@@ -342,8 +343,25 @@ function AiPlanner({ onClose, onDone }: { onClose: () => void; onDone: (text: st
           autoFocus
         />
         <button type="submit" className="key is-main is-big" disabled={busy || !text.trim()}>
-          {busy ? 'Mo 在想…' : '請 Mo 排'}
+          {busy ? (
+            <>
+              <span className="mo-spinner" aria-hidden="true" />
+              {'Mo 思考中…'}
+            </>
+          ) : (
+            '請 Mo 排'
+          )}
         </button>
+        {busy && (
+          <MoThinking
+            steps={[
+              '正在理解你的排班規則…',
+              '正在規劃座號與輪值順序…',
+              '正在檢查提醒時間與排程…',
+              '快好了，正在整理輪值方案…',
+            ]}
+          />
+        )}
         <Note note={note} />
         {!text && (
           <ul className="list">

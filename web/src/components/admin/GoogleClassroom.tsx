@@ -1,10 +1,15 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../../lib/api';
+import { categoryOf, cleanText } from '../../lib/items';
 import { Note, useConfirm } from '../Confirm';
 import { InlineError } from '../Controls';
 import { Facts, Group, SetRow, Switch } from '../Group';
+import { Icon } from '../Icon';
+import { Tag } from '../Mark';
+import { RichText } from '../RichText';
+import { Sheet } from '../Sheet';
 import { ListSkeleton } from '../Skeleton';
 
 interface ClassroomCourse {
@@ -14,6 +19,20 @@ interface ClassroomCourse {
   descriptionHeading: string;
   alternateLink: string;
   enabled: boolean;
+}
+
+interface SyncedTaskRecord {
+  slotKey: string;
+  date: string;
+  week: number;
+  dayOfWeek: number;
+  dayName: string;
+  period: number;
+  periodName: string;
+  subject: string;
+  category: string;
+  text: string;
+  addedAt: string;
 }
 
 interface ClassroomItem {
@@ -26,8 +45,35 @@ interface ClassroomItem {
   dueDate: string | null;
   dueTime: string | null;
   alternateLink: string;
+  publishedAt: string;
+  updatedAt: string;
   todoSynced: boolean;
   syncedTaskCount: number;
+  syncedTasks?: SyncedTaskRecord[];
+}
+
+interface AddedRecord {
+  id: string;
+  slotKey: string;
+  date: string;
+  week: number;
+  dayOfWeek: number;
+  dayName: string;
+  period: number;
+  periodName: string;
+  subject: string;
+  category: string;
+  text: string;
+  addedAt: string;
+  status: 'active' | 'done' | 'removed';
+  itemKey: string;
+  courseName: string;
+  itemType: 'coursework' | 'announcement';
+  sourceTitle: string;
+  detail: string;
+  dueDate: string | null;
+  dueTime: string | null;
+  alternateLink: string;
 }
 
 interface ClassroomStatusData {
@@ -43,7 +89,10 @@ interface ClassroomStatusData {
   redirectUri: string;
   courses: ClassroomCourse[];
   recentItems: ClassroomItem[];
+  addedRecords?: AddedRecord[];
 }
+
+type ItemFilter = 'all' | 'added' | 'announcement' | 'coursework';
 
 function formatTime(ms: number): string {
   if (!ms) return '尚未同步';
@@ -61,12 +110,39 @@ function formatTime(ms: number): string {
   }
 }
 
+function formatIsoTime(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return formatTime(d.getTime());
+}
+
+function statusLabel(status: AddedRecord['status']): string {
+  if (status === 'done') return '已完成';
+  if (status === 'removed') return '已從課表移除';
+  return '在課表上';
+}
+
+function slotSummary(rec: { week: number; dayName: string; periodName: string; subject: string }): string {
+  const base = `第 ${rec.week} 週 ${rec.dayName} ${rec.periodName}`;
+  return rec.subject ? `${base}・${rec.subject}` : base;
+}
+
+function firstLineSnippet(text: string, fallback = ''): string {
+  const line = (text || '').split('\n').find((l) => l.trim().length > 0) ?? fallback;
+  return line.trim();
+}
+
 export function GoogleClassroomTab() {
   const [data, setData] = useState<ClassroomStatusData | null>(null);
   const [error, setError] = useState('');
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [filter, setFilter] = useState<ItemFilter>('all');
+  const [showAllCourses, setShowAllCourses] = useState(false);
+  const [selectedRecord, setSelectedRecord] = useState<AddedRecord | null>(null);
+  const [selectedItem, setSelectedItem] = useState<ClassroomItem | null>(null);
   const { confirm, sheet } = useConfirm();
 
   const load = useCallback(() => {
@@ -91,6 +167,14 @@ export function GoogleClassroomTab() {
     }
     load();
   }, [load]);
+
+  const filteredItems = useMemo(() => {
+    const items = data?.recentItems ?? [];
+    if (filter === 'added') return items.filter((it) => it.syncedTaskCount > 0);
+    if (filter === 'announcement') return items.filter((it) => it.itemType === 'announcement');
+    if (filter === 'coursework') return items.filter((it) => it.itemType === 'coursework');
+    return items;
+  }, [data?.recentItems, filter]);
 
   const connect = async () => {
     setBusy(true);
@@ -139,7 +223,7 @@ export function GoogleClassroomTab() {
       const d = r.data;
       setNote({
         ok: true,
-        text: `已同步 ${d.coursesSynced} 門課程、讀取 ${d.itemsFetched} 筆作業／公告，自動新增 ${d.tasksAdded} 筆課表事項。`,
+        text: `已同步 ${d.coursesSynced} 門課程、更新 ${d.itemsFetched} 筆作業／公告，新加入 ${d.tasksAdded} 筆課表事項。`,
       });
       load();
     } catch (e) {
@@ -208,6 +292,9 @@ export function GoogleClassroomTab() {
     );
   }
 
+  const addedRecords = data.addedRecords ?? [];
+  const visibleCourses = showAllCourses ? data.courses : data.courses.slice(0, 6);
+
   return (
     <>
       <Group
@@ -227,13 +314,15 @@ export function GoogleClassroomTab() {
             ['連結狀態', data.connected ? `已連結（${data.email || 'Google 帳號'}）` : '未連結'],
             data.connected && ['最後同步', formatTime(data.lastSyncedAt)],
             data.connected && ['快取資料', `${data.courseCount} 門課程・${data.itemCount} 筆作業／公告`],
+            data.connected && ['已加入課表', `${addedRecords.length} 筆紀錄`],
             data.lastError && ['最近錯誤', data.lastError],
           ]}
         />
 
         {!data.configured && (
-          <div className="panel" style={{ marginTop: 12 }}>
-            <p className="hint" style={{ margin: '0 0 8px' }}>
+          <div className="answer" style={{ marginTop: 12 }}>
+            <strong>{'Google Cloud OAuth 重新導向 URI'}</strong>
+            <p style={{ marginBottom: 10 }}>
               {'請在 Google Cloud Console 建立 Web OAuth 2.0 用戶端，並加入以下已授權的重新導向 URI：'}
             </p>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -245,23 +334,23 @@ export function GoogleClassroomTab() {
           </div>
         )}
 
-        <div className="button-row" style={{ marginTop: 12 }}>
+        <div className="button-row" style={{ marginTop: 14 }}>
           {data.connected ? (
             <>
-              <button type="button" className="key is-primary" disabled={syncing} onClick={() => void syncNow()}>
+              <button type="button" className="key is-main" disabled={syncing} onClick={() => void syncNow()}>
                 {syncing ? '同步與解析中…' : '立即同步並加入課表'}
               </button>
               <button type="button" className="key" disabled={busy} onClick={() => void connect()}>
                 {'重新授權'}
               </button>
-              <button type="button" className="key is-danger" disabled={busy} onClick={() => void disconnect()}>
+              <button type="button" className="key cat-exam" disabled={busy} onClick={() => void disconnect()}>
                 {'中斷連結'}
               </button>
             </>
           ) : (
             <button
               type="button"
-              className="key is-primary"
+              className="key is-main"
               disabled={busy || !data.configured}
               onClick={() => void connect()}
             >
@@ -279,10 +368,113 @@ export function GoogleClassroomTab() {
         )}
       </Group>
 
+      {data.connected && (
+        <Group title={`已加入課表紀錄（${addedRecords.length}）`}>
+          {addedRecords.length === 0 ? (
+            <p className="hint">{'目前尚無自動加入課表的紀錄，點上方「立即同步並加入課表」即可掃描最新作業與公告。'}</p>
+          ) : (
+            <ul className="list">
+              {addedRecords.map((rec) => {
+                const cat = categoryOf({ text: rec.text, category: rec.category });
+                return (
+                  <li key={rec.id} className={rec.status === 'done' ? 'is-done' : undefined}>
+                    <button
+                      type="button"
+                      className="list-main is-two"
+                      onClick={() => setSelectedRecord(rec)}
+                    >
+                      <span>{cleanText(rec.text) || rec.text}</span>
+                      <span className="detail-sub">
+                        {slotSummary(rec)}
+                        {rec.courseName ? ` · ${rec.courseName}` : ''}
+                        {rec.status === 'removed' ? ' · 已移除' : ''}
+                      </span>
+                    </button>
+                    <Tag category={cat} />
+                    <Icon name="chevronRight" />
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Group>
+      )}
+
+      {data.connected && data.recentItems.length > 0 && (
+        <Group title={`課堂公告與作業（${filteredItems.length}）`}>
+          <div className="gc-filters" role="group" aria-label="篩選課堂內容">
+            {(
+              [
+                ['all', `全部 (${data.recentItems.length})`],
+                ['added', `已加課表 (${data.recentItems.filter((i) => i.syncedTaskCount > 0).length})`],
+                ['announcement', `公告 (${data.recentItems.filter((i) => i.itemType === 'announcement').length})`],
+                ['coursework', `作業 (${data.recentItems.filter((i) => i.itemType === 'coursework').length})`],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={`key${filter === key ? ' is-main is-down' : ''}`}
+                onClick={() => setFilter(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <ul className="list">
+            {filteredItems.length === 0 ? (
+              <li className="board-empty">{'這個分類目前沒有項目'}</li>
+            ) : (
+              filteredItems.map((it) => {
+                const preview = firstLineSnippet(it.description);
+                const statusText = it.todoSynced
+                  ? it.syncedTaskCount > 0
+                    ? `已加課表（${it.syncedTaskCount}）`
+                    : '已檢查'
+                  : '待同步';
+                return (
+                  <li key={it.itemKey}>
+                    <button
+                      type="button"
+                      className="list-main is-two"
+                      onClick={() => setSelectedItem(it)}
+                    >
+                      <span>{`[${it.courseName}] ${it.title}`}</span>
+                      <span className="detail-sub">
+                        {it.itemType === 'coursework' ? '作業' : '公告'}
+                        {it.dueDate ? ` · 截止 ${it.dueDate}${it.dueTime ? ` ${it.dueTime}` : ''}` : ''}
+                        {` · ${statusText}`}
+                        {preview && preview !== it.title ? ` · ${preview}` : ''}
+                      </span>
+                    </button>
+                    {it.syncedTaskCount > 0 && <span className="tag cat-bring">{'已加入'}</span>}
+                    <Icon name="chevronRight" />
+                  </li>
+                );
+              })
+            )}
+          </ul>
+        </Group>
+      )}
+
       {data.connected && data.courses.length > 0 && (
-        <Group title={`同步課程（${data.courses.filter((c) => c.enabled).length}/${data.courses.length}）`}>
+        <Group
+          title={`同步課程（${data.courses.filter((c) => c.enabled).length}/${data.courses.length}）`}
+          tool={
+            data.courses.length > 6 ? (
+              <button
+                type="button"
+                className="key is-small"
+                onClick={() => setShowAllCourses((v) => !v)}
+              >
+                {showAllCourses ? '收合' : `展開全部 (${data.courses.length})`}
+              </button>
+            ) : null
+          }
+        >
           <div className="list">
-            {data.courses.map((course) => (
+            {visibleCourses.map((course) => (
               <SetRow
                 key={course.courseId}
                 name={course.section ? `${course.name}（${course.section}）` : course.name}
@@ -294,29 +486,126 @@ export function GoogleClassroomTab() {
         </Group>
       )}
 
-      {data.connected && data.recentItems.length > 0 && (
-        <Group title={`AI 可查詢的近期資料（${data.recentItems.length}）`}>
-          <ul className="rows">
-            {data.recentItems.map((it) => (
-              <li key={it.itemKey} className="row">
-                <div className="row-main">
-                  <span className="row-title">
-                    {`[${it.courseName}] ${it.title}`}
-                  </span>
-                  <span className="row-sub">
-                    {it.itemType === 'coursework' ? '作業' : '公告'}
-                    {it.dueDate ? ` · 截止 ${it.dueDate}${it.dueTime ? ` ${it.dueTime}` : ''}` : ''}
-                    {it.todoSynced
-                      ? it.syncedTaskCount > 0
-                        ? ` · 已自動加入課表（${it.syncedTaskCount}）`
-                        : ' · 已檢查'
-                      : ' · 待同步'}
-                  </span>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </Group>
+      {selectedRecord && (
+        <Sheet
+          title="加入課表紀錄"
+          onClose={() => setSelectedRecord(null)}
+          actions={
+            selectedRecord.alternateLink ? (
+              <a
+                className="key is-main"
+                href={selectedRecord.alternateLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ flex: 1 }}
+              >
+                {'在 Google Classroom 開啟'}
+              </a>
+            ) : undefined
+          }
+        >
+          <div className="detail-head">
+            <strong>{cleanText(selectedRecord.text) || selectedRecord.text}</strong>
+            <Tag category={categoryOf({ text: selectedRecord.text, category: selectedRecord.category })} />
+          </div>
+
+          <Facts
+            rows={[
+              ['加入位置', slotSummary(selectedRecord)],
+              selectedRecord.date && ['對應日期', selectedRecord.date],
+              ['課表狀態', statusLabel(selectedRecord.status)],
+              selectedRecord.addedAt && ['加入時間', formatIsoTime(selectedRecord.addedAt)],
+              ['來源課程', selectedRecord.courseName],
+              ['來源類型', selectedRecord.itemType === 'announcement' ? '課堂公告' : '課堂作業'],
+              selectedRecord.dueDate && [
+                '截止時間',
+                `${selectedRecord.dueDate}${selectedRecord.dueTime ? ` ${selectedRecord.dueTime}` : ''}`,
+              ],
+            ]}
+          />
+
+          <div className="answer">
+            <strong>{selectedRecord.itemType === 'announcement' ? '完整公告內文' : '完整作業內容'}</strong>
+            <p>
+              <RichText text={selectedRecord.detail || selectedRecord.sourceTitle} />
+            </p>
+          </div>
+        </Sheet>
+      )}
+
+      {selectedItem && (
+        <Sheet
+          title={selectedItem.itemType === 'announcement' ? '課堂公告內容' : '課堂作業內容'}
+          onClose={() => setSelectedItem(null)}
+          actions={
+            selectedItem.alternateLink ? (
+              <a
+                className="key is-main"
+                href={selectedItem.alternateLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ flex: 1 }}
+              >
+                {'在 Google Classroom 開啟'}
+              </a>
+            ) : undefined
+          }
+        >
+          <div className="detail-head">
+            <strong>{selectedItem.title}</strong>
+            <span className={`tag${selectedItem.syncedTaskCount > 0 ? ' cat-bring' : ''}`}>
+              {selectedItem.itemType === 'announcement' ? '公告' : '作業'}
+            </span>
+          </div>
+
+          <Facts
+            rows={[
+              ['課程', selectedItem.courseName],
+              selectedItem.dueDate && [
+                '截止時間',
+                `${selectedItem.dueDate}${selectedItem.dueTime ? ` ${selectedItem.dueTime}` : ''}`,
+              ],
+              selectedItem.publishedAt && ['發布時間', formatIsoTime(selectedItem.publishedAt)],
+              selectedItem.updatedAt &&
+                selectedItem.updatedAt !== selectedItem.publishedAt && [
+                  '更新時間',
+                  formatIsoTime(selectedItem.updatedAt),
+                ],
+              [
+                '課表同步',
+                selectedItem.todoSynced
+                  ? selectedItem.syncedTaskCount > 0
+                    ? `已加入 ${selectedItem.syncedTaskCount} 筆課表事項`
+                    : '已檢查（無需加入）'
+                  : '待同步',
+              ],
+            ]}
+          />
+
+          <div className="answer">
+            <strong>{selectedItem.itemType === 'announcement' ? '完整公告內文' : '作業說明內文'}</strong>
+            <p>
+              <RichText text={selectedItem.description || selectedItem.title} />
+            </p>
+          </div>
+
+          {selectedItem.syncedTasks && selectedItem.syncedTasks.length > 0 && (
+            <div className="answer">
+              <strong>{`已加入課表的事項（${selectedItem.syncedTasks.length}）`}</strong>
+              <ul className="list" style={{ marginTop: 6 }}>
+                {selectedItem.syncedTasks.map((t, idx) => (
+                  <li key={`${t.slotKey}-${idx}`}>
+                    <div className="list-main is-two">
+                      <span>{cleanText(t.text) || t.text}</span>
+                      <span className="detail-sub">{slotSummary(t)}</span>
+                    </div>
+                    <Tag category={categoryOf({ text: t.text, category: t.category })} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </Sheet>
       )}
 
       {sheet}

@@ -14,12 +14,26 @@ import { OTHER_PERIOD, pointsForCategory } from '../lib/school';
 import { useApp, type Slot } from '../lib/store';
 import { InlineError } from './Controls';
 import { Icon } from './Icon';
+import { MoThinking } from './MoThinking';
+import { RichText } from './RichText';
 import { TaskReview, toReviewRows, type ReviewRow } from './TaskReview';
 
 const MAX_CHARS = 500;
 const MAX_FILES = 3;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
+const MO_TEXT_STEPS = [
+  '正在閱讀你的內容…',
+  '正在比對課表與 Google Classroom 資料…',
+  '正在整理回覆與待辦事項…',
+  '快好了，正在確認日期與節次…',
+] as const;
+const MO_FILE_STEPS = [
+  '正在辨識圖片／PDF 內容…',
+  '正在比對課表與 Google Classroom 資料…',
+  '正在整理回覆與待辦事項…',
+  '快好了，正在確認日期與節次…',
+] as const;
 
 type AttachmentItem = AiAttachment & { name: string; size: number };
 
@@ -56,11 +70,14 @@ export function MoPaste({
   slot: propSlot,
   onFallback,
   onSay,
+  onThinking,
 }: {
   slot?: Slot;
   onFallback?: (text: string) => void;
   /** Tells the page what to say in the sky; inside a card there is none. */
   onSay?: (words: string) => void;
+  /** Tells the page whether Mo is actively thinking. */
+  onThinking?: (thinking: boolean) => void;
 }) {
   const app = useApp();
   const fallbackSlot = useMemo<Slot>(() => {
@@ -96,8 +113,9 @@ export function MoPaste({
   const widget = useRef<HTMLDivElement>(null);
   const widgetId = useRef<string | null>(null);
 
-  const words = busy ? '我看一下' : rows ? `找到 ${rows.length} 件` : added > 0 ? `加好 ${added} 件了` : '老師說了什麼？';
+  const words = busy ? '我想一下…' : rows ? `找到 ${rows.length} 件` : added > 0 ? `加好 ${added} 件了` : '老師說了什麼？';
   useEffect(() => onSay?.(words), [onSay, words]);
+  useEffect(() => onThinking?.(busy), [onThinking, busy]);
 
   const userId = app.user?.userId ?? '';
   const widgetVisible = Boolean(userId && siteKey && !rows && added === 0);
@@ -476,7 +494,16 @@ export function MoPaste({
           className="key is-main is-big"
           disabled={busy || tooLong || (!text.trim() && files.length === 0) || !app.online || verificationBlocked}
         >
-          {busy ? '整理中…' : verificationBlocked ? blockedLabel : '交給 Mo'}
+          {busy ? (
+            <>
+              <span className="mo-spinner" aria-hidden="true" />
+              {'Mo 思考中…'}
+            </>
+          ) : verificationBlocked ? (
+            blockedLabel
+          ) : (
+            '交給 Mo'
+          )}
         </button>
         <label className={`key add-key${files.length >= MAX_FILES ? ' is-over' : ''}`}>
           <Icon name="image" />
@@ -486,7 +513,7 @@ export function MoPaste({
             accept="image/*,application/pdf"
             multiple
             className="visually-hidden"
-            disabled={files.length >= MAX_FILES}
+            disabled={busy || files.length >= MAX_FILES}
             onChange={(e) => {
               void addFiles(e.target.files);
               e.target.value = '';
@@ -495,10 +522,14 @@ export function MoPaste({
         </label>
       </div>
 
-      {answer && (
+      {busy && <MoThinking steps={files.length > 0 ? MO_FILE_STEPS : MO_TEXT_STEPS} />}
+
+      {answer && !busy && (
         <div className="answer" role="status">
           <strong>{answer.title}</strong>
-          <p>{answer.body}</p>
+          <p>
+            <RichText text={answer.body} />
+          </p>
         </div>
       )}
 
