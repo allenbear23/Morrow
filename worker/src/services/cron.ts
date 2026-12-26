@@ -14,6 +14,8 @@ import {
 } from '../db/repositories.ts';
 import { getAllSeatReminders, executeSeatReminder } from './seatReminders.ts';
 import { invalidateDutiesTodayCache } from './edgeCache.ts';
+import { getGoogleClassroomAuth } from '../db/googleClassroom.ts';
+import { syncGoogleClassroom } from './googleClassroom.ts';
 import { sendDailyReminder } from './reminder.ts';
 import { diffDays, getTaipeiNowParts, isHoliday, isValidDateKey, isWeekend } from '../../../shared/dates.ts';
 
@@ -21,6 +23,7 @@ import { diffDays, getTaipeiNowParts, isHoliday, isValidDateKey, isWeekend } fro
 // to avoid unnecessary D1 reads on every 15-minute cron tick.
 const SEAT_REMINDER_START_HOUR = 6;
 const SEAT_REMINDER_END_HOUR = 22;
+const CLASSROOM_SYNC_INTERVAL_MS = 60 * 60 * 1000; // Once per hour during active school hours
 
 function parseHHMMToMinutes(hhmm: string): number | null {
   const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(hhmm.trim());
@@ -55,6 +58,7 @@ export interface CronRunSummary {
   readonly reason?: string;
   readonly dailyPushSent: boolean;
   readonly seatRemindersDispatched: number;
+  readonly classroomTasksAdded?: number;
   readonly cleanedUp: boolean;
 }
 
@@ -145,6 +149,26 @@ export async function runScheduledCron(
     }
   }
 
+  // 2.5 Hourly Google Classroom coursework/announcement sync during school-day active hours
+  let classroomTasksAdded = 0;
+  if (
+    taipei.hour >= 7 &&
+    taipei.hour < SEAT_REMINDER_END_HOUR &&
+    (settings.google_classroom_auto_sync ?? '1') !== '0'
+  ) {
+    const gcAuth = await getGoogleClassroomAuth(env);
+    if (
+      gcAuth?.encrypted_refresh_token &&
+      scheduledTimeMs - Number(gcAuth.last_synced_at ?? 0) >= CLASSROOM_SYNC_INTERVAL_MS
+    ) {
+      const gcRes = await syncGoogleClassroom(env, { addTodos: true }).catch((err) => {
+        console.error('[cron] syncGoogleClassroom failed', err);
+        return null;
+      });
+      if (gcRes) classroomTasksAdded = gcRes.tasksAdded;
+    }
+  }
+
   // 3. Weekly retention cleanup (Friday 23:45 Asia/Taipei, or catch-up on next weekday 23:45 if Friday was a holiday)
   let cleanedUp = false;
   const lastCleanupDate = settings.last_weekly_cleanup_date || '';
@@ -178,6 +202,7 @@ export async function runScheduledCron(
     skipped: false,
     dailyPushSent,
     seatRemindersDispatched,
+    classroomTasksAdded,
     cleanedUp,
   };
 }

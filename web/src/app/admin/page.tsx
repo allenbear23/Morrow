@@ -16,14 +16,16 @@ const SettingsTab = dynamic(() => import('../../components/admin/Settings').then
 const SeatRemindersTab = dynamic(() => import('../../components/admin/SeatReminders').then((m) => m.SeatRemindersTab), { loading: TabFallback });
 const UsersTab = dynamic(() => import('../../components/admin/Users').then((m) => m.UsersTab), { loading: TabFallback });
 const SecondaryBotTab = dynamic(() => import('../../components/admin/SecondaryBot').then((m) => m.SecondaryBotTab), { loading: TabFallback });
+const GoogleClassroomTab = dynamic(() => import('../../components/admin/GoogleClassroom').then((m) => m.GoogleClassroomTab), { loading: TabFallback });
 
-type Section = 'push' | 'seats' | 'people' | 'secondary';
+type Section = 'push' | 'seats' | 'people' | 'secondary' | 'classroom';
 
 const SECTIONS: { id: Section; label: string; say: string }[] = [
   { id: 'push', label: '推播', say: '每天幾點發？' },
   { id: 'seats', label: '值日', say: '輪到誰值日？' },
   { id: 'people', label: '成員', say: '班上有誰？' },
   { id: 'secondary', label: '副帳號', say: '副帳號還好嗎？' },
+  { id: 'classroom', label: 'Classroom', say: '教室裡有新作業嗎？' },
 ];
 
 export default function AdminPage() {
@@ -33,6 +35,10 @@ export default function AdminPage() {
 
   // Remove any legacy query-string credentials immediately without preserving them in browser history.
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('tab') === 'classroom') {
+      setSection('classroom');
+    }
     if (window.location.search.includes('admin_token')) {
       window.history.replaceState(null, '', window.location.pathname);
     }
@@ -86,6 +92,7 @@ export default function AdminPage() {
             {section === 'seats' && <SeatRemindersTab />}
             {section === 'people' && <UsersTab />}
             {section === 'secondary' && <SecondaryBotTab />}
+            {section === 'classroom' && <GoogleClassroomTab />}
           </>
         )}
       </div>

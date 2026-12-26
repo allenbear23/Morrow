@@ -1,0 +1,386 @@
+// D1 repository for Google Classroom OAuth state, synced courses, and cached coursework/announcements.
+
+import type { WorkerEnv } from '../env.ts';
+
+export interface GoogleClassroomAuthRow {
+  readonly account_email: string;
+  readonly encrypted_access_token: string;
+  readonly encrypted_refresh_token: string;
+  readonly token_expires_at: number;
+  readonly scope: string;
+  readonly connected_at: number;
+  readonly last_synced_at: number;
+  readonly last_error: string;
+}
+
+export interface GoogleClassroomCourse {
+  readonly courseId: string;
+  readonly name: string;
+  readonly section: string;
+  readonly descriptionHeading: string;
+  readonly alternateLink: string;
+  readonly enabled: boolean;
+  readonly updatedAt: string;
+}
+
+export interface GoogleClassroomItem {
+  readonly itemKey: string;
+  readonly courseId: string;
+  readonly courseName: string;
+  readonly itemType: 'coursework' | 'announcement';
+  readonly title: string;
+  readonly description: string;
+  readonly dueDate: string | null;
+  readonly dueTime: string | null;
+  readonly alternateLink: string;
+  readonly publishedAt: string;
+  readonly updatedAt: string;
+  readonly todoSynced: boolean;
+  readonly syncedTaskCount: number;
+  readonly fetchedAt: number;
+}
+
+interface RawCourseRow {
+  course_id: string;
+  name: string;
+  section: string;
+  description_heading: string;
+  alternate_link: string;
+  enabled: number;
+  updated_at: string;
+}
+
+interface RawItemRow {
+  item_key: string;
+  course_id: string;
+  course_name: string;
+  item_type: 'coursework' | 'announcement';
+  title: string;
+  description: string;
+  due_date: string | null;
+  due_time: string | null;
+  alternate_link: string;
+  published_at: string;
+  updated_at: string;
+  todo_synced: number;
+  synced_task_count: number;
+  fetched_at: number;
+}
+
+function mapCourse(r: RawCourseRow): GoogleClassroomCourse {
+  return {
+    courseId: r.course_id,
+    name: r.name,
+    section: r.section ?? '',
+    descriptionHeading: r.description_heading ?? '',
+    alternateLink: r.alternate_link ?? '',
+    enabled: Number(r.enabled ?? 1) === 1,
+    updatedAt: r.updated_at ?? '',
+  };
+}
+
+function mapItem(r: RawItemRow): GoogleClassroomItem {
+  return {
+    itemKey: r.item_key,
+    courseId: r.course_id,
+    courseName: r.course_name,
+    itemType: r.item_type === 'announcement' ? 'announcement' : 'coursework',
+    title: r.title,
+    description: r.description ?? '',
+    dueDate: r.due_date ?? null,
+    dueTime: r.due_time ?? null,
+    alternateLink: r.alternate_link ?? '',
+    publishedAt: r.published_at ?? '',
+    updatedAt: r.updated_at ?? '',
+    todoSynced: Number(r.todo_synced ?? 0) === 1,
+    syncedTaskCount: Number(r.synced_task_count ?? 0),
+    fetchedAt: Number(r.fetched_at ?? 0),
+  };
+}
+
+export async function getGoogleClassroomAuth(
+  env: WorkerEnv
+): Promise<GoogleClassroomAuthRow | null> {
+  try {
+    const row = await env.DB.prepare(
+      `SELECT account_email, encrypted_access_token, encrypted_refresh_token,
+              token_expires_at, scope, connected_at, last_synced_at, last_error
+       FROM google_classroom_auth WHERE id = 1`
+    ).first<GoogleClassroomAuthRow>();
+    return row ?? null;
+  } catch {
+    // Table may not exist yet before migration 0010 is applied.
+    return null;
+  }
+}
+
+export async function saveGoogleClassroomAuth(
+  env: WorkerEnv,
+  data: {
+    accountEmail: string;
+    encryptedAccessToken: string;
+    encryptedRefreshToken: string;
+    tokenExpiresAt: number;
+    scope: string;
+    connectedAt?: number;
+  }
+): Promise<void> {
+  const now = data.connectedAt ?? Date.now();
+  await env.DB.prepare(
+    `INSERT INTO google_classroom_auth
+       (id, account_email, encrypted_access_token, encrypted_refresh_token,
+        token_expires_at, scope, connected_at, last_error, updated_at)
+     VALUES (1, ?, ?, ?, ?, ?, ?, '', CURRENT_TIMESTAMP)
+     ON CONFLICT(id) DO UPDATE SET
+       account_email = excluded.account_email,
+       encrypted_access_token = excluded.encrypted_access_token,
+       encrypted_refresh_token = CASE
+         WHEN excluded.encrypted_refresh_token <> '' THEN excluded.encrypted_refresh_token
+         ELSE google_classroom_auth.encrypted_refresh_token
+       END,
+       token_expires_at = excluded.token_expires_at,
+       scope = excluded.scope,
+       connected_at = excluded.connected_at,
+       last_error = '',
+       updated_at = CURRENT_TIMESTAMP`
+  )
+    .bind(
+      data.accountEmail,
+      data.encryptedAccessToken,
+      data.encryptedRefreshToken,
+      data.tokenExpiresAt,
+      data.scope,
+      now
+    )
+    .run();
+}
+
+export async function updateGoogleClassroomTokens(
+  env: WorkerEnv,
+  encryptedAccessToken: string,
+  tokenExpiresAt: number
+): Promise<void> {
+  await env.DB.prepare(
+    `UPDATE google_classroom_auth
+     SET encrypted_access_token = ?, token_expires_at = ?, updated_at = CURRENT_TIMESTAMP
+     WHERE id = 1`
+  )
+    .bind(encryptedAccessToken, tokenExpiresAt)
+    .run();
+}
+
+export async function recordGoogleClassroomSyncStatus(
+  env: WorkerEnv,
+  opts: { lastSyncedAt?: number; lastError?: string }
+): Promise<void> {
+  if (opts.lastSyncedAt !== undefined) {
+    await env.DB.prepare(
+      `UPDATE google_classroom_auth
+       SET last_synced_at = ?, last_error = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = 1`
+    )
+      .bind(opts.lastSyncedAt, (opts.lastError ?? '').slice(0, 300))
+      .run();
+  } else {
+    await env.DB.prepare(
+      `UPDATE google_classroom_auth
+       SET last_error = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = 1`
+    )
+      .bind((opts.lastError ?? '').slice(0, 300))
+      .run();
+  }
+}
+
+export async function clearGoogleClassroomAuth(env: WorkerEnv): Promise<void> {
+  await env.DB.prepare('DELETE FROM google_classroom_auth WHERE id = 1').run();
+}
+
+export async function upsertGoogleClassroomCourses(
+  env: WorkerEnv,
+  courses: ReadonlyArray<{
+    courseId: string;
+    name: string;
+    section: string;
+    descriptionHeading: string;
+    alternateLink: string;
+  }>
+): Promise<void> {
+  if (courses.length === 0) return;
+  const stmts = courses.map((c) =>
+    env.DB.prepare(
+      `INSERT INTO google_classroom_courses
+         (course_id, name, section, description_heading, alternate_link, enabled, updated_at)
+       VALUES (?, ?, ?, ?, ?, 1, CURRENT_TIMESTAMP)
+       ON CONFLICT(course_id) DO UPDATE SET
+         name = excluded.name,
+         section = excluded.section,
+         description_heading = excluded.description_heading,
+         alternate_link = excluded.alternate_link,
+         updated_at = CURRENT_TIMESTAMP`
+    ).bind(c.courseId, c.name, c.section, c.descriptionHeading, c.alternateLink)
+  );
+  await env.DB.batch(stmts);
+}
+
+export async function listGoogleClassroomCourses(
+  env: WorkerEnv
+): Promise<GoogleClassroomCourse[]> {
+  try {
+    const res = await env.DB.prepare(
+      `SELECT course_id, name, section, description_heading, alternate_link, enabled, updated_at
+       FROM google_classroom_courses
+       ORDER BY enabled DESC, name ASC`
+    ).all<RawCourseRow>();
+    return (res.results ?? []).map(mapCourse);
+  } catch {
+    return [];
+  }
+}
+
+export async function setGoogleClassroomCourseEnabled(
+  env: WorkerEnv,
+  courseId: string,
+  enabled: boolean
+): Promise<boolean> {
+  const res = await env.DB.prepare(
+    `UPDATE google_classroom_courses
+     SET enabled = ?, updated_at = CURRENT_TIMESTAMP
+     WHERE course_id = ?`
+  )
+    .bind(enabled ? 1 : 0, courseId)
+    .run();
+  return Number(res.meta?.changes ?? 0) > 0;
+}
+
+export async function upsertGoogleClassroomItems(
+  env: WorkerEnv,
+  items: ReadonlyArray<{
+    itemKey: string;
+    courseId: string;
+    courseName: string;
+    itemType: 'coursework' | 'announcement';
+    title: string;
+    description: string;
+    dueDate: string | null;
+    dueTime: string | null;
+    alternateLink: string;
+    publishedAt: string;
+    updatedAt: string;
+    fetchedAt: number;
+  }>
+): Promise<void> {
+  if (items.length === 0) return;
+  const chunkSize = 40;
+  for (let i = 0; i < items.length; i += chunkSize) {
+    const chunk = items.slice(i, i + chunkSize);
+    const stmts = chunk.map((it) =>
+      env.DB.prepare(
+        `INSERT INTO google_classroom_items
+           (item_key, course_id, course_name, item_type, title, description,
+            due_date, due_time, alternate_link, published_at, updated_at,
+            todo_synced, synced_task_count, fetched_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)
+         ON CONFLICT(item_key) DO UPDATE SET
+           course_name = excluded.course_name,
+           title = excluded.title,
+           description = excluded.description,
+           due_date = excluded.due_date,
+           due_time = excluded.due_time,
+           alternate_link = excluded.alternate_link,
+           published_at = excluded.published_at,
+           updated_at = excluded.updated_at,
+           fetched_at = excluded.fetched_at`
+      ).bind(
+        it.itemKey,
+        it.courseId,
+        it.courseName,
+        it.itemType,
+        it.title,
+        it.description,
+        it.dueDate,
+        it.dueTime,
+        it.alternateLink,
+        it.publishedAt,
+        it.updatedAt,
+        it.fetchedAt
+      )
+    );
+    await env.DB.batch(stmts);
+  }
+}
+
+export async function listUnsyncedGoogleClassroomItems(
+  env: WorkerEnv,
+  todayKey: string,
+  limit = 8
+): Promise<GoogleClassroomItem[]> {
+  try {
+    const res = await env.DB.prepare(
+      `SELECT i.*
+       FROM google_classroom_items i
+       INNER JOIN google_classroom_courses c ON c.course_id = i.course_id AND c.enabled = 1
+       WHERE i.todo_synced = 0
+         AND (
+           (i.item_type = 'coursework' AND (i.due_date IS NULL OR i.due_date >= ?))
+           OR i.item_type = 'announcement'
+         )
+       ORDER BY i.updated_at DESC
+       LIMIT ?`
+    )
+      .bind(todayKey, limit)
+      .all<RawItemRow>();
+    return (res.results ?? []).map(mapItem);
+  } catch {
+    return [];
+  }
+}
+
+export async function markGoogleClassroomItemsSynced(
+  env: WorkerEnv,
+  entries: ReadonlyArray<{ itemKey: string; taskCount: number }>
+): Promise<void> {
+  if (entries.length === 0) return;
+  const stmts = entries.map((e) =>
+    env.DB.prepare(
+      `UPDATE google_classroom_items
+       SET todo_synced = 1, synced_task_count = ?
+       WHERE item_key = ?`
+    ).bind(e.taskCount, e.itemKey)
+  );
+  await env.DB.batch(stmts);
+}
+
+export async function listRecentGoogleClassroomItems(
+  env: WorkerEnv,
+  limit = 25
+): Promise<GoogleClassroomItem[]> {
+  try {
+    const res = await env.DB.prepare(
+      `SELECT i.*
+       FROM google_classroom_items i
+       INNER JOIN google_classroom_courses c ON c.course_id = i.course_id AND c.enabled = 1
+       ORDER BY
+         CASE WHEN i.due_date IS NOT NULL THEN 0 ELSE 1 END ASC,
+         COALESCE(i.due_date, '') DESC,
+         i.updated_at DESC
+       LIMIT ?`
+    )
+      .bind(limit)
+      .all<RawItemRow>();
+    return (res.results ?? []).map(mapItem);
+  } catch {
+    return [];
+  }
+}
+
+export async function countGoogleClassroomItems(env: WorkerEnv): Promise<number> {
+  try {
+    const row = await env.DB.prepare(
+      'SELECT COUNT(*) AS cnt FROM google_classroom_items'
+    ).first<{ cnt: number }>();
+    return Number(row?.cnt ?? 0);
+  } catch {
+    return 0;
+  }
+}

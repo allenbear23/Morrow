@@ -18,6 +18,7 @@ import { createSecondaryBotRoutes } from './routes/secondaryBot.ts';
 import { createBridgeSettingsRoutes } from './routes/bridgeSettings.ts';
 import { createPresentationRoutes } from './routes/presentations.ts';
 import { createMusicRoutes } from './routes/music.ts';
+import { createGoogleClassroomRoutes } from './routes/googleClassroom.ts';
 import { createWebhookRoutes } from './routes/webhook.ts';
 import { runScheduledCron } from './services/cron.ts';
 import { BRIDGE_KEEPALIVE_CRON, pingBridgeHealth } from './services/bridgeKeepAlive.ts';
@@ -43,7 +44,11 @@ export function createApp(): Hono<AppEnv> {
   app.use('/api/*', generalApiLimiter);
   app.use('/api/*', async (c, next) => {
     const path = c.req.path;
-    if (path === '/api/public-config' || path === '/api/webhook') {
+    if (
+      path === '/api/public-config' ||
+      path === '/api/webhook' ||
+      path === '/api/admin/google-classroom/callback'
+    ) {
       c.set('user', null);
       c.set('sessionToken', null);
       return next();
@@ -62,6 +67,7 @@ export function createApp(): Hono<AppEnv> {
   app.route('/', createSecondaryBotRoutes());
   app.route('/', createPresentationRoutes());
   app.route('/', createMusicRoutes());
+  app.route('/', createGoogleClassroomRoutes());
   app.route('/', createWebhookRoutes());
 
   app.get('/tutorial', (c) => c.redirect('/guide/', 301));

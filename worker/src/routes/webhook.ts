@@ -45,6 +45,7 @@ import {
   parseTasksWithGemini,
 } from '../services/aiParser.ts';
 import { invalidateTodosCache } from '../services/edgeCache.ts';
+import { buildClassroomContextForAi } from '../services/googleClassroom.ts';
 import { buildTomorrowPreview } from '../services/reminder.ts';
 import {
   buildSeatUserMap,
@@ -395,13 +396,15 @@ async function processWebhookEvents(
         groupCooldowns.set(cooldownKey, now);
 
         try {
-          const [allTodos, dutiesContext] = await Promise.all([
+          const [allTodos, dutiesContext, classroomContext] = await Promise.all([
             getAllTodos(env),
             buildDutiesContextForAi(env),
+            buildClassroomContextForAi(env).catch(() => ''),
           ]);
           const parsedResult = await parseTasksWithGemini(env, cleanText, [], {
             allTodos,
             dutiesContext,
+            classroomContext,
           });
           if (parsedResult.action === 'answer' && parsedResult.answer) {
             await sendLineReplyMessage(lineCred, evt.replyToken, {
@@ -450,13 +453,15 @@ async function processWebhookEvents(
       groupCooldowns.set(cooldownKey, now);
 
       try {
-        const [allTodos, dutiesContext] = await Promise.all([
+        const [allTodos, dutiesContext, classroomContext] = await Promise.all([
           getAllTodos(env),
           buildDutiesContextForAi(env),
+          buildClassroomContextForAi(env).catch(() => ''),
         ]);
         const parsedResult = await parseTasksWithGemini(env, cleanText, [], {
           allTodos,
           dutiesContext,
+          classroomContext,
         });
 
         if (parsedResult.action === 'injection_blocked') {

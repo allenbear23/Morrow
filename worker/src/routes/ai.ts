@@ -6,7 +6,7 @@ import {
   ConfirmPendingTaskResponseSchema,
   GetPendingTaskResponseSchema,
 } from '../../../shared/contracts.ts';
-import { deletePendingTask, getPendingTask } from '../db/repositories.ts';
+import { deletePendingTask, getAllTodos, getPendingTask } from '../db/repositories.ts';
 import {
   createRateLimiter,
   getClientIp,
@@ -20,6 +20,7 @@ import {
   parseTasksWithGemini,
 } from '../services/aiParser.ts';
 import { invalidateTodosCache } from '../services/edgeCache.ts';
+import { buildClassroomContextForAi } from '../services/googleClassroom.ts';
 import { parseJsonBody } from './validate.ts';
 
 export function createAiRoutes(): Hono<AppEnv> {
@@ -113,10 +114,15 @@ export function createAiRoutes(): Hono<AppEnv> {
     }
 
     try {
+      const [allTodos, classroomContext] = await Promise.all([
+        getAllTodos(c.env),
+        buildClassroomContextForAi(c.env).catch(() => ''),
+      ]);
       const result = await parseTasksWithGemini(
         c.env,
         parsed.data.text,
-        parsed.data.attachments
+        parsed.data.attachments,
+        { allTodos, classroomContext }
       );
       return c.json(result);
     } catch (err) {

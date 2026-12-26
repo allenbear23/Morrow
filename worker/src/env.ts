@@ -23,6 +23,8 @@ export interface WorkerEnv {
   readonly SECONDARY_BOT_TOKEN?: string;
   readonly TRUST_CLOUDFLARE?: string;
   readonly ENVIRONMENT?: string;
+  readonly GOOGLE_OAUTH_CLIENT_ID?: string;
+  readonly GOOGLE_OAUTH_CLIENT_SECRET?: string;
   /** Read only by the test site entry (testSite.ts). */
   readonly TEST_LOGIN_KEY?: string;
 }
@@ -41,6 +43,8 @@ export const ENV_ONLY_SETTING_KEYS: ReadonlySet<string> = new Set([
   'cloudflare_turnstile_secret_key',
   'secondary_bot_token',
   'secondary_bot_storage',
+  'google_oauth_client_id',
+  'google_oauth_client_secret',
 ]);
 
 /**
@@ -56,6 +60,8 @@ export const ENV_ONLY_REQUEST_KEYS: ReadonlySet<string> = new Set([
   'SESSION_SECRET',
   'CLOUDFLARE_TURNSTILE_SECRET_KEY',
   'SECONDARY_BOT_TOKEN',
+  'GOOGLE_OAUTH_CLIENT_ID',
+  'GOOGLE_OAUTH_CLIENT_SECRET',
   'turnstile_secret_key',
   'TURNSTILE_SECRET_KEY',
 ]);
