@@ -5,7 +5,16 @@ import type { Period, SchoolDay } from '@shared/school';
 import { usePathname } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, hasSessionHint, KEYS, readLocal, writeLocal, preload } from './api';
-import { clearSession, exchangeLiffSession, finishBrowserLogin, isInLine, refreshSession, startLogin, type User } from './auth';
+import {
+  clearSession,
+  exchangeLiffSession,
+  finishBrowserLogin,
+  isInLine,
+  loginReturnKind,
+  refreshSession,
+  startLogin,
+  type User,
+} from './auth';
 import { parseStore, sanitizeStore, type Item, type ItemStore } from './items';
 
 export type Slot = { week: number; day: SchoolDay; period: Period };
@@ -242,8 +251,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     void (async () => {
       try {
         const params = new URLSearchParams(window.location.search);
-        const returningFromLine = params.has('code') || params.has('liff.state');
-        const backInBrowser = !isInLine() && (params.has('code') || params.has('error'));
+        const { returningFromLine, backInBrowser } = loginReturnKind(window.location.search, isInLine());
         let session = await refreshSession();
         let loginReason = '';
         if (!session && (returningFromLine || backInBrowser || isInLine())) {
@@ -255,6 +263,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
         if (cancelled) return;
         if (session) {
+          // The sign-in finished; any pending-login marker has served its purpose.
+          writeLocal(KEYS.loginStarted, null);
           setUser(session.user, session.isAdmin);
           // A successful sign-in replaces any stale sign-in prompt or error sheet.
           setSheet((current) => (current?.kind === 'login' ? null : current));
@@ -275,7 +285,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
             setSheet({ kind: 'login', auto: true, reason: loginReason });
           }
         }
-        if (returningFromLine || backInBrowser) window.history.replaceState(null, '', window.location.pathname);
+        // Drop only LINE's return parameters, keeping any query the page itself needs (e.g. ?id=).
+        if (params.has('code') || params.has('liff.state') || params.has('error')) {
+          for (const key of ['code', 'state', 'liff.state', 'error', 'error_description', 'error_uri', 'friendship_status_changed']) {
+            params.delete(key);
+          }
+          const rest = params.toString();
+          window.history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : ''));
+        }
       } finally {
         if (!cancelled) setSessionReady(true);
       }

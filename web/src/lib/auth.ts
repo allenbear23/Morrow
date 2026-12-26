@@ -14,9 +14,11 @@ export type PublicConfigData = PublicConfigResponse['data'] & {
 };
 
 const LIFF_SDK = 'https://static.line-scdn.net/liff/edge/2/sdk.js';
-const LIFF_INIT_TIMEOUT_MS = 6000;
+const LIFF_INIT_TIMEOUT_MS = 15000;
 /** Coming back from LINE, the SDK also trades the code for tokens, so a slow phone network gets longer. */
 const LIFF_RETURN_TIMEOUT_MS = 20000;
+/** How long a login begun in this browser is still expected to come back from LINE. */
+const LOGIN_STARTED_TTL_MS = 10 * 60_000;
 
 type Liff = {
   init(o: { liffId: string; withLoginOnExternalBrowser?: boolean }): Promise<void>;
@@ -99,10 +101,22 @@ export function loadLiff(timeoutMs = LIFF_INIT_TIMEOUT_MS): Promise<Liff | null>
       await loadScript(LIFF_SDK);
       const liff = window.liff;
       if (!liff) throw new Error('no LIFF SDK');
-      await Promise.race([
-        liff.init({ liffId, withLoginOnExternalBrowser: false }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), timeoutMs)),
-      ]);
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('timeout')), timeoutMs);
+        const settle = (ok: boolean, error?: unknown) => {
+          clearTimeout(timer);
+          if (ok) resolve();
+          else reject(error);
+        };
+        try {
+          liff.init({ liffId, withLoginOnExternalBrowser: false }).then(
+            () => settle(true),
+            (error) => settle(false, error)
+          );
+        } catch (error) {
+          settle(false, error);
+        }
+      });
       return liff;
     } catch {
       liffPromise = null;
@@ -163,6 +177,33 @@ export async function refreshSession(): Promise<{ user: User; isAdmin: boolean }
   }
 }
 
+/**
+ * True while a login started in this browser may still be on its way back from LINE.
+ * The marker holds the start time; the legacy value '1' has no age and is ignored.
+ */
+export function pendingBrowserLogin(): boolean {
+  const raw = readLocal(KEYS.loginStarted);
+  if (!raw || raw === '1') return false;
+  const at = Number(raw);
+  if (!Number.isFinite(at) || at <= 0) return false;
+  const age = Date.now() - at;
+  // A small negative age means the clock moved; a large one means the marker is stale.
+  return age < LOGIN_STARTED_TTL_MS && age >= -60_000;
+}
+
+/** How a page load should treat a possible return from LINE. */
+export function loginReturnKind(
+  search: string,
+  inLine: boolean
+): { returningFromLine: boolean; backInBrowser: boolean } {
+  const params = new URLSearchParams(search);
+  const loginStarted = pendingBrowserLogin();
+  return {
+    returningFromLine: params.has('code') || params.has('liff.state') || loginStarted,
+    backInBrowser: !inLine && (params.has('code') || params.has('error') || loginStarted),
+  };
+}
+
 /** What to tell someone who came back from LINE in a browser and is still not signed in. */
 function returnFailure(startedHere: boolean, cancelled: boolean): Error {
   if (cancelled) return new Error('LINE 登入取消了。');
@@ -172,14 +213,54 @@ function returnFailure(startedHere: boolean, cancelled: boolean): Error {
 }
 
 /** Finishes a sign-in that began in a browser outside LINE. Throws the reason when it did not work. */
-export async function finishBrowserLogin(cancelled: boolean): Promise<{ user: User; isAdmin: boolean }> {
-  const startedHere = readLocal(KEYS.loginStarted) === '1';
+export async function finishBrowserLogin(
+  cancelled: boolean
+): Promise<{ user: User; isAdmin: boolean } | null> {
+  const startedHere = readLocal(KEYS.loginStarted) !== null;
+  const fresh = pendingBrowserLogin();
+  const params = new URLSearchParams(window.location.search);
+  const oauthReturn = params.has('code') || params.has('liff.state') || params.has('error');
+  // A signed-out browser is not waiting for LINE; drop any leftover marker instead of retrying LIFF.
+  if (readLocal(KEYS.loggedOut) === '1') {
+    writeLocal(KEYS.loginStarted, null);
+    return null;
+  }
+  if (cancelled) {
+    writeLocal(KEYS.loginStarted, null);
+    throw returnFailure(startedHere, true);
+  }
+  // A slow sign-in may reach the callback page long after the click; restart the clock so the landing page still finishes.
+  // Ordinary page loads while a sign-in is pending do not refresh it, so an abandoned sign-in expires.
+  if (oauthReturn) writeLocal(KEYS.loginStarted, String(Date.now()));
+  // On a real return from LINE the SDK redirects the page during liff.init and never resolves here.
+  // The marker therefore has to outlive this await so the landing page still knows to exchange the tokens.
+  const liff = await loadLiff(LIFF_RETURN_TIMEOUT_MS);
+  if (!liff) {
+    // On a LINE return the SDK may still be trading the code; keep the marker so its redirect can still finish.
+    if (!oauthReturn) writeLocal(KEYS.loginStarted, null);
+    throw returnFailure(startedHere, false);
+  }
+  let session: { user: User; isAdmin: boolean } | null = null;
+  try {
+    session = await exchangeLiffSession();
+  } catch (error) {
+    const status = (error as { status?: number }).status;
+    // A refused sign-in must not retry on every later page load; a network or server hiccup may.
+    if (!(status === 0 || (typeof status === 'number' && status >= 500))) {
+      writeLocal(KEYS.loginStarted, null);
+    }
+    throw error;
+  }
+  if (session) {
+    writeLocal(KEYS.loginStarted, null);
+    return session;
+  }
+  if (startedHere && fresh && !oauthReturn) {
+    // Another tab may still be at LINE; leave the marker for the tab that finishes.
+    return null;
+  }
   writeLocal(KEYS.loginStarted, null);
-  if (cancelled) throw returnFailure(startedHere, true);
-  await loadLiff(LIFF_RETURN_TIMEOUT_MS);
-  const session = await exchangeLiffSession();
-  if (!session) throw returnFailure(startedHere, false);
-  return session;
+  throw returnFailure(startedHere, false);
 }
 
 /** Exchanges an active LIFF LINE login into a Morrow session cookie. */
@@ -204,20 +285,30 @@ export async function exchangeLiffSession(): Promise<{ user: User; isAdmin: bool
 export async function startLogin(): Promise<void> {
   writeLocal(KEYS.loggedOut, null);
   const config = await publicConfig().catch(() => null);
-  const liff = await loadLiff();
   const liffId = config?.liffId ?? '';
-  if (liff && liff.isInClient() && liffId) {
+  // Inside LINE the LIFF address signs in directly; waiting for the SDK here would only add a way to fail.
+  if (liffId && isInLine()) {
     window.location.href = `https://liff.line.me/${liffId}`;
     return;
   }
-  if (!liff && isInLine() && liffId) {
-    window.location.href = `https://liff.line.me/${liffId}`;
-    return;
-  }
+  const liff = await loadLiff();
   // Outside LINE, that address would open the LINE app and leave this browser signed out.
   if (!liff) throw new Error('連不上 LINE，請再按一次。');
-  writeLocal(KEYS.loginStarted, '1');
-  liff.login({ redirectUri: window.location.href.split('#')[0] });
+  if (isInLine()) {
+    // The config lookup may have failed once before loadLiff retried it; inside LINE, open the LIFF address.
+    const id = (await publicConfig().catch(() => null))?.liffId ?? '';
+    if (id) {
+      window.location.href = `https://liff.line.me/${id}`;
+      return;
+    }
+  }
+  writeLocal(KEYS.loginStarted, String(Date.now()));
+  try {
+    liff.login({ redirectUri: window.location.href.split('#')[0] });
+  } catch (error) {
+    writeLocal(KEYS.loginStarted, null);
+    throw error;
+  }
 }
 
 export function clearSession(): void {
@@ -240,6 +331,7 @@ export async function logout(): Promise<boolean> {
   }
   clearSession();
   writeLocal(KEYS.loggedOut, '1');
+  writeLocal(KEYS.loginStarted, null);
   return true;
 }
 
