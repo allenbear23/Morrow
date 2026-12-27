@@ -68,7 +68,70 @@ const STAGE_NAME = '大螢幕';
 const QR_BACKOFF_BASE_MS = 2_000;
 const QR_BACKOFF_MAX_MS = 60_000;
 const AMBIENT_STORAGE_KEY = 'morrow.music.ambient';
+const AMBIENT_CONFIG_KEY = 'morrow.music.ambient.config';
 const AMBIENT_FRAMES = ['mqdefault.jpg', 'mq1.jpg', 'mq2.jpg', 'mq3.jpg'] as const;
+
+interface AmbientConfig {
+  enabled: boolean;
+  brightness: number; // 0.5 - 1.8
+  saturation: number; // 0.8 - 3.0
+  blur: number; // 8 - 48 (base px on 320x180)
+  spread: number; // 1.2 - 2.4 (multiplier)
+  opacity: number; // 0.25 - 1.0
+}
+
+const DEFAULT_AMBIENT_CONFIG: AmbientConfig = {
+  enabled: true,
+  brightness: 1.12,
+  saturation: 2.15,
+  blur: 24,
+  spread: 1.65,
+  opacity: 0.92,
+};
+
+const AMBIENT_PRESETS: ReadonlyArray<{ id: string; label: string; values: Omit<AmbientConfig, 'enabled'> }> = [
+  { id: 'soft', label: '柔和', values: { brightness: 0.9, saturation: 1.5, blur: 32, spread: 1.45, opacity: 0.68 } },
+  { id: 'balanced', label: '標準', values: { brightness: 1.12, saturation: 2.15, blur: 24, spread: 1.65, opacity: 0.92 } },
+  { id: 'cinema', label: '劇院', values: { brightness: 1.32, saturation: 2.65, blur: 20, spread: 2.0, opacity: 1 } },
+];
+
+function clampNum(v: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof v === 'number' ? v : Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+function loadAmbientConfig(): AmbientConfig {
+  try {
+    const raw = window.localStorage.getItem(AMBIENT_CONFIG_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<AmbientConfig>;
+      return {
+        enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : DEFAULT_AMBIENT_CONFIG.enabled,
+        brightness: clampNum(parsed.brightness, 0.5, 1.8, DEFAULT_AMBIENT_CONFIG.brightness),
+        saturation: clampNum(parsed.saturation, 0.8, 3.0, DEFAULT_AMBIENT_CONFIG.saturation),
+        blur: clampNum(parsed.blur, 8, 48, DEFAULT_AMBIENT_CONFIG.blur),
+        spread: clampNum(parsed.spread, 1.2, 2.4, DEFAULT_AMBIENT_CONFIG.spread),
+        opacity: clampNum(parsed.opacity, 0.25, 1.0, DEFAULT_AMBIENT_CONFIG.opacity),
+      };
+    }
+    if (window.localStorage.getItem(AMBIENT_STORAGE_KEY) === '0') {
+      return { ...DEFAULT_AMBIENT_CONFIG, enabled: false };
+    }
+  } catch {
+    // ignore storage restrictions
+  }
+  return DEFAULT_AMBIENT_CONFIG;
+}
+
+function saveAmbientConfig(cfg: AmbientConfig): void {
+  try {
+    window.localStorage.setItem(AMBIENT_CONFIG_KEY, JSON.stringify(cfg));
+    window.localStorage.setItem(AMBIENT_STORAGE_KEY, cfg.enabled ? '1' : '0');
+  } catch {
+    // ignore storage restrictions
+  }
+}
 
 function buildAmbientFrameUrl(videoId: string, frameIndex: number): string {
   const file = AMBIENT_FRAMES[frameIndex] ?? AMBIENT_FRAMES[0];
@@ -220,9 +283,11 @@ export default function MusicPlayPage() {
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [muted, setMuted] = useState(false);
   const [theater, setTheater] = useState(false);
-  const [ambient, setAmbient] = useState(true);
+  const [ambientConfig, setAmbientConfig] = useState<AmbientConfig>(DEFAULT_AMBIENT_CONFIG);
+  const [ambientSheetOpen, setAmbientSheetOpen] = useState(false);
   const [ambientFrame, setAmbientFrame] = useState(0);
   const [ambientLive, setAmbientLive] = useState(false);
+  const ambient = ambientConfig.enabled;
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [clockText, setClockText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -756,25 +821,24 @@ export default function MusicPlayPage() {
     });
   }, []);
 
+  const updateAmbient = useCallback((patch: Partial<AmbientConfig>) => {
+    setAmbientConfig((prev) => {
+      const next = { ...prev, ...patch };
+      saveAmbientConfig(next);
+      return next;
+    });
+  }, []);
+
   const toggleAmbient = useCallback(() => {
-    setAmbient((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem(AMBIENT_STORAGE_KEY, next ? '1' : '0');
-      } catch {
-        // ignore storage restrictions
-      }
+    setAmbientConfig((prev) => {
+      const next = { ...prev, enabled: !prev.enabled };
+      saveAmbientConfig(next);
       return next;
     });
   }, []);
 
   useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(AMBIENT_STORAGE_KEY);
-      if (saved === '0') setAmbient(false);
-    } catch {
-      // ignore storage restrictions
-    }
+    setAmbientConfig(loadAmbientConfig());
   }, []);
 
   useEffect(() => {
@@ -812,16 +876,29 @@ export default function MusicPlayPage() {
     const updateScale = () => {
       const width = el.getBoundingClientRect().width;
       if (width > 0) {
-        const scale = Math.max(1.6, (width / 320) * 1.65);
+        const scale = Math.max(1.2, (width / 320) * ambientConfig.spread);
         el.style.setProperty('--amb-scale', scale.toFixed(3));
       }
     };
+    el.style.setProperty('--amb-blur', `${ambientConfig.blur}px`);
+    el.style.setProperty('--amb-sat', String(ambientConfig.saturation));
+    el.style.setProperty('--amb-bright', String(ambientConfig.brightness));
+    el.style.setProperty('--amb-opacity', String(ambientConfig.opacity));
     updateScale();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(updateScale);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [ambient, currentVideoId, theater]);
+  }, [
+    ambient,
+    currentVideoId,
+    theater,
+    ambientConfig.spread,
+    ambientConfig.blur,
+    ambientConfig.saturation,
+    ambientConfig.brightness,
+    ambientConfig.opacity,
+  ]);
 
   // Mount & tightly synchronize a muted low-res YouTube player behind the video for true real-time moving ambient light
   useEffect(() => {
@@ -1404,8 +1481,8 @@ export default function MusicPlayPage() {
             type="button"
             className={`key is-square${ambient ? ' is-glow-on' : ''}`}
             aria-pressed={ambient}
-            onClick={toggleAmbient}
-            aria-label={ambient ? '關閉沉浸光暈' : '開啟沉浸光暈'}
+            onClick={() => setAmbientSheetOpen(true)}
+            aria-label="調整環境光"
           >
             <Icon name="glow" />
           </button>
@@ -1505,6 +1582,132 @@ export default function MusicPlayPage() {
               {unlocking ? '打開中…' : '打開'}
             </button>
           </form>
+        </Sheet>
+      )}
+
+      {ambientSheetOpen && (
+        <Sheet title="環境光" onClose={() => setAmbientSheetOpen(false)}>
+          <div className="ambient-sheet">
+            <label className="set-row">
+              <span>{'開啟環境光'}</span>
+              <input
+                type="checkbox"
+                className="switch"
+                checked={ambientConfig.enabled}
+                onChange={(e) => updateAmbient({ enabled: e.target.checked })}
+              />
+            </label>
+
+            {ambientConfig.enabled && (
+              <>
+                <div className="ambient-presets" role="group" aria-label="預設風格">
+                  {AMBIENT_PRESETS.map((preset) => {
+                    const active =
+                      Math.abs(ambientConfig.brightness - preset.values.brightness) < 0.01 &&
+                      Math.abs(ambientConfig.saturation - preset.values.saturation) < 0.01 &&
+                      ambientConfig.blur === preset.values.blur &&
+                      Math.abs(ambientConfig.spread - preset.values.spread) < 0.01 &&
+                      Math.abs(ambientConfig.opacity - preset.values.opacity) < 0.01;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={`key${active ? ' is-main' : ''}`}
+                        onClick={() => updateAmbient(preset.values)}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="ambient-sliders">
+                  <label className="ambient-slider">
+                    <span className="ambient-slider-head">
+                      <span>{'亮度'}</span>
+                      <span>{`${Math.round(ambientConfig.brightness * 100)}%`}</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={1.8}
+                      step={0.02}
+                      value={ambientConfig.brightness}
+                      onChange={(e) => updateAmbient({ brightness: Number(e.target.value) })}
+                    />
+                  </label>
+
+                  <label className="ambient-slider">
+                    <span className="ambient-slider-head">
+                      <span>{'飽和度'}</span>
+                      <span>{`${Math.round(ambientConfig.saturation * 100)}%`}</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={0.8}
+                      max={3.0}
+                      step={0.05}
+                      value={ambientConfig.saturation}
+                      onChange={(e) => updateAmbient({ saturation: Number(e.target.value) })}
+                    />
+                  </label>
+
+                  <label className="ambient-slider">
+                    <span className="ambient-slider-head">
+                      <span>{'模糊程度'}</span>
+                      <span>{`${ambientConfig.blur} px`}</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={8}
+                      max={48}
+                      step={1}
+                      value={ambientConfig.blur}
+                      onChange={(e) => updateAmbient({ blur: Number(e.target.value) })}
+                    />
+                  </label>
+
+                  <label className="ambient-slider">
+                    <span className="ambient-slider-head">
+                      <span>{'擴散範圍'}</span>
+                      <span>{`${Math.round(ambientConfig.spread * 100)}%`}</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={1.2}
+                      max={2.4}
+                      step={0.05}
+                      value={ambientConfig.spread}
+                      onChange={(e) => updateAmbient({ spread: Number(e.target.value) })}
+                    />
+                  </label>
+
+                  <label className="ambient-slider">
+                    <span className="ambient-slider-head">
+                      <span>{'透明度'}</span>
+                      <span>{`${Math.round(ambientConfig.opacity * 100)}%`}</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={0.25}
+                      max={1.0}
+                      step={0.02}
+                      value={ambientConfig.opacity}
+                      onChange={(e) => updateAmbient({ opacity: Number(e.target.value) })}
+                    />
+                  </label>
+                </div>
+
+                <button
+                  type="button"
+                  className="key"
+                  onClick={() => updateAmbient(DEFAULT_AMBIENT_CONFIG)}
+                >
+                  {'恢復預設值'}
+                </button>
+              </>
+            )}
+          </div>
         </Sheet>
       )}
     </main>
