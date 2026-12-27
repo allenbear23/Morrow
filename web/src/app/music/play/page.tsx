@@ -1867,9 +1867,6 @@ export default function MusicPlayPage() {
           <button type="button" className="key is-square" onClick={() => void toggleFullscreen()} aria-label={isFullscreen ? '離開全螢幕' : '全螢幕'}>
             <Icon name={isFullscreen ? 'fullscreenExit' : 'fullscreen'} />
           </button>
-          <Link href="/slides/desk/" className="key is-square" aria-label="班級電腦的簡報">
-            <Icon name="slides" />
-          </Link>
           {!canControl && (
             <button
               type="button"
