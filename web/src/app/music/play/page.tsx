@@ -303,6 +303,16 @@ function buildAmbientFrameUrl(videoId: string, frameIndex: number): string {
   return `https://i.ytimg.com/vi/${videoId}/${file}`;
 }
 
+/** Strips verbose YouTube suffixes like "(Official Music Video)" or "| ..." so queue cards stay readable. */
+function cleanSongTitle(raw: string): string {
+  const trimmed = raw.trim();
+  const cleaned = trimmed
+    .replace(/\s*[([【「](?:official\s*)?(?:music\s*video|mv|m\/v|lyric\s*video|official\s*video|official\s*audio|audio|live[^)\]】」]*|hd|4k|高畫質|官方[^)\]】」]*)[)\]】」]/gi, '')
+    .replace(/\s*[|｜].*$/, '')
+    .trim();
+  return cleaned || trimmed;
+}
+
 /**
  * Dual-buffer GPU-composited image crossfade for infinite ambient glow.
  * Preloads the next frame offscreen before fading opacity so transitions
@@ -1596,42 +1606,72 @@ export default function MusicPlayPage() {
               initialLoading ? (
                 <ListSkeleton rows={4} />
               ) : (
-                <ol className="list">
+                <ol className="stage-cards">
                   {waiting.length === 0 && <li className="board-empty">{'沒有人在排隊'}</li>}
-                  {waiting.map((song, i) => (
-                    <li key={song.id}>
-                      <span className="board-rank">{i + 1}</span>
-                      {canControl ? (
-                        <button type="button" className="list-main" onClick={() => setPickedId(song.id)}>
-                          <span className="song-name">{song.title}</span>
-                        </button>
-                      ) : (
-                        <span className="song-name">{song.title}</span>
-                      )}
-                      {canControl && <Icon name="chevronRight" />}
-                    </li>
-                  ))}
+                  {waiting.map((song, i) => {
+                    const thumb = song.thumbnail || buildAmbientFrameUrl(song.videoId, 0);
+                    const label = cleanSongTitle(song.title);
+                    const cardBody = (
+                      <>
+                        <img src={thumb} alt="" className="stage-card-img" loading="lazy" decoding="async" />
+                        <div className="stage-card-overlay">
+                          <div className="stage-card-top">
+                            <span className={`stage-card-rank${i === 0 ? ' is-next' : ''}`}>
+                              {i === 0 ? '下一首' : i + 1}
+                            </span>
+                          </div>
+                          <p className="stage-card-title" title={song.title}>{label}</p>
+                        </div>
+                      </>
+                    );
+                    return (
+                      <li key={song.id} className="stage-card">
+                        {canControl ? (
+                          <button
+                            type="button"
+                            className="stage-card-btn"
+                            onClick={() => setPickedId(song.id)}
+                            aria-label={`調整第 ${i + 1} 首：${song.title}`}
+                          >
+                            {cardBody}
+                          </button>
+                        ) : (
+                          cardBody
+                        )}
+                      </li>
+                    );
+                  })}
                 </ol>
               )
             ) : !played ? (
               <ListSkeleton rows={4} />
             ) : (
-              <ul className="list">
+              <ul className="stage-cards">
                 {played.length === 0 && <li className="board-empty">{'還沒播過歌'}</li>}
-                {played.map((song) => (
-                  <li key={song.id}>
-                    <span className="song-name">{song.title}</span>
-                    <button
-                      type="button"
-                      className="list-tool"
-                      disabled={busy || !canPlayAgain}
-                      aria-label={`再播一次${song.title}`}
-                      onClick={() => void playAgain(song)}
-                    >
-                      <Icon name="plus" />
-                    </button>
-                  </li>
-                ))}
+                {played.map((song) => {
+                  const thumb = buildAmbientFrameUrl(song.videoId, 0);
+                  const label = cleanSongTitle(song.title);
+                  return (
+                    <li key={song.id} className="stage-card">
+                      <img src={thumb} alt="" className="stage-card-img" loading="lazy" decoding="async" />
+                      <div className="stage-card-overlay">
+                        <div className="stage-card-top">
+                          <span className="stage-card-rank">{'播過'}</span>
+                          <button
+                            type="button"
+                            className="stage-card-add"
+                            disabled={busy || !canPlayAgain}
+                            aria-label={`再播一次${song.title}`}
+                            onClick={() => void playAgain(song)}
+                          >
+                            <Icon name="plus" />
+                          </button>
+                        </div>
+                        <p className="stage-card-title" title={song.title}>{label}</p>
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>

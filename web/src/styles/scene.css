@@ -360,6 +360,51 @@ a.list-main { text-decoration: none; }
 .stage-side { position: relative; z-index: 2; grid-area: side; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 12px; contain: layout style; }
 .stage-songs { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .stage-songs .list .icon { flex: none; width: 20px; height: 20px; }
+.stage-cards { list-style: none; margin: 0; padding: 2px; display: grid; gap: 10px; }
+.stage-cards > .board-empty {
+  display: flex; align-items: center; justify-content: center; min-height: 72px;
+  border-radius: 16px; background: var(--face); color: var(--ink-soft); font-weight: 500;
+}
+.stage-card {
+  position: relative; width: 100%; aspect-ratio: 16 / 7.6; border-radius: 16px; overflow: hidden;
+  background: #18181f; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 12%);
+  content-visibility: auto; contain-intrinsic-size: auto 116px;
+}
+.stage-card-btn {
+  display: block; width: 100%; height: 100%; padding: 0; border: 0; background: none;
+  color: inherit; text-align: left; cursor: pointer;
+}
+.stage-card-btn:active .stage-card-img { transform: scale(1.03); }
+.stage-card-img {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+  transition: transform 0.25s var(--slide);
+}
+.stage-card-overlay {
+  position: absolute; inset: 0; padding: 9px 11px;
+  display: flex; flex-direction: column; justify-content: space-between; gap: 6px;
+  background: linear-gradient(to top, rgb(8 8 12 / 88%) 0%, rgb(8 8 12 / 32%) 54%, rgb(8 8 12 / 14%) 100%);
+}
+.stage-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.stage-card-rank {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 24px; height: 22px; padding: 0 7px; border-radius: 8px;
+  background: rgb(10 10 14 / 62%); color: #ffffff;
+  font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 16%);
+}
+.stage-card-rank.is-next { background: var(--main); box-shadow: none; }
+.stage-card-title {
+  margin: 0; color: #ffffff; font-size: 14px; font-weight: 700; line-height: 1.3;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  text-shadow: 0 1px 4px rgb(0 0 0 / 60%);
+}
+.stage-card-add {
+  flex: none; width: 32px; height: 32px; display: grid; place-items: center;
+  border: 0; border-radius: 10px; background: rgb(10 10 14 / 62%); color: #ffffff;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 18%); cursor: pointer;
+}
+.stage-card-add:disabled { opacity: 0.4; cursor: default; }
+.stage-card-add .icon { width: 18px; height: 18px; }
 .stage-scan { display: flex; align-items: center; gap: 16px; padding: 12px; border-radius: 24px; background: var(--face); }
 .stage-scan .stage-code { padding: 8px; border-radius: 14px; }
 .stage-scan p { margin: 0; display: grid; gap: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
