@@ -25,7 +25,8 @@ export type ExtraIconName =
   | 'search'
   | 'refresh'
   | 'more'
-  | 'clipboard';
+  | 'clipboard'
+  | 'glow';
 export type AnyIconName = IconName | ExtraIconName;
 
 const EXTRA_ICONS: Record<ExtraIconName, string[]> = {
@@ -133,6 +134,10 @@ const EXTRA_ICONS: Record<ExtraIconName, string[]> = {
   clipboard: [
     'M7.4 4.2H5.6a1.3 1.3 0 0 0-1.3 1.3v10a1.3 1.3 0 0 0 1.3 1.3h8.8a1.3 1.3 0 0 0 1.3-1.3v-10a1.3 1.3 0 0 0-1.3-1.3h-1.8',
     'M7.6 3.2h4.8a.8.8 0 0 1 .8.8v1.2a.8.8 0 0 1-.8.8H7.6a.8.8 0 0 1-.8-.8V4a.8.8 0 0 1 .8-.8Z',
+  ],
+  glow: [
+    'M10 3.2c.6 3.5 3.3 6.2 6.8 6.8-3.5.6-6.2 3.3-6.8 6.8-.6-3.5-3.3-6.2-6.8-6.8 3.5-.6 6.2-3.3 6.8-6.8Z',
+    'M15.4 4.2v2M14.4 5.2h2',
   ],
 };
 

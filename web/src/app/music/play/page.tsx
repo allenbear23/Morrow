@@ -19,6 +19,8 @@ interface YTPlayer {
   mute: () => void;
   unMute: () => void;
   setVolume: (vol: number) => void;
+  getCurrentTime?: () => number;
+  getDuration?: () => number;
   destroy: () => void;
 }
 
@@ -57,6 +59,76 @@ interface StateResp {
 const STAGE_NAME = '大螢幕';
 const QR_BACKOFF_BASE_MS = 2_000;
 const QR_BACKOFF_MAX_MS = 60_000;
+const AMBIENT_STORAGE_KEY = 'morrow.music.ambient';
+const AMBIENT_FRAMES = ['mqdefault.jpg', 'mq1.jpg', 'mq2.jpg', 'mq3.jpg'] as const;
+
+function buildAmbientFrameUrl(videoId: string, frameIndex: number): string {
+  const file = AMBIENT_FRAMES[frameIndex] ?? AMBIENT_FRAMES[0];
+  return `https://i.ytimg.com/vi/${videoId}/${file}`;
+}
+
+/**
+ * Dual-buffer GPU-composited image crossfade for infinite ambient glow.
+ * Preloads the next frame offscreen before fading opacity so transitions
+ * between songs and MV scenes never flash blank or show broken images.
+ */
+const AmbientCrossfade = memo(function AmbientCrossfade({
+  src,
+  className,
+}: {
+  src: string | null;
+  className: string;
+}) {
+  const [slots, setSlots] = useState<[string | null, string | null]>(() => [src, null]);
+  const [active, setActive] = useState<0 | 1>(0);
+  const activeRef = useRef<0 | 1>(0);
+  const loadedSrcRef = useRef<string | null>(src);
+
+  useEffect(() => {
+    if (!src) {
+      loadedSrcRef.current = null;
+      return;
+    }
+    if (src === loadedSrcRef.current) return;
+
+    let cancelled = false;
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      if (cancelled || img.naturalWidth <= 0) return;
+      loadedSrcRef.current = src;
+      const nextSlot: 0 | 1 = activeRef.current === 0 ? 1 : 0;
+      activeRef.current = nextSlot;
+      setSlots((prev) => (nextSlot === 0 ? [src, prev[1]] : [prev[0], src]));
+      setActive(nextSlot);
+    };
+    img.src = src;
+    return () => {
+      cancelled = true;
+    };
+  }, [src]);
+
+  return (
+    <div className={className} aria-hidden="true">
+      {slots[0] && (
+        <img
+          src={slots[0]}
+          alt=""
+          decoding="async"
+          className={`stage-ambient-img${active === 0 ? ' is-live' : ''}`}
+        />
+      )}
+      {slots[1] && (
+        <img
+          src={slots[1]}
+          alt=""
+          decoding="async"
+          className={`stage-ambient-img${active === 1 ? ' is-live' : ''}`}
+        />
+      )}
+    </div>
+  );
+});
 
 function formatClockTaipei(date: Date): string {
   return new Intl.DateTimeFormat('zh-TW', {
@@ -140,6 +212,8 @@ export default function MusicPlayPage() {
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [muted, setMuted] = useState(false);
   const [theater, setTheater] = useState(false);
+  const [ambient, setAmbient] = useState(true);
+  const [ambientFrame, setAmbientFrame] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [clockText, setClockText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -620,6 +694,55 @@ export default function MusicPlayPage() {
     });
   }, []);
 
+  const toggleAmbient = useCallback(() => {
+    setAmbient((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(AMBIENT_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // ignore storage restrictions
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(AMBIENT_STORAGE_KEY);
+      if (saved === '0') setAmbient(false);
+    } catch {
+      // ignore storage restrictions
+    }
+  }, []);
+
+  useEffect(() => {
+    setAmbientFrame(0);
+    if (!ambient || !currentVideoId || !isPlaying) return;
+    let fallbackStep = 0;
+    const syncScene = () => {
+      if (document.hidden) return;
+      const player = playerRef.current;
+      try {
+        const dur = player?.getDuration?.() ?? 0;
+        const pos = player?.getCurrentTime?.() ?? 0;
+        if (dur > 10 && Number.isFinite(pos) && pos >= 0) {
+          const ratio = pos / dur;
+          const next = ratio < 0.22 ? 0 : ratio < 0.48 ? 1 : ratio < 0.74 ? 2 : 3;
+          setAmbientFrame((prev) => (prev === next ? prev : next));
+          return;
+        }
+      } catch {
+        // ignore transient player read errors
+      }
+      fallbackStep += 1;
+      if (fallbackStep % 6 === 0) {
+        setAmbientFrame((prev) => (prev + 1) % AMBIENT_FRAMES.length);
+      }
+    };
+    const id = window.setInterval(syncScene, 4_000);
+    return () => window.clearInterval(id);
+  }, [ambient, currentVideoId, isPlaying]);
+
   const toggleFullscreen = useCallback(async () => {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
@@ -661,6 +784,9 @@ export default function MusicPlayPage() {
       } else if (e.key === 't' || e.key === 'T') {
         e.preventDefault();
         setTheater((v) => !v);
+      } else if (e.key === 'a' || e.key === 'A') {
+        e.preventDefault();
+        toggleAmbient();
       } else if (e.key === 'm' || e.key === 'M') {
         e.preventDefault();
         toggleMute();
@@ -671,7 +797,7 @@ export default function MusicPlayPage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [togglePlayPause, toggleFullscreen, toggleMute, handleSkip, currentVideoId]);
+  }, [togglePlayPause, toggleFullscreen, toggleAmbient, toggleMute, handleSkip, currentVideoId]);
 
   const handleUnlock = async (e: FormEvent) => {
     e.preventDefault();
@@ -892,13 +1018,32 @@ export default function MusicPlayPage() {
     ? [current.requesterName, current.votes > 0 && `切歌 ${current.votes}/${settings.skipThreshold}`].filter(Boolean).join('，')
     : '';
   const canPlayAgain = Boolean(qrToken || canControl || app.user);
+  const ambientOn = Boolean(currentVideoId && ambient);
+  const ambientSrc = ambientOn && currentVideoId ? buildAmbientFrameUrl(currentVideoId, ambientFrame) : null;
+  const stageClass = [
+    'stage',
+    theater && 'is-theater',
+    ambientOn && 'is-ambient',
+    ambientOn && isPlaying && 'is-playing',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return (
-    <main className={`stage${theater ? ' is-theater' : ''}`} aria-label="大螢幕點歌">
+    <main className={stageClass} aria-label="大螢幕點歌">
+      {ambientOn && (
+        <div className="stage-ambient" aria-hidden="true">
+          <AmbientCrossfade src={ambientSrc} className="stage-ambient-field" />
+          <div className="stage-ambient-scrim" />
+        </div>
+      )}
       <section className="stage-film" aria-label="影片">
         {current ? (
-          <div className="stage-frame">
-            <div ref={stageElRef} />
+          <div className="stage-screen">
+            {ambientOn && <AmbientCrossfade src={ambientSrc} className="stage-glow" />}
+            <div key="yt-stage-frame" className="stage-frame">
+              <div ref={stageElRef} />
+            </div>
           </div>
         ) : (
           <div className="stage-idle">
@@ -1065,6 +1210,15 @@ export default function MusicPlayPage() {
           />
         </div>
         <div className="stage-keys">
+          <button
+            type="button"
+            className={`key is-square${ambient ? ' is-glow-on' : ''}`}
+            aria-pressed={ambient}
+            onClick={toggleAmbient}
+            aria-label={ambient ? '關閉沉浸光暈' : '開啟沉浸光暈'}
+          >
+            <Icon name="glow" />
+          </button>
           <button type="button" className="key is-square" aria-pressed={theater} onClick={() => setTheater((v) => !v)} aria-label={theater ? '打開歌單' : '收起歌單'}>
             <Icon name="panelRight" />
           </button>
