@@ -556,8 +556,9 @@ function findActiveLyricIndex(lines: LyricLine[], timeSec: number): number {
 }
 
 /**
- * Isolated 2-line cinema synced lyrics overlay.
- * Polls playerRef.current.getCurrentTime() only while enabled + playing + visible so MusicPlayPage never re-renders.
+ * Isolated 2-line cinema synced lyrics overlay with a continuous GPU-composited sliding reel.
+ * Samples playerRef.current.getCurrentTime() at 100ms while playing, but only triggers a React
+ * render when the active lyric index or idle state actually changes.
  */
 const CinemaLyrics = memo(function CinemaLyrics({
   videoId,
@@ -573,9 +574,10 @@ const CinemaLyrics = memo(function CinemaLyrics({
   playerRef: RefObject<YTPlayer | null>;
 }) {
   const [lines, setLines] = useState<LyricLine[]>([]);
-  const [nowSec, setNowSec] = useState(0);
+  const [cursor, setCursor] = useState<{ idx: number; idle: boolean }>({ idx: -1, idle: true });
 
   useEffect(() => {
+    setCursor({ idx: -1, idle: true });
     if (!enabled || !videoId) {
       setLines([]);
       return;
@@ -619,9 +621,21 @@ const CinemaLyrics = memo(function CinemaLyrics({
     if (!enabled || lines.length === 0) return;
     const sample = () => {
       const t = playerRef.current?.getCurrentTime?.();
-      if (typeof t === 'number' && Number.isFinite(t)) {
-        setNowSec(t);
+      if (typeof t !== 'number' || !Number.isFinite(t)) return;
+      const syncedTime = t + 0.18;
+      const idx = findActiveLyricIndex(lines, syncedTime);
+      let idle = false;
+      if (idx === -1) {
+        const first = lines[0];
+        idle = !first || first.time - syncedTime > 3.5;
+      } else {
+        const cur = lines[idx]!;
+        const nxt = lines[idx + 1] ?? null;
+        const sinceCur = syncedTime - cur.time;
+        const untilNext = nxt ? nxt.time - syncedTime : Infinity;
+        idle = (nxt === null && sinceCur > 10) || (nxt !== null && sinceCur > 11 && untilNext > 3.5);
       }
+      setCursor((prev) => (prev.idx === idx && prev.idle === idle ? prev : { idx, idle }));
     };
     sample();
     if (!isPlaying) return;
@@ -629,7 +643,7 @@ const CinemaLyrics = memo(function CinemaLyrics({
     const start = () => {
       if (id !== null) return;
       sample();
-      id = window.setInterval(sample, 200);
+      id = window.setInterval(sample, 100);
     };
     const stop = () => {
       if (id !== null) {
@@ -651,41 +665,29 @@ const CinemaLyrics = memo(function CinemaLyrics({
 
   if (!enabled || lines.length === 0) return null;
 
-  const syncedTime = nowSec + 0.16;
-  const idx = findActiveLyricIndex(lines, syncedTime);
-
-  // Intro preview: only fade in within 3.5s before the first line starts
-  if (idx === -1) {
-    const first = lines[0];
-    if (!first || first.time - syncedTime > 3.5) return null;
-    return (
-      <div className="stage-lyrics" aria-live="off">
-        <p className="stage-lyric-next" key="intro-0">{first.text}</p>
-      </div>
-    );
+  const { idx, idle } = cursor;
+  const startIdx = Math.max(0, idx - 1);
+  const endIdx = Math.min(lines.length - 1, idx + 2);
+  const windowIndices: number[] = [];
+  for (let i = startIdx; i <= endIdx; i++) {
+    windowIndices.push(i);
   }
 
-  const currentLine = lines[idx]!;
-  const nextLine = lines[idx + 1] ?? null;
-
-  // Long interlude or outro (> 11s past current line with no imminent next line): fade out cleanly
-  const sinceCurrent = syncedTime - currentLine.time;
-  const untilNext = nextLine ? nextLine.time - syncedTime : Infinity;
-  const isIdleGap =
-    (nextLine === null && sinceCurrent > 10) || (nextLine !== null && sinceCurrent > 11 && untilNext > 3.5);
-
-  const showNext = nextLine !== null && untilNext <= 14;
-
   return (
-    <div className={`stage-lyrics${isIdleGap ? ' is-idle' : ''}`} aria-live="off">
-      <p className="stage-lyric-now" key={`now-${idx}`}>
-        {currentLine.text}
-      </p>
-      {showNext && (
-        <p className="stage-lyric-next" key={`next-${idx + 1}`}>
-          {nextLine.text}
-        </p>
-      )}
+    <div className={`stage-lyrics${idle ? ' is-idle' : ''}`} aria-live="off">
+      <div className="stage-lyrics-stage">
+        {windowIndices.map((i) => {
+          const line = lines[i]!;
+          const rel = i - idx;
+          const slot =
+            rel < 0 ? 'is-prev' : rel === 0 ? 'is-now' : rel === 1 ? 'is-next' : 'is-after';
+          return (
+            <p key={i} className={`stage-lyric-line ${slot}`}>
+              {line.text}
+            </p>
+          );
+        })}
+      </div>
     </div>
   );
 });

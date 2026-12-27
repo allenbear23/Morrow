@@ -353,63 +353,76 @@ a.list-main { text-decoration: none; }
   bottom: clamp(16px, 4.2cqh, 40px);
   z-index: 4;
   transform: translate3d(-50%, 0, 0);
-  width: fit-content;
-  max-width: min(88%, 740px);
-  padding: 10px 22px 11px;
-  border-radius: 20px;
+  width: min(86%, 660px);
+  padding: 6px 22px;
+  border-radius: 22px;
   text-align: center;
   pointer-events: none;
   user-select: none;
   background: linear-gradient(
     155deg,
-    rgb(18 20 28 / 66%) 0%,
-    rgb(10 12 18 / 54%) 55%,
-    rgb(16 18 26 / 62%) 100%
+    rgb(18 20 28 / 64%) 0%,
+    rgb(10 12 18 / 52%) 55%,
+    rgb(16 18 26 / 60%) 100%
   );
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 24%),
     inset 0 -1px 0 rgb(255 255 255 / 8%),
-    0 12px 34px rgb(0 0 0 / 42%);
+    0 12px 34px rgb(0 0 0 / 40%);
   -webkit-backdrop-filter: blur(20px) saturate(1.5);
   backdrop-filter: blur(20px) saturate(1.5);
-  transition: opacity 0.35s ease, transform 0.35s var(--slide);
+  transition: opacity 0.45s ease, transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .stage-lyrics.is-idle {
   opacity: 0;
-  transform: translate3d(-50%, 8px, 0);
+  transform: translate3d(-50%, 10px, 0);
 }
 .stage.is-lite .stage-lyrics {
   background: rgb(14 16 22 / 84%);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-.stage-lyric-now {
+.stage-lyrics-stage {
+  position: relative;
+  height: clamp(68px, 9.6cqh, 96px);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 84%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 84%, transparent 100%);
+}
+.stage-lyric-line {
+  position: absolute;
+  inset: 0;
   margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
   color: #ffffff;
-  font-size: clamp(18px, 2.35cqw, 30px);
+  font-size: clamp(17px, 2.15cqw, 26px);
   font-weight: 700;
-  line-height: 1.32;
+  line-height: 1.24;
   letter-spacing: 0.015em;
-  text-wrap: balance;
-  text-shadow: 0 2px 10px rgb(0 0 0 / 45%);
-  animation: stage-lyric-in 0.36s var(--slide) both;
+  text-shadow: 0 2px 10px rgb(0 0 0 / 42%);
+  transform-origin: center center;
+  transition:
+    transform 0.58s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.48s cubic-bezier(0.22, 1, 0.36, 1);
 }
-.stage-lyric-next {
-  margin: 4px 0 0;
-  color: rgb(246 246 250 / 56%);
-  font-size: clamp(13px, 1.35cqw, 17px);
-  font-weight: 500;
-  line-height: 1.35;
-  text-wrap: balance;
-  animation: stage-lyric-next-in 0.36s ease both;
+.stage-lyric-line.is-prev {
+  opacity: 0;
+  transform: translate3d(0, -108%, 0) scale(0.92);
 }
-@keyframes stage-lyric-in {
-  from { opacity: 0; transform: translate3d(0, 7px, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
+.stage-lyric-line.is-now {
+  opacity: 1;
+  transform: translate3d(0, -18%, 0) scale(1);
 }
-@keyframes stage-lyric-next-in {
-  from { opacity: 0; transform: translate3d(0, 4px, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
+.stage-lyric-line.is-next {
+  opacity: 0.46;
+  transform: translate3d(0, 38%, 0) scale(0.76);
+}
+.stage-lyric-line.is-after {
+  opacity: 0;
+  transform: translate3d(0, 108%, 0) scale(0.72);
 }
 .stage-idle {
   position: relative; width: 100%; height: 100%; padding: 24px 24px 22cqh; overflow: hidden; border-radius: 24px; background: var(--sky-after); border-bottom: 5px solid var(--horizon);
