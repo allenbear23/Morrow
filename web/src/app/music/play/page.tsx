@@ -13,14 +13,20 @@ import { useApp } from '../../../lib/store';
 import type { MusicHistoryItem, MusicQueueItem, MusicSettings } from '../../../../../shared/contracts';
 
 interface YTPlayer {
-  loadVideoById: (videoId: string) => void;
+  loadVideoById: (
+    videoId: string | { videoId: string; startSeconds?: number; suggestedQuality?: string }
+  ) => void;
   playVideo: () => void;
   pauseVideo: () => void;
+  seekTo?: (seconds: number, allowSeekAhead?: boolean) => void;
   mute: () => void;
   unMute: () => void;
   setVolume: (vol: number) => void;
   getCurrentTime?: () => number;
   getDuration?: () => number;
+  getPlaybackRate?: () => number;
+  setPlaybackRate?: (rate: number) => void;
+  getPlayerState?: () => number;
   destroy: () => void;
 }
 
@@ -30,6 +36,8 @@ declare global {
       Player: new (
         el: HTMLElement | string,
         opts: {
+          width?: number | string;
+          height?: number | string;
           videoId?: string;
           playerVars?: Record<string, number | string>;
           events?: {
@@ -214,6 +222,7 @@ export default function MusicPlayPage() {
   const [theater, setTheater] = useState(false);
   const [ambient, setAmbient] = useState(true);
   const [ambientFrame, setAmbientFrame] = useState(0);
+  const [ambientLive, setAmbientLive] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [clockText, setClockText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -233,6 +242,10 @@ export default function MusicPlayPage() {
 
   const playerRef = useRef<YTPlayer | null>(null);
   const stageElRef = useRef<HTMLDivElement | null>(null);
+  const screenElRef = useRef<HTMLDivElement | null>(null);
+  const ambientElRef = useRef<HTMLDivElement | null>(null);
+  const ambientPlayerRef = useRef<YTPlayer | null>(null);
+  const ambientVideoRef = useRef<string | null>(null);
   const currentVideoRef = useRef<string | null>(null);
   const currentItemIdRef = useRef<number | null>(null);
   const currentQueueItemRef = useRef<{ id: number; videoId: string } | null>(null);
@@ -541,6 +554,45 @@ export default function MusicPlayPage() {
         : null;
   }, [currentItemId, currentVideoId]);
 
+  const syncAmbientToMain = useCallback((forceSeek = false) => {
+    const main = playerRef.current;
+    const amb = ambientPlayerRef.current;
+    if (!main || !amb) return;
+    try {
+      amb.mute();
+      const mainState = main.getPlayerState?.();
+      const ambState = amb.getPlayerState?.();
+      const mainTime = main.getCurrentTime?.();
+      const ambTime = amb.getCurrentTime?.();
+      const mainRate = main.getPlaybackRate?.();
+      if (mainRate && amb.getPlaybackRate?.() !== mainRate) {
+        amb.setPlaybackRate?.(mainRate);
+      }
+      const hasTimes =
+        typeof mainTime === 'number' &&
+        Number.isFinite(mainTime) &&
+        typeof ambTime === 'number' &&
+        Number.isFinite(ambTime);
+      const drift = hasTimes ? Math.abs(mainTime - ambTime) : 0;
+
+      if (mainState === 1) {
+        if (hasTimes && (forceSeek || drift > 0.35)) {
+          amb.seekTo?.(mainTime, true);
+        }
+        if (ambState !== 1) amb.playVideo();
+      } else if (mainState === 2) {
+        if (hasTimes && (forceSeek || drift > 0.25)) {
+          amb.seekTo?.(mainTime, true);
+        }
+        if (ambState === 1) amb.pauseVideo();
+      } else if (mainState === 3 || mainState === 0) {
+        if (ambState === 1) amb.pauseVideo();
+      }
+    } catch {
+      // ignore transient YouTube IFrame API errors
+    }
+  }, []);
+
   useEffect(() => {
     if (autoplayTimerRef.current !== null) {
       window.clearTimeout(autoplayTimerRef.current);
@@ -635,6 +687,7 @@ export default function MusicPlayPage() {
             const active = currentQueueItemRef.current;
             void advanceSong('ended', active?.videoId ?? null);
           }
+          syncAmbientToMain(e.data === 1 || e.data === 2);
         },
         onError: () => {
           setIsPlaying(false);
@@ -648,7 +701,7 @@ export default function MusicPlayPage() {
         },
       },
     });
-  }, [ytReady, currentVideoId, currentItemId, advanceSong, showNotice]);
+  }, [ytReady, currentVideoId, currentItemId, advanceSong, showNotice, syncAmbientToMain]);
 
   useEffect(() => {
     return () => {
@@ -656,6 +709,15 @@ export default function MusicPlayPage() {
       if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
       if (autoplayTimerRef.current !== null) window.clearTimeout(autoplayTimerRef.current);
       if (errorSkipTimerRef.current !== null) window.clearTimeout(errorSkipTimerRef.current);
+      if (ambientPlayerRef.current) {
+        try {
+          ambientPlayerRef.current.destroy();
+        } catch {
+          // ignore
+        }
+        ambientPlayerRef.current = null;
+        ambientVideoRef.current = null;
+      }
       if (playerRef.current) {
         try {
           playerRef.current.destroy();
@@ -742,6 +804,123 @@ export default function MusicPlayPage() {
     const id = window.setInterval(syncScene, 4_000);
     return () => window.clearInterval(id);
   }, [ambient, currentVideoId, isPlaying]);
+
+  // Keep the 320x180 ambient video scaled cleanly beyond all four edges of the main player
+  useEffect(() => {
+    const el = screenElRef.current;
+    if (!el || !ambient || !currentVideoId) return;
+    const updateScale = () => {
+      const width = el.getBoundingClientRect().width;
+      if (width > 0) {
+        const scale = Math.max(1.6, (width / 320) * 1.65);
+        el.style.setProperty('--amb-scale', scale.toFixed(3));
+      }
+    };
+    updateScale();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(updateScale);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ambient, currentVideoId, theater]);
+
+  // Mount & tightly synchronize a muted low-res YouTube player behind the video for true real-time moving ambient light
+  useEffect(() => {
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    const teardown = () => {
+      if (ambientPlayerRef.current) {
+        try {
+          ambientPlayerRef.current.destroy();
+        } catch {
+          // ignore
+        }
+        ambientPlayerRef.current = null;
+      }
+      ambientVideoRef.current = null;
+      setAmbientLive(false);
+    };
+
+    if (!ambient || !currentVideoId || !ytReady || prefersReduced) {
+      teardown();
+      return;
+    }
+
+    if (ambientPlayerRef.current) {
+      if (ambientVideoRef.current !== currentVideoId) {
+        setAmbientLive(false);
+        ambientVideoRef.current = currentVideoId;
+        try {
+          ambientPlayerRef.current.mute();
+          ambientPlayerRef.current.loadVideoById({
+            videoId: currentVideoId,
+            startSeconds: 0,
+            suggestedQuality: 'small',
+          });
+        } catch {
+          teardown();
+        }
+      }
+      return;
+    }
+
+    if (!ambientElRef.current || !window.YT?.Player) return;
+    setAmbientLive(false);
+    ambientVideoRef.current = currentVideoId;
+    ambientPlayerRef.current = new window.YT.Player(ambientElRef.current, {
+      width: 320,
+      height: 180,
+      videoId: currentVideoId,
+      playerVars: {
+        autoplay: 1,
+        mute: 1,
+        controls: 0,
+        disablekb: 1,
+        fs: 0,
+        iv_load_policy: 3,
+        modestbranding: 1,
+        rel: 0,
+        playsinline: 1,
+        enablejsapi: 1,
+        origin: siteOriginRef.current,
+      },
+      events: {
+        onReady: (e) => {
+          try {
+            e.target.mute();
+          } catch {
+            // ignore
+          }
+          syncAmbientToMain(true);
+        },
+        onStateChange: (e) => {
+          if (e.data === 1) {
+            try {
+              ambientPlayerRef.current?.mute();
+            } catch {
+              // ignore
+            }
+            setAmbientLive(true);
+          } else if (e.data === 0) {
+            setAmbientLive(false);
+          }
+        },
+        onError: () => {
+          setAmbientLive(false);
+        },
+      },
+    });
+  }, [ambient, currentVideoId, ytReady, syncAmbientToMain]);
+
+  // Periodic drift correction (catches scrubbing / speed changes inside the main YouTube iframe)
+  useEffect(() => {
+    if (!ambient || !currentVideoId) return;
+    const id = window.setInterval(() => {
+      if (!document.hidden) syncAmbientToMain(false);
+    }, 1_000);
+    return () => window.clearInterval(id);
+  }, [ambient, currentVideoId, syncAmbientToMain]);
 
   const toggleFullscreen = useCallback(async () => {
     try {
@@ -1024,6 +1203,7 @@ export default function MusicPlayPage() {
     'stage',
     theater && 'is-theater',
     ambientOn && 'is-ambient',
+    ambientOn && ambientLive && 'is-ambient-live',
     ambientOn && isPlaying && 'is-playing',
   ]
     .filter(Boolean)
@@ -1039,8 +1219,18 @@ export default function MusicPlayPage() {
       )}
       <section className="stage-film" aria-label="影片">
         {current ? (
-          <div className="stage-screen">
+          <div ref={screenElRef} className="stage-screen">
             {ambientOn && <AmbientCrossfade src={ambientSrc} className="stage-glow" />}
+            {ambientOn && (
+              <div
+                className={`stage-ambient-video${ambientLive ? ' is-live' : ''}`}
+                aria-hidden="true"
+              >
+                <div className="stage-ambient-video-inner">
+                  <div ref={ambientElRef} />
+                </div>
+              </div>
+            )}
             <div key="yt-stage-frame" className="stage-frame">
               <div ref={stageElRef} />
             </div>
