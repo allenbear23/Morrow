@@ -95,6 +95,21 @@ const AMBIENT_PRESETS: ReadonlyArray<{ id: string; label: string; values: Omit<A
   { id: 'cinema', label: '劇院', values: { brightness: 1.32, saturation: 2.65, blur: 20, spread: 2.0, opacity: 1 } },
 ];
 
+type VideoCropMode = '16:9' | '4:3' | '3:4' | '21:9';
+
+const VIDEO_CROP_MODES: ReadonlyArray<{
+  id: VideoCropMode;
+  label: string;
+  ratio: number;
+  frameW: string;
+  frameH: string;
+}> = [
+  { id: '16:9', label: '16:9', ratio: 16 / 9, frameW: '100%', frameH: '100%' },
+  { id: '4:3', label: '4:3', ratio: 4 / 3, frameW: '133.333%', frameH: '100%' },
+  { id: '3:4', label: '3:4', ratio: 3 / 4, frameW: '237.037%', frameH: '100%' },
+  { id: '21:9', label: '21:9', ratio: 21 / 9, frameW: '100%', frameH: '131.25%' },
+];
+
 function clampNum(v: unknown, min: number, max: number, fallback: number): number {
   const n = typeof v === 'number' ? v : Number(v);
   if (!Number.isFinite(n)) return fallback;
@@ -285,6 +300,7 @@ export default function MusicPlayPage() {
   const [theater, setTheater] = useState(false);
   const [ambientConfig, setAmbientConfig] = useState<AmbientConfig>(DEFAULT_AMBIENT_CONFIG);
   const [ambientSheetOpen, setAmbientSheetOpen] = useState(false);
+  const [cropMode, setCropMode] = useState<VideoCropMode>('16:9');
   const [ambientFrame, setAmbientFrame] = useState(0);
   const [ambientLive, setAmbientLive] = useState(false);
   const ambient = ambientConfig.enabled;
@@ -307,6 +323,7 @@ export default function MusicPlayPage() {
 
   const playerRef = useRef<YTPlayer | null>(null);
   const stageElRef = useRef<HTMLDivElement | null>(null);
+  const filmElRef = useRef<HTMLElement | null>(null);
   const screenElRef = useRef<HTMLDivElement | null>(null);
   const ambientElRef = useRef<HTMLDivElement | null>(null);
   const ambientPlayerRef = useRef<YTPlayer | null>(null);
@@ -869,16 +886,36 @@ export default function MusicPlayPage() {
     return () => window.clearInterval(id);
   }, [ambient, currentVideoId, isPlaying]);
 
-  // Keep the 320x180 ambient video scaled cleanly beyond all four edges of the main player
+  // Reset aspect crop to 16:9 when switching to a new song
+  useEffect(() => {
+    setCropMode('16:9');
+  }, [currentVideoId]);
+
+  // Keep the 320x180 ambient video scaled cleanly beyond all four edges (and filling pillarbox/letterbox areas)
   useEffect(() => {
     const el = screenElRef.current;
-    if (!el || !ambient || !currentVideoId) return;
+    if (!el || !currentVideoId) return;
+    const spec = VIDEO_CROP_MODES.find((m) => m.id === cropMode) ?? VIDEO_CROP_MODES[0]!;
+    el.style.setProperty('--stage-ratio', String(spec.ratio));
+    el.style.setProperty('--frame-w', spec.frameW);
+    el.style.setProperty('--frame-h', spec.frameH);
+
+    if (!ambient) return;
     const updateScale = () => {
-      const width = el.getBoundingClientRect().width;
-      if (width > 0) {
-        const scale = Math.max(1.2, (width / 320) * ambientConfig.spread);
-        el.style.setProperty('--amb-scale', scale.toFixed(3));
+      const rect = el.getBoundingClientRect();
+      const filmRect = filmElRef.current?.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const baseScale = Math.max(1.2, (rect.width / 320) * ambientConfig.spread);
+      let fillScale = baseScale;
+      if (filmRect && spec.ratio < 16 / 9 - 0.01) {
+        // Expand the colored center of the 320x180 ambient iframe so its own black bars push completely off-screen
+        const visibleW = 320 * (spec.ratio / (16 / 9));
+        fillScale = (filmRect.width / visibleW) * 1.18;
+      } else if (filmRect && spec.ratio > 16 / 9 + 0.01) {
+        const visibleH = 180 * ((16 / 9) / spec.ratio);
+        fillScale = (filmRect.height / visibleH) * 1.18;
       }
+      el.style.setProperty('--amb-scale', Math.max(baseScale, fillScale).toFixed(3));
     };
     el.style.setProperty('--amb-blur', `${ambientConfig.blur}px`);
     el.style.setProperty('--amb-sat', String(ambientConfig.saturation));
@@ -888,11 +925,13 @@ export default function MusicPlayPage() {
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(updateScale);
     ro.observe(el);
+    if (filmElRef.current) ro.observe(filmElRef.current);
     return () => ro.disconnect();
   }, [
     ambient,
     currentVideoId,
     theater,
+    cropMode,
     ambientConfig.spread,
     ambientConfig.blur,
     ambientConfig.saturation,
@@ -1294,7 +1333,7 @@ export default function MusicPlayPage() {
           <div className="stage-ambient-scrim" />
         </div>
       )}
-      <section className="stage-film" aria-label="影片">
+      <section ref={filmElRef} className="stage-film" aria-label="影片">
         {current ? (
           <div ref={screenElRef} className="stage-screen">
             {ambientOn && <AmbientCrossfade src={ambientSrc} className="stage-glow" />}
@@ -1597,6 +1636,25 @@ export default function MusicPlayPage() {
                 onChange={(e) => updateAmbient({ enabled: e.target.checked })}
               />
             </label>
+
+            <div className="ambient-slider">
+              <span className="ambient-slider-head">
+                <span>{'畫面比例（去除黑邊補光）'}</span>
+                <span>{cropMode}</span>
+              </span>
+              <div className="ambient-ratios" role="group" aria-label="畫面比例">
+                {VIDEO_CROP_MODES.map((mode) => (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    className={`key${cropMode === mode.id ? ' is-main' : ''}`}
+                    onClick={() => setCropMode(mode.id)}
+                  >
+                    {mode.label}
+                  </button>
+                ))}
+              </div>
+            </div>
 
             {ambientConfig.enabled && (
               <>
