@@ -37,7 +37,18 @@ interface YTPlayer {
   getPlaybackRate?: () => number;
   setPlaybackRate?: (rate: number) => void;
   getPlayerState?: () => number;
+  unloadModule?: (moduleName: string) => void;
   destroy: () => void;
+}
+
+function disableYouTubeCaptions(player: YTPlayer | null): void {
+  if (!player?.unloadModule) return;
+  try {
+    player.unloadModule('captions');
+    player.unloadModule('cc');
+  } catch {
+    // ignore if caption module is not active
+  }
 }
 
 declare global {
@@ -1193,6 +1204,7 @@ export default function MusicPlayPage() {
     if (playerRef.current) {
       try {
         playerRef.current.loadVideoById(currentVideoId);
+        disableYouTubeCaptions(playerRef.current);
         armAutoplayCheck();
         return;
       } catch {
@@ -1218,10 +1230,13 @@ export default function MusicPlayPage() {
         rel: 0,
         modestbranding: 1,
         playsinline: 1,
+        cc_load_policy: 0,
+        iv_load_policy: 3,
       },
       events: {
         onReady: (e) => {
           e.target.setVolume(volumeRef.current);
+          disableYouTubeCaptions(e.target);
         },
         onStateChange: (e) => {
           if (e.data === 1 || e.data === 3) {
@@ -1234,7 +1249,10 @@ export default function MusicPlayPage() {
               errorSkipTimerRef.current = null;
             }
             setAutoplayBlocked(false);
-            if (e.data === 1) setIsPlaying(true);
+            if (e.data === 1) {
+              setIsPlaying(true);
+              disableYouTubeCaptions(playerRef.current);
+            }
           } else if (e.data === 2 || e.data === -1) {
             setIsPlaying(false);
           } else if (e.data === 0) {
@@ -1495,6 +1513,7 @@ export default function MusicPlayPage() {
         controls: 0,
         disablekb: 1,
         fs: 0,
+        cc_load_policy: 0,
         iv_load_policy: 3,
         modestbranding: 1,
         rel: 0,
