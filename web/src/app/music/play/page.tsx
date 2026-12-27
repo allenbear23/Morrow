@@ -73,6 +73,7 @@ const AMBIENT_FRAMES = ['mqdefault.jpg', 'mq1.jpg', 'mq2.jpg', 'mq3.jpg'] as con
 
 interface AmbientConfig {
   enabled: boolean;
+  lite: boolean;
   brightness: number; // 0.5 - 1.8
   saturation: number; // 0.8 - 3.0
   blur: number; // 8 - 48 (base px on 320x180)
@@ -80,8 +81,16 @@ interface AmbientConfig {
   opacity: number; // 0.25 - 1.0
 }
 
+function isLowEndDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const cores = navigator.hardwareConcurrency;
+  const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  return (typeof cores === 'number' && cores <= 2) || (typeof mem === 'number' && mem <= 2);
+}
+
 const DEFAULT_AMBIENT_CONFIG: AmbientConfig = {
   enabled: true,
+  lite: false,
   brightness: 1.12,
   saturation: 2.15,
   blur: 24,
@@ -89,7 +98,7 @@ const DEFAULT_AMBIENT_CONFIG: AmbientConfig = {
   opacity: 0.92,
 };
 
-const AMBIENT_PRESETS: ReadonlyArray<{ id: string; label: string; values: Omit<AmbientConfig, 'enabled'> }> = [
+const AMBIENT_PRESETS: ReadonlyArray<{ id: string; label: string; values: Omit<AmbientConfig, 'enabled' | 'lite'> }> = [
   { id: 'soft', label: '柔和', values: { brightness: 0.9, saturation: 1.5, blur: 32, spread: 1.45, opacity: 0.68 } },
   { id: 'balanced', label: '標準', values: { brightness: 1.12, saturation: 2.15, blur: 24, spread: 1.65, opacity: 0.92 } },
   { id: 'cinema', label: '劇院', values: { brightness: 1.32, saturation: 2.65, blur: 20, spread: 2.0, opacity: 1 } },
@@ -123,6 +132,8 @@ const VIDEO_CROP_MODES: ReadonlyArray<{
   { id: '21:9', label: '21:9', spec: { ratio: 21 / 9, frameW: '100%', frameH: '131.25%' } },
 ];
 
+const cropDetectCache = new Map<string, CropSpec>();
+
 function loadCorsImage(url: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
     const img = new Image();
@@ -135,11 +146,12 @@ function loadCorsImage(url: string): Promise<HTMLImageElement | null> {
 }
 
 /**
- * Samples YouTube's 3 auto-captured stream frames (mq1..mq3, 320x180 with CORS)
- * and takes the minimum symmetric black-bar thickness across frames to avoid
- * false cropping on dark 16:9 scenes.
+ * Samples YouTube's 3 auto-captured stream frames (mq1..mq3 with CORS) at 160x90
+ * with step=2 scanning and caches results in memory so repeated songs resolve in 0ms.
  */
 async function detectVideoCrop(videoId: string): Promise<CropSpec> {
+  const cached = cropDetectCache.get(videoId);
+  if (cached) return cached;
   if (typeof document === 'undefined') return DEFAULT_CROP_SPEC;
   const urls = ['mq1.jpg', 'mq2.jpg', 'mq3.jpg'].map(
     (f) => `https://i.ytimg.com/vi/${videoId}/${f}`
@@ -149,7 +161,11 @@ async function detectVideoCrop(videoId: string): Promise<CropSpec> {
   );
   if (imgs.length < 2) return DEFAULT_CROP_SPEC;
 
+  const w = 160;
+  const h = 90;
   const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return DEFAULT_CROP_SPEC;
 
@@ -157,14 +173,8 @@ async function detectVideoCrop(videoId: string): Promise<CropSpec> {
   let minR = Infinity;
   let minT = Infinity;
   let minB = Infinity;
-  let w = 0;
-  let h = 0;
 
   for (const img of imgs) {
-    w = img.naturalWidth;
-    h = img.naturalHeight;
-    canvas.width = w;
-    canvas.height = h;
     ctx.drawImage(img, 0, 0, w, h);
     let data: Uint8ClampedArray;
     try {
@@ -175,20 +185,24 @@ async function detectVideoCrop(videoId: string): Promise<CropSpec> {
 
     const isColBlack = (x: number) => {
       let dark = 0;
-      for (let y = 0; y < h; y++) {
+      let total = 0;
+      for (let y = 0; y < h; y += 2) {
         const i = (y * w + x) * 4;
         if (0.299 * data[i]! + 0.587 * data[i + 1]! + 0.114 * data[i + 2]! < 22) dark++;
+        total++;
       }
-      return dark / h >= 0.94;
+      return dark / total >= 0.94;
     };
     const isRowBlack = (y: number) => {
       let dark = 0;
+      let total = 0;
       const rowOff = y * w;
-      for (let x = 0; x < w; x++) {
+      for (let x = 0; x < w; x += 2) {
         const i = (rowOff + x) * 4;
         if (0.299 * data[i]! + 0.587 * data[i + 1]! + 0.114 * data[i + 2]! < 22) dark++;
+        total++;
       }
-      return dark / w >= 0.94;
+      return dark / total >= 0.94;
     };
 
     let l = 0;
@@ -206,30 +220,28 @@ async function detectVideoCrop(videoId: string): Promise<CropSpec> {
     minB = Math.min(minB, b);
   }
 
-  if (!w || !h) return DEFAULT_CROP_SPEC;
+  let result: CropSpec = DEFAULT_CROP_SPEC;
 
   // Symmetric left/right pillarbox (e.g. 4:3, 1:1, 3:4, 9:16)
   if (Math.abs(minL - minR) <= w * 0.04) {
     const barX = Math.min(minL, minR);
     if (barX / w >= 0.04 && barX / w <= 0.36) {
-      const trimFrac = Math.min(0.38, (barX + 1) / w);
+      const trimFrac = Math.min(0.38, (barX + 0.5) / w);
       const visibleFrac = 1 - 2 * trimFrac;
-      return {
+      result = {
         ratio: (16 / 9) * visibleFrac,
         frameW: `${(100 / visibleFrac).toFixed(3)}%`,
         frameH: '100%',
         note: '已去左右黑邊',
       };
     }
-  }
-
-  // Symmetric top/bottom letterbox (e.g. 21:9 cinema MV)
-  if (Math.abs(minT - minB) <= h * 0.04) {
+  } else if (Math.abs(minT - minB) <= h * 0.04) {
+    // Symmetric top/bottom letterbox (e.g. 21:9 cinema MV)
     const barY = Math.min(minT, minB);
     if (barY / h >= 0.05 && barY / h <= 0.22) {
-      const trimFrac = Math.min(0.24, (barY + 1) / h);
+      const trimFrac = Math.min(0.24, (barY + 0.5) / h);
       const visibleFrac = 1 - 2 * trimFrac;
-      return {
+      result = {
         ratio: (16 / 9) / visibleFrac,
         frameW: '100%',
         frameH: `${(100 / visibleFrac).toFixed(3)}%`,
@@ -238,7 +250,12 @@ async function detectVideoCrop(videoId: string): Promise<CropSpec> {
     }
   }
 
-  return DEFAULT_CROP_SPEC;
+  if (cropDetectCache.size >= 60) {
+    const firstKey = cropDetectCache.keys().next().value;
+    if (firstKey !== undefined) cropDetectCache.delete(firstKey);
+  }
+  cropDetectCache.set(videoId, result);
+  return result;
 }
 
 function clampNum(v: unknown, min: number, max: number, fallback: number): number {
@@ -248,12 +265,14 @@ function clampNum(v: unknown, min: number, max: number, fallback: number): numbe
 }
 
 function loadAmbientConfig(): AmbientConfig {
+  const defaultLite = isLowEndDevice();
   try {
     const raw = window.localStorage.getItem(AMBIENT_CONFIG_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<AmbientConfig>;
       return {
         enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : DEFAULT_AMBIENT_CONFIG.enabled,
+        lite: typeof parsed.lite === 'boolean' ? parsed.lite : defaultLite,
         brightness: clampNum(parsed.brightness, 0.5, 1.8, DEFAULT_AMBIENT_CONFIG.brightness),
         saturation: clampNum(parsed.saturation, 0.8, 3.0, DEFAULT_AMBIENT_CONFIG.saturation),
         blur: clampNum(parsed.blur, 8, 48, DEFAULT_AMBIENT_CONFIG.blur),
@@ -262,12 +281,12 @@ function loadAmbientConfig(): AmbientConfig {
       };
     }
     if (window.localStorage.getItem(AMBIENT_STORAGE_KEY) === '0') {
-      return { ...DEFAULT_AMBIENT_CONFIG, enabled: false };
+      return { ...DEFAULT_AMBIENT_CONFIG, enabled: false, lite: defaultLite };
     }
   } catch {
     // ignore storage restrictions
   }
-  return DEFAULT_AMBIENT_CONFIG;
+  return { ...DEFAULT_AMBIENT_CONFIG, lite: defaultLite };
 }
 
 function saveAmbientConfig(cfg: AmbientConfig): void {
@@ -992,7 +1011,8 @@ export default function MusicPlayPage() {
 
   useEffect(() => {
     setAmbientFrame(0);
-    if (!ambient || !currentVideoId || !isPlaying) return;
+    // Skip thumbnail scene cycling while live ambient video is actively painting
+    if (!ambient || !currentVideoId || !isPlaying || ambientLive) return;
     let fallbackStep = 0;
     const syncScene = () => {
       if (document.hidden) return;
@@ -1016,7 +1036,7 @@ export default function MusicPlayPage() {
     };
     const id = window.setInterval(syncScene, 4_000);
     return () => window.clearInterval(id);
-  }, [ambient, currentVideoId, isPlaying]);
+  }, [ambient, currentVideoId, isPlaying, ambientLive]);
 
   // Auto-detect baked-in black bars (4:3, 3:4, 1:1, 21:9) from YouTube stream frames on each song
   useEffect(() => {
@@ -1047,7 +1067,9 @@ export default function MusicPlayPage() {
     el.style.setProperty('--frame-h', spec.frameH);
 
     if (!ambient) return;
+    let rafId = 0;
     const updateScale = () => {
+      rafId = 0;
       const rect = el.getBoundingClientRect();
       const filmRect = filmElRef.current?.getBoundingClientRect();
       if (rect.width <= 0) return;
@@ -1063,16 +1085,22 @@ export default function MusicPlayPage() {
       }
       el.style.setProperty('--amb-scale', Math.max(baseScale, fillScale).toFixed(3));
     };
+    const scheduleScale = () => {
+      if (!rafId) rafId = window.requestAnimationFrame(updateScale);
+    };
     el.style.setProperty('--amb-blur', `${ambientConfig.blur}px`);
     el.style.setProperty('--amb-sat', String(ambientConfig.saturation));
     el.style.setProperty('--amb-bright', String(ambientConfig.brightness));
     el.style.setProperty('--amb-opacity', String(ambientConfig.opacity));
     updateScale();
     if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(updateScale);
+    const ro = new ResizeObserver(scheduleScale);
     ro.observe(el);
     if (filmElRef.current) ro.observe(filmElRef.current);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
   }, [
     ambient,
     currentVideoId,
@@ -1104,7 +1132,7 @@ export default function MusicPlayPage() {
       setAmbientLive(false);
     };
 
-    if (!ambient || !currentVideoId || !ytReady || prefersReduced) {
+    if (!ambient || ambientConfig.lite || !currentVideoId || !ytReady || prefersReduced) {
       teardown();
       return;
     }
@@ -1154,7 +1182,7 @@ export default function MusicPlayPage() {
           } catch {
             // ignore
           }
-          syncAmbientToMain(true);
+          if (!document.hidden) syncAmbientToMain(true);
         },
         onStateChange: (e) => {
           if (e.data === 1) {
@@ -1173,16 +1201,33 @@ export default function MusicPlayPage() {
         },
       },
     });
-  }, [ambient, currentVideoId, ytReady, syncAmbientToMain]);
+  }, [ambient, ambientConfig.lite, currentVideoId, ytReady, syncAmbientToMain]);
 
-  // Periodic drift correction (catches scrubbing / speed changes inside the main YouTube iframe)
+  // Pause background ambient video when tab is hidden to save CPU/GPU; re-sync when visible
   useEffect(() => {
-    if (!ambient || !currentVideoId) return;
+    if (!ambient || ambientConfig.lite || !currentVideoId) return;
+    const onVis = () => {
+      const amb = ambientPlayerRef.current;
+      if (!amb) return;
+      try {
+        if (document.hidden) amb.pauseVideo();
+        else syncAmbientToMain(true);
+      } catch {
+        // ignore
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, [ambient, ambientConfig.lite, currentVideoId, syncAmbientToMain]);
+
+  // Periodic drift correction only while actively playing (catches scrubbing / speed changes)
+  useEffect(() => {
+    if (!ambient || ambientConfig.lite || !currentVideoId || !isPlaying) return;
     const id = window.setInterval(() => {
       if (!document.hidden) syncAmbientToMain(false);
-    }, 1_000);
+    }, 1_500);
     return () => window.clearInterval(id);
-  }, [ambient, currentVideoId, syncAmbientToMain]);
+  }, [ambient, ambientConfig.lite, currentVideoId, isPlaying, syncAmbientToMain]);
 
   const toggleFullscreen = useCallback(async () => {
     try {
@@ -1465,6 +1510,7 @@ export default function MusicPlayPage() {
     'stage',
     theater && 'is-theater',
     ambientOn && 'is-ambient',
+    ambientOn && ambientConfig.lite && 'is-lite',
     ambientOn && ambientLive && 'is-ambient-live',
     ambientOn && isPlaying && 'is-playing',
   ]
@@ -1483,7 +1529,7 @@ export default function MusicPlayPage() {
         {current ? (
           <div ref={screenElRef} className="stage-screen">
             {ambientOn && <AmbientCrossfade src={ambientSrc} className="stage-glow" />}
-            {ambientOn && (
+            {ambientOn && !ambientConfig.lite && (
               <div
                 className={`stage-ambient-video${ambientLive ? ' is-live' : ''}`}
                 aria-hidden="true"
@@ -1782,6 +1828,18 @@ export default function MusicPlayPage() {
                 onChange={(e) => updateAmbient({ enabled: e.target.checked })}
               />
             </label>
+
+            {ambientConfig.enabled && (
+              <label className="set-row">
+                <span>{'省電模式（低階電腦推薦）'}</span>
+                <input
+                  type="checkbox"
+                  className="switch"
+                  checked={ambientConfig.lite}
+                  onChange={(e) => updateAmbient({ lite: e.target.checked })}
+                />
+              </label>
+            )}
 
             <div className="ambient-slider">
               <span className="ambient-slider-head">
