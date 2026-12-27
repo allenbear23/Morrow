@@ -1,7 +1,16 @@
 'use client';
 
 import Link from 'next/link';
-import { memo, useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type DragEvent,
+  type FormEvent,
+} from 'react';
 import { InlineError } from '../../../components/Controls';
 import { Icon } from '../../../components/Icon';
 import { QrCode } from '../../../components/QrCode';
@@ -526,6 +535,8 @@ export default function MusicPlayPage() {
   const [tab, setTab] = useState<'next' | 'played'>('next');
   const [played, setPlayed] = useState<MusicHistoryItem[] | null>(null);
   const [pickedId, setPickedId] = useState<number | null>(null);
+  const [dragId, setDragId] = useState<number | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ id: number; place: 'before' | 'after' } | null>(null);
   const [unlockOpen, setUnlockOpen] = useState(false);
   const [passkey, setPasskey] = useState('');
   const [unlocking, setUnlocking] = useState(false);
@@ -591,6 +602,11 @@ export default function MusicPlayPage() {
   const stageGuestRef = useRef<{ guestToken: string; expiresAt: number } | null>(null);
   const stateInFlightRef = useRef(false);
   const pendingStateForceRef = useRef(false);
+  const dragIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    dragIdRef.current = dragId;
+  }, [dragId]);
 
   useEffect(() => {
     canControlRef.current = canControl;
@@ -749,7 +765,7 @@ export default function MusicPlayPage() {
       setSettings(res.data.settings);
       setCanControl(Boolean(res.data.canControl));
       setIsAdmin(Boolean(res.data.isAdmin));
-      if (!res.unchanged && res.data.queue) {
+      if (!res.unchanged && res.data.queue && (force || dragIdRef.current === null)) {
         setQueue(res.data.queue);
       }
       // Only overwrite local volume when the server's volume setting actually changed
@@ -1494,13 +1510,17 @@ export default function MusicPlayPage() {
     }
   };
 
-  const handleMove = async (waitingIdx: number, dir: -1 | 1) => {
-    const nextIdx = waitingIdx + dir;
-    if (!current || nextIdx < 0 || nextIdx >= waiting.length) return;
+  const reorderWaiting = async (fromIdx: number, toIdx: number) => {
+    if (!current || fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= waiting.length || toIdx >= waiting.length) {
+      return;
+    }
+    const prevQueue = queue;
     const nextWaiting = [...waiting];
-    const [moved] = nextWaiting.splice(waitingIdx, 1);
-    nextWaiting.splice(nextIdx, 0, moved!);
+    const [moved] = nextWaiting.splice(fromIdx, 1);
+    if (!moved) return;
+    nextWaiting.splice(toIdx, 0, moved);
     const orderedIds = [current.id, ...nextWaiting.map((x) => x.id)];
+    setQueue([current, ...nextWaiting]);
     setBusy(true);
     try {
       await api('/api/music/reorder', {
@@ -1510,10 +1530,60 @@ export default function MusicPlayPage() {
       });
       await fetchState(true);
     } catch (err) {
+      setQueue(prevQueue);
       showNotice(err instanceof ApiError ? err.message : '排序失敗');
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleMove = async (waitingIdx: number, dir: -1 | 1) => {
+    await reorderWaiting(waitingIdx, waitingIdx + dir);
+  };
+
+  const clearDragState = () => {
+    setDragId(null);
+    setDropTarget(null);
+  };
+
+  const handleCardDragStart = (e: DragEvent<HTMLLIElement>, songId: number) => {
+    if (!canControl || busy || waiting.length < 2) {
+      e.preventDefault();
+      return;
+    }
+    setDragId(songId);
+    setDropTarget(null);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', String(songId));
+  };
+
+  const handleCardDragOver = (e: DragEvent<HTMLLIElement>, targetId: number) => {
+    if (dragId === null || dragId === targetId) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const rect = e.currentTarget.getBoundingClientRect();
+    const place: 'before' | 'after' = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+    setDropTarget((prev) => (prev && prev.id === targetId && prev.place === place ? prev : { id: targetId, place }));
+  };
+
+  const handleCardDrop = (e: DragEvent<HTMLLIElement>, targetId: number) => {
+    e.preventDefault();
+    const rawId = dragId ?? Number(e.dataTransfer.getData('text/plain'));
+    const rect = e.currentTarget.getBoundingClientRect();
+    const place: 'before' | 'after' =
+      dropTarget?.id === targetId
+        ? dropTarget.place
+        : e.clientY < rect.top + rect.height / 2
+          ? 'before'
+          : 'after';
+    clearDragState();
+    if (!Number.isFinite(rawId) || rawId === targetId) return;
+    const fromIdx = waiting.findIndex((s) => s.id === rawId);
+    const targetIdx = waiting.findIndex((s) => s.id === targetId);
+    if (fromIdx === -1 || targetIdx === -1) return;
+    const rawInsertIdx = place === 'before' ? targetIdx : targetIdx + 1;
+    const insertIdx = fromIdx < rawInsertIdx ? rawInsertIdx - 1 : rawInsertIdx;
+    void reorderWaiting(fromIdx, insertIdx);
   };
 
   const handleVolumeChange = (vol: number) => {
@@ -1746,21 +1816,54 @@ export default function MusicPlayPage() {
                   {waiting.map((song, i) => {
                     const thumb = song.thumbnail || buildAmbientFrameUrl(song.videoId, 0);
                     const label = cleanSongTitle(song.title);
+                    const canDrag = canControl && !busy && waiting.length > 1;
+                    const isDragging = dragId === song.id;
+                    const dropPlace = dropTarget?.id === song.id ? dropTarget.place : null;
+                    const cardClass = [
+                      'stage-card',
+                      canDrag && 'is-draggable',
+                      isDragging && 'is-dragging',
+                      dropPlace === 'before' && 'is-drop-before',
+                      dropPlace === 'after' && 'is-drop-after',
+                    ]
+                      .filter(Boolean)
+                      .join(' ');
                     const cardBody = (
                       <>
-                        <img src={thumb} alt="" className="stage-card-img" loading="lazy" decoding="async" />
+                        <img
+                          src={thumb}
+                          alt=""
+                          className="stage-card-img"
+                          loading="lazy"
+                          decoding="async"
+                          draggable={false}
+                        />
                         <div className="stage-card-overlay">
                           <div className="stage-card-top">
                             <span className={`stage-card-rank${i === 0 ? ' is-next' : ''}`}>
                               {i === 0 ? '下一首' : i + 1}
                             </span>
+                            {canDrag && (
+                              <span className="stage-card-grip" aria-hidden="true">
+                                <span />
+                                <span />
+                              </span>
+                            )}
                           </div>
                           <p className="stage-card-title" title={song.title}>{label}</p>
                         </div>
                       </>
                     );
                     return (
-                      <li key={song.id} className="stage-card">
+                      <li
+                        key={song.id}
+                        className={cardClass}
+                        draggable={canDrag}
+                        onDragStart={(e) => handleCardDragStart(e, song.id)}
+                        onDragOver={(e) => handleCardDragOver(e, song.id)}
+                        onDrop={(e) => handleCardDrop(e, song.id)}
+                        onDragEnd={clearDragState}
+                      >
                         {canControl ? (
                           <button
                             type="button"
