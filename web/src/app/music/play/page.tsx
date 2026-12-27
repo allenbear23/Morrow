@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { memo, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { InlineError } from '../../../components/Controls';
 import { Icon } from '../../../components/Icon';
 import { QrCode } from '../../../components/QrCode';
@@ -437,18 +437,26 @@ function formatClockTaipei(date: Date): string {
 /**
  * Isolated 1-second QR countdown display so MusicPlayPage does not re-render every second.
  */
-const QrCountdown = memo(function QrCountdown({ expiresAt }: { expiresAt: number }) {
-  const [remainingSec, setRemainingSec] = useState(() =>
-    expiresAt > 0 ? Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000)) : 0
+const QrScanCard = memo(function QrScanCard({
+  value,
+  expiresAt,
+  rotateSec,
+}: {
+  value: string;
+  expiresAt: number;
+  rotateSec: number;
+}) {
+  const [remainingMs, setRemainingMs] = useState(() =>
+    expiresAt > 0 ? Math.max(0, expiresAt - Date.now()) : 0
   );
 
   useEffect(() => {
     if (!expiresAt) {
-      setRemainingSec(0);
+      setRemainingMs(0);
       return;
     }
     const update = () => {
-      setRemainingSec(Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000)));
+      setRemainingMs(Math.max(0, expiresAt - Date.now()));
     };
     let id: number | null = null;
     const start = () => {
@@ -474,10 +482,31 @@ const QrCountdown = memo(function QrCountdown({ expiresAt }: { expiresAt: number
     };
   }, [expiresAt]);
 
-  if (remainingSec <= 0) return null;
+  const totalMs = Math.max(1_000, rotateSec * 1000);
+  const progress = expiresAt > 0 ? Math.max(0, Math.min(1, remainingMs / totalMs)) : 1;
+  const remainingSec = Math.ceil(remainingMs / 1000);
   const minutes = Math.floor(remainingSec / 60);
   const seconds = String(remainingSec % 60).padStart(2, '0');
-  return <span>{`${minutes}:${seconds} 後換新的`}</span>;
+  const isExpiring = expiresAt > 0 && progress > 0 && progress <= 0.18;
+
+  return (
+    <div
+      className={`stage-scan is-qr${isExpiring ? ' is-expiring' : ''}`}
+      style={{ '--qr-progress': progress.toFixed(4) } as CSSProperties}
+    >
+      <div className="stage-code">
+        <QrCode value={value} size={260} label="掃碼點歌" />
+      </div>
+      <div className="stage-scan-meta">
+        <span className="stage-scan-label">{'掃碼點歌'}</span>
+        {remainingSec > 0 && (
+          <span className="stage-scan-time" aria-label={`剩餘 ${minutes} 分 ${seconds} 秒更新`}>
+            {`${minutes}:${seconds}`}
+          </span>
+        )}
+      </div>
+    </div>
+  );
 });
 
 export default function MusicPlayPage() {
@@ -521,6 +550,7 @@ export default function MusicPlayPage() {
   const [siteOrigin, setSiteOrigin] = useState('https://morrow.allenwesu.workers.dev');
   const [qrToken, setQrToken] = useState<string>('');
   const [qrExpiresAt, setQrExpiresAt] = useState<number>(0);
+  const [qrRotateSec, setQrRotateSec] = useState<number>(180);
   const [qrAuthRequired, setQrAuthRequired] = useState(false);
 
   const [notice, setNotice] = useState<{ text: string; kind: 'default' | 'skip' } | null>(null);
@@ -629,6 +659,7 @@ export default function MusicPlayPage() {
       setQrAuthRequired(false);
       setQrToken(res.data.token);
       setQrExpiresAt(res.data.expiresAt);
+      if (res.data.rotateSec > 0) setQrRotateSec(res.data.rotateSec);
       qrExpiresAtRef.current = res.data.expiresAt;
       if (typeof document === 'undefined' || !document.hidden) {
         const delayMs = Math.max(1_000, res.data.expiresAt - Date.now() + 250);
@@ -1779,35 +1810,28 @@ export default function MusicPlayPage() {
               </ul>
             )}
           </div>
-          {current && (
-            <div className="stage-scan">
-              {qrToken ? (
-                <>
-                  <div className="stage-code">
-                    <QrCode value={requestUrl} size={112} label="掃碼點歌" />
-                  </div>
+          {current &&
+            (qrToken ? (
+              <QrScanCard value={requestUrl} expiresAt={qrExpiresAt} rotateSec={qrRotateSec} />
+            ) : (
+              <div className="stage-scan">
+                {qrAuthRequired ? (
+                  <>
+                    <p>
+                      <strong>{'掃碼點歌'}</strong>
+                      <span>{'需解鎖顯示'}</span>
+                    </p>
+                    <button type="button" className="key is-small" onClick={openUnlockSheet}>
+                      {'輸入金鑰'}
+                    </button>
+                  </>
+                ) : (
                   <p>
                     <strong>{'掃碼點歌'}</strong>
-                    <QrCountdown expiresAt={qrExpiresAt} />
                   </p>
-                </>
-              ) : qrAuthRequired ? (
-                <>
-                  <p>
-                    <strong>{'掃碼點歌'}</strong>
-                    <span>{'需解鎖顯示'}</span>
-                  </p>
-                  <button type="button" className="key is-small" onClick={openUnlockSheet}>
-                    {'輸入金鑰'}
-                  </button>
-                </>
-              ) : (
-                <p>
-                  <strong>{'掃碼點歌'}</strong>
-                </p>
-              )}
-            </div>
-          )}
+                )}
+              </div>
+            ))}
         </aside>
       )}
 
