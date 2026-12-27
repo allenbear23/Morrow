@@ -856,6 +856,9 @@ export default function MusicPlayPage() {
         }
         playerRef.current = null;
       }
+      if (stageElRef.current) {
+        stageElRef.current.replaceChildren();
+      }
       currentVideoRef.current = null;
       currentItemIdRef.current = null;
       setIsPlaying(false);
@@ -897,7 +900,9 @@ export default function MusicPlayPage() {
 
     if (!window.YT?.Player) return;
     armAutoplayCheck();
-    playerRef.current = new window.YT.Player(stageElRef.current, {
+    const mount = document.createElement('div');
+    stageElRef.current.replaceChildren(mount);
+    playerRef.current = new window.YT.Player(mount, {
       videoId: currentVideoId,
       playerVars: {
         autoplay: 1,
@@ -1138,6 +1143,9 @@ export default function MusicPlayPage() {
         }
         ambientPlayerRef.current = null;
       }
+      if (ambientElRef.current) {
+        ambientElRef.current.replaceChildren();
+      }
       ambientVideoRef.current = null;
       setAmbientLive(false);
     };
@@ -1168,7 +1176,9 @@ export default function MusicPlayPage() {
     if (!ambientElRef.current || !window.YT?.Player) return;
     setAmbientLive(false);
     ambientVideoRef.current = currentVideoId;
-    ambientPlayerRef.current = new window.YT.Player(ambientElRef.current, {
+    const mount = document.createElement('div');
+    ambientElRef.current.replaceChildren(mount);
+    ambientPlayerRef.current = new window.YT.Player(mount, {
       width: 320,
       height: 180,
       videoId: currentVideoId,
@@ -1544,14 +1554,10 @@ export default function MusicPlayPage() {
                 className={`stage-ambient-video${ambientLive ? ' is-live' : ''}`}
                 aria-hidden="true"
               >
-                <div className="stage-ambient-video-inner">
-                  <div ref={ambientElRef} />
-                </div>
+                <div ref={ambientElRef} className="stage-ambient-video-inner" />
               </div>
             )}
-            <div key="yt-stage-frame" className="stage-frame">
-              <div ref={stageElRef} />
-            </div>
+            <div key="yt-stage-frame" ref={stageElRef} className="stage-frame" />
           </div>
         ) : (
           <div className="stage-idle">
