@@ -95,20 +95,151 @@ const AMBIENT_PRESETS: ReadonlyArray<{ id: string; label: string; values: Omit<A
   { id: 'cinema', label: '劇院', values: { brightness: 1.32, saturation: 2.65, blur: 20, spread: 2.0, opacity: 1 } },
 ];
 
-type VideoCropMode = '16:9' | '4:3' | '3:4' | '21:9';
+type VideoCropMode = 'auto' | '16:9' | '4:3' | '3:4' | '21:9';
+
+interface CropSpec {
+  ratio: number;
+  frameW: string;
+  frameH: string;
+  note?: string;
+}
+
+const DEFAULT_CROP_SPEC: CropSpec = {
+  ratio: 16 / 9,
+  frameW: '100%',
+  frameH: '100%',
+  note: '16:9',
+};
 
 const VIDEO_CROP_MODES: ReadonlyArray<{
   id: VideoCropMode;
   label: string;
-  ratio: number;
-  frameW: string;
-  frameH: string;
+  spec?: CropSpec;
 }> = [
-  { id: '16:9', label: '16:9', ratio: 16 / 9, frameW: '100%', frameH: '100%' },
-  { id: '4:3', label: '4:3', ratio: 4 / 3, frameW: '133.333%', frameH: '100%' },
-  { id: '3:4', label: '3:4', ratio: 3 / 4, frameW: '237.037%', frameH: '100%' },
-  { id: '21:9', label: '21:9', ratio: 21 / 9, frameW: '100%', frameH: '131.25%' },
+  { id: 'auto', label: '自動' },
+  { id: '16:9', label: '16:9', spec: DEFAULT_CROP_SPEC },
+  { id: '4:3', label: '4:3', spec: { ratio: 4 / 3, frameW: '133.333%', frameH: '100%' } },
+  { id: '3:4', label: '3:4', spec: { ratio: 3 / 4, frameW: '237.037%', frameH: '100%' } },
+  { id: '21:9', label: '21:9', spec: { ratio: 21 / 9, frameW: '100%', frameH: '131.25%' } },
 ];
+
+function loadCorsImage(url: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.decoding = 'async';
+    img.onload = () => resolve(img.naturalWidth > 0 ? img : null);
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+
+/**
+ * Samples YouTube's 3 auto-captured stream frames (mq1..mq3, 320x180 with CORS)
+ * and takes the minimum symmetric black-bar thickness across frames to avoid
+ * false cropping on dark 16:9 scenes.
+ */
+async function detectVideoCrop(videoId: string): Promise<CropSpec> {
+  if (typeof document === 'undefined') return DEFAULT_CROP_SPEC;
+  const urls = ['mq1.jpg', 'mq2.jpg', 'mq3.jpg'].map(
+    (f) => `https://i.ytimg.com/vi/${videoId}/${f}`
+  );
+  const imgs = (await Promise.all(urls.map(loadCorsImage))).filter(
+    (img): img is HTMLImageElement => img !== null
+  );
+  if (imgs.length < 2) return DEFAULT_CROP_SPEC;
+
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return DEFAULT_CROP_SPEC;
+
+  let minL = Infinity;
+  let minR = Infinity;
+  let minT = Infinity;
+  let minB = Infinity;
+  let w = 0;
+  let h = 0;
+
+  for (const img of imgs) {
+    w = img.naturalWidth;
+    h = img.naturalHeight;
+    canvas.width = w;
+    canvas.height = h;
+    ctx.drawImage(img, 0, 0, w, h);
+    let data: Uint8ClampedArray;
+    try {
+      data = ctx.getImageData(0, 0, w, h).data;
+    } catch {
+      return DEFAULT_CROP_SPEC;
+    }
+
+    const isColBlack = (x: number) => {
+      let dark = 0;
+      for (let y = 0; y < h; y++) {
+        const i = (y * w + x) * 4;
+        if (0.299 * data[i]! + 0.587 * data[i + 1]! + 0.114 * data[i + 2]! < 22) dark++;
+      }
+      return dark / h >= 0.94;
+    };
+    const isRowBlack = (y: number) => {
+      let dark = 0;
+      const rowOff = y * w;
+      for (let x = 0; x < w; x++) {
+        const i = (rowOff + x) * 4;
+        if (0.299 * data[i]! + 0.587 * data[i + 1]! + 0.114 * data[i + 2]! < 22) dark++;
+      }
+      return dark / w >= 0.94;
+    };
+
+    let l = 0;
+    while (l < w >> 1 && isColBlack(l)) l++;
+    let r = 0;
+    while (r < w >> 1 && isColBlack(w - 1 - r)) r++;
+    let t = 0;
+    while (t < h >> 1 && isRowBlack(t)) t++;
+    let b = 0;
+    while (b < h >> 1 && isRowBlack(h - 1 - b)) b++;
+
+    minL = Math.min(minL, l);
+    minR = Math.min(minR, r);
+    minT = Math.min(minT, t);
+    minB = Math.min(minB, b);
+  }
+
+  if (!w || !h) return DEFAULT_CROP_SPEC;
+
+  // Symmetric left/right pillarbox (e.g. 4:3, 1:1, 3:4, 9:16)
+  if (Math.abs(minL - minR) <= w * 0.04) {
+    const barX = Math.min(minL, minR);
+    if (barX / w >= 0.04 && barX / w <= 0.36) {
+      const trimFrac = Math.min(0.38, (barX + 1) / w);
+      const visibleFrac = 1 - 2 * trimFrac;
+      return {
+        ratio: (16 / 9) * visibleFrac,
+        frameW: `${(100 / visibleFrac).toFixed(3)}%`,
+        frameH: '100%',
+        note: '已去左右黑邊',
+      };
+    }
+  }
+
+  // Symmetric top/bottom letterbox (e.g. 21:9 cinema MV)
+  if (Math.abs(minT - minB) <= h * 0.04) {
+    const barY = Math.min(minT, minB);
+    if (barY / h >= 0.05 && barY / h <= 0.22) {
+      const trimFrac = Math.min(0.24, (barY + 1) / h);
+      const visibleFrac = 1 - 2 * trimFrac;
+      return {
+        ratio: (16 / 9) / visibleFrac,
+        frameW: '100%',
+        frameH: `${(100 / visibleFrac).toFixed(3)}%`,
+        note: '已去上下黑邊',
+      };
+    }
+  }
+
+  return DEFAULT_CROP_SPEC;
+}
 
 function clampNum(v: unknown, min: number, max: number, fallback: number): number {
   const n = typeof v === 'number' ? v : Number(v);
@@ -300,7 +431,8 @@ export default function MusicPlayPage() {
   const [theater, setTheater] = useState(false);
   const [ambientConfig, setAmbientConfig] = useState<AmbientConfig>(DEFAULT_AMBIENT_CONFIG);
   const [ambientSheetOpen, setAmbientSheetOpen] = useState(false);
-  const [cropMode, setCropMode] = useState<VideoCropMode>('16:9');
+  const [cropMode, setCropMode] = useState<VideoCropMode>('auto');
+  const [autoCropSpec, setAutoCropSpec] = useState<CropSpec>(DEFAULT_CROP_SPEC);
   const [ambientFrame, setAmbientFrame] = useState(0);
   const [ambientLive, setAmbientLive] = useState(false);
   const ambient = ambientConfig.enabled;
@@ -886,16 +1018,30 @@ export default function MusicPlayPage() {
     return () => window.clearInterval(id);
   }, [ambient, currentVideoId, isPlaying]);
 
-  // Reset aspect crop to 16:9 when switching to a new song
+  // Auto-detect baked-in black bars (4:3, 3:4, 1:1, 21:9) from YouTube stream frames on each song
   useEffect(() => {
-    setCropMode('16:9');
+    setCropMode('auto');
+    setAutoCropSpec(DEFAULT_CROP_SPEC);
+    if (!currentVideoId) return;
+    let cancelled = false;
+    void detectVideoCrop(currentVideoId).then((spec) => {
+      if (!cancelled) setAutoCropSpec(spec);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [currentVideoId]);
+
+  const activeCropSpec: CropSpec =
+    cropMode === 'auto'
+      ? autoCropSpec
+      : (VIDEO_CROP_MODES.find((m) => m.id === cropMode)?.spec ?? DEFAULT_CROP_SPEC);
 
   // Keep the 320x180 ambient video scaled cleanly beyond all four edges (and filling pillarbox/letterbox areas)
   useEffect(() => {
     const el = screenElRef.current;
     if (!el || !currentVideoId) return;
-    const spec = VIDEO_CROP_MODES.find((m) => m.id === cropMode) ?? VIDEO_CROP_MODES[0]!;
+    const spec = activeCropSpec;
     el.style.setProperty('--stage-ratio', String(spec.ratio));
     el.style.setProperty('--frame-w', spec.frameW);
     el.style.setProperty('--frame-h', spec.frameH);
@@ -931,7 +1077,7 @@ export default function MusicPlayPage() {
     ambient,
     currentVideoId,
     theater,
-    cropMode,
+    activeCropSpec,
     ambientConfig.spread,
     ambientConfig.blur,
     ambientConfig.saturation,
@@ -1640,7 +1786,7 @@ export default function MusicPlayPage() {
             <div className="ambient-slider">
               <span className="ambient-slider-head">
                 <span>{'畫面比例（去除黑邊補光）'}</span>
-                <span>{cropMode}</span>
+                <span>{cropMode === 'auto' ? `自動（${autoCropSpec.note || '16:9'}）` : cropMode}</span>
               </span>
               <div className="ambient-ratios" role="group" aria-label="畫面比例">
                 {VIDEO_CROP_MODES.map((mode) => (

@@ -423,8 +423,8 @@ a.list-main { text-decoration: none; }
 .ambient-slider-head span:last-child { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
 .ambient-slider input[type="range"] { width: 100%; height: 32px; margin: 0; accent-color: var(--main); }
 .ambient-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.ambient-ratios { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-.ambient-presets .key, .ambient-ratios .key { min-height: 44px; padding: 0 8px; font-size: 15px; }
+.ambient-ratios { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.ambient-presets .key, .ambient-ratios .key { min-height: 44px; padding: 0 6px; font-size: 14px; }
 .stage.is-ambient-live .stage-ambient-field { opacity: 0.34; transition: opacity 1.1s ease; }
 @media (max-width: 899px) {
   .stage, .stage.is-theater { height: auto; min-height: 100dvh; grid-template: "film" auto "bar" auto "side" auto / minmax(0, 1fr); align-content: start; overflow: visible; }
