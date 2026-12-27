@@ -142,6 +142,7 @@ function penaltyScore(grid: Uint8Array, size: number): number {
 export interface QrMatrix {
   size: number;
   path: string;
+  grid: Uint8Array;
 }
 
 export function encodeQrSvgPath(text: string): QrMatrix {
@@ -326,5 +327,5 @@ export function encodeQrSvgPath(text: string): QrMatrix {
     }
   }
 
-  return { size, path };
+  return { size, path, grid: bestGrid };
 }
