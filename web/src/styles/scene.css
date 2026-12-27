@@ -357,10 +357,10 @@ a.list-main { text-decoration: none; }
 .stage-ask p { margin: 0; font-size: clamp(16px, 1.8cqw, 30px); font-weight: 700; overflow-wrap: anywhere; }
 .stage-mo { position: absolute; inset: auto 0 -1px; display: grid; justify-content: center; }
 .stage-mo .scene-mo { width: auto; height: 20cqh; margin: 0; }
-.stage-side { position: relative; z-index: 2; grid-area: side; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 12px; contain: layout style; }
+.stage-side { position: relative; z-index: 2; grid-area: side; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; contain: layout style; }
 .stage-songs { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .stage-songs .list .icon { flex: none; width: 20px; height: 20px; }
-.stage-cards { list-style: none; margin: 0; padding: 2px; display: grid; gap: 10px; }
+.stage-cards { list-style: none; margin: 0; padding: 2px 2px 196px; display: grid; gap: 10px; }
 .stage-cards > .board-empty {
   display: flex; align-items: center; justify-content: center; min-height: 72px;
   border-radius: 16px; background: var(--face); color: var(--ink-soft); font-weight: 500;
@@ -405,25 +405,26 @@ a.list-main { text-decoration: none; }
 }
 .stage-card-add:disabled { opacity: 0.4; cursor: default; }
 .stage-card-add .icon { width: 18px; height: 18px; }
-.stage-scan { display: flex; align-items: center; gap: 16px; padding: 12px; border-radius: 22px; background: var(--face); }
+.stage-scan {
+  position: absolute; right: 6px; bottom: 6px; z-index: 4; max-width: calc(100% - 12px);
+  display: flex; align-items: center; gap: 16px; padding: 12px; border-radius: 22px; background: var(--face);
+}
 .stage-scan.is-qr {
-  --qr-ring-color: rgb(116 128 142 / 46%);
-  --qr-ring-track: rgb(27 26 25 / 9%);
-  position: relative;
+  --qr-ring-color: rgb(116 128 142 / 48%);
+  --qr-ring-track: rgb(27 26 25 / 10%);
   flex-direction: column;
   align-items: stretch;
   gap: 6px;
-  width: min(100%, 174px);
-  margin-inline: auto;
+  width: min(calc(100% - 12px), 164px);
   padding: 9px 9px 7px;
   border-radius: 22px;
-  background: linear-gradient(155deg, rgb(255 255 255 / 72%) 0%, rgb(255 255 255 / 44%) 100%);
+  background: linear-gradient(155deg, rgb(255 255 255 / 78%) 0%, rgb(255 255 255 / 54%) 100%);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 80%),
-    inset 0 -1px 0 rgb(27 26 25 / 6%),
-    0 8px 24px rgb(0 0 0 / 8%);
-  -webkit-backdrop-filter: blur(20px) saturate(1.5);
-  backdrop-filter: blur(20px) saturate(1.5);
+    inset 0 1px 0 rgb(255 255 255 / 86%),
+    inset 0 -1px 0 rgb(27 26 25 / 7%),
+    0 12px 32px rgb(0 0 0 / 16%);
+  -webkit-backdrop-filter: blur(24px) saturate(1.7);
+  backdrop-filter: blur(24px) saturate(1.7);
 }
 .stage-scan.is-qr.is-expiring { --qr-ring-color: rgb(186 148 112 / 64%); }
 .stage-scan.is-qr::before {
@@ -501,31 +502,37 @@ a.list-main { text-decoration: none; }
   backdrop-filter: blur(16px) saturate(1.3); -webkit-backdrop-filter: blur(16px) saturate(1.3);
 }
 .stage.is-ambient .stage-songs .list { background: rgb(255 255 255 / 6%); }
-.stage.is-ambient .stage-scan { background: rgb(255 255 255 / 10%); border: 1px solid rgb(255 255 255 / 10%); }
+.stage.is-ambient .stage-scan {
+  right: 12px; bottom: 12px; max-width: calc(100% - 24px);
+  background: rgb(20 22 30 / 68%); border: 1px solid rgb(255 255 255 / 14%);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5); backdrop-filter: blur(20px) saturate(1.5);
+}
 .stage.is-ambient .stage-scan.is-qr {
   border: 0;
+  width: min(calc(100% - 24px), 164px);
   background: linear-gradient(
     155deg,
-    rgb(255 255 255 / 16%) 0%,
-    rgb(255 255 255 / 6%) 52%,
-    rgb(255 255 255 / 11%) 100%
+    rgb(28 30 40 / 56%) 0%,
+    rgb(16 18 26 / 44%) 52%,
+    rgb(26 28 38 / 52%) 100%
   );
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 34%),
-    inset 0 -1px 0 rgb(255 255 255 / 8%),
-    0 10px 28px rgb(0 0 0 / 28%);
-  --qr-ring-color: rgb(214 224 236 / 46%);
-  --qr-ring-track: rgb(255 255 255 / 10%);
+    inset 0 1px 0 rgb(255 255 255 / 36%),
+    inset 0 -1px 0 rgb(255 255 255 / 10%),
+    0 14px 36px rgb(0 0 0 / 48%);
+  --qr-ring-color: rgb(214 224 236 / 50%);
+  --qr-ring-track: rgb(255 255 255 / 12%);
 }
-.stage.is-ambient .stage-scan.is-qr.is-expiring { --qr-ring-color: rgb(228 198 164 / 62%); }
+.stage.is-ambient .stage-scan.is-qr.is-expiring { --qr-ring-color: rgb(228 198 164 / 66%); }
 .stage.is-ambient .stage-scan.is-qr .stage-code {
-  background: rgb(246 248 252 / 80%);
+  background: rgb(246 248 252 / 82%);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 68%),
-    0 2px 8px rgb(0 0 0 / 18%);
+    inset 0 1px 0 rgb(255 255 255 / 70%),
+    0 2px 8px rgb(0 0 0 / 20%);
 }
+.stage.is-ambient.is-lite .stage-scan,
 .stage.is-ambient.is-lite .stage-scan.is-qr {
-  background: rgb(28 30 38 / 88%);
+  background: rgb(24 26 34 / 90%);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
@@ -581,6 +588,8 @@ a.list-main { text-decoration: none; }
   .stage-idle { height: auto; flex-direction: column; gap: 20px; padding: 28px 16px 116px; text-align: center; }
   .stage-idle .stage-code svg { width: min(56cqw, 240px); }
   .stage-mo .scene-mo { height: 84px; }
+  .stage-cards { padding-bottom: 2px; }
+  .stage-scan, .stage.is-ambient .stage-scan { position: relative; right: auto; bottom: auto; max-width: 100%; margin-left: auto; }
   .stage-bar { flex-wrap: wrap; gap: 14px; }
   .stage-now { flex: 1 1 calc(100% - 60px); }
   .stage-clock { display: none; }
