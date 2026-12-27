@@ -45,6 +45,7 @@ import {
   getClassroomAccessKeyById,
 } from '../db/presentations.ts';
 import { recordAuditLog } from '../services/auditLog.ts';
+import { getSyncedLyrics } from '../services/lyrics.ts';
 import { readEnvString, type WorkerEnv } from '../env.ts';
 import {
   buildClassroomDeskCookieHeader,
@@ -679,6 +680,26 @@ export function createMusicRoutes(): Hono<AppEnv> {
             songs: data.songs,
           },
     });
+  });
+
+  router.get('/api/music/lyrics', searchLimiter, async (c) => {
+    const videoId = (c.req.query('videoId') ?? '').trim();
+    const title = (c.req.query('title') ?? '').trim().slice(0, 200);
+    const durRaw = Number(c.req.query('duration') ?? '');
+    const durationSec = Number.isFinite(durRaw) && durRaw > 0 && durRaw < 7200 ? durRaw : undefined;
+    if (!VIDEO_ID_RE.test(videoId) && !title) {
+      return c.json({ success: false, error: '缺少 videoId 或 title' }, 400);
+    }
+    const result = await getSyncedLyrics({
+      videoId: VIDEO_ID_RE.test(videoId) ? videoId : '',
+      title,
+      durationSec,
+    });
+    c.header(
+      'Cache-Control',
+      result.lines.length > 0 ? 'public, max-age=1800' : 'public, max-age=120'
+    );
+    return c.json({ success: true, data: result });
   });
 
   router.get('/api/music/search', searchLimiter, async (c) => {

@@ -10,6 +10,7 @@ import {
   type CSSProperties,
   type DragEvent,
   type FormEvent,
+  type RefObject,
 } from 'react';
 import { InlineError } from '../../../components/Controls';
 import { Icon } from '../../../components/Icon';
@@ -518,6 +519,166 @@ const QrScanCard = memo(function QrScanCard({
   );
 });
 
+const LYRICS_STORAGE_KEY = 'morrow:music:lyrics:v1';
+
+interface LyricLine {
+  time: number;
+  text: string;
+}
+
+const lyricsClientCache = new Map<string, LyricLine[]>();
+
+function findActiveLyricIndex(lines: LyricLine[], timeSec: number): number {
+  let lo = 0;
+  let hi = lines.length - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (lines[mid]!.time <= timeSec) {
+      ans = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return ans;
+}
+
+/**
+ * Isolated 2-line cinema synced lyrics overlay.
+ * Polls playerRef.current.getCurrentTime() only while enabled + playing + visible so MusicPlayPage never re-renders.
+ */
+const CinemaLyrics = memo(function CinemaLyrics({
+  videoId,
+  title,
+  enabled,
+  isPlaying,
+  playerRef,
+}: {
+  videoId: string | null;
+  title: string;
+  enabled: boolean;
+  isPlaying: boolean;
+  playerRef: RefObject<YTPlayer | null>;
+}) {
+  const [lines, setLines] = useState<LyricLine[]>([]);
+  const [nowSec, setNowSec] = useState(0);
+
+  useEffect(() => {
+    if (!enabled || !videoId) {
+      setLines([]);
+      return;
+    }
+    const cacheKey = `${videoId}:${title}`;
+    const cached = lyricsClientCache.get(cacheKey);
+    if (cached) {
+      setLines(cached);
+      return;
+    }
+    let alive = true;
+    setLines([]);
+    const duration = playerRef.current?.getDuration?.();
+    const params = new URLSearchParams({ videoId, title });
+    if (typeof duration === 'number' && Number.isFinite(duration) && duration > 10) {
+      params.set('duration', String(Math.round(duration)));
+    }
+    api<{ success: true; data: { lines: LyricLine[]; source: 'lrclib' | 'youtube' | null } }>(
+      `/api/music/lyrics?${params.toString()}`,
+      { auth: false }
+    )
+      .then((res) => {
+        if (!alive) return;
+        const fetched = Array.isArray(res.data?.lines) ? res.data.lines : [];
+        if (lyricsClientCache.size > 60) {
+          const oldest = lyricsClientCache.keys().next().value;
+          if (oldest !== undefined) lyricsClientCache.delete(oldest);
+        }
+        lyricsClientCache.set(cacheKey, fetched);
+        setLines(fetched);
+      })
+      .catch(() => {
+        if (alive) setLines([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [enabled, videoId, title, playerRef]);
+
+  useEffect(() => {
+    if (!enabled || lines.length === 0) return;
+    const sample = () => {
+      const t = playerRef.current?.getCurrentTime?.();
+      if (typeof t === 'number' && Number.isFinite(t)) {
+        setNowSec(t);
+      }
+    };
+    sample();
+    if (!isPlaying) return;
+    let id: number | null = null;
+    const start = () => {
+      if (id !== null) return;
+      sample();
+      id = window.setInterval(sample, 200);
+    };
+    const stop = () => {
+      if (id !== null) {
+        window.clearInterval(id);
+        id = null;
+      }
+    };
+    const onVis = () => {
+      if (document.hidden) stop();
+      else start();
+    };
+    if (!document.hidden) start();
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [enabled, isPlaying, lines, playerRef]);
+
+  if (!enabled || lines.length === 0) return null;
+
+  const syncedTime = nowSec + 0.16;
+  const idx = findActiveLyricIndex(lines, syncedTime);
+
+  // Intro preview: only fade in within 3.5s before the first line starts
+  if (idx === -1) {
+    const first = lines[0];
+    if (!first || first.time - syncedTime > 3.5) return null;
+    return (
+      <div className="stage-lyrics" aria-live="off">
+        <p className="stage-lyric-next" key="intro-0">{first.text}</p>
+      </div>
+    );
+  }
+
+  const currentLine = lines[idx]!;
+  const nextLine = lines[idx + 1] ?? null;
+
+  // Long interlude or outro (> 11s past current line with no imminent next line): fade out cleanly
+  const sinceCurrent = syncedTime - currentLine.time;
+  const untilNext = nextLine ? nextLine.time - syncedTime : Infinity;
+  const isIdleGap =
+    (nextLine === null && sinceCurrent > 10) || (nextLine !== null && sinceCurrent > 11 && untilNext > 3.5);
+
+  const showNext = nextLine !== null && untilNext <= 14;
+
+  return (
+    <div className={`stage-lyrics${isIdleGap ? ' is-idle' : ''}`} aria-live="off">
+      <p className="stage-lyric-now" key={`now-${idx}`}>
+        {currentLine.text}
+      </p>
+      {showNext && (
+        <p className="stage-lyric-next" key={`next-${idx + 1}`}>
+          {nextLine.text}
+        </p>
+      )}
+    </div>
+  );
+});
+
 export default function MusicPlayPage() {
   const app = useApp();
   const [initialLoading, setInitialLoading] = useState(true);
@@ -547,6 +708,7 @@ export default function MusicPlayPage() {
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [muted, setMuted] = useState(false);
   const [theater, setTheater] = useState(false);
+  const [lyricsEnabled, setLyricsEnabled] = useState(true);
   const [ambientConfig, setAmbientConfig] = useState<AmbientConfig>(DEFAULT_AMBIENT_CONFIG);
   const [ambientSheetOpen, setAmbientSheetOpen] = useState(false);
   const [cropMode, setCropMode] = useState<VideoCropMode>('auto');
@@ -1418,6 +1580,28 @@ export default function MusicPlayPage() {
   }, [fetchState, showNotice]);
 
   useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(LYRICS_STORAGE_KEY);
+      if (saved === '0') setLyricsEnabled(false);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const toggleLyrics = useCallback(() => {
+    setLyricsEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(LYRICS_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      showNotice(next ? '已開啟同步歌詞' : '已關閉同步歌詞', 'default', 1800);
+      return next;
+    });
+  }, [showNotice]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (document.querySelector('dialog[open]')) return;
       const target = e.target as HTMLElement | null;
@@ -1438,6 +1622,9 @@ export default function MusicPlayPage() {
       } else if (e.key === 'a' || e.key === 'A') {
         e.preventDefault();
         toggleAmbient();
+      } else if (e.key === 'l' || e.key === 'L') {
+        e.preventDefault();
+        toggleLyrics();
       } else if (e.key === 'm' || e.key === 'M') {
         e.preventDefault();
         toggleMute();
@@ -1448,7 +1635,7 @@ export default function MusicPlayPage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [togglePlayPause, toggleFullscreen, toggleAmbient, toggleMute, handleSkip, currentVideoId]);
+  }, [togglePlayPause, toggleFullscreen, toggleAmbient, toggleLyrics, toggleMute, handleSkip, currentVideoId]);
 
   const handleUnlock = async (e: FormEvent) => {
     e.preventDefault();
@@ -1757,6 +1944,13 @@ export default function MusicPlayPage() {
               </div>
             )}
             <div key="yt-stage-frame" ref={stageElRef} className="stage-frame" />
+            <CinemaLyrics
+              videoId={currentVideoId}
+              title={current.title}
+              enabled={lyricsEnabled}
+              isPlaying={isPlaying}
+              playerRef={playerRef}
+            />
           </div>
         ) : (
           <div className="stage-idle">
@@ -1979,6 +2173,15 @@ export default function MusicPlayPage() {
           />
         </div>
         <div className="stage-keys">
+          <button
+            type="button"
+            className={`key is-square${lyricsEnabled ? ' is-glow-on' : ''}`}
+            aria-pressed={lyricsEnabled}
+            onClick={toggleLyrics}
+            aria-label={lyricsEnabled ? '關閉同步歌詞' : '開啟同步歌詞'}
+          >
+            <Icon name="lyrics" />
+          </button>
           <button
             type="button"
             className={`key is-square${ambient ? ' is-glow-on' : ''}`}

@@ -26,7 +26,8 @@ export type ExtraIconName =
   | 'refresh'
   | 'more'
   | 'clipboard'
-  | 'glow';
+  | 'glow'
+  | 'lyrics';
 export type AnyIconName = IconName | ExtraIconName;
 
 const EXTRA_ICONS: Record<ExtraIconName, string[]> = {
@@ -138,6 +139,10 @@ const EXTRA_ICONS: Record<ExtraIconName, string[]> = {
   glow: [
     'M10 3.2c.6 3.5 3.3 6.2 6.8 6.8-3.5.6-6.2 3.3-6.8 6.8-.6-3.5-3.3-6.2-6.8-6.8 3.5-.6 6.2-3.3 6.8-6.8Z',
     'M15.4 4.2v2M14.4 5.2h2',
+  ],
+  lyrics: [
+    'M4.5 4.2h11a1.5 1.5 0 0 1 1.5 1.5v7.6a1.5 1.5 0 0 1-1.5 1.5H9.2l-3.2 2.4v-2.4H4.5A1.5 1.5 0 0 1 3 13.3V5.7a1.5 1.5 0 0 1 1.5-1.5Z',
+    'M6.6 8.2h6.8M6.6 11.2h4.4',
   ],
 };
 
