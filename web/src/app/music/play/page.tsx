@@ -495,7 +495,7 @@ const QrScanCard = memo(function QrScanCard({
       style={{ '--qr-progress': progress.toFixed(4) } as CSSProperties}
     >
       <div className="stage-code">
-        <QrCode value={value} size={260} label="掃碼點歌" />
+        <QrCode value={value} size={156} label="掃碼點歌" bg="none" />
       </div>
       <div className="stage-scan-meta">
         <span className="stage-scan-label">{'掃碼點歌'}</span>

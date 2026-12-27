@@ -38,10 +38,12 @@ export function QrCode({
   value,
   size = 112,
   label,
+  bg = '#ffffff',
 }: {
   value: string;
   size?: number;
   label?: string;
+  bg?: string;
 }) {
   const qr = useMemo(() => {
     try {
@@ -72,7 +74,7 @@ export function QrCode({
       role="img"
       aria-label={label || `QR Code: ${value}`}
     >
-      <rect x={-QUIET} y={-QUIET} width={vb} height={vb} fill="#ffffff" rx={2.4} />
+      {bg !== 'none' && <rect x={-QUIET} y={-QUIET} width={vb} height={vb} fill={bg} rx={2.4} />}
       {finders.map(([fx, fy]) => (
         <g key={`${fx}-${fy}`}>
           <rect
