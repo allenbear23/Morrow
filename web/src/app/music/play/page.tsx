@@ -313,6 +313,55 @@ function cleanSongTitle(raw: string): string {
   return cleaned || trimmed;
 }
 
+let sharedAudioCtx: AudioContext | null = null;
+
+function getAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  if (sharedAudioCtx) return sharedAudioCtx;
+  const Ctor =
+    window.AudioContext ||
+    (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctor) return null;
+  try {
+    sharedAudioCtx = new Ctor();
+    return sharedAudioCtx;
+  } catch {
+    return null;
+  }
+}
+
+/** Plays a crisp two-note chime (E5 -> A5) via Web Audio API when someone votes to skip. */
+function playSkipChime(volumePercent: number): void {
+  const ctx = getAudioContext();
+  if (!ctx || volumePercent <= 0) return;
+  try {
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+    const now = ctx.currentTime;
+    const peak = Math.min(0.28, Math.max(0.05, (volumePercent / 100) * 0.24));
+    const notes: ReadonlyArray<readonly [number, number, number]> = [
+      [659.25, 0, 0.22], // E5
+      [880.0, 0.11, 0.3], // A5
+    ];
+    for (const [freq, offset, dur] of notes) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + offset);
+      gain.gain.setValueAtTime(0.0001, now + offset);
+      gain.gain.linearRampToValueAtTime(peak, now + offset + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + offset);
+      osc.stop(now + offset + dur + 0.02);
+    }
+  } catch {
+    // ignore audio restrictions
+  }
+}
+
 /**
  * Dual-buffer GPU-composited image crossfade for infinite ambient glow.
  * Preloads the next frame offscreen before fading opacity so transitions
@@ -474,12 +523,12 @@ export default function MusicPlayPage() {
   const [qrExpiresAt, setQrExpiresAt] = useState<number>(0);
   const [qrAuthRequired, setQrAuthRequired] = useState(false);
 
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ text: string; kind: 'default' | 'skip' } | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
-  const showNotice = useCallback((msg: string) => {
-    setNotice(msg);
+  const showNotice = useCallback((msg: string, kind: 'default' | 'skip' = 'default', durationMs = 3200) => {
+    setNotice({ text: msg, kind });
     if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
-    noticeTimerRef.current = window.setTimeout(() => setNotice(null), 3200);
+    noticeTimerRef.current = window.setTimeout(() => setNotice(null), durationMs);
   }, []);
 
   const playerRef = useRef<YTPlayer | null>(null);
@@ -492,6 +541,8 @@ export default function MusicPlayPage() {
   const currentVideoRef = useRef<string | null>(null);
   const currentItemIdRef = useRef<number | null>(null);
   const currentQueueItemRef = useRef<{ id: number; videoId: string } | null>(null);
+  const lastVoteRef = useRef<{ id: number; votes: number } | null>(null);
+  const mutedRef = useRef(false);
   const versionRef = useRef(0);
   const finishingRef = useRef(false);
   const canControlRef = useRef(false);
@@ -789,6 +840,53 @@ export default function MusicPlayPage() {
   const waiting = queue.slice(1);
   const currentVideoId = current?.videoId ?? null;
   const currentItemId = current?.id ?? null;
+  const currentVotes = current?.votes ?? 0;
+
+  useEffect(() => {
+    mutedRef.current = muted;
+  }, [muted]);
+
+  // Unlock Web Audio context on first user gesture so skip-vote chimes can play cleanly
+  useEffect(() => {
+    const unlock = () => {
+      const ctx = getAudioContext();
+      if (ctx && ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
+      }
+    };
+    window.addEventListener('pointerdown', unlock, { once: true, passive: true });
+    window.addEventListener('keydown', unlock, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
+  // Pop a visible alert + play a chime whenever someone votes to skip the current song
+  useEffect(() => {
+    if (currentItemId === null) {
+      lastVoteRef.current = null;
+      return;
+    }
+    const prev = lastVoteRef.current;
+    if (prev && prev.id === currentItemId && currentVotes > prev.votes) {
+      const remaining = Math.max(0, settings.skipThreshold - currentVotes);
+      const msg =
+        remaining > 0
+          ? `有人提出切歌！目前 ${currentVotes}/${settings.skipThreshold} 票（再 ${remaining} 票就切歌）`
+          : `有人提出切歌！已達 ${currentVotes}/${settings.skipThreshold} 票`;
+      showNotice(msg, 'skip', 4_500);
+      if (!mutedRef.current) {
+        playSkipChime(volumeRef.current);
+      }
+    } else if (prev && prev.id !== currentItemId && prev.votes > 0 && !finishingRef.current) {
+      showNotice('已達切歌門檻，切換下一首', 'skip', 3_600);
+      if (!mutedRef.current) {
+        playSkipChime(volumeRef.current);
+      }
+    }
+    lastVoteRef.current = { id: currentItemId, votes: currentVotes };
+  }, [currentItemId, currentVotes, settings.skipThreshold, showNotice]);
 
   useEffect(() => {
     currentQueueItemRef.current =
@@ -1795,8 +1893,8 @@ export default function MusicPlayPage() {
       </footer>
 
       {notice && (
-        <p className="stage-notice" role="status">
-          {notice}
+        <p className={`stage-notice${notice.kind === 'skip' ? ' is-skip' : ''}`} role="status">
+          {notice.text}
         </p>
       )}
 

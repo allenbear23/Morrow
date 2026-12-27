@@ -467,6 +467,13 @@ a.list-main { text-decoration: none; }
   background: rgb(24 26 34 / 88%); color: #ffffff; border: 1px solid rgb(255 255 255 / 14%);
   backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
 }
+.stage-notice.is-skip,
+.stage.is-ambient .stage-notice.is-skip {
+  background: color-mix(in srgb, var(--main) 92%, #18181f);
+  color: #ffffff;
+  border: 1px solid rgb(255 255 255 / 26%);
+  box-shadow: 0 14px 40px rgb(0 0 0 / 38%);
+}
 .stage.is-ambient .sheet { --backdrop: rgb(0 0 0 / 8%); }
 .ambient-sheet { display: grid; gap: 16px; }
 .ambient-sheet .set-row { min-height: 48px; }
