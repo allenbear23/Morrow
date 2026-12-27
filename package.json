@@ -16,7 +16,8 @@
     "check:bundle": "node scripts/check-bundle.mjs",
     "build:web": "npm --prefix web run build",
     "db:migrate:local": "wrangler d1 migrations apply morrow-db --local",
-    "db:migrate:remote": "wrangler d1 migrations apply morrow-db --remote"
+    "db:migrate:remote": "wrangler d1 migrations apply morrow-db --remote",
+    "verify:deploy": "node scripts/verify-deploy.mjs"
   },
   "dependencies": {
     "hono": "5.0.0",
