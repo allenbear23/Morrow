@@ -19,7 +19,7 @@ type Props = {
   onClose: () => void;
 };
 
-function dutyNames(duty: Duty): string {
+export function dutyNames(duty: Duty): string {
   const names = duty.assignedList.map((a) => a.label || (a.displayName ? `${a.seatNumber} 號 ${a.displayName}` : `${a.seatNumber} 號`));
   if (names.length > 0) return names.join('、');
   // The summary can repeat the title, which the row already shows.

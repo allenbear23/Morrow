@@ -222,6 +222,10 @@ label.key.is-main:has(> input:focus-visible) { outline: 3px solid #ffffff; outli
 .facts dt { flex: none; color: var(--ink-soft); }
 .facts dd { margin: 0; min-width: 0; font-weight: 700; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 
+.duty-home { margin-top: 4px; }
+.duty-home .list-main { flex: none; font-weight: 600; }
+.duty-people { flex: 1; min-width: 0; text-align: right; font-weight: 700; line-height: 1.4; overflow-wrap: anywhere; }
+
 .song-ask { display: grid; gap: 14px; }
 .song-ask .add-line { gap: 8px; }
 .song-ask .input { min-height: 56px; padding: 0 18px; font-size: 17px; }
