@@ -32,6 +32,12 @@ const UNCACHEABLE_REMOTE_KEYS = new Set([
   'secondary_bot_storage',
   'secondary_bot_instance_lease',
 ]);
+// Keys whose failed remote writes must surface as errors instead of being kept
+// as pending local values. A pending lease value could mask the authoritative
+// remote owner and let two bridge instances believe they hold the lease.
+const STRICT_REMOTE_WRITE_KEYS = new Set([
+  'secondary_bot_instance_lease',
+]);
 
 let sqliteDb = null;
 let sqliteUnavailable = false;
@@ -412,6 +418,15 @@ async function setSetting(key, value) {
         });
       }
     } catch (err) {
+      if (STRICT_REMOTE_WRITE_KEYS.has(normalizedKey)) {
+        // Surface the failure and leave no pending local value: callers must
+        // re-read the authoritative remote lease before claiming ownership.
+        warnRemoteFailure(
+          'write',
+          `[SecondaryBot][config] 遠端設定寫入失敗（嚴格模式，不保留 pending）: ${remoteErrorMessage(err)}`
+        );
+        throw err;
+      }
       if (seq !== settingWriteSeq.get(normalizedKey)) {
         // Keep the newer pending/local value and just log the older failure.
         warnRemoteFailure(

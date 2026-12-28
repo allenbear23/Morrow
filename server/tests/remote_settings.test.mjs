@@ -882,6 +882,46 @@ describe('server/config.js remote settings bridge', () => {
     );
   });
 
+  it('strictly rejects a failed instance-lease write without leaving a pending local value', async () => {
+    const paths = remoteEnv('remote-lease-strict-write');
+    const remoteLease = JSON.stringify({
+      owner: 'remote-owner',
+      expiresAt: Date.now() + 60_000,
+    });
+    remoteStore.set('secondary_bot_instance_lease', remoteLease);
+    const config = loadConfig();
+
+    remoteRules.set('PUT:secondary_bot_instance_lease', { status: 500 });
+    const capture = captureWarnings();
+    try {
+      await assert.rejects(
+        config.setSetting(
+          'secondary_bot_instance_lease',
+          JSON.stringify({ owner: 'local-owner', expiresAt: Date.now() + 60_000 })
+        ),
+        /HTTP 500/
+      );
+      assert.equal(
+        config.hasPendingSettingWrite('secondary_bot_instance_lease'),
+        false,
+        'a strict lease write must not leave a pending local value'
+      );
+      remoteRules.delete('PUT:secondary_bot_instance_lease');
+      assert.equal(
+        await config.getSetting('secondary_bot_instance_lease'),
+        remoteLease,
+        'a later read must return the authoritative remote lease, not a local fallback'
+      );
+    } finally {
+      capture.restore();
+    }
+    assert.ok(
+      capture.warnings.some((line) => line.includes('嚴格模式')),
+      'expected a strict-write warning'
+    );
+    assert.equal(capture.warnings.some((line) => line.includes(REMOTE_TOKEN)), false);
+  });
+
   it('warns and stays local-only when only one remote env variable is set', async () => {
     setEnv({
       BRIDGE_REMOTE_SETTINGS_URL: remoteBaseUrl,

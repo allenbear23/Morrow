@@ -152,6 +152,20 @@ describe('server/instanceLease.js cross-instance lease', () => {
     });
   });
 
+  it('stops renewal instead of silently re-acquiring after local expiry', async () => {
+    const now = Date.now();
+    assert.equal(await lease.acquireInstanceLease({ now, verifyDelayMs: 0 }), true);
+    const storedLease = await config.getSetting(lease.LEASE_KEY);
+
+    assert.equal(await lease.renewInstanceLease({ now: now + lease.LEASE_TTL_MS + 1 }), false);
+    assert.equal(
+      await config.getSetting(lease.LEASE_KEY),
+      storedLease,
+      'an expired renewal must not write a new lease without acquisition verification'
+    );
+    assert.equal(lease.isInstanceLeaseOwner(now + lease.LEASE_TTL_MS + 1), false);
+  });
+
   it('detects takeover on renew, calls the lost handler once, and release leaves the new owner intact', async () => {
     const now = Date.now();
     assert.equal(await lease.acquireInstanceLease({ now, verifyDelayMs: 0 }), true);

@@ -177,6 +177,12 @@ function setInstanceLeaseLostHandler(handler) {
 async function performRenew(options = {}) {
   const currentNow = normalizeNow(options.now);
   if (!leaseState.acquired || leaseState.lost) return false;
+  if (currentNow >= leaseState.expiresAt) {
+    // The lease has already expired locally. Do not silently re-acquire from the
+    // renewal timer: only a fresh acquire (write + verify) may claim ownership.
+    stopInstanceLeaseRenewal();
+    return false;
+  }
   const owner = getInstanceId();
   const config = getConfig();
 
