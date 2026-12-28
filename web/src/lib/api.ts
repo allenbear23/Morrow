@@ -84,11 +84,13 @@ type Options = {
   auth?: boolean;
   signal?: AbortSignal;
   headers?: Record<string, string>;
+  /** The session probe handles its own 401; it must not broadcast a global sign-out. */
+  silentUnauthorized?: boolean;
 };
 
 export async function api<T = unknown>(
   path: string,
-  { method = 'GET', body, auth = true, signal, headers: extraHeaders }: Options = {}
+  { method = 'GET', body, auth = true, signal, headers: extraHeaders, silentUnauthorized = false }: Options = {}
 ): Promise<T> {
   const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
   const headers: Record<string, string> = { ...(extraHeaders ?? {}) };
@@ -117,7 +119,7 @@ export async function api<T = unknown>(
   }
 
   // A rejected cookie session means private class data must be dropped everywhere.
-  if (res.status === 401 && auth && typeof window !== 'undefined') {
+  if (res.status === 401 && auth && !silentUnauthorized && typeof window !== 'undefined') {
     window.dispatchEvent(new Event('morrow:unauthorized'));
   }
 

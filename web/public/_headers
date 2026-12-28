@@ -1,7 +1,9 @@
 # Cloudflare Workers Static Assets response headers (copied to web/out/_headers by the export).
 # Rules use disjoint paths so no asset ever matches two Cache-Control values.
 # HTML (/, /mo/, /admin/, ...) and .txt payloads keep the default
-# "public, max-age=0, must-revalidate" so new releases appear promptly.
+# "public, max-age=0, must-revalidate" so HTTP caches revalidate. On repeat
+# visits the service worker serves public pages from its own cache immediately
+# and refreshes in the background (auth shells and reloads stay network first).
 
 # Security headers for every static asset. Per-page Content-Security-Policy rules
 # are generated at the end of this file by scripts/generate-static-csp-hashes.mjs.

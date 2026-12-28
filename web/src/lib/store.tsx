@@ -6,6 +6,8 @@ import { usePathname } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, hasSessionHint, KEYS, readLocal, writeLocal, preload } from './api';
 import {
+  cachedAdmin,
+  cachedUser,
   clearSession,
   exchangeLiffSession,
   finishBrowserLogin,
@@ -106,6 +108,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [user, setUserState] = useState<User | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [sessionReady, setSessionReady] = useState(false);
+  /** False until the real session check settles, even when a cached session renders early. */
+  const [authChecked, setAuthChecked] = useState(false);
   const [items, setItems] = useState<ItemStore>({});
   const [itemsState, setItemsState] = useState<LoadState>('loading');
   const [itemsError, setItemsError] = useState('');
@@ -114,6 +118,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [online, setOnline] = useState(true);
   const userRef = useRef<User | null>(null);
   const hadData = useRef(false);
+  /** True once known/items came from the server rather than the local cache. */
+  const dataVerified = useRef(false);
+  /** Bumped whenever known.current is replaced by a server-backed value, so older GET replies are dropped. */
+  const knownEpoch = useRef(0);
+  /** Bumped by every explicit auth change in setUser (login, logout, admin, seat), so a late session check cannot clobber it. */
+  const sessionOp = useRef(0);
+  const isAdminRef = useRef(false);
   const autoLoginPrompted = useRef(false);
   const wasOnline = useRef(true);
   const authEpoch = useRef(0);
@@ -127,24 +138,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const clearPrivateData = useCallback(() => {
     authEpoch.current += 1;
+    knownEpoch.current += 1;
     known.current = {};
     setItems({});
     setItemsState('ready');
     setItemsError('');
     hadData.current = false;
+    dataVerified.current = false;
     writeLocal(KEYS.items, null);
   }, []);
 
   const setUser = useCallback((u: User | null, admin?: boolean) => {
-    const prevId = userRef.current?.userId ?? null;
+    sessionOp.current += 1;
+    const prev = userRef.current;
+    const prevId = prev?.userId ?? null;
     const nextId = u?.userId ?? null;
+    const nextAdmin = admin ?? Boolean(u?.isAdmin);
     userRef.current = u;
-    if (prevId !== nextId) {
-      authEpoch.current += 1;
+    if (prevId !== nextId) authEpoch.current += 1;
+    // Re-confirming the same identity (e.g. the background session check) must not churn
+    // the user object reference, or effects keyed on app.user fetch everything twice.
+    const unchanged = prev !== null && u !== null && prevId === nextId && isAdminRef.current === nextAdmin && JSON.stringify(prev) === JSON.stringify(u);
+    isAdminRef.current = nextAdmin;
+    if (!unchanged) {
+      setUserState(u);
+      setIsAdmin(nextAdmin);
     }
-    setUserState(u);
-    setIsAdmin(admin ?? Boolean(u?.isAdmin));
-    if (!u) clearPrivateData();
+    // A cached session for another identity must not linger once the server answers.
+    if (!u || (prevId !== null && prevId !== nextId)) clearPrivateData();
   }, [clearPrivateData]);
 
   const reloadItems = useCallback(async () => {
@@ -153,16 +174,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return;
     }
     const epoch = authEpoch.current;
+    const version = knownEpoch.current;
     try {
       const reply = await api<GetTodosResponse>('/api/todos');
-      if (epoch !== authEpoch.current) return;
+      if (epoch !== authEpoch.current || version !== knownEpoch.current) return;
       const store = sanitizeStore(reply.data);
       // A change still being saved is not in this reply yet; the save updates known when it finishes.
       if (saving.current > 0) return;
+      knownEpoch.current += 1;
       known.current = store;
       setItems(store);
       writeLocal(KEYS.items, JSON.stringify(store));
       hadData.current = true;
+      dataVerified.current = true;
       setItemsState('ready');
       setItemsError('');
     } catch (e) {
@@ -191,16 +215,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
         try {
           if (!isCurrent()) return { ok: false, error: '登入狀態已變更。' };
           let base = known.current;
-          if (!hadData.current) {
+          if (!dataVerified.current) {
             base = sanitizeStore((await api<GetTodosResponse>('/api/todos')).data);
             if (!isCurrent()) return { ok: false, error: '登入狀態已變更。' };
+            knownEpoch.current += 1;
             known.current = base;
             hadData.current = true;
+            dataVerified.current = true;
           }
           const next = change(structuredClone(base));
           await api('/api/todos', { method: 'POST', body: { todos: next } });
           if (!isCurrent()) return { ok: false, error: '登入狀態已變更。' };
+          knownEpoch.current += 1;
           known.current = next;
+          dataVerified.current = true;
           writeLocal(KEYS.items, JSON.stringify(next));
           setItemsState('ready');
           setItemsError('');
@@ -217,14 +245,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
             setItems(known.current);
             if (conflict) {
               // Refresh from server on version conflict without clobbering the error returned to the caller.
+              const version = knownEpoch.current;
               void api<GetTodosResponse>('/api/todos')
                 .then((reply) => {
-                  if (epoch !== authEpoch.current || saving.current > 0) return;
+                  if (epoch !== authEpoch.current || saving.current > 0 || version !== knownEpoch.current) return;
                   const store = sanitizeStore(reply.data);
+                  knownEpoch.current += 1;
                   known.current = store;
                   setItems(store);
                   writeLocal(KEYS.items, JSON.stringify(store));
                   hadData.current = true;
+                  dataVerified.current = true;
                 })
                 .catch(() => null);
             } else if (!failed) {
@@ -255,13 +286,38 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if ('serviceWorker' in navigator) void navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+    if (!('serviceWorker' in navigator)) return;
+    let idleId: number | null = null;
+    let timerId: number | null = null;
+    let cancelled = false;
+    const register = () => {
+      if (!cancelled) void navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+    };
+    const schedule = () => {
+      if (cancelled) return;
+      if (typeof window.requestIdleCallback === 'function') {
+        idleId = window.requestIdleCallback(register, { timeout: 3000 });
+      } else {
+        timerId = window.setTimeout(register, 0);
+      }
+    };
+    if (document.readyState === 'complete') schedule();
+    else window.addEventListener('load', schedule, { once: true });
+    return () => {
+      cancelled = true;
+      window.removeEventListener('load', schedule);
+      if (idleId !== null) window.cancelIdleCallback(idleId);
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
   }, []);
 
   useEffect(() => {
     const onUnauthorized = () => {
       clearSession();
+      // Do not bump sessionOp here: the session probe itself returns 401 for signed-out
+      // visitors, and a LINE login that finishes right after must still be applied.
       userRef.current = null;
+      isAdminRef.current = false;
       setUserState(null);
       setIsAdmin(false);
       clearPrivateData();
@@ -272,13 +328,32 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
-    if (needsTodosForPath(window.location.pathname)) {
+    const currentPath = window.location.pathname;
+    const wantsTodos = needsTodosForPath(currentPath);
+    // Render the last known session and timetable at once; the network check below stays the authority.
+    const cached = cachedUser();
+    if (cached) {
+      setUser(cached, cachedAdmin());
+      setSessionReady(true);
+      if (wantsTodos) {
+        const cachedItems = parseStore(readLocal(KEYS.items));
+        if (Object.keys(cachedItems).length > 0) {
+          known.current = cachedItems;
+          setItems(cachedItems);
+          hadData.current = true;
+          dataVerified.current = false;
+          setItemsState('ready');
+        }
+      }
+    }
+    if (wantsTodos) {
       preload('/api/todos');
     }
     void (async () => {
       try {
         const params = new URLSearchParams(window.location.search);
         const { returningFromLine, backInBrowser } = loginReturnKind(window.location.search, isInLine());
+        const opAtStart = sessionOp.current;
         let session = await refreshSession();
         let loginReason = '';
         if (!session && (returningFromLine || backInBrowser || isInLine())) {
@@ -289,7 +364,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
         }
         if (cancelled) return;
-        if (session) {
+        // An explicit login, logout or seat change happened while this check was in flight;
+        // its result is newer than this snapshot, so keep it instead of overwriting it.
+        if (sessionOp.current !== opAtStart) {
+          // Still drop LINE's return parameters below.
+        } else if (session) {
           // The sign-in finished; any pending-login marker has served its purpose.
           writeLocal(KEYS.loginStarted, null);
           setUser(session.user, session.isAdmin);
@@ -321,7 +400,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
           window.history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : ''));
         }
       } finally {
-        if (!cancelled) setSessionReady(true);
+        if (!cancelled) {
+          setSessionReady(true);
+          setAuthChecked(true);
+        }
       }
     })();
 
@@ -342,8 +424,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [reloadItems, setUser, hasActiveSession]);
 
   useEffect(() => {
-    signedOut.current = sessionReady && !user;
-  }, [sessionReady, user]);
+    signedOut.current = authChecked && !user;
+  }, [authChecked, user]);
 
   // LINE comes back in a new tab. The tab that was left behind signs in by itself.
   useEffect(() => {
@@ -371,7 +453,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const userId = user?.userId ?? null;
 
-  // Private class timetable data is loaded only on routes that use it after session confirmation.
+  // Private class timetable data is refreshed on routes that use it once a session is known.
   useEffect(() => {
     if (!sessionReady) return;
     if (!userId) {
@@ -405,7 +487,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Ask visitors to sign in once the session check settles and no one is signed in.
   // Skip routes that handle their own sign-in, guest QR access, or public reading content.
   useEffect(() => {
-    if (!sessionReady || autoLoginPrompted.current) return;
+    if (!authChecked || autoLoginPrompted.current) return;
     if (user) {
       autoLoginPrompted.current = true;
       return;
@@ -427,7 +509,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         reason: '登入就能看課表和大家加的事項。',
       }
     );
-  }, [sessionReady, user]);
+  }, [authChecked, user]);
 
   const effectiveOnline = online && (!needsTodos || itemsState !== 'offline');
 

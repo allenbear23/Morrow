@@ -159,6 +159,9 @@ export async function refreshSession(): Promise<{ user: User; isAdmin: boolean }
   try {
     const reply = await api<AuthSessionResponse & { data?: User; isAdmin?: boolean }>('/api/auth/session', {
       method: 'GET',
+      // A 401 here is just "not signed in yet"; the store applies the returned null
+      // only if no explicit login happened while this probe was in flight.
+      silentUnauthorized: true,
     });
     const user = reply.user ?? reply.data;
     if (!user) return null;

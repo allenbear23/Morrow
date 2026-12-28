@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 import { ContributionCelebration } from '../components/ContributionCelebration';
-import { Sheets, UndoBar } from '../components/Overlays';
+import { DeferredOverlays } from '../components/DeferredOverlays';
 import { AppFrame } from '../components/AppFrame';
 import { AppProvider } from '../lib/store';
 import '../styles/foundation.css';
@@ -51,9 +51,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <div className="ambient-backdrop" aria-hidden="true" />
         <AppProvider>
           <AppFrame>{children}</AppFrame>
-          <UndoBar />
           <ContributionCelebration />
-          <Sheets />
+          <DeferredOverlays />
         </AppProvider>
       </body>
     </html>
