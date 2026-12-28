@@ -246,6 +246,24 @@ describe('server/instanceLease.js cross-instance lease', () => {
     }
   });
 
+  it('release does not write across an already-expired own lease boundary', async () => {
+    const now = Date.now();
+    assert.equal(await lease.acquireInstanceLease({ now, verifyDelayMs: 0 }), true);
+    // Simulate the lease reaching its TTL before shutdown release runs.
+    const expiredSelfLease = JSON.stringify({
+      owner: lease.getInstanceId(),
+      expiresAt: now - 1,
+    });
+    await config.setSetting(lease.LEASE_KEY, expiredSelfLease);
+
+    assert.equal(await lease.releaseInstanceLease(), true);
+    assert.equal(
+      await config.getSetting(lease.LEASE_KEY),
+      expiredSelfLease,
+      'an expired lease is already free; release must not race a new owner at the TTL boundary'
+    );
+  });
+
   it('releases ownership by clearing the key and can acquire again immediately', async () => {
     const now = Date.now();
     let lostCalls = 0;

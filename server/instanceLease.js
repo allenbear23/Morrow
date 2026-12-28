@@ -341,6 +341,10 @@ async function releaseInstanceLease() {
         const observed = parseLease(await config.getSetting(LEASE_KEY));
         if (observed && observed.owner !== owner) {
           maybeOwner = false;
+        } else if (observed && observed.owner === owner && observed.expiresAt <= Date.now()) {
+          // Already expired: a replacement may freely acquire it. Writing across
+          // this TTL boundary could wipe a lease it has just taken over.
+          maybeOwner = false;
         } else {
           await config.setSetting(LEASE_KEY, '');
         }
