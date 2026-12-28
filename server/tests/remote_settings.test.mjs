@@ -922,6 +922,38 @@ describe('server/config.js remote settings bridge', () => {
     assert.equal(capture.warnings.some((line) => line.includes(REMOTE_TOKEN)), false);
   });
 
+  it('forwards the lease release owner hint and surfaces lease conflicts', async () => {
+    remoteEnv('remote-lease-owner');
+    const config = loadConfig();
+    const leaseValue = JSON.stringify({ owner: 'owner-alpha', expiresAt: Date.now() + 60_000 });
+
+    remoteRules.set('PUT:secondary_bot_instance_lease', {
+      status: 200,
+      body: { success: true, data: { key: 'secondary_bot_instance_lease' } },
+    });
+    await config.setSetting('secondary_bot_instance_lease', leaseValue, { owner: 'owner-alpha' });
+    const leasePut = requests.find((request) => request.method === 'PUT');
+    assert.deepEqual(leasePut.body, { value: leaseValue, owner: 'owner-alpha' });
+
+    remoteRules.set('PUT:secondary_bot_instance_lease', {
+      status: 409,
+      body: { success: false, code: 'LEASE_CONFLICT', error: '租約目前由其他橋接實例持有' },
+    });
+    const capture = captureWarnings();
+    try {
+      await assert.rejects(
+        config.setSetting('secondary_bot_instance_lease', '', { owner: 'owner-alpha' }),
+        (err) => {
+          assert.equal(err.status, 409);
+          assert.equal(err.code, 'LEASE_CONFLICT');
+          return true;
+        }
+      );
+    } finally {
+      capture.restore();
+    }
+  });
+
   it('warns and stays local-only when only one remote env variable is set', async () => {
     setEnv({
       BRIDGE_REMOTE_SETTINGS_URL: remoteBaseUrl,

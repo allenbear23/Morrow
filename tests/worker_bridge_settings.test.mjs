@@ -463,7 +463,7 @@ describe('internal bridge settings API', () => {
     // Releasing the lease stores an empty string and reads back as ''.
     const release = await request(app, env, 'PUT', 'secondary_bot_instance_lease', {
       token: BRIDGE_TOKEN,
-      body: { value: '' },
+      body: { value: '', owner: 'instance-abc' },
     });
     assert.equal(release.status, 200);
     assert.equal(db.tables.bridge_settings.get('secondary_bot_instance_lease'), '');
@@ -499,6 +499,80 @@ describe('internal bridge settings API', () => {
     assert.equal(tooLong.status, 400);
     assert.equal((await tooLong.json()).code, 'VALIDATION_ERROR');
     assert.equal(db.tables.bridge_settings.get('secondary_bot_instance_lease'), '');
+  });
+
+  it('applies lease acquire, renew and release atomically', async () => {
+    const KEY = 'secondary_bot_instance_lease';
+    const now = Date.now();
+    const putLease = (body) =>
+      request(app, env, 'PUT', KEY, { token: BRIDGE_TOKEN, body });
+
+    // First writer owns the key.
+    const first = JSON.stringify({ owner: 'owner-a', expiresAt: now + 60_000 });
+    const putA = await putLease({ value: first });
+    assert.equal(putA.status, 200);
+    assert.equal(db.tables.bridge_settings.get(KEY), first);
+
+    // A different owner cannot overwrite an unexpired lease.
+    const second = JSON.stringify({ owner: 'owner-b', expiresAt: now + 60_000 });
+    const putB = await putLease({ value: second });
+    assert.equal(putB.status, 409);
+    assert.equal((await putB.json()).code, 'LEASE_CONFLICT');
+    assert.equal(db.tables.bridge_settings.get(KEY), first);
+
+    // The same owner may renew with a later expiry.
+    const renewed = JSON.stringify({ owner: 'owner-a', expiresAt: now + 120_000 });
+    const renew = await putLease({ value: renewed });
+    assert.equal(renew.status, 200);
+    assert.equal(db.tables.bridge_settings.get(KEY), renewed);
+
+    // A stale release cannot clear the current owner's lease.
+    const staleRelease = await putLease({ value: '', owner: 'owner-b' });
+    assert.equal(staleRelease.status, 409);
+    assert.equal((await staleRelease.json()).code, 'LEASE_CONFLICT');
+    assert.equal(db.tables.bridge_settings.get(KEY), renewed);
+
+    // The owner's release clears it.
+    const release = await putLease({ value: '', owner: 'owner-a' });
+    assert.equal(release.status, 200);
+    assert.equal(db.tables.bridge_settings.get(KEY), '');
+
+    // An expired lease can be taken over atomically.
+    db.tables.bridge_settings.set(
+      KEY,
+      JSON.stringify({ owner: 'owner-old', expiresAt: now - 1 })
+    );
+    const takeover = JSON.stringify({ owner: 'owner-c', expiresAt: now + 60_000 });
+    assert.equal((await putLease({ value: takeover })).status, 200);
+    assert.equal(db.tables.bridge_settings.get(KEY), takeover);
+
+    // Malformed values are treated as free.
+    db.tables.bridge_settings.set(KEY, 'not-json');
+    const afterMalformed = JSON.stringify({ owner: 'owner-d', expiresAt: now + 60_000 });
+    assert.equal((await putLease({ value: afterMalformed })).status, 200);
+    assert.equal(db.tables.bridge_settings.get(KEY), afterMalformed);
+  });
+
+  it('rejects malformed, overlong and unowned lease bodies before writing', async () => {
+    const KEY = 'secondary_bot_instance_lease';
+    const now = Date.now();
+    const before = db.tables.bridge_settings.get(KEY);
+    const rejects = [
+      { value: 'not-json' },
+      { value: JSON.stringify({ owner: '', expiresAt: now + 60_000 }) },
+      { value: JSON.stringify({ owner: 'x'.repeat(201), expiresAt: now + 60_000 }) },
+      { value: JSON.stringify({ owner: 'owner-x', expiresAt: 'soon' }) },
+      { value: JSON.stringify({ owner: 'owner-x', expiresAt: now + 20 * 60_000 }) },
+      { value: '' },
+      { value: '', owner: '' },
+      { value: '', owner: 'x'.repeat(201) },
+    ];
+    for (const body of rejects) {
+      const res = await request(app, env, 'PUT', KEY, { token: BRIDGE_TOKEN, body });
+      assert.equal(res.status, 400, `body ${JSON.stringify(body)} should be rejected`);
+      assert.equal((await res.json()).code, 'VALIDATION_ERROR');
+    }
+    assert.equal(db.tables.bridge_settings.get(KEY), before);
   });
 
   it('respects ENV_SETTING_MAP overrides when reading mirror settings', async () => {

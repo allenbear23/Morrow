@@ -11,12 +11,14 @@
  *
  * The value is not a secret. Empty string or malformed JSON means "free".
  *
- * - acquire: single-flight; write then re-read after a short delay to confirm.
- * - renewal: unref()ed timer every LEASE_RENEW_MS; detects takeover and calls
- *   the lost handler once. Settings failures keep local state until expiresAt.
- * - release: re-reads the shared key and clears it only when we are still the
- *   owner (never wipes a lease that a replacement instance acquired), so a
- *   replacement instance can take over immediately.
+ * - acquire: single-flight; atomic conditional write (Worker only overwrites a
+ *   free/expired/same-owner lease) then a verification read.
+ * - renewal: unref()ed timer every LEASE_RENEW_MS; detects takeover/conflicts
+ *   and calls the lost handler once. Settings failures keep local state until
+ *   expiresAt; local expiry also notifies the lost handler.
+ * - release: fences new acquire/renew, waits for in-flight ones, then clears
+ *   the shared key with a same-owner conditional write (never wipes a lease a
+ *   replacement instance acquired), so a replacement can take over immediately.
  *
  * Never require this module from ./config (no circular dependency).
  */
@@ -42,6 +44,9 @@ let maybeOwner = false;
 let acquireInFlight = null;
 let renewInFlight = null;
 let renewTimer = null;
+// Set as soon as release starts: no new acquire/renew may write after this,
+// and release waits for operations that already started before clearing.
+let releasing = false;
 let lastFailureLogAt = 0;
 
 function getConfig() {
@@ -125,6 +130,11 @@ function assertLeaseWritePersisted(config) {
   }
 }
 
+/** A 409 from the Worker's conditional lease write means another owner won. */
+function isLeaseConflict(err) {
+  return Boolean(err && (err.status === 409 || err.code === 'LEASE_CONFLICT'));
+}
+
 function stopInstanceLeaseRenewal() {
   if (renewTimer) {
     clearInterval(renewTimer);
@@ -176,11 +186,12 @@ function setInstanceLeaseLostHandler(handler) {
 
 async function performRenew(options = {}) {
   const currentNow = normalizeNow(options.now);
-  if (!leaseState.acquired || leaseState.lost) return false;
+  if (releasing || !leaseState.acquired || leaseState.lost) return false;
   if (currentNow >= leaseState.expiresAt) {
     // The lease has already expired locally. Do not silently re-acquire from the
     // renewal timer: only a fresh acquire (write + verify) may claim ownership.
-    stopInstanceLeaseRenewal();
+    // Notify the lost handler so local session work/keepalive stops promptly.
+    markLost(leaseState);
     return false;
   }
   const owner = getInstanceId();
@@ -193,6 +204,7 @@ async function performRenew(options = {}) {
     logFailure('讀取租約失敗，暫維持本地狀態直到到期', err);
     return false;
   }
+  if (releasing) return false;
 
   if (observed && observed.owner !== owner && currentNow < observed.expiresAt) {
     markLost(observed);
@@ -204,11 +216,24 @@ async function performRenew(options = {}) {
     await config.setSetting(LEASE_KEY, serializeLease(owner, expiresAt));
     assertLeaseWritePersisted(config);
   } catch (err) {
+    if (isLeaseConflict(err)) {
+      // Our lease expired between the read and the conditional write and another
+      // instance took over; the Worker refused the overwrite. Treat as lost.
+      let current = null;
+      try {
+        current = parseLease(await config.getSetting(LEASE_KEY));
+      } catch {
+        /* keep the synthetic expiry below */
+      }
+      markLost(current && current.owner !== owner ? current : { owner, expiresAt: 0 });
+      return false;
+    }
     logFailure('更新租約失敗，暫維持本地狀態直到到期', err);
     return false;
   }
-  if (leaseState.lost || !leaseState.acquired) {
-    // Ownership was released/lost while the write was in flight.
+  if (releasing || leaseState.lost || !leaseState.acquired) {
+    // Ownership was released/lost while the write was in flight. The release
+    // path waits for this renewal and then performs a conditional clear.
     return false;
   }
   leaseState = { owner, expiresAt, acquired: true, lost: false };
@@ -232,6 +257,7 @@ async function performAcquire(options = {}) {
     : LEASE_VERIFY_DELAY_MS;
   const owner = getInstanceId();
 
+  if (releasing) return false;
   if (isInstanceLeaseOwner(currentNow)) {
     startInstanceLeaseRenewal();
     return true;
@@ -248,6 +274,7 @@ async function performAcquire(options = {}) {
     logFailure('讀取租約失敗，無法取得租約', err);
     throw err;
   }
+  if (releasing) return false;
   if (existing && existing.owner !== owner && currentNow < existing.expiresAt) {
     // Unexpired lease held by another instance: do not touch it.
     maybeOwner = false;
@@ -260,9 +287,16 @@ async function performAcquire(options = {}) {
     await config.setSetting(LEASE_KEY, serializeLease(owner, expiresAt));
     assertLeaseWritePersisted(config);
   } catch (err) {
+    if (isLeaseConflict(err)) {
+      // Another instance won the atomic write between our read and write.
+      maybeOwner = false;
+      return false;
+    }
     logFailure('寫入租約失敗，無法取得租約', err);
     throw err;
   }
+
+  if (releasing) return false;
 
   if (verifyDelayMs > 0) {
     await new Promise((resolve) => setTimeout(resolve, verifyDelayMs));
@@ -276,6 +310,7 @@ async function performAcquire(options = {}) {
     logFailure('驗證租約失敗', err);
     return false;
   }
+  if (releasing) return false;
 
   if (confirmed && confirmed.owner === owner && currentNow < confirmed.expiresAt) {
     leaseState = {
@@ -305,72 +340,89 @@ function acquireInstanceLease(options = {}) {
 }
 
 async function releaseInstanceLease() {
+  releasing = true;
   stopInstanceLeaseRenewal();
-  const owner = getInstanceId();
   let ok = true;
-  // Clear the shared key only when we are (or may be) the owner AND a fresh
-  // read confirms the key still belongs to us. An unverified/raced acquire can
-  // leave maybeOwner=true after another instance won; blindly writing '' here
-  // would wipe the new owner's lease and let two instances run concurrently.
-  const shouldTryClear = !leaseState.lost && (leaseState.acquired || maybeOwner);
-  if (shouldTryClear) {
-    let canReadRemote = true;
-    try {
-      const config = getConfig();
-      // A pending local write means getSetting() would return our own unconfirmed
-      // value, not the authoritative remote lease. Try to flush it; if it still
-      // cannot be persisted, skip clearing rather than risk wiping a lease that
-      // another instance acquired remotely.
-      if (
-        typeof config.hasPendingSettingWrite === 'function' &&
-        config.hasPendingSettingWrite(LEASE_KEY)
-      ) {
-        let flushed = false;
-        if (typeof config.flushPendingSetting === 'function') {
-          try {
-            flushed = await config.flushPendingSetting(LEASE_KEY);
-          } catch {
-            flushed = false;
+  try {
+    // Drain any renew/acquire that already started. Otherwise a renewal's PUT
+    // could land after our clear and resurrect the old owner's lease for 60s.
+    const pending = [];
+    if (renewInFlight) pending.push(renewInFlight);
+    if (acquireInFlight) pending.push(acquireInFlight);
+    if (pending.length > 0) await Promise.allSettled(pending);
+
+    const owner = getInstanceId();
+    // Clear the shared key only when we are (or may be) the owner AND a fresh
+    // read confirms the key still belongs to us. The clear below is also a
+    // conditional (same-owner / expired) write in remote mode, so a replacement
+    // that wins between this read and the write is never wiped.
+    const shouldTryClear = !leaseState.lost && (leaseState.acquired || maybeOwner);
+    if (shouldTryClear) {
+      let canReadRemote = true;
+      try {
+        const config = getConfig();
+        // A pending local write means getSetting() would return our own unconfirmed
+        // value, not the authoritative remote lease. Try to flush it; if it still
+        // cannot be persisted, skip clearing rather than risk wiping a lease that
+        // another instance acquired remotely.
+        if (
+          typeof config.hasPendingSettingWrite === 'function' &&
+          config.hasPendingSettingWrite(LEASE_KEY)
+        ) {
+          let flushed = false;
+          if (typeof config.flushPendingSetting === 'function') {
+            try {
+              flushed = await config.flushPendingSetting(LEASE_KEY);
+            } catch {
+              flushed = false;
+            }
+          }
+          const stillPending =
+            typeof config.hasPendingSettingWrite === 'function' &&
+            config.hasPendingSettingWrite(LEASE_KEY);
+          if (!flushed || stillPending) {
+            ok = false;
+            canReadRemote = false;
+            logFailure('租約尚未持久化，跳過釋放以免覆蓋其他 instance 的租約');
           }
         }
-        const stillPending =
-          typeof config.hasPendingSettingWrite === 'function' &&
-          config.hasPendingSettingWrite(LEASE_KEY);
-        if (!flushed || stillPending) {
-          ok = false;
-          canReadRemote = false;
-          logFailure('租約尚未持久化，跳過釋放以免覆蓋其他 instance 的租約');
-        }
-      }
 
-      if (canReadRemote) {
-        const observed = parseLease(await config.getSetting(LEASE_KEY));
-        if (observed && observed.owner !== owner) {
-          maybeOwner = false;
-        } else if (observed && observed.owner === owner && observed.expiresAt <= Date.now()) {
-          // Already expired: a replacement may freely acquire it. Writing across
-          // this TTL boundary could wipe a lease it has just taken over.
+        if (canReadRemote) {
+          const observed = parseLease(await config.getSetting(LEASE_KEY));
+          if (observed && observed.owner !== owner) {
+            maybeOwner = false;
+          } else if (observed && observed.owner === owner && observed.expiresAt <= Date.now()) {
+            // Already expired: a replacement may freely acquire it. Writing across
+            // this TTL boundary could wipe a lease it has just taken over.
+            maybeOwner = false;
+          } else {
+            await config.setSetting(LEASE_KEY, '', { owner });
+            if (
+              typeof config.hasPendingSettingWrite === 'function' &&
+              config.hasPendingSettingWrite(LEASE_KEY)
+            ) {
+              ok = false;
+              logFailure('租約清除未能持久化，將由 TTL 到期後由新 instance 接手');
+            }
+          }
+        }
+      } catch (err) {
+        if (isLeaseConflict(err)) {
+          // Another instance took over before our conditional clear: leave it.
           maybeOwner = false;
         } else {
-          await config.setSetting(LEASE_KEY, '');
-          if (
-            typeof config.hasPendingSettingWrite === 'function' &&
-            config.hasPendingSettingWrite(LEASE_KEY)
-          ) {
-            ok = false;
-            logFailure('租約清除未能持久化，將由 TTL 到期後由新 instance 接手');
-          }
+          ok = false;
+          logFailure('釋放租約失敗', err);
         }
       }
-    } catch (err) {
-      ok = false;
-      logFailure('釋放租約失敗', err);
     }
+    leaseState = { owner: null, expiresAt: 0, acquired: false, lost: false };
+    maybeOwner = false;
+    lostNotified = false;
+    return ok;
+  } finally {
+    releasing = false;
   }
-  leaseState = { owner: null, expiresAt: 0, acquired: false, lost: false };
-  maybeOwner = false;
-  lostNotified = false;
-  return ok;
 }
 
 function getInstanceLeaseState() {

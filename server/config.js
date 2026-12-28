@@ -308,13 +308,32 @@ async function getRemoteSetting(key) {
   return value === undefined ? null : value;
 }
 
-async function putRemoteSetting(key, value) {
+async function putRemoteSetting(key, value, options = {}) {
+  const body = { value: value == null ? '' : String(value) };
+  if (options && typeof options.owner === 'string' && options.owner) {
+    // Lease release only: lets the Worker refuse to clear another owner's lease.
+    body.owner = options.owner;
+  }
   const res = await fetchRemoteSettings(key, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ value: value == null ? '' : String(value) }),
+    body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) {
+    let code = '';
+    try {
+      const payload = await res.json();
+      if (payload && typeof payload.code === 'string') code = payload.code;
+    } catch {
+      /* non-JSON error body */
+    }
+    const err = new Error(`HTTP ${res.status}`);
+    // Lease conflicts (409 LEASE_CONFLICT) are expected coordination outcomes,
+    // not transport failures; instanceLease uses these fields to back off.
+    err.status = res.status;
+    if (code) err.code = code;
+    throw err;
+  }
 
   // The Worker now answers `{ success: true, data: { key } }` (no value echo),
   // so only the success flag matters; a 200 with an invalid/negative body is a
@@ -393,7 +412,7 @@ async function getSetting(key) {
   return getLocalSetting(key);
 }
 
-async function setSetting(key, value) {
+async function setSetting(key, value, options = {}) {
   const normalizedKey = String(key);
   const normalizedValue = value == null ? '' : String(value);
   remoteReadCache.delete(normalizedKey);
@@ -405,7 +424,7 @@ async function setSetting(key, value) {
   const seq = nextSettingWriteSeq(normalizedKey);
   return enqueueSettingWrite(normalizedKey, async () => {
     try {
-      await putRemoteSetting(key, value);
+      await putRemoteSetting(key, value, options);
       // Only the newest write may clear pending/update local: if a newer write for
       // the same key was queued while this PUT was waiting, it runs after this one
       // and owns the fresher value.

@@ -816,44 +816,54 @@ async function shutdownBridgeServer(server, bot, options = {}) {
     }
   }
 
-  const closePromise = server
-    ? new Promise((resolve) => {
-        try {
-          if (typeof server.closeIdleConnections === 'function') {
-            server.closeIdleConnections();
-          }
-          server.close(() => resolve());
-        } catch {
-          resolve();
+  const drainAll = (async () => {
+    if (server) {
+      try {
+        if (typeof server.closeIdleConnections === 'function') {
+          server.closeIdleConnections();
         }
-      })
-    : Promise.resolve();
-
-  const waitForInFlight = async () => {
-    if (!server || typeof server.getInFlightCount !== 'function') return;
-    while (server.getInFlightCount() > 0 && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 25));
+        // Do not await the close callback: a keep-alive client may hold a
+        // connection open after its handler finished. What matters is that no
+        // request handler is still running (getInFlightCount === 0) before the
+        // bot session is shut down and the lease is released.
+        server.close(() => {});
+      } catch {
+        /* ignore */
+      }
     }
-  };
-
-  const drainTasks = async () => {
-    await waitForInFlight();
+    if (server && typeof server.getInFlightCount === 'function') {
+      while (server.getInFlightCount() > 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      if (server.getInFlightCount() > 0) return false;
+    }
     if (bot && typeof bot.shutdownSecondaryBot === 'function') {
       await bot.shutdownSecondaryBot().catch(() => {});
     }
     if (configMod && typeof configMod.flushAllPendingSettings === 'function') {
       await configMod.flushAllPendingSettings().catch(() => {});
     }
-  };
+    return true;
+  })();
 
   const remainingMs = Math.max(0, deadline - Date.now());
-  await Promise.race([
-    Promise.allSettled([closePromise, drainTasks()]),
-    new Promise((resolve) => {
-      const t = setTimeout(resolve, remainingMs);
-      if (typeof t.unref === 'function') t.unref();
-    }),
-  ]);
+  const deadlinePromise = new Promise((resolve) => {
+    const t = setTimeout(() => resolve(false), remainingMs);
+    if (typeof t.unref === 'function') t.unref();
+  });
+
+  const drained = await Promise.race([drainAll.catch(() => false), deadlinePromise]);
+
+  if (!drained) {
+    // Do NOT release the lease or close SQLite: a request/session write may
+    // still be running and could rotate the LINE token after a replacement
+    // instance takes over. Leaving the lease to expire (TTL 60s) is safe; the
+    // replacement retries acquisition for up to 2 minutes.
+    console.warn(
+      '[secondary-bridge] 關機期限內仍有請求或憑證寫入未完成，保留租約至 TTL 到期，不關閉 SQLite'
+    );
+    return;
+  }
 
   // In-flight requests are drained and pending credential writes flushed, so it
   // is now safe to hand the lease to the replacement instance. Best-effort:
@@ -918,7 +928,7 @@ function installFetchDispatcherCompat(target = globalThis) {
  * - `secondary_bot_enabled === '0'` → 跳過。
  * - 讀取設定失敗 → 跳過（不可讓啟動失敗；正式請求仍走 fail-closed）。
  * - `bot.acquireInstanceLease()` 回傳 false（舊部署仍持有跨實例租約）→ 跳過暖機；
- *   若取得租約時丟錯則 fail-open 繼續暖機（設定/租約暫時失敗不可永久阻塞啟動）。
+ *   若取得租約時丟錯則回報未暖機並由外層重試（不建立 LINE client；重試最多 2 分鐘）。
  * - bot 沒有 `checkSecondaryBotStatus`（測試用 stub）→ 跳過。
  * - `checkSecondaryBotStatus()` 失敗時向外拋出，由呼叫端遮蔽權杖後記錄。
  */
@@ -957,12 +967,12 @@ async function warmSecondaryBotOnStartup(bot, token, logger = console, deps = {}
     try {
       acquired = await bot.acquireInstanceLease();
     } catch (err) {
-      // Fail open: a local/remote settings failure must not permanently block
-      // startup (requests still go through the normal auth/fail-closed paths).
+      // Retry instead of warming up without a lease: initSecondaryBot would skip
+      // the restore anyway, and reporting success here would stop the retries.
       warn(
-        `[secondary-bridge] 取得 instance lease 失敗，繼續啟動暖機 (${sanitizeMessage(err, token)})`
+        `[secondary-bridge] 取得 instance lease 失敗，稍後重試 (${sanitizeMessage(err, token)})`
       );
-      acquired = true;
+      return false;
     }
     if (!acquired) {
       warn('[secondary-bridge] 其他實例持有 instance lease，略過本次啟動暖機');

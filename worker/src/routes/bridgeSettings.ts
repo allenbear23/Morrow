@@ -43,6 +43,17 @@ const textDecoder = new TextDecoder();
 /** Maximum stored value length (characters) accepted from the bridge. */
 export const BRIDGE_SETTING_VALUE_MAX_LENGTH = 65536;
 
+/** Cross-instance lease key; writes use an atomic conditional upsert. */
+const INSTANCE_LEASE_KEY = 'secondary_bot_instance_lease';
+const LEASE_OWNER_MAX_LENGTH = 200;
+// A lease is only a deploy-overlap guard; reject absurd expiries from a buggy
+// client so one instance cannot lock the bridge indefinitely.
+const LEASE_MAX_FUTURE_MS = 10 * 60_000;
+// Atomic acquire/renew/release guard: apply only when the stored lease is
+// free/malformed, belongs to the same owner, or has already expired.
+const LEASE_CONDITIONAL_UPDATE =
+  "UPDATE bridge_settings SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = ? AND (value = '' OR CASE WHEN json_valid(value) = 1 THEN (COALESCE(json_extract(value, '$.owner'), '') = '' OR json_extract(value, '$.expiresAt') IS NULL OR json_extract(value, '$.owner') = ? OR CAST(json_extract(value, '$.expiresAt') AS INTEGER) <= ?) ELSE 1 END)";
+
 function bytesToBase64Url(bytes: Uint8Array): string {
   const SLICE = 0x4000;
   const parts: string[] = [];
@@ -250,6 +261,81 @@ export function createBridgeSettingsRoutes(): Hono<AppEnv> {
     }
     if (value.length > BRIDGE_SETTING_VALUE_MAX_LENGTH) {
       return validationError(c, 'value 超過長度上限');
+    }
+
+    if (key === INSTANCE_LEASE_KEY) {
+      const now = Date.now();
+      const rawObject = raw as Record<string, unknown>;
+      let leaseOwner = '';
+      if (value === '') {
+        // Release: the caller must prove which owner it thinks it is; the
+        // conditional UPDATE below still refuses to clear another live lease.
+        const ownerField = rawObject.owner;
+        if (typeof ownerField !== 'string' || !ownerField.trim()) {
+          return validationError(c, '釋放租約時必須提供 owner');
+        }
+        if (ownerField.length > LEASE_OWNER_MAX_LENGTH) {
+          return validationError(c, 'owner 超過長度上限');
+        }
+        leaseOwner = ownerField.trim();
+      } else {
+        let parsedLease: unknown;
+        try {
+          parsedLease = JSON.parse(value);
+        } catch {
+          return validationError(c, '租約內容必須為有效的 JSON');
+        }
+        if (parsedLease === null || typeof parsedLease !== 'object' || Array.isArray(parsedLease)) {
+          return validationError(c, '租約內容必須為 JSON 物件');
+        }
+        const lease = parsedLease as Record<string, unknown>;
+        if (typeof lease.owner !== 'string' || !lease.owner.trim()) {
+          return validationError(c, '租約缺少 owner');
+        }
+        if (lease.owner.length > LEASE_OWNER_MAX_LENGTH) {
+          return validationError(c, '租約 owner 超過長度上限');
+        }
+        if (
+          typeof lease.expiresAt !== 'number' ||
+          !Number.isFinite(lease.expiresAt) ||
+          lease.expiresAt <= 0
+        ) {
+          return validationError(c, '租約 expiresAt 必須為正數');
+        }
+        if (lease.expiresAt > now + LEASE_MAX_FUTURE_MS) {
+          return validationError(c, '租約到期時間過長');
+        }
+        leaseOwner = lease.owner.trim();
+      }
+
+      // Two statements, each atomic: insert only when the row is absent, then
+      // a guarded UPDATE. SQLite serializes writers, so only one instance can
+      // satisfy the guard (same owner) or take over an expired lease at a time.
+      const insert = await c.env.DB.prepare(
+        'INSERT OR IGNORE INTO bridge_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)'
+      )
+        .bind(key, value)
+        .run();
+      let applied = Number(insert?.meta?.changes ?? 0) > 0;
+      if (!applied) {
+        const update = await c.env.DB.prepare(LEASE_CONDITIONAL_UPDATE)
+          .bind(value, key, leaseOwner, now)
+          .run();
+        applied = Number(update?.meta?.changes ?? 0) > 0;
+      }
+
+      noStore(c);
+      if (!applied) {
+        return c.json(
+          {
+            success: false,
+            error: '租約目前由其他橋接實例持有',
+            code: 'LEASE_CONFLICT',
+          },
+          409
+        );
+      }
+      return c.json({ success: true, data: { key } });
     }
 
     const storedValue = ENCRYPTED_BRIDGE_SETTINGS_KEYS.has(key)

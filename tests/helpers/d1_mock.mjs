@@ -147,6 +147,44 @@ export class InMemoryD1Database {
       return this._ok(value !== undefined ? [{ value }] : []);
     }
 
+    // Cross-instance lease: atomic acquire/renew/release. Mirrors the Worker's
+    // conditional SQL: apply only when free/malformed, same owner, or expired.
+    if (/^INSERT OR IGNORE INTO bridge_settings \(key, value, updated_at\) VALUES/i.test(sql)) {
+      this.writes += 1;
+      const key = String(params[0]);
+      if (this.tables.bridge_settings.has(key)) return this._ok([], 0);
+      this.tables.bridge_settings.set(key, String(params[1] ?? ''));
+      return this._ok([], 1);
+    }
+
+    if (/^UPDATE bridge_settings SET value = \?, updated_at = CURRENT_TIMESTAMP WHERE key = \? AND \(/i.test(sql)) {
+      this.writes += 1;
+      const nextValue = String(params[0] ?? '');
+      const key = String(params[1]);
+      const leaseOwner = String(params[2] ?? '');
+      const now = Number(params[3]);
+      if (!this.tables.bridge_settings.has(key)) return this._ok([], 0);
+      const current = this.tables.bridge_settings.get(key) ?? '';
+      let apply = current === '';
+      if (!apply && current) {
+        try {
+          const parsed = JSON.parse(current);
+          const owner = parsed && typeof parsed.owner === 'string' ? parsed.owner.trim() : '';
+          const expiresAt = Number(parsed && parsed.expiresAt);
+          apply =
+            !owner ||
+            !Number.isFinite(expiresAt) ||
+            owner === leaseOwner ||
+            expiresAt <= now;
+        } catch {
+          apply = true;
+        }
+      }
+      if (!apply) return this._ok([], 0);
+      this.tables.bridge_settings.set(key, nextValue);
+      return this._ok([], 1);
+    }
+
     if (/^INSERT INTO bridge_settings \(key, value, updated_at\) VALUES/i.test(sql)) {
       this.writes += 1;
       this.tables.bridge_settings.set(String(params[0]), String(params[1] ?? ''));

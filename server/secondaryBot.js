@@ -808,6 +808,7 @@ function waitForCredentialPersistQueue() {
 function persistSecondaryBotCredentials(loggedClient, accessTokenOverride) {
   const run = credentialPersistQueue.then(async () => {
     if (!loggedClient) return;
+    if (shuttingDown) return;
 
     // session 已清除（logout / revoked）或 QR flow 已過期時，舊 client 不得再把憑證寫回 D1。
     if (!isClientAuthCurrent(loggedClient)) return;
@@ -1026,52 +1027,63 @@ function startKeepAliveTimer() {
   const scheduleNext = () => {
     if (!keepAliveActive) return;
     const interval = getNextKeepAliveInterval();
-    const timer = setTimeout(async () => {
+    const timer = setTimeout(() => {
       // 本次 keepalive 所屬 session：若續期失敗時 session 已變更（logout/替換），不可清除新 session。
       const kaEpoch = sessionEpoch;
       const kaClient = client;
-      try {
-        if (!keepAliveActive) return;
-        if (!instanceLease.isInstanceLeaseOwner()) {
-          console.warn('[SecondaryBot] instance lease 已不再由本實例持有，停止背景保活');
-          stopKeepAliveTimer();
-          return;
-        }
-        if (await isSecondaryBotDisabledFlag()) {
-          stopKeepAliveTimer();
-          return;
-        }
-        if (isLoggingIn) return;
-        if (client && qrStatus.status === 'logged_in') {
-          await refreshSecondaryBotTokenIfNeeded(client).catch(async (err) => {
-            if (isLineRestrictionError(err)) {
-              console.warn('[SecondaryBot] 背景 Token 續期偵測到 LINE 帳號限制，停止自動操作並清除登入狀態（不再自動重連）:', err?.message || String(err));
-              await handleSecondaryBotSessionFailure(err, { opEpoch: kaEpoch, opClient: kaClient });
-              return;
+      const run = (async () => {
+        try {
+          if (!keepAliveActive || shuttingDown) return;
+          if (!instanceLease.isInstanceLeaseOwner()) {
+            console.warn('[SecondaryBot] instance lease 已不再由本實例持有，停止背景保活');
+            stopKeepAliveTimer();
+            return;
+          }
+          if (await isSecondaryBotDisabledFlag()) {
+            stopKeepAliveTimer();
+            return;
+          }
+          if (isLoggingIn) return;
+          if (client && qrStatus.status === 'logged_in') {
+            await refreshSecondaryBotTokenIfNeeded(client).catch(async (err) => {
+              if (isLineRestrictionError(err)) {
+                console.warn('[SecondaryBot] 背景 Token 續期偵測到 LINE 帳號限制，停止自動操作並清除登入狀態（不再自動重連）:', err?.message || String(err));
+                await handleSecondaryBotSessionFailure(err, { opEpoch: kaEpoch, opClient: kaClient });
+                return;
+              }
+              if (isCredentialRevokedError(err)) {
+                console.warn('[SecondaryBot] 背景 Token 續期偵測到登入狀態已失效（revoked），清除登入狀態（不再自動重連）:', err?.message || String(err));
+                await handleSecondaryBotSessionFailure(err, { opEpoch: kaEpoch, opClient: kaClient });
+                return;
+              }
+              console.warn('[SecondaryBot] 背景 Token 續期失敗，嘗試重新連線:', err.message);
+              await initSecondaryBot({ forceReconnect: true });
+            });
+          } else {
+            const savedToken = await getSetting('secondary_bot_token');
+            if (savedToken && savedToken.trim()) {
+              await initSecondaryBot();
             }
-            if (isCredentialRevokedError(err)) {
-              console.warn('[SecondaryBot] 背景 Token 續期偵測到登入狀態已失效（revoked），清除登入狀態（不再自動重連）:', err?.message || String(err));
-              await handleSecondaryBotSessionFailure(err, { opEpoch: kaEpoch, opClient: kaClient });
-              return;
-            }
-            console.warn('[SecondaryBot] 背景 Token 續期失敗，嘗試重新連線:', err.message);
-            await initSecondaryBot({ forceReconnect: true });
-          });
-        } else {
-          const savedToken = await getSetting('secondary_bot_token');
-          if (savedToken && savedToken.trim()) {
-            await initSecondaryBot();
+          }
+        } catch (e) {
+          console.warn('[SecondaryBot] 背景保活檢查異常:', e.message);
+        } finally {
+          // stop 之後不可再排下一次；若期間已被新的 keepalive 取代也不可重複排程。
+          if (keepAliveActive && keepAliveTimer === timer) {
+            keepAliveTimer = null;
+            scheduleNext();
           }
         }
-      } catch (e) {
-        console.warn('[SecondaryBot] 背景保活檢查異常:', e.message);
-      } finally {
-        // stop 之後不可再排下一次；若期間已被新的 keepalive 取代也不可重複排程。
-        if (keepAliveActive && keepAliveTimer === timer) {
-          keepAliveTimer = null;
-          scheduleNext();
+      })();
+      keepAliveInFlight = run;
+      run.then(
+        () => {
+          if (keepAliveInFlight === run) keepAliveInFlight = null;
+        },
+        () => {
+          if (keepAliveInFlight === run) keepAliveInFlight = null;
         }
-      }
+      );
     }, interval);
     keepAliveTimer = timer;
     if (typeof keepAliveTimer.unref === 'function') {
@@ -1122,6 +1134,8 @@ async function handleInstanceLeaseLost() {
 let initPromise = null;
 
 async function initSecondaryBot(options = {}) {
+  // 服務關機中：不可再啟動 restore，避免租約釋放後才輪替 LINE token。
+  if (shuttingDown) return;
   // QR 登入流程進行中（含同 tick 剛啟動、尚未進入 await 的 QR 請求）或 session 清除
   // （logout/revoked）進行中：不可啟動 restore 或同時以舊 token 還原、復活登入狀態。
   if (isLoggingIn || qrStartPending || sessionClearing) return;
@@ -2087,6 +2101,9 @@ async function unsendSecondaryBotMessage(messageId, expectedSession = null) {
 }
 
 async function ensureSecondaryBotClient() {
+  if (shuttingDown) {
+    throw new Error('副帳號橋接服務正在關閉，請稍後再試');
+  }
   if (sessionClearing) {
     throw new Error('副帳號正在登出中，請稍後再試');
   }
@@ -2699,6 +2716,10 @@ let isLoggingIn = false;
 let qrStartPending = false;
 let keepAliveTimer = null;
 let keepAliveActive = false;
+let keepAliveInFlight = null;
+// Set once shutdown starts: no new LINE work/persistence may begin, and shutdown
+// waits for tracked work before the bridge releases its instance lease.
+let shuttingDown = false;
 let initCooldownUntil = 0;
 let lastQrStartAt = 0;
 let consecutiveQrFailures = 0;
@@ -2708,8 +2729,27 @@ let joinedChatsCache = { data: null, expiresAt: 0 };
 const groupContactsCache = new Map();
 
 async function shutdownSecondaryBot() {
+  // Fence the local session first: bump the epoch so any in-flight restore or
+  // keepalive can no longer persist credentials, then wait for tracked work to
+  // settle before the bridge releases its instance lease.
+  shuttingDown = true;
+  sessionEpoch += 1;
   stopKeepAliveTimer();
   clearPendingUnsendTimers();
+  if (initPromise) {
+    try {
+      await initPromise;
+    } catch {
+      /* ignore restore errors during shutdown */
+    }
+  }
+  if (keepAliveInFlight) {
+    try {
+      await keepAliveInFlight;
+    } catch {
+      /* ignore keepalive errors during shutdown */
+    }
+  }
   if (riskLearner && riskLearner.saveTimer) {
     await riskLearner.savePatterns().catch(() => {});
   }

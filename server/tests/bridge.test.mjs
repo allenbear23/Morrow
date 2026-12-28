@@ -810,7 +810,8 @@ describe('server/bridge-server.js', () => {
     );
     assert.equal(acquiredCalls.length, 1);
 
-    // Lease acquisition throws: fail open, log, and still warm up.
+    // Lease acquisition throws: do NOT warm up without the lease; report false so
+    // the caller keeps retrying (bounded by the retry window) instead of stopping.
     const thrownCalls = [];
     const throwingBot = {
       async acquireInstanceLease() {
@@ -824,9 +825,9 @@ describe('server/bridge-server.js', () => {
     warnings.length = 0;
     assert.equal(
       await warmSecondaryBotOnStartup(throwingBot, token, logger, { getSetting: enabled }),
-      true
+      false
     );
-    assert.equal(thrownCalls.length, 1, 'lease failure must not block warmup');
+    assert.equal(thrownCalls.length, 0, 'status must not be called without a lease');
     assert.ok(warnings.some((line) => line.includes('lease store unavailable')));
     assert.equal(warnings.some((line) => line.includes(token)), false);
 
@@ -911,6 +912,65 @@ describe('server/bridge-server.js', () => {
     );
     assert.equal(flushCalled, true);
     assert.equal(closeCalled, true);
+  });
+
+  it('keeps the lease and SQLite open when requests do not drain within the shutdown grace', async () => {
+    const { createBridgeServer, shutdownBridgeServer } = bridgeServerModule;
+    let releaseStatus;
+    let markStarted;
+    const statusStarted = new Promise((resolve) => {
+      markStarted = resolve;
+    });
+    let releaseCalls = 0;
+    let closeCalls = 0;
+    const bot = {
+      async checkSecondaryBotStatus() {
+        markStarted();
+        await new Promise((resolve) => {
+          releaseStatus = resolve;
+        });
+        return { online: true };
+      },
+      stopKeepAliveTimer() {},
+      stopInstanceLeaseRenewal() {},
+      async releaseInstanceLease() {
+        releaseCalls += 1;
+        return true;
+      },
+      async shutdownSecondaryBot() {},
+    };
+    const server = createBridgeServer({
+      token,
+      bot,
+      logger: { log() {}, error() {} },
+      getSetting: async () => '1',
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    const pending = fetch(`http://127.0.0.1:${port}/status`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    await statusStarted;
+
+    await shutdownBridgeServer(server, bot, {
+      graceMs: 80,
+      configMod: {
+        async flushAllPendingSettings() {},
+        closeSqliteDb() {
+          closeCalls += 1;
+        },
+      },
+    });
+
+    assert.equal(releaseCalls, 0, 'lease must stay owned while a request is still running');
+    assert.equal(closeCalls, 0, 'SQLite must not close while a request is still running');
+
+    releaseStatus();
+    const res = await pending;
+    assert.equal(res.status, 200);
+    await res.arrayBuffer();
+    // Let the background drain finish so no server handle stays open.
+    await new Promise((resolve) => setTimeout(resolve, 60));
   });
 
   it('continues shutdown when releasing the instance lease throws', async () => {

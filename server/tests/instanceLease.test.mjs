@@ -152,18 +152,116 @@ describe('server/instanceLease.js cross-instance lease', () => {
     });
   });
 
-  it('stops renewal instead of silently re-acquiring after local expiry', async () => {
+  it('stops renewal and notifies loss instead of silently re-acquiring after local expiry', async () => {
     const now = Date.now();
     assert.equal(await lease.acquireInstanceLease({ now, verifyDelayMs: 0 }), true);
     const storedLease = await config.getSetting(lease.LEASE_KEY);
 
-    assert.equal(await lease.renewInstanceLease({ now: now + lease.LEASE_TTL_MS + 1 }), false);
+    let lostCalls = 0;
+    lease.setInstanceLeaseLostHandler(() => {
+      lostCalls += 1;
+    });
+    try {
+      assert.equal(await lease.renewInstanceLease({ now: now + lease.LEASE_TTL_MS + 1 }), false);
+    } finally {
+      lease.setInstanceLeaseLostHandler(null);
+    }
+    assert.equal(lostCalls, 1, 'local expiry must notify the lost handler once');
+    const state = lease.getInstanceLeaseState();
+    assert.equal(state.lost, true);
+    assert.equal(state.acquired, false);
     assert.equal(
       await config.getSetting(lease.LEASE_KEY),
       storedLease,
       'an expired renewal must not write a new lease without acquisition verification'
     );
     assert.equal(lease.isInstanceLeaseOwner(now + lease.LEASE_TTL_MS + 1), false);
+  });
+
+  it('release waits for an in-flight renewal so it cannot resurrect the lease', async () => {
+    const now = Date.now();
+    assert.equal(await lease.acquireInstanceLease({ now, verifyDelayMs: 0 }), true);
+    const originalSetSetting = config.setSetting;
+    let markRenewPutStarted;
+    const renewPutStarted = new Promise((resolve) => {
+      markRenewPutStarted = resolve;
+    });
+    config.setSetting = async (key, value, options) => {
+      // Delay only the renewal's lease write, not the release clear (which has options.owner).
+      if (key === lease.LEASE_KEY && String(value) !== '' && !options) {
+        markRenewPutStarted();
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      }
+      return originalSetSetting.call(config, key, value, options);
+    };
+    try {
+      const renewPromise = lease.renewInstanceLease({ now: now + 1_000 });
+      await renewPutStarted;
+      const releasePromise = lease.releaseInstanceLease();
+      const [releaseOk, renewOk] = await Promise.all([releasePromise, renewPromise]);
+      assert.equal(releaseOk, true);
+      assert.equal(renewOk, false, 'a renewal must not report success after release started');
+    } finally {
+      config.setSetting = originalSetSetting;
+    }
+    assert.equal(
+      await config.getSetting(lease.LEASE_KEY),
+      '',
+      'the delayed renewal write must land before the release clear, not after'
+    );
+    assert.equal(lease.isInstanceLeaseOwner(now + 2_000), false);
+  });
+
+  it('treats a 409 lease conflict as a lost race instead of an error', async () => {
+    const now = Date.now();
+    const originalSetSetting = config.setSetting;
+    const conflict = () =>
+      Object.assign(new Error('HTTP 409'), { status: 409, code: 'LEASE_CONFLICT' });
+
+    // Acquire: the conditional write lost to another instance.
+    config.setSetting = async (key, value, options) => {
+      if (key === lease.LEASE_KEY && String(value) !== '') throw conflict();
+      return originalSetSetting.call(config, key, value, options);
+    };
+    try {
+      assert.equal(await lease.acquireInstanceLease({ now, verifyDelayMs: 0 }), false);
+    } finally {
+      config.setSetting = originalSetSetting;
+    }
+    assert.equal(lease.getInstanceLeaseState().acquired, false);
+
+    // Acquire for real, then renewal loses the lease to another instance.
+    assert.equal(await lease.acquireInstanceLease({ now, verifyDelayMs: 0 }), true);
+    let lostCalls = 0;
+    lease.setInstanceLeaseLostHandler(() => {
+      lostCalls += 1;
+    });
+    config.setSetting = async (key, value, options) => {
+      if (key === lease.LEASE_KEY && String(value) !== '') throw conflict();
+      return originalSetSetting.call(config, key, value, options);
+    };
+    try {
+      assert.equal(await lease.renewInstanceLease({ now: now + 1_000 }), false);
+    } finally {
+      config.setSetting = originalSetSetting;
+      lease.setInstanceLeaseLostHandler(null);
+    }
+    assert.equal(lostCalls, 1);
+    assert.equal(lease.getInstanceLeaseState().lost, true);
+
+    // Release losing the conditional clear does not report failure or throw.
+    await config.setSetting(lease.LEASE_KEY, '');
+    assert.equal(await lease.acquireInstanceLease({ now, verifyDelayMs: 0 }), true);
+    config.setSetting = async (key, value, options) => {
+      if (key === lease.LEASE_KEY && String(value) === '' && options) throw conflict();
+      return originalSetSetting.call(config, key, value, options);
+    };
+    try {
+      assert.equal(await lease.releaseInstanceLease(), true);
+    } finally {
+      config.setSetting = originalSetSetting;
+    }
+    assert.equal(lease.getInstanceLeaseState().acquired, false);
   });
 
   it('detects takeover on renew, calls the lost handler once, and release leaves the new owner intact', async () => {
