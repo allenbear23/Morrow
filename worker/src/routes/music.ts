@@ -108,29 +108,47 @@ function parseGeminiSongPicks(rawText: string): GeminiSongPick[] {
   };
   let parsed = tryParse(cleaned);
   if (!parsed) {
-    const start = cleaned.indexOf('[');
-    const end = cleaned.lastIndexOf(']');
-    if (start >= 0 && end > start) {
-      parsed = tryParse(cleaned.slice(start, end + 1));
+    const arrStart = cleaned.indexOf('[');
+    const arrEnd = cleaned.lastIndexOf(']');
+    if (arrStart >= 0 && arrEnd > arrStart) {
+      parsed = tryParse(cleaned.slice(arrStart, arrEnd + 1));
     }
   }
-  const items: unknown[] = Array.isArray(parsed)
-    ? parsed
-    : parsed && typeof parsed === 'object' && Array.isArray((parsed as { songs?: unknown[] }).songs)
-      ? (parsed as { songs: unknown[] }).songs
-      : [];
+  if (!parsed) {
+    const objStart = cleaned.indexOf('{');
+    const objEnd = cleaned.lastIndexOf('}');
+    if (objStart >= 0 && objEnd > objStart) {
+      parsed = tryParse(cleaned.slice(objStart, objEnd + 1));
+    }
+  }
+  let items: unknown[] = [];
+  if (Array.isArray(parsed)) {
+    items = parsed;
+  } else if (parsed && typeof parsed === 'object') {
+    const obj = parsed as Record<string, unknown>;
+    const arr = obj.songs ?? obj.recommendations ?? obj.items ?? obj.list;
+    if (Array.isArray(arr)) items = arr;
+  }
   const out: GeminiSongPick[] = [];
   for (const item of items) {
     if (!item || typeof item !== 'object') continue;
     const rec = item as Record<string, unknown>;
-    const title = typeof rec.title === 'string' ? rec.title.trim().slice(0, 80) : '';
-    const artist = typeof rec.artist === 'string' ? rec.artist.trim().slice(0, 60) : '';
-    const reason = typeof rec.reason === 'string' ? rec.reason.trim().slice(0, 28) : '';
+    const rawTitle = rec.title ?? rec.name ?? rec.song;
+    const rawArtist = rec.artist ?? rec.singer ?? rec.channel;
+    const rawReason = rec.reason ?? rec.note ?? rec.desc;
+    const title = typeof rawTitle === 'string' ? rawTitle.trim().slice(0, 80) : '';
+    const artist = typeof rawArtist === 'string' ? rawArtist.trim().slice(0, 60) : '';
+    const reason = typeof rawReason === 'string' ? rawReason.trim().slice(0, 28) : '';
     if (!title) continue;
     out.push({ title, artist, reason });
   }
   return out;
 }
+
+type GeminiRecommendResult = {
+  picks: GeminiSongPick[];
+  errorReason?: string;
+};
 
 async function callGeminiRecommendSongs(
   apiKey: string,
@@ -143,11 +161,15 @@ async function callGeminiRecommendSongs(
     avoidTitles: string[];
     bannedWords: string[];
   }
-): Promise<GeminiSongPick[]> {
-  const lines: string[] = [
+): Promise<GeminiRecommendResult> {
+  const systemPrompt = [
     '你是台灣高中班級點歌系統的音樂推薦助理。',
-    `請推薦 ${options.targetCount} 首在 YouTube 上容易找到官方音源或 MV、適合班級播放的真實歌曲。`,
-  ];
+    '請一律只回傳合法 JSON 物件，不要加任何 markdown 或說明文字，格式為：',
+    '{"songs":[{"title":"歌名","artist":"歌手","reason":"簡短推薦理由（12字以內繁體中文）"}]}',
+    '每首都必須是在 YouTube 容易找到官方音源或 MV 的真實歌曲，不可重複，同一位歌手最多 2 首。',
+  ].join('\n');
+
+  const lines: string[] = [`請推薦 ${options.targetCount} 首適合班級播放的歌曲。`];
   if (options.preset) {
     lines.push(`指定方向：${RECOMMEND_PRESET_PROMPTS[options.preset]}`);
   }
@@ -169,49 +191,62 @@ async function callGeminiRecommendSongs(
   if (options.bannedWords.length > 0) {
     lines.push(`禁用關鍵字（歌名與歌手不可包含）：${options.bannedWords.slice(0, 20).join('、')}`);
   }
-  lines.push(
-    '請只回傳 JSON 陣列，不要任何說明文字，格式為：',
-    '[{"title":"歌名","artist":"歌手","reason":"簡短推薦理由（12字以內繁體中文）"}]',
-    '每首都必須是真實存在且不重複的歌曲，同一位歌手最多 2 首。'
-  );
-  const fullPrompt = lines.join('\n');
+  const userPrompt = lines.join('\n');
 
+  let lastErrorReason = 'empty';
   for (const model of GEMINI_MODELS) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10_000);
+    const timer = setTimeout(() => controller.abort(), 15_000);
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: fullPrompt }] }],
+          system_instruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
           generationConfig: {
-            temperature: 0.75,
-            maxOutputTokens: 1024,
+            temperature: 0.7,
             responseMimeType: 'application/json',
           },
         }),
         signal: controller.signal,
       });
       clearTimeout(timer);
-      if (!res.ok) continue;
+      if (!res.ok) {
+        const errSnippet = (await res.text().catch(() => '')).slice(0, 180);
+        console.error(`[music/recommend] Gemini ${model} HTTP ${res.status}: ${errSnippet}`);
+        lastErrorReason = `http_${res.status}`;
+        continue;
+      }
       const data = (await res.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        candidates?: Array<{
+          content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+        }>;
       };
-      const text =
-        data.candidates?.[0]?.content?.parts
-          ?.map((p) => p.text ?? '')
-          .join('')
-          .trim() ?? '';
-      if (!text) continue;
+      const parts = data.candidates?.[0]?.content?.parts ?? [];
+      const text = parts
+        .filter((p) => !p.thought && typeof p.text === 'string')
+        .map((p) => p.text ?? '')
+        .join('')
+        .trim();
+      if (!text) {
+        console.error(`[music/recommend] Gemini ${model} returned empty text`);
+        lastErrorReason = 'empty';
+        continue;
+      }
       const picks = parseGeminiSongPicks(text);
-      if (picks.length > 0) return picks;
-    } catch {
+      if (picks.length > 0) return { picks };
+      console.error(`[music/recommend] Gemini ${model} unparseable JSON: ${text.slice(0, 180)}`);
+      lastErrorReason = 'parse';
+    } catch (err) {
       clearTimeout(timer);
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      console.error(`[music/recommend] Gemini ${model} failed: ${isAbort ? 'timeout' : String(err)}`);
+      lastErrorReason = isAbort ? 'timeout' : 'network';
     }
   }
-  return [];
+  return { picks: [], errorReason: lastErrorReason };
 }
 
 async function resolveRecommendedSong(
@@ -1243,7 +1278,7 @@ export function createMusicRoutes(): Hono<AppEnv> {
     }
 
     const targetCount = Math.min(10, count + 2);
-    const picks = await callGeminiRecommendSongs(apiKey, {
+    const { picks, errorReason } = await callGeminiRecommendSongs(apiKey, {
       preset,
       prompt,
       targetCount,
@@ -1254,10 +1289,13 @@ export function createMusicRoutes(): Hono<AppEnv> {
     });
 
     if (picks.length === 0) {
-      return c.json(
-        { success: false, error: 'Gemini 暫時沒有回應，請稍後再試', code: 'AI_FAILED' },
-        502
-      );
+      const msg =
+        errorReason === 'http_429'
+          ? 'Gemini 目前額度繁忙，請稍後再試'
+          : errorReason === 'timeout'
+            ? 'Gemini 回應逾時，請再試一次'
+            : `Gemini 暫時沒有回應，請稍後再試${errorReason ? `（${errorReason}）` : ''}`;
+      return c.json({ success: false, error: msg, code: 'AI_FAILED' }, 502);
     }
 
     const ytKey = getYouTubeApiKey(c.env);
