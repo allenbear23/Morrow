@@ -808,7 +808,6 @@ function waitForCredentialPersistQueue() {
 function persistSecondaryBotCredentials(loggedClient, accessTokenOverride) {
   const run = credentialPersistQueue.then(async () => {
     if (!loggedClient) return;
-    if (shuttingDown) return;
 
     // session 已清除（logout / revoked）或 QR flow 已過期時，舊 client 不得再把憑證寫回 D1。
     if (!isClientAuthCurrent(loggedClient)) return;
@@ -2735,11 +2734,12 @@ let joinedChatsCache = { data: null, expiresAt: 0 };
 const groupContactsCache = new Map();
 
 async function shutdownSecondaryBot() {
-  // Fence the local session first: bump the epoch so any in-flight restore or
-  // keepalive can no longer persist credentials, then wait for tracked work to
-  // settle before the bridge releases its instance lease.
+  // Stop accepting new work first, but do NOT bump the session epoch yet: an
+  // in-flight restore/keepalive may be waiting on LINE token rotation, and the
+  // rotated access/refresh token must still be persisted before the lease is
+  // released. Bumping the epoch here would make persist/isClientAuthCurrent
+  // discard it, stranding the next instance on a stale refresh token.
   shuttingDown = true;
-  sessionEpoch += 1;
   stopKeepAliveTimer();
   clearPendingUnsendTimers();
   if (initPromise) {
@@ -2756,6 +2756,12 @@ async function shutdownSecondaryBot() {
       /* ignore keepalive errors during shutdown */
     }
   }
+  // Persist whatever those operations rotated while the old epoch was current.
+  await waitForCredentialPersistQueue().catch(() => {});
+
+  // Now fence late callbacks (QR/unsend/stragglers) so nothing can write after
+  // the bridge releases the lease, then flush again for anything queued before.
+  sessionEpoch += 1;
   if (riskLearner && riskLearner.saveTimer) {
     await riskLearner.savePatterns().catch(() => {});
   }

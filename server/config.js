@@ -264,11 +264,17 @@ function remoteErrorMessage(err) {
   return raw.split(remoteSettings.token).join('[redacted]');
 }
 
-async function fetchRemoteSettings(key, options) {
+/**
+ * Fetch and fully consume a remote settings response inside the timeout window.
+ * The abort timer must stay armed while res.json() reads the body: an error
+ * response with headers but a stalled body would otherwise hang a lease write
+ * (shutdown release included) far past REMOTE_TIMEOUT_MS.
+ */
+async function fetchRemoteSettings(key, options, consume) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REMOTE_TIMEOUT_MS);
   try {
-    return await fetch(buildRemoteSettingsUrl(key), {
+    const res = await fetch(buildRemoteSettingsUrl(key), {
       ...options,
       headers: {
         Accept: 'application/json',
@@ -279,33 +285,35 @@ async function fetchRemoteSettings(key, options) {
       credentials: 'omit',
       signal: controller.signal,
     });
+    return consume ? await consume(res) : res;
   } finally {
     clearTimeout(timer);
   }
 }
 
 async function getRemoteSetting(key) {
-  const res = await fetchRemoteSettings(key, { method: 'GET' });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return fetchRemoteSettings(key, { method: 'GET' }, async (res) => {
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
-  let payload;
-  try {
-    payload = await res.json();
-  } catch {
-    throw new Error('遠端回應不是有效的 JSON');
-  }
-  if (
-    !payload ||
-    payload.success !== true ||
-    !payload.data ||
-    typeof payload.data !== 'object' ||
-    Array.isArray(payload.data)
-  ) {
-    throw new Error('遠端回應格式不正確');
-  }
+    let payload;
+    try {
+      payload = await res.json();
+    } catch {
+      throw new Error('遠端回應不是有效的 JSON');
+    }
+    if (
+      !payload ||
+      payload.success !== true ||
+      !payload.data ||
+      typeof payload.data !== 'object' ||
+      Array.isArray(payload.data)
+    ) {
+      throw new Error('遠端回應格式不正確');
+    }
 
-  const value = payload.data.value;
-  return value === undefined ? null : value;
+    const value = payload.data.value;
+    return value === undefined ? null : value;
+  });
 }
 
 async function putRemoteSetting(key, value, options = {}) {
@@ -314,39 +322,45 @@ async function putRemoteSetting(key, value, options = {}) {
     // Lease release only: lets the Worker refuse to clear another owner's lease.
     body.owner = options.owner;
   }
-  const res = await fetchRemoteSettings(key, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    let code = '';
-    try {
-      const payload = await res.json();
-      if (payload && typeof payload.code === 'string') code = payload.code;
-    } catch {
-      /* non-JSON error body */
-    }
-    const err = new Error(`HTTP ${res.status}`);
-    // Lease conflicts (409 LEASE_CONFLICT) are expected coordination outcomes,
-    // not transport failures; instanceLease uses these fields to back off.
-    err.status = res.status;
-    if (code) err.code = code;
-    throw err;
-  }
+  return fetchRemoteSettings(
+    key,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+    async (res) => {
+      if (!res.ok) {
+        let code = '';
+        try {
+          const payload = await res.json();
+          if (payload && typeof payload.code === 'string') code = payload.code;
+        } catch {
+          /* non-JSON error body */
+        }
+        const err = new Error(`HTTP ${res.status}`);
+        // Lease conflicts (409 LEASE_CONFLICT) are expected coordination
+        // outcomes, not transport failures; instanceLease uses these to back off.
+        err.status = res.status;
+        if (code) err.code = code;
+        throw err;
+      }
 
-  // The Worker now answers `{ success: true, data: { key } }` (no value echo),
-  // so only the success flag matters; a 200 with an invalid/negative body is a
-  // failed write and must fall back to the local cache + pending marker.
-  let payload;
-  try {
-    payload = await res.json();
-  } catch {
-    throw new Error('遠端回應不是有效的 JSON');
-  }
-  if (!payload || payload.success !== true) {
-    throw new Error('遠端回應格式不正確');
-  }
+      // The Worker now answers `{ success: true, data: { key } }` (no value
+      // echo), so only the success flag matters; a 200 with an invalid/negative
+      // body is a failed write and must fall back to the local cache + pending.
+      let payload;
+      try {
+        payload = await res.json();
+      } catch {
+        throw new Error('遠端回應不是有效的 JSON');
+      }
+      if (!payload || payload.success !== true) {
+        throw new Error('遠端回應格式不正確');
+      }
+      return true;
+    }
+  );
 }
 
 async function getSetting(key) {

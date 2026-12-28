@@ -55,8 +55,11 @@ const LEASE_MAX_FUTURE_MS = 10 * 60_000;
 const LEASE_MIN_FUTURE_MS = 15_000;
 // Atomic acquire/renew/release guard: apply only when the stored lease is
 // free/malformed, belongs to the same owner, or has already expired.
+// A lease row is replaceable when it is empty/malformed, has no usable owner or
+// expiry (non-text owner, missing/non-numeric expiry), belongs to the same
+// owner (trimmed), or is already expired. Keep this in sync with the D1 mock.
 export const LEASE_CONDITIONAL_UPDATE =
-  "UPDATE bridge_settings SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = ? AND (value = '' OR CASE WHEN json_valid(value) = 1 THEN (COALESCE(json_extract(value, '$.owner'), '') = '' OR json_extract(value, '$.expiresAt') IS NULL OR json_extract(value, '$.owner') = ? OR CAST(json_extract(value, '$.expiresAt') AS INTEGER) <= ?) ELSE 1 END)";
+  "UPDATE bridge_settings SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = ? AND (value = '' OR CASE WHEN json_valid(value) = 1 THEN (COALESCE(json_type(value, '$.owner'), 'null') <> 'text' OR COALESCE(trim(json_extract(value, '$.owner')), '') = '' OR COALESCE(json_type(value, '$.expiresAt'), 'null') NOT IN ('integer', 'real') OR CAST(json_extract(value, '$.expiresAt') AS INTEGER) <= ? OR trim(json_extract(value, '$.owner')) = ?) ELSE 1 END)";
 
 function bytesToBase64Url(bytes: Uint8Array): string {
   const SLICE = 0x4000;
@@ -271,6 +274,7 @@ export function createBridgeSettingsRoutes(): Hono<AppEnv> {
       const now = Date.now();
       const rawObject = raw as Record<string, unknown>;
       let leaseOwner = '';
+      let leaseExpiresAt = 0;
       if (value === '') {
         // Release: the caller must prove which owner it thinks it is; the
         // conditional UPDATE below still refuses to clear another live lease.
@@ -302,9 +306,10 @@ export function createBridgeSettingsRoutes(): Hono<AppEnv> {
         if (
           typeof lease.expiresAt !== 'number' ||
           !Number.isFinite(lease.expiresAt) ||
+          !Number.isInteger(lease.expiresAt) ||
           lease.expiresAt <= 0
         ) {
-          return validationError(c, '租約 expiresAt 必須為正數');
+          return validationError(c, '租約 expiresAt 必須為正整數毫秒');
         }
         if (lease.expiresAt > now + LEASE_MAX_FUTURE_MS) {
           return validationError(c, '租約到期時間過長');
@@ -313,7 +318,16 @@ export function createBridgeSettingsRoutes(): Hono<AppEnv> {
           return validationError(c, '租約到期時間必須在未來');
         }
         leaseOwner = lease.owner.trim();
+        leaseExpiresAt = lease.expiresAt;
       }
+
+      // Store a canonical lease: a padded owner would be accepted by validation
+      // (trimmed) but the SQL guard compares the stored JSON value, so keeping
+      // " A " would stop the same client from renewing for the whole TTL.
+      const leaseValue =
+        value === ''
+          ? ''
+          : JSON.stringify({ owner: leaseOwner, expiresAt: leaseExpiresAt });
 
       // Two statements, each atomic: insert only when the row is absent, then
       // a guarded UPDATE. SQLite serializes writers, so only one instance can
@@ -321,12 +335,12 @@ export function createBridgeSettingsRoutes(): Hono<AppEnv> {
       const insert = await c.env.DB.prepare(
         'INSERT OR IGNORE INTO bridge_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)'
       )
-        .bind(key, value)
+        .bind(key, leaseValue)
         .run();
       let applied = Number(insert?.meta?.changes ?? 0) > 0;
       if (!applied) {
         const update = await c.env.DB.prepare(LEASE_CONDITIONAL_UPDATE)
-          .bind(value, key, leaseOwner, now)
+          .bind(leaseValue, key, now, leaseOwner)
           .run();
         applied = Number(update?.meta?.changes ?? 0) > 0;
       }

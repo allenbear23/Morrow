@@ -152,6 +152,14 @@ describe('server/config.js remote settings bridge', () => {
           remoteRules.get(`*:${key}`) ??
           remoteRules.get(`${req.method}:*`);
         if (rule) {
+          if (rule.stallBody === true) {
+            // Send error headers, then never finish the JSON body: the client
+            // must abort within REMOTE_TIMEOUT_MS even while parsing the body.
+            res.statusCode = rule.status ?? 500;
+            res.setHeader('Content-Type', 'application/json');
+            if (typeof res.flushHeaders === 'function') res.flushHeaders();
+            return;
+          }
           if (typeof rule.raw === 'string') {
             res.statusCode = rule.status ?? 200;
             res.setHeader('Content-Type', 'application/json');
@@ -197,6 +205,7 @@ describe('server/config.js remote settings bridge', () => {
 
   after(async () => {
     if (server) {
+      if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
     }
     for (const key of ENV_KEYS) {
@@ -952,6 +961,18 @@ describe('server/config.js remote settings bridge', () => {
     } finally {
       capture.restore();
     }
+  });
+
+  it('aborts a stalled error body within the remote timeout', async () => {
+    remoteEnv('stalled-body');
+    const config = loadConfig();
+    remoteRules.set('PUT:secondary_bot_instance_lease', { status: 500, stallBody: true });
+    const started = Date.now();
+    await assert.rejects(
+      config.setSetting('secondary_bot_instance_lease', '', { owner: 'owner-stall' })
+    );
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed < 6000, `stalled body should abort near the 4s timeout, took ${elapsed}ms`);
   });
 
   it('warns and stays local-only when only one remote env variable is set', async () => {

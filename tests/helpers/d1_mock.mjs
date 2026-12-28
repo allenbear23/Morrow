@@ -161,21 +161,28 @@ export class InMemoryD1Database {
       this.writes += 1;
       const nextValue = String(params[0] ?? '');
       const key = String(params[1]);
-      const leaseOwner = String(params[2] ?? '');
-      const now = Number(params[3]);
+      // SQL: ... CAST(json_extract(value,'$.expiresAt') AS INTEGER) <= ? OR trim(owner) = ?
+      const now = Number(params[2]);
+      const leaseOwner = String(params[3] ?? '').trim();
       if (!this.tables.bridge_settings.has(key)) return this._ok([], 0);
       const current = this.tables.bridge_settings.get(key) ?? '';
       let apply = current === '';
       if (!apply && current) {
         try {
           const parsed = JSON.parse(current);
-          const owner = parsed && typeof parsed.owner === 'string' ? parsed.owner.trim() : '';
-          const expiresAt = Number(parsed && parsed.expiresAt);
+          const rawOwner = parsed && parsed.owner;
+          const rawExpiry = parsed && parsed.expiresAt;
+          const ownerIsText = typeof rawOwner === 'string';
+          const owner = ownerIsText ? rawOwner.trim() : '';
+          const expiryIsNumber = typeof rawExpiry === 'number' && Number.isFinite(rawExpiry);
+          // sqlite json_extract returns NULL for a non-object, json_type is not
+          // 'integer'/'real' for strings/null, and CAST floors a fractional ms.
           apply =
-            !owner ||
-            !Number.isFinite(expiresAt) ||
-            owner === leaseOwner ||
-            expiresAt <= now;
+            !ownerIsText ||
+            owner === '' ||
+            !expiryIsNumber ||
+            Math.trunc(rawExpiry) <= now ||
+            owner === leaseOwner;
         } catch {
           apply = true;
         }

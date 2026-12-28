@@ -555,6 +555,35 @@ describe('internal bridge settings API', () => {
     assert.equal(db.tables.bridge_settings.get(KEY), afterMalformed);
   });
 
+  it('canonicalizes the stored lease owner so a padded owner can renew', async () => {
+    const KEY = 'secondary_bot_instance_lease';
+    const expiresAt = Date.now() + 60_000;
+    const padded = JSON.stringify({ owner: '  owner-pad  ', expiresAt });
+    const put = await request(app, env, 'PUT', KEY, {
+      token: BRIDGE_TOKEN,
+      body: { value: padded },
+    });
+    assert.equal(put.status, 200);
+    assert.equal(
+      db.tables.bridge_settings.get(KEY),
+      JSON.stringify({ owner: 'owner-pad', expiresAt })
+    );
+
+    // The same owner may renew and release using the canonical owner.
+    const renewValue = JSON.stringify({ owner: 'owner-pad', expiresAt: expiresAt + 60_000 });
+    const renew = await request(app, env, 'PUT', KEY, {
+      token: BRIDGE_TOKEN,
+      body: { value: renewValue },
+    });
+    assert.equal(renew.status, 200);
+    const release = await request(app, env, 'PUT', KEY, {
+      token: BRIDGE_TOKEN,
+      body: { value: '', owner: 'owner-pad' },
+    });
+    assert.equal(release.status, 200);
+    assert.equal(db.tables.bridge_settings.get(KEY), '');
+  });
+
   it('rejects malformed, overlong and unowned lease bodies before writing', async () => {
     const KEY = 'secondary_bot_instance_lease';
     const now = Date.now();
@@ -567,6 +596,7 @@ describe('internal bridge settings API', () => {
       { value: JSON.stringify({ owner: 'owner-x', expiresAt: now + 20 * 60_000 }) },
       { value: JSON.stringify({ owner: 'owner-x', expiresAt: now - 1_000 }) },
       { value: JSON.stringify({ owner: 'owner-x', expiresAt: now + 5_000 }) },
+      { value: JSON.stringify({ owner: 'owner-x', expiresAt: now + 60_000.5 }) },
       { value: '' },
       { value: '', owner: '' },
       { value: '', owner: 'x'.repeat(201) },
@@ -593,7 +623,7 @@ describe('internal bridge settings API', () => {
     const write = (value, owner) => {
       const ins = insert.run(KEY, value);
       if (ins.changes > 0) return true;
-      return update.run(value, KEY, owner, now).changes > 0;
+      return update.run(value, KEY, now, owner).changes > 0;
     };
     const lease = (owner, expiresAt) => JSON.stringify({ owner, expiresAt });
     const stored = () => sqlite.prepare('SELECT value FROM bridge_settings WHERE key = ?').get(KEY);
@@ -612,14 +642,27 @@ describe('internal bridge settings API', () => {
     assert.equal(write(lease('b', now + 60_000), 'b'), false);
     assert.equal(stored().value, lease('a', now + 120_000));
 
+    // A padded stored owner compares equal after trim; a non-text owner and a
+    // missing/non-numeric expiry count as free (never lock the bridge forever).
+    sqlite.prepare('UPDATE bridge_settings SET value = ? WHERE key = ?').run(lease(' a ', now + 120_000), KEY);
+    assert.equal(write(lease('a', now + 120_000), 'a'), true);
+    sqlite.prepare('UPDATE bridge_settings SET value = ? WHERE key = ?').run('{"owner":123,"expiresAt":1}', KEY);
+    assert.equal(write(lease('b', now + 60_000), 'b'), true);
+    sqlite.prepare('UPDATE bridge_settings SET value = ? WHERE key = ?').run('{"owner":"x","expiresAt":"soon"}', KEY);
+    assert.equal(write(lease('c', now + 60_000), 'c'), true);
+    // SQLite CAST floors fractional expiry just like the mock.
+    sqlite.prepare('UPDATE bridge_settings SET value = ? WHERE key = ?').run(lease('x', now + 0.5), KEY);
+    assert.equal(write(lease('d', now + 60_000), 'd'), true);
+    assert.equal(stored().value, lease('d', now + 60_000));
+
     // Expired lease may be taken over by another owner.
     sqlite.prepare('UPDATE bridge_settings SET value = ? WHERE key = ?').run(lease('a', now - 1), KEY);
-    assert.equal(write(lease('b', now + 60_000), 'b'), true);
-    assert.equal(stored().value, lease('b', now + 60_000));
+    assert.equal(write(lease('e', now + 60_000), 'e'), true);
+    assert.equal(stored().value, lease('e', now + 60_000));
 
     // Owner release clears only the same owner; then a new owner can acquire.
     assert.equal(write('', 'a'), false);
-    assert.equal(write('', 'b'), true);
+    assert.equal(write('', 'e'), true);
     assert.equal(stored().value, '');
     assert.equal(write(lease('c', now + 60_000), 'c'), true);
     assert.equal(stored().value, lease('c', now + 60_000));
