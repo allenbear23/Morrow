@@ -213,22 +213,47 @@ describe('secondary bot & bridge audit regression tests (BOT-01..BOT-10, PERF-11
     }
   });
 
-  it('BOT-07: selectNextDeviceProfile rotates to unused devices and references DEVICE_POOL entries directly', () => {
+  it('BOT-07: device is pinned to ANDROIDSECONDARY and never rotates after repeated failures', () => {
     const tmpDir = makeTmpDir();
     const { bot, cleanup } = loadIsolatedBot(tmpDir);
+    const originalWarn = console.warn;
+    const warnings = [];
+    console.warn = (...args) => warnings.push(args);
     try {
-      const first = bot.getCurrentDeviceProfile();
-      assert.equal(first, bot.DEVICE_POOL[0]);
-      // Penalize primary device so rotation selects a fresh device from DEVICE_POOL.
-      first.banScore = 10;
-      first.lastUsed = Date.now();
-      const rotated = bot.selectNextDeviceProfile('test_rotation');
-      assert.notEqual(rotated.id, first.id, 'should rotate away from penalized primary device');
-      assert.ok(
-        bot.DEVICE_POOL.includes(rotated),
-        'currentDeviceProfile must reference DEVICE_POOL directly, not a detached clone'
-      );
+      const profile = bot.getCurrentDeviceProfile();
+      assert.equal(profile.id, 'android_secondary');
+      assert.equal(profile.device, 'ANDROIDSECONDARY');
+      assert.equal(profile.modelName, 'SM-X906B');
+      assert.equal(profile.lineApplication, 'ANDROIDSECONDARY\t26.6.2\tAndroid OS\t16');
+      assert.equal(bot.selectNextDeviceProfile, undefined, 'selectNextDeviceProfile must no longer be exported');
+      assert.equal(bot.DEVICE_POOL, undefined, 'DEVICE_POOL must no longer be exported');
+
+      // Repeated failures (revoked / restriction / 403 / 429 / QR-style) must only update diagnostics.
+      const failures = [
+        new Error('NOT_AUTHORIZED_DEVICE'),
+        new Error('Request internal failed: {"code":"ABUSE_BLOCK"}'),
+        new Error('Request failed: {"code":"V3_TOKEN_CLIENT_LOGGED_OUT"}'),
+        new Error('Request internal failed: {"code":"EXCESSIVE_ACCESS"}'),
+        new Error('E2EE_GROUP_TOO_MANY_MEMBERS'),
+        new Error('HTTP 403 Forbidden'),
+        new Error('HTTP 429 Too Many Requests'),
+        new Error('network timeout ECONNRESET'),
+      ];
+      for (let round = 0; round < 3; round += 1) {
+        for (const err of failures) bot.rateLimiter.onFailure(err);
+      }
+
+      assert.equal(bot.getCurrentDeviceProfile(), profile, 'profile object must stay the single fixed profile');
+      assert.equal(bot.getCurrentDeviceProfile().id, 'android_secondary');
+      assert.equal(bot.getCurrentDeviceProfile().device, 'ANDROIDSECONDARY');
+      assert.ok(profile.consecutiveFails > 0, 'failures should still be counted for diagnostics');
+      assert.ok(profile.banScore > 0, 'failures should still update banScore for diagnostics');
+      assert.ok(warnings.length > 0, 'high failure/banScore should log diagnostics');
+
+      const source = fs.readFileSync(BOT_PATH, 'utf8');
+      assert.doesNotMatch(source, /selectNextDeviceProfile|DEVICE_POOL/);
     } finally {
+      console.warn = originalWarn;
       cleanup();
     }
   });

@@ -5,98 +5,46 @@
  * 支援手機瀏覽器掃碼登入、自動保存 Token，重啟或休眠喚醒自動重連。
  *
  * 反偵測強化版 (v2.0)：
- * - 統一裝置指紋 (DESKTOPMAC + MacBookPro18,1 + MAC 13.0.0)
+ * - 固定裝置指紋：永久釘選 Android「追加裝置」槽位 (ANDROIDSECONDARY + SM-X906B + Android OS 16)
+ *   不輪換、不切換：DESKTOPMAC 會與官方 LINE 電腦版競爭同一個桌面版槽位而互相踢出，
+ *   IOSIPAD 會與真實 iPad 互踢；ANDROIDSECONDARY 是獨立槽位，可與官方電腦版共存。
  * - 完整憑證持久化 (accessToken, refreshToken, cert, qrCert, expire, device)
  * - 自定義 fetch 注入一致的 User-Agent / x-line-application
  * - 隨機化行為模式 (keep-alive 抖動、發送前延遲、收回延遲、訊息變體)
  * - 更嚴格的 QR 登入節流與指數退避
  * - 自適應限流偵測 + 動態降速 (AIMD 算法)
  * - 真實 HTTP 客戶端行為 (Header 順序、連線保持、壓縮、HTTP/2 優先級)
- * - 多裝置配置輪換機制 (支援 DESKTOPMAC/ANDROIDSECONDARY/IOSIPAD)
  * - 請求時間抖動 + 網路延遲模擬 (log-normal 分佈)
- * - 風控錯誤碼學習機制 (記錄被封鎖模式，自動避開、換裝置、換 IP 提醒)
+ * - 風控錯誤碼學習機制 (記錄被封鎖模式，自動避開、降速、換 IP 提醒)
  */
 const { getSetting, setSetting, flushPendingSetting, hasPendingSettingWrite } = require('./config');
 const db = require('./db');
 const QRCode = require('qrcode');
 
 // ============================================
-// 多裝置配置池 (支援輪換，避免單一裝置被標記)
+// 固定裝置配置：Android 追加裝置 (ANDROIDSECONDARY)
+// 永久釘選單一不衝突槽位，永不輪換（DESKTOPMAC 與官方電腦版共用同一桌面槽位會互踢，
+// IOSIPAD 會與真實 iPad 互踢；ANDROIDSECONDARY 可與官方電腦版共存）。
 // ============================================
-const DEVICE_POOL = [
-  {
-    id: 'macbook_pro_m3',
-    device: 'DESKTOPMAC',
-    modelName: 'MacBookPro18,1',
-    systemName: 'MAC',
-    systemVersion: '13.0.0',
-    appVersion: '26.2.0',
-    userAgent: 'Line/26.2.0',
-    lineApplication: 'DESKTOPMAC\t26.2.0\tMAC\t13.0.0',
-    weight: 0.6, // 主力裝置權重較高
-    lastUsed: 0,
-    banScore: 0,
-    consecutiveFails: 0,
-  },
-  {
-    id: 'ipad_pro',
-    device: 'IOSIPAD',
-    modelName: 'iPad13,6',
-    systemName: 'iOS',
-    systemVersion: '18.0',
-    appVersion: '26.7.2',
-    userAgent: 'Line/26.7.2',
-    lineApplication: 'IOSIPAD\t26.7.2\tiOS\t18.0',
-    weight: 0.25,
-    lastUsed: 0,
-    banScore: 0,
-    consecutiveFails: 0,
-  },
-  {
-    id: 'android_tablet',
-    device: 'ANDROIDSECONDARY',
-    modelName: 'SM-X906B',
-    systemName: 'Android OS',
-    systemVersion: '16',
-    appVersion: '26.6.2',
-    userAgent: 'Line/26.6.2',
-    lineApplication: 'ANDROIDSECONDARY\t26.6.2\tAndroid OS\t16',
-    weight: 0.15,
-    lastUsed: 0,
-    banScore: 0,
-    consecutiveFails: 0,
-  },
-];
+const FIXED_DEVICE_PROFILE = {
+  id: 'android_secondary',
+  device: 'ANDROIDSECONDARY',
+  modelName: 'SM-X906B',
+  systemName: 'Android OS',
+  systemVersion: '16',
+  appVersion: '26.6.2',
+  userAgent: 'Line/26.6.2',
+  lineApplication: 'ANDROIDSECONDARY\t26.6.2\tAndroid OS\t16',
+  lastUsed: 0,
+  banScore: 0,
+  consecutiveFails: 0,
+};
 
-let currentDeviceIndex = 0;
-let currentDeviceProfile = DEVICE_POOL[0];
+const LEGACY_DEVICE_ERROR = '副機器人已改為固定使用 Android 追加裝置（ANDROIDSECONDARY）登入，避免與官方電腦版競爭桌面版槽位而互相踢下線。偵測到非 ANDROIDSECONDARY 的舊版登入憑證，已清除舊登入狀態，請管理員重新掃碼登入一次。';
+
+let currentDeviceProfile = FIXED_DEVICE_PROFILE;
 
 function getCurrentDeviceProfile() {
-  return currentDeviceProfile;
-}
-
-function selectNextDeviceProfile(reason = 'rotation') {
-  // 根據權重、banScore、上次使用時間選擇最佳裝置（越久沒用分數越高，最高加成 168 小時）
-  const now = Date.now();
-  const MAX_RECENCY_HOURS = 168;
-  const scored = DEVICE_POOL.map((d, i) => {
-    const unusedHours = d.lastUsed > 0
-      ? Math.min(Math.max(0, (now - d.lastUsed) / 3600000), MAX_RECENCY_HOURS)
-      : MAX_RECENCY_HOURS;
-    return {
-      profile: d,
-      index: i,
-      score: d.weight * 1000 - d.banScore * 100 - d.consecutiveFails * 50 + unusedHours,
-    };
-  });
-  scored.sort((a, b) => b.score - a.score);
-  const next = scored[0];
-  if (next.index !== currentDeviceIndex) {
-    console.log(`[SecondaryBot] 裝置輪換: ${currentDeviceProfile.id} -> ${next.profile.id} (原因: ${reason}, 分數: ${next.score.toFixed(1)})`);
-    currentDeviceIndex = next.index;
-    currentDeviceProfile = DEVICE_POOL[next.index];
-  }
-  currentDeviceProfile.lastUsed = now;
   return currentDeviceProfile;
 }
 
@@ -118,9 +66,9 @@ function recordDeviceFailure(error) {
   } else {
     currentDeviceProfile.banScore += 5;
   }
-  // 連續失敗過多自動輪換
+  // 固定裝置槽位：無論失敗次數或 banScore 多高都永不切換裝置，僅記錄診斷資訊。
   if (currentDeviceProfile.consecutiveFails >= 3 || currentDeviceProfile.banScore > 100) {
-    selectNextDeviceProfile('high_ban_score');
+    console.warn(`[SecondaryBot] 固定裝置 ${currentDeviceProfile.id} 失敗/風險分數偏高（consecutiveFails=${currentDeviceProfile.consecutiveFails}, banScore=${currentDeviceProfile.banScore}），維持 ANDROIDSECONDARY 不切換 (${msg.slice(0, 80)})`);
   }
 }
 
@@ -156,7 +104,7 @@ class AdaptiveRateLimiter {
       || /rate.?limit|too.?many|retry-after/i.test(msg)
       || /(?:^|[\s(=])(?:http\s*)?(?:status\s*[=:]?\s*)?429(?=$|[\s),;])/i.test(msg);
     if (!rateLimited) {
-      // 403 / 裝置未授權 / LINE 帳號限制仍要計入裝置失敗（供裝置輪換），但不得改變 interval。
+      // 403 / 裝置未授權 / LINE 帳號限制仍要計入裝置失敗（僅供風險診斷，固定裝置不輪換），但不得改變 interval。
       if (isLineRestrictionError(error) || /NOT_AUTHORIZED_DEVICE|(?:^|\s)403(?:\s|$)|HTTP\s*403\b|Forbidden/i.test(msg)) {
         recordDeviceFailure(error);
       }
@@ -867,17 +815,17 @@ function persistSecondaryBotCredentials(loggedClient, accessTokenOverride) {
     const accessToken = typeof tokenSource === 'string' ? tokenSource.trim() : '';
     if (!accessToken) return;
 
-    const device = loggedClient.base?.device || loggedClient.device || currentDeviceProfile.device;
     const snapshot = await dbStorage.getAll();
 
     // await 期間可能剛好被 logout/clear 或新的 QR flow 取代：寫入前再檢查一次。
     if (!isClientAuthCurrent(loggedClient)) return;
 
+    // 固定裝置槽位：一律寫入 ANDROIDSECONDARY / android_secondary，不採用 client 自稱的裝置。
     const creds = mergeCredentialPayload(
       {
         accessToken,
-        device,
-        deviceProfileId: currentDeviceProfile.id,
+        device: 'ANDROIDSECONDARY',
+        deviceProfileId: 'android_secondary',
       },
       snapshot
     );
@@ -887,8 +835,8 @@ function persistSecondaryBotCredentials(loggedClient, accessTokenOverride) {
       refreshToken: creds.refreshToken,
       cert: creds.cert,
       qrCert: creds.qrCert,
-      device: creds.device || currentDeviceProfile.device,
-      deviceProfileId: currentDeviceProfile.id, // 記錄使用的裝置配置
+      device: 'ANDROIDSECONDARY',
+      deviceProfileId: 'android_secondary', // 記錄使用的固定裝置配置
       ...(typeof creds.expire === 'number' ? { expire: creds.expire } : {}),
     });
 
@@ -1195,26 +1143,28 @@ async function initSecondaryBot(options = {}) {
       try {
         parsed = JSON.parse(savedToken);
       } catch {
-        parsed = { accessToken: savedToken.trim(), device: 'DESKTOPMAC' };
+        // 純字串（舊格式）沒有 device 欄位：不可預設成 DESKTOPMAC，交由下方 legacy 裝置檢查處理。
+        parsed = { accessToken: savedToken.trim() };
       }
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        parsed = { accessToken: typeof savedToken === 'string' ? savedToken.trim() : '', device: 'DESKTOPMAC' };
+        parsed = { accessToken: typeof savedToken === 'string' ? savedToken.trim() : '' };
       }
-
-      // 還原裝置配置
-      const deviceProfileId = parsed.deviceProfileId;
-      let deviceProfile = DEVICE_POOL.find(d => d.id === deviceProfileId);
-      if (!deviceProfile) {
-        deviceProfile = DEVICE_POOL.find(d => d.device === parsed.device) || DEVICE_POOL[0];
-      }
-      currentDeviceIndex = DEVICE_POOL.indexOf(deviceProfile);
-      currentDeviceProfile = deviceProfile;
 
       // 合併 D1 token blob 與 linejs storage 快照（storage 為最新寫入來源）
       const snapshot = await dbStorage.getAll();
       // await 期間若已 logout/clear，不可再寫回任何憑證。
       if (sessionClearing || startEpoch !== sessionEpoch) return;
       const creds = mergeCredentialPayload(parsed, snapshot);
+
+      // 固定裝置槽位：只還原明確標記為 ANDROIDSECONDARY 的憑證。
+      // 舊版 DESKTOPMAC / IOSIPAD / 缺 device 的憑證不可靜默還原（會與官方電腦版或真實 iPad 互踢），
+      // 直接清除舊 session 並要求管理員重新掃碼一次，過程中不建立 BaseClient、不呼叫 LINE。
+      const savedDevice = typeof creds.device === 'string' ? creds.device.trim() : '';
+      if (savedDevice !== 'ANDROIDSECONDARY') {
+        console.warn(`[SecondaryBot] 偵測到非 ANDROIDSECONDARY 的舊版登入憑證（device=${savedDevice || 'missing'}），清除舊 session，需重新掃碼登入:`, LEGACY_DEVICE_ERROR);
+        await clearSecondaryBotSession({ error: LEGACY_DEVICE_ERROR });
+        return;
+      }
 
       // 把合併後仍有效的憑證寫回 dbStorage，供 linejs 還原流程使用
       if (creds.refreshToken) await dbStorage.set('refreshToken', creds.refreshToken);
@@ -1223,7 +1173,8 @@ async function initSecondaryBot(options = {}) {
       if (creds.qrCert) await dbStorage.set('qrCert', creds.qrCert);
       if (sessionClearing || startEpoch !== sessionEpoch) return;
 
-      const activeDeviceProfile = { ...currentDeviceProfile, device: creds.device || currentDeviceProfile.device };
+      // 固定裝置配置（忽略過時或偽造的 deviceProfileId）。
+      const activeDeviceProfile = currentDeviceProfile;
 
       const { BaseClient } = await import('@evex-dev/linejs/base');
       // 建立 BaseClient 前最後確認：期間若已開始 clear/logout，不建立連線、不改狀態。
@@ -1624,11 +1575,7 @@ async function startSecondaryBotQrLoginInner(force = false) {
   let loginEpoch = sessionEpoch;
   const isCurrentFlow = () => loginEpoch === sessionEpoch && loginFlow === qrFlowSeq;
 
-  // 嘗試輪換裝置配置 (QR 登入時)
-  if (consecutiveQrFailures > 0) {
-    selectNextDeviceProfile('qr_failure_rotation');
-  }
-
+  // 固定裝置槽位：QR 登入一律使用 ANDROIDSECONDARY，失敗次數再多也不切換裝置。
   lastQrStartAt = now;
   isLoggingIn = true;
   qrStatus.status = 'initializing';
@@ -2715,9 +2662,7 @@ module.exports = {
   simulateNetworkLatency,
   recordLatencySample,
   latencySamples,
-  DEVICE_POOL,
   getCurrentDeviceProfile,
-  selectNextDeviceProfile,
   rateLimiter,
   riskLearner,
   behaviorSim,

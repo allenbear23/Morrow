@@ -176,13 +176,13 @@ describe('secondaryBot adaptive rate limiter and message variant gating', () => 
     });
   });
 
-  it('records 403 / device-blocked failures for device rotation without changing interval', () => {
+  it('records 403 / device-blocked failures for device diagnostics without changing interval', () => {
     withDeviceSnapshot(() => {
       const limiter = new bot.AdaptiveRateLimiter();
       const before = snapshotDeviceProfile();
       limiter.onFailure(new Error('HTTP 403 Forbidden'));
       assert.equal(limiter.currentIntervalMs, 5000, '403 must not change message pacing interval');
-      assert.ok(before.profile.banScore > before.banScore, '403 should still count toward device rotation');
+      assert.ok(before.profile.banScore > before.banScore, '403 should still count as a device failure');
       assert.ok(before.profile.consecutiveFails > before.consecutiveFails);
     });
   });
