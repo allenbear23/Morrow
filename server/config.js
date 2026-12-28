@@ -22,12 +22,14 @@ const REMOTE_WARN_INTERVAL_MS = 60 * 1000;
 const REMOTE_SETTINGS_PATH = '/api/internal/bridge-settings/';
 const REMOTE_READ_CACHE_TTL_MS = 5_000;
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
-// Security-, restriction-, and credential-critical keys must always be read fresh from remote.
+// Security-, restriction-, credential-, and cross-instance lease keys (the new bridge
+// instance must always see the current lease holder) must always be read fresh from remote.
 const UNCACHEABLE_REMOTE_KEYS = new Set([
   'secondary_bot_enabled',
   'secondary_bot_qr_restricted_until',
   'secondary_bot_token',
   'secondary_bot_storage',
+  'secondary_bot_instance_lease',
 ]);
 
 let sqliteDb = null;

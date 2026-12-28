@@ -757,4 +757,194 @@ describe('server/bridge-server.js', () => {
       false
     );
   });
+
+  it('gates startup warmup on the cross-instance lease and fails open on lease errors', async () => {
+    const { warmSecondaryBotOnStartup } = bridgeServerModule;
+    assert.equal(typeof warmSecondaryBotOnStartup, 'function');
+    const warnings = [];
+    const logger = {
+      log() {},
+      warn(line) {
+        warnings.push(String(line));
+      },
+      error() {},
+    };
+    const enabled = async (key) => (key === 'secondary_bot_enabled' ? '1' : null);
+
+    // Lease denied (old deploy still holds it): skip checkSecondaryBotStatus.
+    const deniedCalls = [];
+    const deniedBot = {
+      async acquireInstanceLease() {
+        return false;
+      },
+      async checkSecondaryBotStatus() {
+        deniedCalls.push('status');
+        return { online: true };
+      },
+    };
+    assert.equal(
+      await warmSecondaryBotOnStartup(deniedBot, token, logger, { getSetting: enabled }),
+      false
+    );
+    assert.equal(deniedCalls.length, 0, 'status must not be called without the lease');
+    assert.ok(
+      warnings.some((line) => line.includes('instance lease')),
+      'lease denial should be logged'
+    );
+    assert.equal(warnings.some((line) => line.includes(token)), false);
+
+    // Lease acquired: warm up normally.
+    const acquiredCalls = [];
+    const acquiredBot = {
+      async acquireInstanceLease() {
+        return true;
+      },
+      async checkSecondaryBotStatus() {
+        acquiredCalls.push('status');
+        return { online: true };
+      },
+    };
+    assert.equal(
+      await warmSecondaryBotOnStartup(acquiredBot, token, logger, { getSetting: enabled }),
+      true
+    );
+    assert.equal(acquiredCalls.length, 1);
+
+    // Lease acquisition throws: fail open, log, and still warm up.
+    const thrownCalls = [];
+    const throwingBot = {
+      async acquireInstanceLease() {
+        throw new Error('lease store unavailable');
+      },
+      async checkSecondaryBotStatus() {
+        thrownCalls.push('status');
+        return { online: true };
+      },
+    };
+    warnings.length = 0;
+    assert.equal(
+      await warmSecondaryBotOnStartup(throwingBot, token, logger, { getSetting: enabled }),
+      true
+    );
+    assert.equal(thrownCalls.length, 1, 'lease failure must not block warmup');
+    assert.ok(warnings.some((line) => line.includes('lease store unavailable')));
+    assert.equal(warnings.some((line) => line.includes(token)), false);
+
+    // Disabled still short-circuits before touching the lease.
+    let disabledLeaseCalls = 0;
+    const disabledBot = {
+      async acquireInstanceLease() {
+        disabledLeaseCalls += 1;
+        return true;
+      },
+      async checkSecondaryBotStatus() {
+        throw new Error('should not warm when disabled');
+      },
+    };
+    assert.equal(
+      await warmSecondaryBotOnStartup(disabledBot, token, logger, {
+        getSetting: async () => '0',
+      }),
+      false
+    );
+    assert.equal(disabledLeaseCalls, 0);
+  });
+
+  it('releases the instance lease early on shutdown without breaking the drain', async () => {
+    const { createBridgeServer, shutdownBridgeServer } = bridgeServerModule;
+    const order = [];
+    const bot = {
+      stopKeepAliveTimer() {
+        order.push('stopKeepAliveTimer');
+      },
+      stopInstanceLeaseRenewal() {
+        order.push('stopInstanceLeaseRenewal');
+      },
+      async releaseInstanceLease() {
+        order.push('releaseInstanceLease');
+        return true;
+      },
+      async shutdownSecondaryBot() {
+        order.push('shutdownSecondaryBot');
+      },
+    };
+    const server = createBridgeServer({
+      token,
+      bot,
+      logger: { log() {}, error() {} },
+      getSetting: async () => '1',
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+
+    let flushCalled = false;
+    let closeCalled = false;
+    await shutdownBridgeServer(server, bot, {
+      graceMs: 1000,
+      configMod: {
+        async flushAllPendingSettings() {
+          flushCalled = true;
+          order.push('flushAllPendingSettings');
+        },
+        closeSqliteDb() {
+          closeCalled = true;
+          order.push('closeSqliteDb');
+        },
+      },
+    });
+
+    assert.equal(order.includes('releaseInstanceLease'), true);
+    assert.ok(
+      order.indexOf('releaseInstanceLease') < order.indexOf('shutdownSecondaryBot'),
+      'lease must be released before bot shutdown'
+    );
+    assert.ok(
+      order.indexOf('releaseInstanceLease') < order.indexOf('flushAllPendingSettings'),
+      'lease must be released before flushing settings'
+    );
+    assert.ok(
+      order.indexOf('releaseInstanceLease') < order.indexOf('closeSqliteDb'),
+      'lease must be released before closing SQLite'
+    );
+    assert.equal(flushCalled, true);
+    assert.equal(closeCalled, true);
+  });
+
+  it('continues shutdown when releasing the instance lease throws', async () => {
+    const { createBridgeServer, shutdownBridgeServer } = bridgeServerModule;
+    let shutdownCalled = false;
+    let flushCalled = false;
+    let closeCalled = false;
+    const bot = {
+      async releaseInstanceLease() {
+        throw new Error('lease store unavailable');
+      },
+      async shutdownSecondaryBot() {
+        shutdownCalled = true;
+      },
+    };
+    const server = createBridgeServer({
+      token,
+      bot,
+      logger: { log() {}, error() {} },
+      getSetting: async () => '1',
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+
+    await assert.doesNotReject(
+      shutdownBridgeServer(server, bot, {
+        graceMs: 1000,
+        configMod: {
+          async flushAllPendingSettings() {
+            flushCalled = true;
+          },
+          closeSqliteDb() {
+            closeCalled = true;
+          },
+        },
+      })
+    );
+    assert.equal(shutdownCalled, true);
+    assert.equal(flushCalled, true);
+    assert.equal(closeCalled, true);
+  });
 });

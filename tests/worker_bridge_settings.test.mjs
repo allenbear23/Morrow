@@ -429,6 +429,78 @@ describe('internal bridge settings API', () => {
     }
   });
 
+  it('stores the instance lease as plaintext JSON and keeps unknown keys rejected', async () => {
+    const lease = JSON.stringify({ owner: 'instance-abc', expiresAt: 1790000000000 });
+
+    const put = await request(app, env, 'PUT', 'secondary_bot_instance_lease', {
+      token: BRIDGE_TOKEN,
+      body: { value: lease },
+    });
+    assert.equal(put.status, 200);
+    assert.match(put.headers.get('cache-control') ?? '', /no-store/);
+    assert.deepEqual(await put.json(), {
+      success: true,
+      data: { key: 'secondary_bot_instance_lease' },
+    });
+
+    // The lease is non-secret coordination data: stored as plaintext JSON, not enc:v1.
+    const stored = db.tables.bridge_settings.get('secondary_bot_instance_lease');
+    assert.equal(stored, lease);
+    assert.equal(stored?.startsWith('enc:v1:'), false);
+    assert.deepEqual(JSON.parse(stored), { owner: 'instance-abc', expiresAt: 1790000000000 });
+    assert.equal(db.tables.settings.has('secondary_bot_instance_lease'), false);
+
+    const get = await request(app, env, 'GET', 'secondary_bot_instance_lease', {
+      token: BRIDGE_TOKEN,
+    });
+    assert.equal(get.status, 200);
+    assert.match(get.headers.get('cache-control') ?? '', /no-store/);
+    assert.deepEqual(await get.json(), {
+      success: true,
+      data: { key: 'secondary_bot_instance_lease', value: lease },
+    });
+
+    // Releasing the lease stores an empty string and reads back as ''.
+    const release = await request(app, env, 'PUT', 'secondary_bot_instance_lease', {
+      token: BRIDGE_TOKEN,
+      body: { value: '' },
+    });
+    assert.equal(release.status, 200);
+    assert.equal(db.tables.bridge_settings.get('secondary_bot_instance_lease'), '');
+    const afterRelease = await request(app, env, 'GET', 'secondary_bot_instance_lease', {
+      token: BRIDGE_TOKEN,
+    });
+    assert.deepEqual(await afterRelease.json(), {
+      success: true,
+      data: { key: 'secondary_bot_instance_lease', value: '' },
+    });
+
+    // Bearer auth and the allowlist still apply to the new key and its neighbours.
+    const writesBefore = db.writes;
+    const unauthorized = await request(app, env, 'PUT', 'secondary_bot_instance_lease', {
+      body: { value: lease },
+    });
+    assert.equal(unauthorized.status, 401);
+    assert.equal(db.writes, writesBefore);
+
+    for (const method of ['GET', 'PUT']) {
+      const unknown = await request(app, env, method, 'secondary_bot_instance_lease_extra', {
+        token: BRIDGE_TOKEN,
+        ...(method === 'PUT' ? { body: { value: lease } } : {}),
+      });
+      assert.equal(unknown.status, 400, `${method} on an unknown key stays rejected`);
+      assert.equal((await unknown.json()).code, 'VALIDATION_ERROR');
+    }
+
+    const tooLong = await request(app, env, 'PUT', 'secondary_bot_instance_lease', {
+      token: BRIDGE_TOKEN,
+      body: { value: 'x'.repeat(65537) },
+    });
+    assert.equal(tooLong.status, 400);
+    assert.equal((await tooLong.json()).code, 'VALIDATION_ERROR');
+    assert.equal(db.tables.bridge_settings.get('secondary_bot_instance_lease'), '');
+  });
+
   it('respects ENV_SETTING_MAP overrides when reading mirror settings', async () => {
     const envWithGroup = makeEnv(db, { LINE_GROUP_ID: 'C_ENV_OVERRIDE_GROUP' });
     const res = await request(app, envWithGroup, 'GET', 'line_group_id', {
