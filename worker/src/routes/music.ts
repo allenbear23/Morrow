@@ -62,6 +62,7 @@ import {
   requireAdmin,
   timingSafeEqualStrings,
   verifyClassroomDeskToken,
+  verifyTurnstileToken,
   type AppEnv,
 } from '../security.ts';
 import { parseJsonBody } from './validate.ts';
@@ -1265,6 +1266,22 @@ export function createMusicRoutes(): Hono<AppEnv> {
 
     const parsed = await parseJsonBody(c, MusicRecommendRequestSchema);
     if (!parsed.ok) return parsed.response;
+
+    const turnstileRes = await verifyTurnstileToken(
+      c.env,
+      parsed.data.turnstileToken,
+      getClientIp(c)
+    );
+    if (!turnstileRes.success) {
+      return c.json(
+        {
+          success: false,
+          error: turnstileRes.error ?? '人機驗證未通過，請重新驗證',
+          code: 'TURNSTILE_FAILED',
+        },
+        403
+      );
+    }
 
     const apiKey = readEnvString(c.env, 'GEMINI_API_KEY');
     if (!apiKey) {

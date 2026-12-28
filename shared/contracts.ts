@@ -1381,6 +1381,7 @@ export const MusicRecommendRequestSchema = z.object({
   count: z.number().int().min(1).max(8).optional(),
   refresh: z.boolean().optional(),
   excludeTitles: z.array(z.string().trim().max(100)).max(40).optional(),
+  turnstileToken: z.string().trim().max(4096).optional(),
 });
 export type MusicRecommendRequest = z.infer<typeof MusicRecommendRequestSchema>;
 

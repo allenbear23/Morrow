@@ -1620,6 +1620,21 @@ describe('Music DB concurrency, performance & LIKE escaping', () => {
       assert.equal(json.data[0].videoId, 'pickVid0001');
       assert.equal(json.data[0].reason, '經典青春回憶');
       assert.equal(json.data[0].source, 'history');
+
+      // 3. Fails closed with 403 TURNSTILE_FAILED when Turnstile is configured and token is missing.
+      const tsRes = await app.fetch(
+        new Request('https://morrow.test/api/music/recommend', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${member.token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ preset: 'mandopop', count: 3 }),
+        }),
+        { ...recEnv, CLOUDFLARE_TURNSTILE_SECRET_KEY: 'test-turnstile-secret' }
+      );
+      assert.equal(tsRes.status, 403);
+      assert.equal((await tsRes.json()).code, 'TURNSTILE_FAILED');
     } finally {
       globalThis.fetch = origFetch;
     }

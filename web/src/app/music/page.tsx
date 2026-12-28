@@ -11,7 +11,9 @@ import { Scene } from '../../components/Scene';
 import { Sheet } from '../../components/Sheet';
 import { BlankKey, BlankSay, ListSkeleton, useLikelySignedIn, useRowMemory } from '../../components/Skeleton';
 import { api, ApiError } from '../../lib/api';
+import { publicConfig } from '../../lib/auth';
 import { useApp } from '../../lib/store';
+import { loadTurnstileSdk, turnstileSdkFailureMessage } from '../../lib/turnstile';
 import type {
   MusicHistoryItem,
   MusicQueueItem,
@@ -584,6 +586,132 @@ export default function MusicPage() {
   const [recSelected, setRecSelected] = useState<Set<string>>(() => new Set());
   const [recSubmitting, setRecSubmitting] = useState(false);
   const recSeenTitlesRef = useRef<string[]>([]);
+  const [recSiteKey, setRecSiteKey] = useState('');
+  const [recConfigStatus, setRecConfigStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [recConfigError, setRecConfigError] = useState('');
+  const [recConfigAttempt, setRecConfigAttempt] = useState(0);
+  const [recWidgetStatus, setRecWidgetStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [recWidgetError, setRecWidgetError] = useState('');
+  const [recWidgetAttempt, setRecWidgetAttempt] = useState(0);
+  const [recToken, setRecToken] = useState('');
+  const recWidgetRef = useRef<HTMLDivElement>(null);
+  const recWidgetIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!recOpen) return;
+    if (recConfigStatus === 'ready' && recConfigAttempt === 0) return;
+    let cancelled = false;
+    setRecConfigStatus('loading');
+    setRecConfigError('');
+    void publicConfig()
+      .then((config) => {
+        if (cancelled) return;
+        setRecSiteKey(config.turnstileSiteKey.trim());
+        setRecConfigStatus('ready');
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setRecConfigStatus('error');
+        setRecConfigError('人機驗證設定載入失敗，請再試一次。');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [recOpen, recConfigAttempt]);
+
+  useEffect(() => {
+    if (!recOpen || !recSiteKey) return;
+    const container = recWidgetRef.current;
+    if (!container) return;
+    let cancelled = false;
+    let renderFailed = false;
+    setRecWidgetStatus('loading');
+    setRecWidgetError('');
+
+    void (async () => {
+      try {
+        const sdk = await loadTurnstileSdk();
+        if (cancelled || !recWidgetRef.current) return;
+        const id = sdk.render(recWidgetRef.current, {
+          sitekey: recSiteKey,
+          language: 'zh-tw',
+          callback: (t) => {
+            if (cancelled) return;
+            setRecToken(t);
+            setRecWidgetStatus('ready');
+            setRecWidgetError('');
+          },
+          'expired-callback': () => {
+            if (cancelled) return;
+            setRecToken('');
+            setRecWidgetStatus('ready');
+          },
+          'error-callback': (code) => {
+            if (cancelled) return;
+            renderFailed = true;
+            setRecToken('');
+            setRecWidgetStatus('error');
+            const suffix = code ? `（代碼 ${String(code).slice(0, 32)}）` : '';
+            setRecWidgetError(`人機驗證發生錯誤${suffix}，請重新驗證。`);
+          },
+          'timeout-callback': () => {
+            if (cancelled) return;
+            renderFailed = true;
+            setRecToken('');
+            setRecWidgetStatus('error');
+            setRecWidgetError('人機驗證逾時，請重新驗證。');
+          },
+          'unsupported-callback': () => {
+            if (cancelled) return;
+            renderFailed = true;
+            setRecToken('');
+            setRecWidgetStatus('error');
+            setRecWidgetError('此瀏覽器不支援人機驗證，請更換瀏覽器後重試。');
+          },
+        });
+        if (cancelled) {
+          try {
+            sdk.remove(id);
+          } catch {
+            // ignore
+          }
+          return;
+        }
+        recWidgetIdRef.current = id;
+        if (!renderFailed) setRecWidgetStatus('ready');
+      } catch (err) {
+        if (cancelled) return;
+        setRecWidgetStatus('error');
+        setRecWidgetError(turnstileSdkFailureMessage(err));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      const id = recWidgetIdRef.current;
+      recWidgetIdRef.current = null;
+      setRecToken('');
+      setRecWidgetStatus('idle');
+      setRecWidgetError('');
+      if (id && window.turnstile) {
+        try {
+          window.turnstile.remove(id);
+        } catch {
+          // ignore
+        }
+      }
+      container.textContent = '';
+    };
+  }, [recOpen, recSiteKey, recWidgetAttempt]);
+
+  const recConfigPending = recOpen && recConfigStatus !== 'ready';
+  const recConfigFailed = recOpen && recConfigStatus === 'error';
+  const recWidgetFailed = Boolean(recOpen && recSiteKey && recWidgetStatus === 'error');
+  const recTurnstileLoading = Boolean(
+    recOpen && (recConfigStatus === 'loading' || (recSiteKey && (recWidgetStatus === 'idle' || recWidgetStatus === 'loading')))
+  );
+  const needRecTurnstile = Boolean(recSiteKey && !recToken);
+  const recVerificationBlocked = recConfigPending || recWidgetFailed || needRecTurnstile;
 
   const current = queue[0] ?? null;
   const waiting = queue.slice(1);
@@ -607,6 +735,14 @@ export default function MusicPage() {
 
   const runRecommend = async (refresh: boolean) => {
     if (recLoading) return;
+    if (recConfigPending) {
+      setRecError('人機驗證還在載入，請稍等一下再試。');
+      return;
+    }
+    if (recSiteKey && !recToken) {
+      setRecError('請先完成下方的人機驗證。');
+      return;
+    }
     setRecLoading(true);
     setRecError('');
     try {
@@ -616,6 +752,7 @@ export default function MusicPage() {
         count: number;
         refresh?: boolean;
         excludeTitles?: string[];
+        turnstileToken?: string;
       } = { count: recCount };
       if (recPreset) payload.preset = recPreset;
       if (recPrompt.trim()) payload.prompt = recPrompt.trim();
@@ -623,6 +760,7 @@ export default function MusicPage() {
       if (recSeenTitlesRef.current.length > 0) {
         payload.excludeTitles = recSeenTitlesRef.current.slice(-30);
       }
+      if (recToken) payload.turnstileToken = recToken;
       const res = await withGuestRetry(() =>
         api<{ success: true; data: MusicRecommendation[] }>('/api/music/recommend', {
           method: 'POST',
@@ -649,6 +787,15 @@ export default function MusicPage() {
       setRecError(err instanceof ApiError ? err.message : '無法取得推薦歌曲，請稍後再試');
     } finally {
       setRecLoading(false);
+      setRecToken('');
+      const id = recWidgetIdRef.current;
+      if (id && window.turnstile) {
+        try {
+          window.turnstile.reset(id);
+        } catch {
+          // ignore
+        }
+      }
     }
   };
 
@@ -950,19 +1097,28 @@ export default function MusicPage() {
               <button
                 type="button"
                 className="key is-main"
+                disabled={recVerificationBlocked}
                 onClick={() => void runRecommend(false)}
               >
-                {'開始推薦'}
+                {recConfigFailed
+                  ? '驗證載入失敗'
+                  : recWidgetFailed
+                    ? '驗證沒過'
+                    : recTurnstileLoading || recConfigPending
+                      ? '載入驗證…'
+                      : needRecTurnstile
+                        ? '先完成驗證'
+                        : '開始推薦'}
               </button>
             ) : (
               <>
                 <button
                   type="button"
                   className="key"
-                  disabled={recSubmitting}
+                  disabled={recSubmitting || recVerificationBlocked}
                   onClick={() => void runRecommend(true)}
                 >
-                  {'換一批'}
+                  {recVerificationBlocked ? '先完成驗證' : '換一批'}
                 </button>
                 <button
                   type="button"
@@ -1090,6 +1246,32 @@ export default function MusicPage() {
                   </ul>
                 )}
               </>
+            )}
+
+            {recSiteKey && (
+              <div
+                ref={recWidgetRef}
+                className="turnstile"
+                style={recLoading ? { display: 'none' } : undefined}
+              />
+            )}
+            {recConfigFailed && (
+              <div className="inline-error" role="alert">
+                <Icon name="warning" />
+                <span>{recConfigError || '人機驗證設定載入失敗，請再試一次。'}</span>
+                <button type="button" className="link-button" onClick={() => setRecConfigAttempt((n) => n + 1)}>
+                  {'重新載入'}
+                </button>
+              </div>
+            )}
+            {recWidgetFailed && (
+              <div className="inline-error" role="alert">
+                <Icon name="warning" />
+                <span>{recWidgetError || '人機驗證暫時無法使用，請重試。'}</span>
+                <button type="button" className="link-button" onClick={() => setRecWidgetAttempt((n) => n + 1)}>
+                  {'重新驗證'}
+                </button>
+              </div>
             )}
           </div>
         </Sheet>
