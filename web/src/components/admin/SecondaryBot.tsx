@@ -34,6 +34,16 @@ const STATUS_LABEL: Record<BotStatus['status'], string> = {
   not_configured: '還沒設定',
 };
 
+const DEVICE_PROFILE_LABEL: Record<string, string> = {
+  android_secondary: 'Android 追加裝置',
+  android_tablet: 'Android 追加裝置',
+};
+
+/** 將裝置 profile 代碼轉成易讀名稱；未知值原樣顯示。 */
+function deviceProfileLabel(profile: string): string {
+  return DEVICE_PROFILE_LABEL[profile.trim().toLowerCase()] ?? profile;
+}
+
 const POLL_MS = 2000;
 const AUTO_REFRESH_MS = 30000;
 const WAKING_RETRY_MS = 4000;
@@ -311,7 +321,7 @@ export function SecondaryBotTab() {
                   ['帳號', status.user?.displayName || '還沒登入'],
                   ['發到', status.targetGroupId ? groupNameOf(status.targetGroupId) : '跟推播一樣'],
                   status.loginStatus ? ['登入階段', status.loginStatus] : null,
-                  status.deviceProfile ? ['裝置', status.deviceProfile] : null,
+                  status.deviceProfile ? ['裝置', deviceProfileLabel(status.deviceProfile)] : null,
                   ['橋接網址', status.bridgeUrlConfigured ? '設定好了' : '還沒設定'],
                   ['橋接權杖', status.tokenConfigured ? '設定好了' : '還沒設定'],
                 ]}
@@ -323,6 +333,9 @@ export function SecondaryBotTab() {
               )}
             </>
           )}
+          <p className="hint">
+            {'固定使用 Android 追加裝置（ANDROIDSECONDARY），可與 LINE 電腦版同時登入；登入成功後請勿短時間內重複掃碼。'}
+          </p>
           <div className="keys-by-two">
             <button type="button" className={`key${ready ? '' : ' is-main'}`} onClick={() => setQrOpen(true)}>
               {'掃碼登入'}
