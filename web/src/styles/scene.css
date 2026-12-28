@@ -171,7 +171,7 @@ label.key.is-main:has(> input:focus-visible) { outline: 3px solid #ffffff; outli
 .scene-mo .mo-sun { fill: var(--mo-body); stroke: none; }
 .scene-mo .mo-rays { stroke: var(--mo-ray); }
 
-.ground { max-width: var(--page-width); margin: 0 auto; padding: 16px var(--page-side) calc(112px + env(safe-area-inset-bottom)); display: grid; gap: 22px; }
+.ground { max-width: var(--page-width); margin: 0 auto; padding: 16px var(--page-side) calc(112px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
 .ground.is-narrow { max-width: 440px; }
 .ground.is-stack { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 24px; padding-top: 24px; }
 .key-list { display: grid; gap: 14px; }
@@ -224,6 +224,9 @@ label.key.is-main:has(> input:focus-visible) { outline: 3px solid #ffffff; outli
 
 .today-focus {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -246,13 +249,9 @@ label.key.is-main:has(> input:focus-visible) { outline: 3px solid #ffffff; outli
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--main) 28%, transparent);
 }
 .today-focus-left { flex: none; font-weight: 700; color: var(--main); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.today-focus-right { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 6px; color: var(--ink-soft); font-weight: 600; }
-.today-focus-right > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.today-focus-right { flex: 1; min-width: 0; overflow: hidden; display: flex; align-items: center; justify-content: flex-end; gap: 6px; color: var(--ink-soft); font-weight: 600; }
+.today-focus-right > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .today-focus-right .icon { flex: none; width: 15px; height: 15px; opacity: 0.55; }
-
-.duty-home { margin-top: 4px; }
-.duty-home .list-main { flex: none; font-weight: 600; }
-.duty-people { flex: 1; min-width: 0; text-align: right; font-weight: 700; line-height: 1.4; overflow-wrap: anywhere; }
 
 .song-ask { display: grid; gap: 14px; }
 .song-ask .add-line { gap: 8px; }

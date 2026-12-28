@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { byImportance, countdownLabel, headline, momentOf, weekHeadline, weekName } from '@shared/scene';
 import { DaySheet, dutyNames, type DayRow } from './DaySheet';
-import { Group } from './Group';
 import { Icon } from './Icon';
 import { Scene } from './Scene';
 import { BlankArrow, BlankKey, BlankSay } from './Skeleton';
@@ -217,27 +216,6 @@ export function TimetableView() {
           onOpen={handleOpenWeekSlot}
           onSwipeWeek={(delta) => goToWeek(week + delta)}
         />
-        {week === home && duties.length > 0 && (
-          <div className="duty-home">
-            <Group title={`${moment.when}輪值`}>
-              <ul className="list">
-                {duties.map((duty) => {
-                  const isMe = Boolean(
-                    app.user?.seatNumber &&
-                      duty.assignedList.some((a) => a.seatNumber === app.user?.seatNumber)
-                  );
-                  return (
-                    <li key={duty.reminderId} className={isMe ? 'is-me' : undefined}>
-                      <span className="list-main">{duty.title}</span>
-                      {isMe && <span className="tag">{'我'}</span>}
-                      <strong className="duty-people">{dutyNames(duty)}</strong>
-                    </li>
-                  );
-                })}
-              </ul>
-            </Group>
-          </div>
-        )}
         {exam && (
           <button type="button" className="key is-big is-row" onClick={() => setPanel('exam')}>
             <span>{exam.name}</span>
