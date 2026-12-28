@@ -302,7 +302,7 @@ function buildSystemPrompt(todayStr: string, todayDowName: string, todayWeek: nu
     '   - 嚴禁把陳述句的登記事項當成問題去回傳「建議提前準備…」之類的廢話回答！',
     '2. 僅在明確發問／查詢時才判定 action="answer"：',
     '   - 必須明顯是疑問句或查詢指令（例如含「嗎、？、有沒有、要考什麼、要交什麼、要帶什麼、幾點、第幾節、什麼課、哪天、誰、請問、查一下、明天課表、明天有什麼」）。',
-    '   - 回傳 120 字以內簡潔條列 answer（使用「•」與換行），tasks 為 []。若問題涉及作業、截止時間或老師公告，請一併參考 Google Classroom 資料回答。',
+    '   - 回傳 120 字以內自然、簡潔、口語化的 answer（直接用精簡句子回答，不要刻意列點或加「•」「-」符號；僅在需要列出 3 項以上多筆行程時才換行分隔），tasks 為 []。若問題涉及作業、截止時間或老師公告，請一併參考 Google Classroom 資料回答。',
     '3. 僅在明確要求刪除特定事項時才判定 action="delete"：',
     '   - 回傳 matched_ids 陣列與 delete_criteria 物件（week_num, day_of_week, period, subject, category, keywords），tasks 為 []。',
     '4. 與課表、作業、考試、班務完全無關的純閒聊，才回傳 action="ignore"，tasks 為 []。',
