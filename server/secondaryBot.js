@@ -229,9 +229,10 @@ class RiskControlLearner {
     if (isLineRestrictionError(error) || getLineRestrictionCodeFromText(msg)) {
       mitigation = 'halt_and_wait_manual_reauth';
     } else if (/NOT_AUTHORIZED_DEVICE|V3_TOKEN_CLIENT_LOGGED_OUT/i.test(msg)) {
-      mitigation = 'rotate_device_and_reauth';
+      // 裝置槽固定為 ANDROIDSECONDARY，不再輪換；工作階段失效只能重新掃碼。
+      mitigation = 'reauth_pinned_device';
     } else if (/403|Forbidden/i.test(msg)) {
-      mitigation = 'rotate_device_check_ip';
+      mitigation = 'check_network_and_reauth';
     } else if (/rate.?limit|too.?many|429/i.test(msg)) {
       mitigation = 'backoff_exponential';
     } else if (/network|timeout|ECONNRESET|ETIMEDOUT/i.test(msg)) {

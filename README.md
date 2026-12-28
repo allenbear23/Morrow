@@ -233,7 +233,7 @@ npm run check:bundle             # 驗證 Worker 打包體積 <= 1.5 MiB gzip
 ### 裝置槽與 instance lease（永續操作）
 
 - **固定裝置槽**：橋接服務固定以 Android 追加裝置（`ANDROIDSECONDARY`）登入，已移除裝置輪換；請勿修改裝置槽，也不要短時間內重複重新掃碼。
-- **掃碼一次、長期重用**：掃碼成功後，access token、refresh token、cert 與 device 都會持久化（D1 `bridge_settings` 的 `secondary_bot_token`）並持續重用；只有工作階段被 LINE 撤銷或受到風控限制時，才需要人工重新掃碼。
+- **掃碼一次、長期重用**：掃碼成功後，access token、refresh token、cert 與 device 都會持久化（D1 `bridge_settings` 的 `secondary_bot_token`）並持續重用；只有工作階段被 LINE 撤銷（含被主裝置踢除）、裝置久未使用自然登出，或偵測到舊版裝置憑證（需遷移至固定槽）時，才需要人工重新掃碼一次。
 - **instance lease（部署重疊保護）**：橋接服務在 D1 `bridge_settings` 維護 `secondary_bot_instance_lease`（TTL 60 秒、每 20 秒續期），確保 Render 零停機部署時新舊 instance 重疊也不會有兩個 instance 同時輪替同一組 refresh token；舊 instance 收到 `SIGTERM` 時會在排空請求與憑證寫入後釋放租約。新 instance 在租約仍由他方持有時會先跳過自動還原，並持續重試取得租約（最長 2 分鐘），不會同時輪替 token。
 - **風控與登出代碼**：`ABUSE_BLOCK`／`BANNED`／`EXCESSIVE_ACCESS` 等風控限制代碼會停止所有自動化並套用 24 小時掃碼冷卻；`NOT_AUTHORIZED_DEVICE`／`V3_TOKEN_CLIENT_LOGGED_OUT` 則是裝置工作階段失效，不是帳號被封鎖。
 - **自然的裝置登出**：Android 追加裝置仍可能被 LINE 在長時間後自然登出（使用者回報約 2 個月），屬正常現象，重新掃碼一次即可。

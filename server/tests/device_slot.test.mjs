@@ -119,22 +119,54 @@ describe('secondaryBot fixed device slot (ANDROIDSECONDARY)', () => {
     assert.match(status.error, /重新掃碼/);
   });
 
-  it('treats plain-string and device-less tokens as legacy and clears them without network', async () => {
-    for (const legacyToken of [
-      'legacy-plain-token',
-      JSON.stringify({ accessToken: 'legacy-json-token', refreshToken: 'legacy-refresh' }),
-    ]) {
+  it('treats every non-ANDROIDSECONDARY credential as legacy and clears it without network', async () => {
+    const legacyTokens = [
+      ['plain string', 'legacy-plain-token'],
+      ['device-less JSON', JSON.stringify({ accessToken: 'legacy-json-token', refreshToken: 'legacy-refresh' })],
+      ['IOSIPAD', JSON.stringify({ accessToken: 'ios-token', device: 'IOSIPAD', refreshToken: 'ios-refresh' })],
+      ['generic ANDROID', JSON.stringify({ accessToken: 'android-token', device: 'ANDROID', refreshToken: 'android-refresh' })],
+      ['lowercase device', JSON.stringify({ accessToken: 'lower-token', device: 'android_secondary', refreshToken: 'lower-refresh' })],
+      ['whitespace device', JSON.stringify({ accessToken: 'blank-token', device: '   ', refreshToken: 'blank-refresh' })],
+    ];
+    for (const [label, legacyToken] of legacyTokens) {
       await config.setSetting('secondary_bot_token', legacyToken);
       const callsBefore = fetchStubCalls;
 
       await bot.initSecondaryBot();
 
-      assert.equal(fetchStubCalls, callsBefore, 'legacy token without device must not call LINE');
-      assert.equal(await config.getSetting('secondary_bot_token'), '');
+      assert.equal(fetchStubCalls, callsBefore, `${label} token must not call LINE`);
+      assert.equal(await config.getSetting('secondary_bot_token'), '', `${label} token must be cleared`);
       const status = await bot.getSecondaryBotQrStatus();
-      assert.equal(status.status, 'idle');
-      assert.match(status.error, /ANDROIDSECONDARY/);
+      assert.equal(status.status, 'idle', `${label} token must leave the bot idle`);
+      assert.match(status.error, /ANDROIDSECONDARY/, `${label} must explain the fixed slot`);
+      assert.match(status.error, /重新掃碼/, `${label} must ask for a re-scan`);
     }
+  });
+
+  it('builds LINE client options with the pinned device and unencrypted LEGY transport', () => {
+    const options = bot.buildLineClientOptions(bot.getCurrentDeviceProfile());
+    assert.equal(options.device, 'ANDROIDSECONDARY');
+    assert.equal(options.legy, bot.LEGY_TRANSPORT);
+    assert.deepEqual(options.legy, { encrypted: false });
+    assert.equal(options.storage, bot.dbStorage);
+    assert.equal(options.fetch, undefined);
+  });
+
+  it('keeps the refreshed access token as the preferred attempt-2 credential', () => {
+    const merged = bot.mergeCredentialPayload(
+      { accessToken: 'refreshed-token', device: 'ANDROIDSECONDARY' },
+      {
+        accessToken: 'stale-snapshot-token',
+        refreshToken: 'storage-refresh',
+        cert: 'storage-cert',
+        expire: 123,
+      }
+    );
+    assert.equal(merged.accessToken, 'refreshed-token');
+    assert.equal(merged.refreshToken, 'storage-refresh');
+    assert.equal(merged.cert, 'storage-cert');
+    assert.equal(merged.expire, 123);
+    assert.equal(merged.device, 'ANDROIDSECONDARY');
   });
 
   it('persistSecondaryBotCredentials always writes ANDROIDSECONDARY / android_secondary', async () => {

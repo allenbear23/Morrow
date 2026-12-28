@@ -681,7 +681,7 @@ describe('secondaryBot auth token sync and credential helpers', () => {
 
         const revoked = bot.riskLearner.analyzeError(new Error('NOT_AUTHORIZED_DEVICE'));
         assert.equal(revoked.key, 'NOT_AUTHORIZED_DEVICE');
-        assert.equal(revoked.mitigation, 'rotate_device_and_reauth');
+        assert.equal(revoked.mitigation, 'reauth_pinned_device');
 
         const limiter = new bot.AdaptiveRateLimiter();
         const beforeInterval = limiter.currentIntervalMs;
