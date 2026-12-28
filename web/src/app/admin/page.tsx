@@ -25,7 +25,7 @@ const SECTIONS: { id: Section; label: string; say: string }[] = [
   { id: 'seats', label: '值日', say: '輪到誰值日？' },
   { id: 'people', label: '成員', say: '班上有誰？' },
   { id: 'secondary', label: '副帳號', say: '副帳號還好嗎？' },
-  { id: 'classroom', label: 'Classroom', say: '教室裡有新作業嗎？' },
+  { id: 'classroom', label: '教室', say: '教室裡有新作業嗎？' },
 ];
 
 export default function AdminPage() {

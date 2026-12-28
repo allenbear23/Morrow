@@ -825,11 +825,12 @@ describe('worker edge cache', () => {
     assert.equal(json.data[0].title, '新值日生');
 
     // Admin user profile changes invalidate cached duty labels too.
+    // On 2026-09-02 (one scheduled day after 2026-09-01 where next_seat=2), order mode predicts seat 3.
     const userRes = await app.fetch(
       new Request('https://morrow.test/api/users/U_EDGE_MEMBER', {
         method: 'PUT',
         headers: authHeaders(token),
-        body: JSON.stringify({ displayName: '小明', seatNumber: 2 }),
+        body: JSON.stringify({ displayName: '小明', seatNumber: 3 }),
       }),
       env,
       exec
@@ -840,7 +841,7 @@ describe('worker edge cache', () => {
     res = await app.fetch(new Request(`${baseUrl}?date=2026-09-02`, { headers: authHeaders(token) }), env, exec);
     assert.equal(res.headers.get(EDGE_CACHE_STATUS_HEADER), 'MISS');
     json = await res.json();
-    assert.equal(json.data[0].assignedList[0].label, '2 號 (小明)');
+    assert.equal(json.data[0].assignedList[0].label, '3 號 (小明)');
     assert.equal(json.data[0].assignedList[0].displayName, '小明');
   });
 

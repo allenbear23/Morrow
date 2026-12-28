@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { byImportance, headline, momentOf, weekHeadline, weekName } from '@shared/scene';
 import { DaySheet, type DayRow } from './DaySheet';
 import { Icon } from './Icon';
@@ -49,6 +49,46 @@ export function TimetableView() {
     if (chosen !== null && chosen === home) setChosen(null);
   }, [chosen, home]);
 
+  const goToWeek = useCallback(
+    (target: number) => {
+      if (week === null) return;
+      const next = clampWeek(target);
+      if (next === week) return;
+      setChosen(next);
+      setMotion(({ token }) => ({ direction: next > week ? 1 : -1, token: token + 1 }));
+    },
+    [week]
+  );
+
+  const openSlot = useCallback(
+    (atWeek: number, day: Day, period: Period) => {
+      setPanel(null);
+      app.openSheet({ kind: 'slot', slot: { week: atWeek, day, period } });
+    },
+    [app]
+  );
+
+  const handleOpenWeekSlot = useCallback(
+    (day: Day, period: Period) => {
+      if (week !== null) openSlot(week, day, period);
+    },
+    [week, openSlot]
+  );
+
+  const rows = useMemo(
+    () => (home !== null && moment ? openRows(app.items, home, moment.day) : []),
+    [app.items, home, moment]
+  );
+
+  const otherWeekSay = useMemo(() => {
+    if (!now || week === null || home === null || week === home) return '';
+    return weekHeadline(
+      week,
+      now,
+      DAYS.flatMap((day) => openRows(app.items, week, day).map((row) => ({ ...row, day })))
+    );
+  }, [app.items, week, home, now]);
+
   if (app.sessionReady && !app.user) {
     return (
       <main className="page">
@@ -83,19 +123,6 @@ export function TimetableView() {
     );
   }
 
-  const goToWeek = (target: number) => {
-    const next = clampWeek(target);
-    if (next === week) return;
-    setChosen(next);
-    setMotion(({ token }) => ({ direction: next > week ? 1 : -1, token: token + 1 }));
-  };
-
-  const openSlot = (atWeek: number, day: Day, period: Period) => {
-    setPanel(null);
-    app.openSheet({ kind: 'slot', slot: { week: atWeek, day, period } });
-  };
-
-  const rows = openRows(app.items, home, moment.day);
   const retry = (
     <button type="button" className="key is-small is-sky" onClick={() => void app.reloadItems()}>
       <Icon name="refresh" />
@@ -112,7 +139,7 @@ export function TimetableView() {
     say = '讀不到課表';
     below = retry;
   } else if (week !== home) {
-    say = weekHeadline(week, now, DAYS.flatMap((day) => openRows(app.items, week, day).map((row) => ({ ...row, day }))));
+    say = otherWeekSay;
     below = (
       <button type="button" className="key is-small is-sky" onClick={() => goToWeek(home)}>
         {`回到${weekName(home, now)}`}
@@ -162,7 +189,7 @@ export function TimetableView() {
           items={app.items}
           enterDirection={motion.direction}
           motionToken={motion.token}
-          onOpen={(day, period) => openSlot(week, day, period)}
+          onOpen={handleOpenWeekSlot}
           onSwipeWeek={(delta) => goToWeek(week + delta)}
         />
         {exam && (

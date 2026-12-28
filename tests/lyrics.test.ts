@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { parseLrc, parseSongQuery } from '../worker/src/services/lyrics.ts';
+import { isSafeYouTubeCaptionUrl, parseLrc, parseSongQuery } from '../worker/src/services/lyrics.ts';
 
 describe('synced lyrics service (unit)', () => {
   it('parses standard LRC timestamps, multi-tag lines, and skips credits', () => {
@@ -35,5 +35,33 @@ describe('synced lyrics service (unit)', () => {
     assert.equal(c.artist, '五月天 Mayday');
     assert.equal(c.track, '突然好想你');
     assert.ok(c.queries.includes('五月天 突然好想你'));
+  });
+
+  it('allows only HTTPS YouTube timedtext URLs for caption fetches', () => {
+    assert.equal(
+      isSafeYouTubeCaptionUrl('https://www.youtube.com/api/timedtext?v=abc12345678&lang=zh-TW'),
+      true
+    );
+    assert.equal(
+      isSafeYouTubeCaptionUrl('https://youtube.com/api/timedtext?v=abc12345678'),
+      true
+    );
+    assert.equal(
+      isSafeYouTubeCaptionUrl('http://www.youtube.com/api/timedtext?v=abc12345678'),
+      false
+    );
+    assert.equal(
+      isSafeYouTubeCaptionUrl('https://evil.example/api/timedtext?v=abc12345678'),
+      false
+    );
+    assert.equal(
+      isSafeYouTubeCaptionUrl('https://youtube.com.evil.example/api/timedtext?v=abc12345678'),
+      false
+    );
+    assert.equal(
+      isSafeYouTubeCaptionUrl('https://www.youtube.com/watch?v=abc12345678'),
+      false
+    );
+    assert.equal(isSafeYouTubeCaptionUrl('not-a-url'), false);
   });
 });

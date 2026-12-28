@@ -10,7 +10,7 @@ import type {
   QuickSlide,
 } from '@shared/contracts';
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { InlineError } from '../../../components/Controls';
 import { Icon } from '../../../components/Icon';
 import { Scene } from '../../../components/Scene';
@@ -21,6 +21,43 @@ import { api, ApiError } from '../../../lib/api';
 import { detectLinkProvider, formatDateKeyShort, formatRemainingTime } from '../../../lib/slides';
 
 const CLOCK_MS = 30_000;
+
+const DeskKeyCountdown = memo(function DeskKeyCountdown({ expiresAt }: { expiresAt: number }) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    let timer: number | null = null;
+    const tick = () => setNow(Date.now());
+    const start = () => {
+      if (timer !== null) return;
+      tick();
+      timer = window.setInterval(tick, CLOCK_MS);
+    };
+    const stop = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const onVis = () => {
+      if (document.hidden) stop();
+      else start();
+    };
+    if (!document.hidden) start();
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [expiresAt]);
+
+  return (
+    <p className="fact">
+      {'金鑰還能用'}
+      <strong>{formatRemainingTime(expiresAt, now)}</strong>
+    </p>
+  );
+});
 
 export default function ClassroomDeskPage() {
   const [checking, setChecking] = useState(true);
@@ -37,14 +74,8 @@ export default function ClassroomDeskPage() {
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
-  const [now, setNow] = useState(() => Date.now());
   const list = useRef<HTMLUListElement>(null);
   const reportSeqRef = useRef(0);
-
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), CLOCK_MS);
-    return () => window.clearInterval(id);
-  }, []);
 
   const forget = useCallback(() => {
     reportSeqRef.current += 1;
@@ -171,14 +202,19 @@ export default function ClassroomDeskPage() {
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+      const vertical = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+      const horizontal = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      const step = vertical || horizontal;
       const target = e.target as HTMLElement | null;
       if (!step || e.metaKey || e.ctrlKey || e.altKey || target?.matches('input, select, textarea, [role="tab"]')) return;
-      const rows = [...(list.current?.querySelectorAll<HTMLElement>('.list-main') ?? [])];
+      const inList = Boolean(target && list.current?.contains(target));
+      if (horizontal && !inList) return;
+      const rows = [...(list.current?.querySelectorAll<HTMLElement>('a.list-main, button.list-main') ?? [])];
       if (rows.length === 0) return;
       e.preventDefault();
       const at = rows.indexOf(document.activeElement as HTMLElement);
-      rows[Math.max(0, Math.min(rows.length - 1, at + step))]?.focus();
+      const nextIdx = at < 0 ? (step > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, at + step));
+      rows[nextIdx]?.focus();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -324,12 +360,7 @@ export default function ClassroomDeskPage() {
                 </ul>
               </>
             )}
-            {access.expiresAt && (
-              <p className="fact">
-                {'金鑰還能用'}
-                <strong>{formatRemainingTime(access.expiresAt, now)}</strong>
-              </p>
-            )}
+            {access.expiresAt && <DeskKeyCountdown expiresAt={access.expiresAt} />}
           </>
         )}
       </div>

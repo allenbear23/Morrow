@@ -136,12 +136,37 @@ export async function verifyLineIdToken(
   throw lastError ?? new Error('LINE ID Token 驗證失敗');
 }
 
-export async function verifyLineAccessToken(accessToken: string): Promise<VerifiedLineProfile> {
-  if (!accessToken.trim()) throw new Error('缺少 Access Token');
+export async function verifyLineAccessToken(
+  accessToken: string,
+  env?: WorkerEnv
+): Promise<VerifiedLineProfile> {
+  const token = accessToken.trim();
+  if (!token) throw new Error('缺少 Access Token');
+
+  const verifyResp = await fetch(
+    `https://api.line.me/oauth2/v2.1/verify?access_token=${encodeURIComponent(token)}`,
+    { method: 'GET' }
+  );
+  if (!verifyResp.ok) {
+    const errText = await verifyResp.text().catch(() => '');
+    throw new Error(`LINE Access Token 驗證失敗 (${verifyResp.status}): ${errText}`);
+  }
+  const verifyData = (await verifyResp.json()) as {
+    client_id?: string;
+    expires_in?: number;
+  };
+  const allowlistedIds = env
+    ? getAllowlistedLineChannelIds(env)
+    : ['2011709555', '2011704805'];
+  const clientId = typeof verifyData.client_id === 'string' ? verifyData.client_id.trim() : '';
+  const expiresIn = typeof verifyData.expires_in === 'number' ? verifyData.expires_in : 0;
+  if (!clientId || !allowlistedIds.includes(clientId) || expiresIn <= 0) {
+    throw new Error('LINE Access Token 頻道或效期驗證失敗');
+  }
 
   const resp = await fetch('https://api.line.me/v2/profile', {
     method: 'GET',
-    headers: { Authorization: `Bearer ${accessToken.trim()}` },
+    headers: { Authorization: `Bearer ${token}` },
   });
   if (!resp.ok) {
     const errText = await resp.text().catch(() => '');
@@ -205,7 +230,7 @@ export async function exchangeLineAuthCode(
         }
       }
       if (tokenData.access_token) {
-        return await verifyLineAccessToken(tokenData.access_token);
+        return await verifyLineAccessToken(tokenData.access_token, env);
       }
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));

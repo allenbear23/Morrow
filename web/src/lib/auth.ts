@@ -150,6 +150,7 @@ function storeSession(user: User): void {
   writeLocal(KEYS.admin, user.isAdmin ? 'true' : null);
   writeLocal(KEYS.loggedOut, null);
   if (user.seatNumber) writeLocal(KEYS.seat, String(user.seatNumber));
+  else writeLocal(KEYS.seat, null);
 }
 
 /** Confirms a stored sign-in with the server when a session endpoint is available; clears only on 401. */
@@ -348,22 +349,46 @@ export async function askToSignOut(
   return true;
 }
 
-export async function loginWithAdminKey(adminKey: string, name: string, turnstileToken?: string): Promise<User> {
-  await api<AdminLoginResponse>('/api/auth/login-admin', {
+export async function loginWithAdminKey(adminKey: string, turnstileToken?: string): Promise<User> {
+  const reply = await api<
+    AdminLoginResponse & {
+      user?: {
+        userId: string;
+        displayName: string;
+        isAdmin?: boolean;
+        pictureUrl?: string | null;
+        seatNumber?: number | null;
+      };
+    }
+  >('/api/auth/login-admin', {
     method: 'POST',
     auth: false,
     body: { adminKey: adminKey.trim(), turnstileToken },
   });
-  const adminUser: User = {
+  if (reply.user) {
+    const adminUser: User = {
+      userId: reply.user.userId,
+      displayName: reply.user.displayName || '系統管理員',
+      pictureUrl: reply.user.pictureUrl ?? '',
+      seatNumber: reply.user.seatNumber ?? null,
+      isAdmin: true,
+      isEnvAdmin: true,
+    };
+    storeSession(adminUser);
+    return adminUser;
+  }
+  const confirmed = await refreshSession();
+  if (confirmed) return confirmed.user;
+  const fallbackAdmin: User = {
     userId: 'admin',
-    displayName: name.trim() || '管理員',
+    displayName: '系統管理員',
     pictureUrl: '',
     seatNumber: null,
     isAdmin: true,
     isEnvAdmin: true,
   };
-  storeSession(adminUser);
-  return adminUser;
+  storeSession(fallbackAdmin);
+  return fallbackAdmin;
 }
 
 /** Saves the signed-in person's seat number and returns the updated user record. */

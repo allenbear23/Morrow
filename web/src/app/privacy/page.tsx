@@ -37,12 +37,12 @@ export default function PrivacyPage() {
         <dd>透過自動化系統提供課堂排程計算、每日定時 LINE 訊息推播、事項新增/編輯身分授權驗證與安全性稽核。</dd>
       </dl>
 
-      <h2>三、瀏覽器儲存技術（LocalStorage 與 SessionStorage）</h2>
-      <p>為提供順暢的單頁應用程式（SPA）體驗與操作效能，本系統會在您的裝置瀏覽器中運用本機儲存技術：</p>
+      <h2>三、瀏覽器儲存技術（Cookie、LocalStorage 與 SessionStorage）</h2>
+      <p>為提供順暢的單頁應用程式（SPA）體驗與操作效能，本系統會在您的裝置瀏覽器中運用 Cookie 與本機儲存技術：</p>
       <ul>
-        <li><strong>功能性暫存：</strong>保存您的當前週次選取狀態、操作導覽引導標記、離線待辦事項快取。</li>
-        <li><strong>安全憑證：</strong>暫存經過伺服器簽發之授權 Session Token，用於在您關閉分頁或重新整理時維持安全登入狀態。</li>
-        <li>您可隨時透過瀏覽器設定清除快取與網站儲存資料，這將促使您重新進行登入授權。</li>
+        <li><strong>安全工作階段（HttpOnly Cookie）：</strong>登入後由伺服器簽發 HttpOnly 安全 Cookie 維持登入狀態，前端腳本無法直接讀取憑證內容，以降低跨站腳本風險。</li>
+        <li><strong>功能性暫存（LocalStorage／SessionStorage）：</strong>僅保存基本登入顯示資訊（不含憑證金鑰）、操作狀態與離線待辦事項快取。</li>
+        <li>您可隨時透過瀏覽器設定清除 Cookie 與網站儲存資料，這將促使您重新進行登入授權。</li>
       </ul>
 
       <h2>四、當事人權利之行使（個資法第 3 條）</h2>

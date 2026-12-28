@@ -29,9 +29,21 @@ export function createSqliteD1() {
       _batchRun: execForBatch,
     };
   };
+  let savepointSeq = 0;
   return {
     sqlite,
     prepare: (sql) => prepare(sql),
-    batch: async (statements) => statements.map((statement) => statement._batchRun()),
+    batch: async (statements) => {
+      const sp = `d1_batch_${++savepointSeq}`;
+      sqlite.exec(`SAVEPOINT ${sp}`);
+      try {
+        const results = statements.map((statement) => statement._batchRun());
+        sqlite.exec(`RELEASE SAVEPOINT ${sp}`);
+        return results;
+      } catch (err) {
+        sqlite.exec(`ROLLBACK TO SAVEPOINT ${sp}; RELEASE SAVEPOINT ${sp}`);
+        throw err;
+      }
+    },
   };
 }

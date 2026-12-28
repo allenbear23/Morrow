@@ -125,6 +125,7 @@ textarea.input { min-height: 112px; resize: none; }
 .segmented > :is([aria-selected="true"], [aria-checked="true"]):focus-visible,
 .toast :focus-visible { outline: 3px solid var(--ground); outline-offset: -3px; }
 .key.is-main:focus-visible,
+.key.is-now:focus-visible,
 .sidebar-link[aria-current="page"]:focus-visible,
 .dock-tab[aria-current]:focus-visible { outline: 3px solid #ffffff; outline-offset: -4px; }
 label.key:has(> input:focus-visible) { outline: 3px solid var(--ink); outline-offset: -3px; }
@@ -262,12 +263,12 @@ a.list-main { text-decoration: none; }
 .answer { padding: 18px 20px; border-radius: 16px; background: var(--face); }
 .answer strong { display: block; margin-bottom: 6px; }
 .answer p { margin: 0; white-space: pre-wrap; line-height: 1.55; overflow-wrap: anywhere; }
-.rich-link { color: var(--main); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
+.rich-link { color: var(--main-ink); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
 .detail-sub { font-size: 14px; color: var(--ink-soft); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
 .detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .detail-head strong { font-size: 18px; line-height: 1.35; overflow-wrap: anywhere; }
-.gc-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
-.gc-filters .key { min-height: 40px; padding: 0 14px; font-size: 15px; border-radius: 13px; }
+.gc-courses .set-row { grid-template-columns: minmax(0, 1fr) auto; justify-items: start; }
+.gc-courses .set-row > span:first-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 
 .push-card { display: grid; gap: 6px; }
 .push-card strong { margin: 0; font-size: 20px; }
@@ -282,7 +283,7 @@ a.list-main { text-decoration: none; }
 
 .stage {
   position: relative; isolation: isolate;
-  height: 100dvh; padding: 16px; display: grid; gap: 16px; overflow: hidden; background: var(--ground); color: var(--ink);
+  height: 100dvh; padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); display: grid; gap: 16px; overflow: hidden; background: var(--ground); color: var(--ink);
   grid-template: "film side" minmax(0, 1fr) "bar bar" auto / minmax(0, 1fr) clamp(280px, 22vw, 380px);
   transition: background-color 0.65s ease, color 0.45s ease;
 }
@@ -756,7 +757,7 @@ a.list-main { text-decoration: none; }
   position: fixed; z-index: 20; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); translate: -50% 0;
   width: calc(100% - 32px); max-width: 440px; height: 68px; padding: 8px 8px 12px; border-radius: 26px;
   display: flex; gap: 4px; background: var(--dock);
-  -webkit-backdrop-filter: blur(24px) saturate(1.8); backdrop-filter: blur(24px) saturate(1.8);
+  -webkit-backdrop-filter: blur(16px) saturate(1.6); backdrop-filter: blur(16px) saturate(1.6);
   box-shadow: 0 0 0 1px var(--rim), 0 10px 30px rgb(0 0 0 / 16%);
 }
 .dock-tab {
@@ -879,7 +880,7 @@ body:has(.sheet[open]) .toast { top: calc(12px + env(safe-area-inset-top)); bott
   .sidebar-link[aria-current="page"] { background: var(--main); color: #ffffff; font-weight: 700; box-shadow: 0 4px 0 var(--main-edge); }
   .ground { padding-top: 24px; padding-bottom: 48px; }
   .sheet-inner { padding: 20px 20px 0; }
-  .toast { left: calc(50% + var(--side-width) / 2); bottom: 32px; }
+  .toast { left: calc(50% + var(--side-width) / 2); right: auto; bottom: 32px; transform: translateX(-50%); }
 }
 
 /* ---------- Mo Thinking ---------- */

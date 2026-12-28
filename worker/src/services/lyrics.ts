@@ -18,18 +18,42 @@ const LYRICS_CACHE_TTL_MS = 30 * 60 * 1000;
 const NEGATIVE_CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 160;
 const FETCH_TIMEOUT_MS = 4_000;
+const MAX_LRC_CHARS = 100_000;
+const MAX_LYRIC_LINES = 2_000;
+const MAX_CAPTION_SLICE_CHARS = 128_000;
+const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 
 const lyricsCache = new Map<string, { at: number; ttl: number; result: LyricsResult }>();
 
 const LRC_TIME_RE = /\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]/g;
 
 /**
+ * Validates that a YouTube caption track baseUrl points strictly to YouTube's
+ * HTTPS timedtext endpoint so watch-page HTML cannot redirect fetches elsewhere.
+ */
+export function isSafeYouTubeCaptionUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    const isYouTubeHost =
+      host === 'youtube.com' || host === 'www.youtube.com' || host.endsWith('.youtube.com');
+    if (!isYouTubeHost) return false;
+    return parsed.pathname === '/api/timedtext' || parsed.pathname.startsWith('/api/timedtext/');
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Parses standard LRC synced lyrics into a time-sorted array of non-empty lines.
  * Supports multiple timestamps per line (e.g. `[00:12.30][01:02.40]Chorus`).
  */
 export function parseLrc(lrc: string): LyricLine[] {
+  const bounded = lrc.length > MAX_LRC_CHARS ? lrc.slice(0, MAX_LRC_CHARS) : lrc;
   const lines: LyricLine[] = [];
-  for (const rawLine of lrc.split(/\r?\n/)) {
+  for (const rawLine of bounded.split(/\r?\n/)) {
+    if (lines.length >= MAX_LYRIC_LINES) break;
     LRC_TIME_RE.lastIndex = 0;
     const times: number[] = [];
     let match: RegExpExecArray | null;
@@ -51,6 +75,7 @@ export function parseLrc(lrc: string): LyricLine[] {
     // Skip pure metadata credits sometimes embedded at 00:00
     if (/^(作[詞词曲]|編曲|编曲|詞|曲|演唱|歌手|製作|制作)\s*[:：]/.test(text)) continue;
     for (const time of times) {
+      if (lines.length >= MAX_LYRIC_LINES) break;
       lines.push({ time, text });
     }
   }
@@ -177,7 +202,10 @@ async function fetchFromLrcLib(rawTitle: string, durationSec?: number): Promise<
           },
         }
       );
-      if (!res.ok) continue;
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+        continue;
+      }
       const items = (await res.json()) as LrcLibItem[];
       if (!Array.isArray(items) || items.length === 0) continue;
 
@@ -231,6 +259,7 @@ function scoreCaptionTrack(track: YtCaptionTrack): number {
 }
 
 async function fetchFromYouTubeCaptions(videoId: string): Promise<LyricLine[]> {
+  if (!VIDEO_ID_RE.test(videoId)) return [];
   try {
     const watchRes = await fetchWithTimeout(
       `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&hl=zh-TW`,
@@ -242,28 +271,41 @@ async function fetchFromYouTubeCaptions(videoId: string): Promise<LyricLine[]> {
         },
       }
     );
-    if (!watchRes.ok) return [];
+    if (!watchRes.ok) {
+      await watchRes.body?.cancel().catch(() => {});
+      return [];
+    }
     const html = await watchRes.text();
-    const match = html.match(/"captionTracks"\s*:\s*(\[[\s\S]*?\])\s*,\s*"audioTracks"/);
+    const captionIdx = html.indexOf('"captionTracks"');
+    if (captionIdx === -1) return [];
+    const windowSlice = html.slice(captionIdx, captionIdx + MAX_CAPTION_SLICE_CHARS);
+    const match = windowSlice.match(/"captionTracks"\s*:\s*(\[[\s\S]*?\])\s*,\s*"audioTracks"/);
     if (!match?.[1]) return [];
     const tracks = JSON.parse(match[1]) as YtCaptionTrack[];
     if (!Array.isArray(tracks) || tracks.length === 0) return [];
 
-    const valid = tracks.filter((t) => typeof t.baseUrl === 'string' && t.baseUrl.startsWith('https://'));
+    const valid = tracks.filter(
+      (t) => typeof t.baseUrl === 'string' && isSafeYouTubeCaptionUrl(t.baseUrl)
+    );
     if (valid.length === 0) return [];
     valid.sort((a, b) => scoreCaptionTrack(b) - scoreCaptionTrack(a));
 
     const bestUrl = valid[0]!.baseUrl!;
-    const jsonUrl = bestUrl.includes('fmt=') ? bestUrl : `${bestUrl}&fmt=json3`;
+    const sep = bestUrl.includes('?') ? '&' : '?';
+    const jsonUrl = bestUrl.includes('fmt=') ? bestUrl : `${bestUrl}${sep}fmt=json3`;
     const capRes = await fetchWithTimeout(jsonUrl, {
       headers: { Accept: 'application/json' },
     });
-    if (!capRes.ok) return [];
+    if (!capRes.ok) {
+      await capRes.body?.cancel().catch(() => {});
+      return [];
+    }
     const payload = (await capRes.json()) as { events?: YtJson3Event[] };
     if (!Array.isArray(payload.events)) return [];
 
     const lines: LyricLine[] = [];
     for (const ev of payload.events) {
+      if (lines.length >= MAX_LYRIC_LINES) break;
       if (typeof ev.tStartMs !== 'number' || !Array.isArray(ev.segs)) continue;
       const text = ev.segs
         .map((s) => s.utf8 ?? '')
@@ -283,12 +325,22 @@ async function fetchFromYouTubeCaptions(videoId: string): Promise<LyricLine[]> {
 }
 
 function setCachedLyrics(key: string, result: LyricsResult): void {
+  const now = Date.now();
+  lyricsCache.delete(key);
   if (lyricsCache.size >= MAX_CACHE_ENTRIES) {
+    for (const [k, entry] of lyricsCache) {
+      if (now - entry.at >= entry.ttl) {
+        lyricsCache.delete(k);
+      }
+    }
+  }
+  while (lyricsCache.size >= MAX_CACHE_ENTRIES) {
     const oldest = lyricsCache.keys().next().value;
-    if (oldest !== undefined) lyricsCache.delete(oldest);
+    if (oldest === undefined) break;
+    lyricsCache.delete(oldest);
   }
   lyricsCache.set(key, {
-    at: Date.now(),
+    at: now,
     ttl: result.lines.length > 0 ? LYRICS_CACHE_TTL_MS : NEGATIVE_CACHE_TTL_MS,
     result,
   });
@@ -299,7 +351,8 @@ export async function getSyncedLyrics(params: {
   title: string;
   durationSec?: number | undefined;
 }): Promise<LyricsResult> {
-  const key = `${params.videoId}:${params.title.trim().toLowerCase()}`;
+  const safeVideoId = VIDEO_ID_RE.test(params.videoId) ? params.videoId : '';
+  const key = `${safeVideoId}:${params.title.trim().toLowerCase()}`;
   const cached = lyricsCache.get(key);
   if (cached && Date.now() - cached.at < cached.ttl) {
     return cached.result;
@@ -314,8 +367,8 @@ export async function getSyncedLyrics(params: {
     }
   }
 
-  if (params.videoId) {
-    const ytLines = await fetchFromYouTubeCaptions(params.videoId);
+  if (safeVideoId) {
+    const ytLines = await fetchFromYouTubeCaptions(safeVideoId);
     if (ytLines.length > 0) {
       const result: LyricsResult = { lines: ytLines, source: 'youtube' };
       setCachedLyrics(key, result);

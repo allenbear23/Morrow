@@ -153,6 +153,55 @@ export class InMemoryD1Database {
       return this._ok([], 1);
     }
 
+    if (/^INSERT OR IGNORE INTO settings \(key, value, updated_at\) VALUES \(\?, '([^']*)', CURRENT_TIMESTAMP\)$/i.test(sql)) {
+      this.writes += 1;
+      const m = /^INSERT OR IGNORE INTO settings \(key, value, updated_at\) VALUES \(\?, '([^']*)', CURRENT_TIMESTAMP\)$/i.exec(sql);
+      const key = String(params[0]);
+      if (!this.tables.settings.has(key)) {
+        this.tables.settings.set(key, m ? m[1] : '');
+        return this._ok([], 1);
+      }
+      return this._ok([], 0);
+    }
+
+    if (/^UPDATE settings SET value = \?, updated_at = CURRENT_TIMESTAMP WHERE key = \? AND value <> \?$/i.test(sql)) {
+      this.writes += 1;
+      const nextVal = String(params[0] ?? '');
+      const key = String(params[1]);
+      const notVal = String(params[2] ?? '');
+      if (this.tables.settings.has(key) && this.tables.settings.get(key) !== notVal) {
+        this.tables.settings.set(key, nextVal);
+        return this._ok([], 1);
+      }
+      return this._ok([], 0);
+    }
+
+    if (/^UPDATE settings SET value = '', updated_at = CURRENT_TIMESTAMP WHERE key = \? AND value = \?$/i.test(sql)) {
+      this.writes += 1;
+      const key = String(params[0]);
+      const expectedVal = String(params[1] ?? '');
+      if (this.tables.settings.has(key) && this.tables.settings.get(key) === expectedVal) {
+        this.tables.settings.set(key, '');
+        return this._ok([], 1);
+      }
+      return this._ok([], 0);
+    }
+
+    if (/^UPDATE settings SET value = \?, updated_at = CURRENT_TIMESTAMP WHERE key = \? AND \(value = '' OR CAST\(value AS INTEGER\) < \?\)$/i.test(sql)) {
+      this.writes += 1;
+      const nextVal = String(params[0] ?? '');
+      const key = String(params[1]);
+      const threshold = Number(params[2]);
+      if (this.tables.settings.has(key)) {
+        const cur = this.tables.settings.get(key) ?? '';
+        if (cur === '' || Number(cur) < threshold) {
+          this.tables.settings.set(key, nextVal);
+          return this._ok([], 1);
+        }
+      }
+      return this._ok([], 0);
+    }
+
     if (/^INSERT INTO settings \(key, value, updated_at\) VALUES/i.test(sql)) {
       this.writes += 1;
       if (sql.includes("VALUES ('line_group_id',")) {
@@ -722,8 +771,9 @@ export class InMemoryD1Database {
     if (/^SELECT COUNT\(\*\) AS cnt FROM line_push_logs/i.test(sql)) {
       this.reads += 1;
       const start = String(params[0]);
+      const pushOnly = /message_type\s*=\s*'push'/i.test(sql);
       const cnt = this.tables.line_push_logs.filter(
-        (l) => l.status === 'success' && l.created_at >= start
+        (l) => l.status === 'success' && l.created_at >= start && (!pushOnly || l.message_type === 'push')
       ).length;
       return this._ok([{ cnt }]);
     }
@@ -868,6 +918,19 @@ export class InMemoryD1Database {
       };
       this.tables.seat_reminders.push(row);
       return this._ok([], 1, id);
+    }
+
+    if (/^UPDATE seat_reminders SET current_state = \?, updated_at = CURRENT_TIMESTAMP WHERE id = \? AND current_state = \?$/i.test(sql)) {
+      this.writes += 1;
+      const id = Number(params[1]);
+      const expectedState = params[2];
+      const found = this.tables.seat_reminders.find((r) => r.id === id);
+      if (!found || String(found.current_state ?? '') !== String(expectedState ?? '')) {
+        return this._ok([], 0);
+      }
+      found.current_state = params[0];
+      found.updated_at = nowIso;
+      return this._ok([], 1);
     }
 
     if (/^UPDATE seat_reminders SET current_state = \?, updated_at = CURRENT_TIMESTAMP WHERE id = \?$/i.test(sql)) {
@@ -1502,6 +1565,26 @@ export class InMemoryD1Database {
       if (!found) return this._ok([], 0);
       if (found.revoked_at === null) found.revoked_at = Number(params[0]);
       return this._ok([], 1);
+    }
+
+    if (/^DELETE FROM classroom_access_keys WHERE revoked_at IS NOT NULL AND revoked_at < \?$/i.test(sql)) {
+      this.writes += 1;
+      const revCutoff = Number(params[0]);
+      const before = this.tables.classroom_access_keys.length;
+      this.tables.classroom_access_keys = this.tables.classroom_access_keys.filter(
+        (k) => !(k.revoked_at !== null && k.revoked_at < revCutoff)
+      );
+      return this._ok([], before - this.tables.classroom_access_keys.length);
+    }
+
+    if (/^DELETE FROM classroom_access_keys WHERE expires_at < \?$/i.test(sql)) {
+      this.writes += 1;
+      const expCutoff = Number(params[0]);
+      const before = this.tables.classroom_access_keys.length;
+      this.tables.classroom_access_keys = this.tables.classroom_access_keys.filter(
+        (k) => !(k.expires_at < expCutoff)
+      );
+      return this._ok([], before - this.tables.classroom_access_keys.length);
     }
 
     if (/^DELETE FROM classroom_access_keys WHERE \(revoked_at IS NOT NULL AND revoked_at < \?\) OR expires_at < \?$/i.test(sql)) {

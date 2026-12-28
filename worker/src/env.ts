@@ -6,6 +6,7 @@ export interface WorkerEnv {
   readonly LINE_CHANNEL_ACCESS_TOKEN?: string;
   readonly LINE_CHANNEL_SECRET?: string;
   readonly LINE_CHANNEL_ID?: string;
+  readonly LINE_ALLOWED_CHANNEL_IDS?: string;
   readonly LINE_LIFF_ID?: string;
   readonly LINE_GROUP_ID?: string;
   readonly GEMINI_API_KEY?: string;
@@ -66,6 +67,9 @@ export const ENV_ONLY_REQUEST_KEYS: ReadonlySet<string> = new Set([
   'TURNSTILE_SECRET_KEY',
 ]);
 
+/**
+ * Settings where a non-empty environment variable takes precedence over D1.
+ */
 const ENV_SETTING_PAIRS: ReadonlyArray<readonly [string, keyof WorkerEnv]> = [
   ['line_channel_access_token', 'LINE_CHANNEL_ACCESS_TOKEN'],
   ['line_channel_secret', 'LINE_CHANNEL_SECRET'],
@@ -75,9 +79,6 @@ const ENV_SETTING_PAIRS: ReadonlyArray<readonly [string, keyof WorkerEnv]> = [
   ['session_secret', 'SESSION_SECRET'],
   ['cloudflare_turnstile_secret_key', 'CLOUDFLARE_TURNSTILE_SECRET_KEY'],
   ['line_group_id', 'LINE_GROUP_ID'],
-  ['site_url', 'SITE_URL'],
-  ['weather_enabled', 'WEATHER_ENABLED'],
-  ['weather_location', 'WEATHER_LOCATION'],
   ['secondary_bot_enabled', 'SECONDARY_BOT_ENABLED'],
   ['secondary_bot_url', 'SECONDARY_BOT_URL'],
   ['secondary_bot_token', 'SECONDARY_BOT_TOKEN'],
@@ -86,6 +87,19 @@ const ENV_SETTING_PAIRS: ReadonlyArray<readonly [string, keyof WorkerEnv]> = [
 export const ENV_SETTING_MAP: Readonly<Record<string, keyof WorkerEnv>> = Object.fromEntries(
   ENV_SETTING_PAIRS
 );
+
+/**
+ * Settings where an environment variable serves only as a fallback when D1 has
+ * no explicit value, so admin UI changes stored in D1 are never silently masked.
+ */
+const ENV_FALLBACK_SETTING_PAIRS: ReadonlyArray<readonly [string, keyof WorkerEnv]> = [
+  ['site_url', 'SITE_URL'],
+  ['weather_enabled', 'WEATHER_ENABLED'],
+  ['weather_location', 'WEATHER_LOCATION'],
+];
+
+export const ENV_FALLBACK_SETTING_MAP: Readonly<Record<string, keyof WorkerEnv>> =
+  Object.fromEntries(ENV_FALLBACK_SETTING_PAIRS);
 
 export function readEnvString(env: WorkerEnv, key: keyof WorkerEnv): string {
   const val = env[key];
@@ -101,8 +115,21 @@ export function getEnvAdminUserIds(env: WorkerEnv): string[] {
     .filter((s) => s.length > 0);
 }
 
+const DEFAULT_LINE_CHANNEL_IDS = ['2011709555', '2011704805'] as const;
+
 export function getAllowlistedLineChannelIds(env: WorkerEnv): string[] {
-  const ids = new Set<string>(['2011709555', '2011704805']);
+  const explicitRaw = readEnvString(env, 'LINE_ALLOWED_CHANNEL_IDS');
+  const ids = new Set<string>();
+  if (explicitRaw) {
+    for (const part of explicitRaw.split(',')) {
+      const trimmed = part.trim();
+      if (trimmed) ids.add(trimmed);
+    }
+  } else {
+    for (const id of DEFAULT_LINE_CHANNEL_IDS) {
+      ids.add(id);
+    }
+  }
   const channelId = readEnvString(env, 'LINE_CHANNEL_ID');
   if (channelId) ids.add(channelId);
   const liffId = readEnvString(env, 'LINE_LIFF_ID');

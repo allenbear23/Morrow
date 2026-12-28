@@ -5,10 +5,12 @@ import { createApp } from '../worker/src/index.ts';
 import { createSession } from '../worker/src/security.ts';
 import {
   createPendingTask,
+  getAllTodos,
   getMonthlyPushCount,
   invalidateSettingsCache,
   recordContributions,
   recordUser,
+  saveAllTodos,
   touchUserLastSeen,
   upsertLineGroupMember,
 } from '../worker/src/db/repositories.ts';
@@ -1555,6 +1557,7 @@ describe('worker routes, contributions, caching, assets & cron', () => {
     const victim = makeItem('受害者的秘密事項', 'U_VICTIM_DEL', '2026-09-10T00:00:00.000Z');
     const own = makeItem('攻擊者自己的事項', 'U_ATTACKER_DEL', '2026-09-10T01:00:00.000Z');
     const store = { 'w1_1-1': [victim, own] };
+    await saveAllTodos(env, store);
     const denied = await deleteTasksFromTodos(
       env,
       parsed({ matched_ids: ['w1_1-1_0'] }),
@@ -1563,8 +1566,8 @@ describe('worker routes, contributions, caching, assets & cron', () => {
     );
     assert.equal(denied.deletedCount, 0);
     assert.equal(denied.error, undefined);
-    assert.ok(store['w1_1-1'].includes(victim));
-    assert.ok(store['w1_1-1'].includes(own));
+    const afterDenied = await getAllTodos(env);
+    assert.equal(afterDenied['w1_1-1'].length, 2);
 
     // Missing identity fails closed.
     const anonymous = await deleteTasksFromTodos(
@@ -1573,17 +1576,19 @@ describe('worker routes, contributions, caching, assets & cron', () => {
       store
     );
     assert.equal(anonymous.deletedCount, 0);
-    assert.ok(store['w1_1-1'].includes(victim));
+    assert.equal((await getAllTodos(env))['w1_1-1'].length, 2);
 
     // Criteria matching only removes the requester's own items; identical text
     // owned by another member in another slot is never deleted by text equality.
+    // Slot format is w<week>_<period>-<day_of_week>: w1_2-1 is period 2, day 1.
     const victimSame = makeItem('共同文字 秘密', 'U_VICTIM_DEL', '2026-09-10T02:00:00.000Z');
     const ownSame = makeItem('共同文字 秘密', 'U_ATTACKER_DEL', '2026-09-10T03:00:00.000Z');
     const ownExtra = makeItem('共同文字 秘密 自己的', 'U_ATTACKER_DEL', '2026-09-10T04:00:00.000Z');
     const criteriaStore = {
       'w1_1-1': [victimSame],
-      'w1_1-2': [ownSame, ownExtra],
+      'w1_2-1': [ownSame, ownExtra],
     };
+    await saveAllTodos(env, criteriaStore);
     const criteriaResult = await deleteTasksFromTodos(
       env,
       parsed({
@@ -1601,11 +1606,13 @@ describe('worker routes, contributions, caching, assets & cron', () => {
       { requesterUserId: 'U_ATTACKER_DEL', isAdmin: false }
     );
     assert.equal(criteriaResult.deletedCount, 2);
-    assert.deepEqual(criteriaStore['w1_1-1'], [victimSame]);
-    assert.equal(Object.hasOwn(criteriaStore, 'w1_1-2'), false);
+    const afterCriteria = await getAllTodos(env);
+    assert.deepEqual(afterCriteria['w1_1-1'], [victimSame]);
+    assert.equal(Object.hasOwn(afterCriteria, 'w1_2-1'), false);
 
     // Admin override can delete another member's matched item.
     const adminStore = { 'w1_1-1': [victim, own] };
+    await saveAllTodos(env, adminStore);
     const adminResult = await deleteTasksFromTodos(
       env,
       parsed({ matched_ids: ['w1_1-1_0'] }),
@@ -1613,13 +1620,14 @@ describe('worker routes, contributions, caching, assets & cron', () => {
       { requesterUserId: 'U_ADMIN_DEL', isAdmin: true }
     );
     assert.equal(adminResult.deletedCount, 1);
-    assert.deepEqual(adminStore['w1_1-1'], [own]);
+    assert.deepEqual((await getAllTodos(env))['w1_1-1'], [own]);
 
     // Blanket guard still applies to matched targets.
     const many = Array.from({ length: 6 }, (_, i) =>
       makeItem(`自己的事項 ${i}`, 'U_ATTACKER_DEL', `2026-09-11T0${i}:00:00.000Z`)
     );
     const guardStore = { 'w1_1-1': many };
+    await saveAllTodos(env, guardStore);
     const guardResult = await deleteTasksFromTodos(
       env,
       parsed({ matched_ids: many.map((_, i) => `w1_1-1_${i}`) }),
@@ -1628,7 +1636,7 @@ describe('worker routes, contributions, caching, assets & cron', () => {
     );
     assert.equal(guardResult.deletedCount, 0);
     assert.match(guardResult.error, /防護/);
-    assert.equal(guardStore['w1_1-1'].length, 6);
+    assert.equal((await getAllTodos(env))['w1_1-1'].length, 6);
   });
 
   it('enforces @Mo deletion ownership using the LINE webhook sender identity', async () => {

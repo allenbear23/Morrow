@@ -175,6 +175,35 @@ function normalizeBridgeStatus(raw: unknown, token: string): BridgeBotStatus | n
   };
 }
 
+const QR_DATA_URL_RE = /^data:image\/(png|webp);base64,[A-Za-z0-9+/=]+$/;
+
+function sanitizeQrUrl(value: unknown): string | null {
+  const raw = asNonEmptyStringOrNull(value);
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (/[\u0000-\u001f\u007f\s]/.test(trimmed)) return null;
+  if (/^line:\/\/[^\s]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (!isPublicHttpsUrl(trimmed)) return null;
+  try {
+    const host = new URL(trimmed).hostname.toLowerCase();
+    if (host === 'line.me' || host.endsWith('.line.me')) {
+      return trimmed;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function sanitizeQrDataUrl(value: unknown): string | null {
+  const raw = asNonEmptyStringOrNull(value);
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  return QR_DATA_URL_RE.test(trimmed) ? trimmed : null;
+}
+
 function normalizeQrState(raw: unknown, token: string): SecondaryBotQrState | null {
   const rec = asRecord(raw);
   if (!rec) return null;
@@ -185,8 +214,8 @@ function normalizeQrState(raw: unknown, token: string): SecondaryBotQrState | nu
   const errorRaw = asNonEmptyStringOrNull(rec.error);
   return {
     status,
-    url: asNonEmptyStringOrNull(rec.url),
-    qrDataUrl: asNonEmptyStringOrNull(rec.qrDataUrl),
+    url: sanitizeQrUrl(rec.url),
+    qrDataUrl: sanitizeQrDataUrl(rec.qrDataUrl),
     pin: rec.pin === undefined || rec.pin === null ? null : String(rec.pin),
     error: errorRaw ? sanitizeBridgeText(errorRaw, token) : null,
     user: normalizeUser(rec.user),

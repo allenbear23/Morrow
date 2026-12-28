@@ -708,6 +708,7 @@ export default function MusicPlayPage() {
 
   const [tab, setTab] = useState<'next' | 'played'>('next');
   const [played, setPlayed] = useState<MusicHistoryItem[] | null>(null);
+  const [playedError, setPlayedError] = useState('');
   const [pickedId, setPickedId] = useState<number | null>(null);
   const [dragId, setDragId] = useState<number | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: number; place: 'before' | 'after' } | null>(null);
@@ -747,6 +748,7 @@ export default function MusicPlayPage() {
     noticeTimerRef.current = window.setTimeout(() => setNotice(null), durationMs);
   }, []);
 
+  const mountedRef = useRef(true);
   const playerRef = useRef<YTPlayer | null>(null);
   const stageElRef = useRef<HTMLDivElement | null>(null);
   const filmElRef = useRef<HTMLElement | null>(null);
@@ -762,6 +764,7 @@ export default function MusicPlayPage() {
   const versionRef = useRef(0);
   const finishingRef = useRef(false);
   const canControlRef = useRef(false);
+  const busyRef = useRef(false);
   const volumeRef = useRef(100);
   const lastServerVolRef = useRef<number | null>(null);
   const volSaveTimerRef = useRef<number | null>(null);
@@ -784,8 +787,23 @@ export default function MusicPlayPage() {
   }, [dragId]);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     canControlRef.current = canControl;
   }, [canControl]);
+
+  useEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
+
+  useEffect(() => {
+    mutedRef.current = muted;
+  }, [muted]);
 
   useEffect(() => {
     volumeRef.current = localVolume;
@@ -836,6 +854,7 @@ export default function MusicPlayPage() {
   }, []);
 
   const fetchQrToken = useCallback(async () => {
+    if (!mountedRef.current || !canControlRef.current) return;
     if (qrInFlightRef.current) return;
     if (typeof document !== 'undefined' && document.hidden) return;
     clearQrTimer();
@@ -845,6 +864,7 @@ export default function MusicPlayPage() {
         success: true;
         data: { token: string; expiresAt: number; rotateSec: number };
       }>('/api/music/qr', { auth: false });
+      if (!mountedRef.current || !canControlRef.current) return;
       qrFailCountRef.current = 0;
       qrAuthRequiredRef.current = false;
       setQrAuthRequired(false);
@@ -859,6 +879,7 @@ export default function MusicPlayPage() {
         }, delayMs);
       }
     } catch (err) {
+      if (!mountedRef.current) return;
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         // Unauthenticated display: stop retrying until user unlocks with Desk Key or logs in.
         qrFailCountRef.current = 0;
@@ -875,7 +896,7 @@ export default function MusicPlayPage() {
         QR_BACKOFF_MAX_MS,
         QR_BACKOFF_BASE_MS * 2 ** (qrFailCountRef.current - 1)
       );
-      if (typeof document === 'undefined' || !document.hidden) {
+      if (mountedRef.current && canControlRef.current && (typeof document === 'undefined' || !document.hidden)) {
         qrRefreshTimerRef.current = window.setTimeout(() => {
           void fetchQrToken();
         }, delayMs);
@@ -885,11 +906,24 @@ export default function MusicPlayPage() {
     }
   }, [clearQrTimer]);
 
-  // Fetch rotating QR code on mount & pause while hidden; resume on visible / online.
+  // Fetch rotating QR code only when display has control; pause while hidden & resume on visible / online.
   useEffect(() => {
-    void fetchQrToken();
+    if (canControl) {
+      qrAuthRequiredRef.current = false;
+      qrFailCountRef.current = 0;
+      setQrAuthRequired(false);
+      void fetchQrToken();
+    } else if (!initialLoading) {
+      clearQrTimer();
+      qrAuthRequiredRef.current = true;
+      setQrAuthRequired(true);
+      setQrToken('');
+      setQrExpiresAt(0);
+      qrExpiresAtRef.current = 0;
+    }
+
     const onOnline = () => {
-      if (qrAuthRequiredRef.current) return;
+      if (!canControlRef.current || qrAuthRequiredRef.current) return;
       qrFailCountRef.current = 0;
       void fetchQrToken();
     };
@@ -898,7 +932,7 @@ export default function MusicPlayPage() {
         clearQrTimer();
         return;
       }
-      if (qrAuthRequiredRef.current) return;
+      if (!canControlRef.current || qrAuthRequiredRef.current) return;
       const remMs = qrExpiresAtRef.current - Date.now();
       if (remMs <= 1_000) {
         void fetchQrToken();
@@ -916,15 +950,7 @@ export default function MusicPlayPage() {
       window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [fetchQrToken, clearQrTimer]);
-
-  // If LINE member/admin session becomes ready after mount, fetch QR automatically.
-  useEffect(() => {
-    if (app.sessionReady && app.user && qrAuthRequiredRef.current) {
-      qrFailCountRef.current = 0;
-      void fetchQrToken();
-    }
-  }, [app.sessionReady, app.user, fetchQrToken]);
+  }, [canControl, initialLoading, fetchQrToken, clearQrTimer]);
 
   const fetchState = useCallback(async (force = false) => {
     if (stateInFlightRef.current) {
@@ -935,10 +961,13 @@ export default function MusicPlayPage() {
     try {
       const qs = !force && versionRef.current > 0 ? `?since=${versionRef.current}` : '';
       const res = await api<StateResp>(`/api/music/state${qs}`, { auth: false });
+      if (!mountedRef.current) return;
       setOffline(false);
       versionRef.current = res.data.version;
       setSettings(res.data.settings);
-      setCanControl(Boolean(res.data.canControl));
+      const nextCanControl = Boolean(res.data.canControl);
+      canControlRef.current = nextCanControl;
+      setCanControl(nextCanControl);
       setIsAdmin(Boolean(res.data.isAdmin));
       if (!res.unchanged && res.data.queue && (force || dragIdRef.current === null)) {
         setQueue(res.data.queue);
@@ -956,39 +985,47 @@ export default function MusicPlayPage() {
         }
       }
     } catch {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      if (mountedRef.current && typeof navigator !== 'undefined' && !navigator.onLine) {
         setOffline(true);
       }
     } finally {
       stateInFlightRef.current = false;
-      setInitialLoading(false);
-      if (pendingStateForceRef.current) {
+      if (mountedRef.current) setInitialLoading(false);
+      if (mountedRef.current && pendingStateForceRef.current) {
         pendingStateForceRef.current = false;
         void fetchState(true);
       }
     }
   }, []);
 
+  // Re-fetch control state if session finishes signing in after mount.
+  useEffect(() => {
+    if (app.sessionReady && app.user) {
+      void fetchState(true);
+    }
+  }, [app.sessionReady, app.user, fetchState]);
+
   const advanceSong = useCallback(
     async (reason: 'ended' | 'error' = 'ended', endedVideoId?: string | null) => {
       if (finishingRef.current) return;
       const targetVideoId = endedVideoId ?? currentQueueItemRef.current?.videoId ?? null;
-      if (!targetVideoId && !canControlRef.current) return;
+      if (!targetVideoId || !canControlRef.current) return;
 
       finishingRef.current = true;
       try {
         await api('/api/music/finish', {
           method: 'POST',
           auth: false,
-          body: targetVideoId ? { videoId: targetVideoId, reason } : undefined,
+          body: { videoId: targetVideoId, reason },
         });
         await fetchState(true);
       } catch (err) {
+        if (!mountedRef.current) return;
         if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-          if (err.status === 401) {
-            qrAuthRequiredRef.current = true;
-            setQrAuthRequired(true);
-          }
+          canControlRef.current = false;
+          setCanControl(false);
+          qrAuthRequiredRef.current = true;
+          setQrAuthRequired(true);
           showNotice('請輸入班級金鑰或管理員登入，才能自動播下一首');
         } else if (err instanceof ApiError) {
           showNotice(err.message || '無法自動切換至下一首');
@@ -1065,10 +1102,6 @@ export default function MusicPlayPage() {
   const currentVideoId = current?.videoId ?? null;
   const currentItemId = current?.id ?? null;
   const currentVotes = current?.votes ?? 0;
-
-  useEffect(() => {
-    mutedRef.current = muted;
-  }, [muted]);
 
   // Unlock Web Audio context on first user gesture so skip-vote chimes can play cleanly
   useEffect(() => {
@@ -1240,6 +1273,7 @@ export default function MusicPlayPage() {
       events: {
         onReady: (e) => {
           e.target.setVolume(volumeRef.current);
+          if (mutedRef.current) e.target.mute();
           disableYouTubeCaptions(e.target);
         },
         onStateChange: (e) => {
@@ -1634,6 +1668,9 @@ export default function MusicPlayPage() {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       if (e.code === 'Space') {
+        if (target && (target.tagName === 'BUTTON' || target.tagName === 'A' || target.tagName === 'SELECT')) {
+          return;
+        }
         e.preventDefault();
         togglePlayPause();
       } else if (e.key === 'f' || e.key === 'F') {
@@ -1651,7 +1688,7 @@ export default function MusicPlayPage() {
       } else if (e.key === 'm' || e.key === 'M') {
         e.preventDefault();
         toggleMute();
-      } else if ((e.key === 'n' || e.key === 'N') && canControlRef.current && currentVideoId) {
+      } else if ((e.key === 'n' || e.key === 'N') && canControlRef.current && currentVideoId && !busyRef.current) {
         e.preventDefault();
         void handleSkip();
       }
@@ -1673,6 +1710,8 @@ export default function MusicPlayPage() {
       });
       setPasskey('');
       setUnlockOpen(false);
+      canControlRef.current = true;
+      setCanControl(true);
       qrAuthRequiredRef.current = false;
       qrFailCountRef.current = 0;
       setQrAuthRequired(false);
@@ -1688,11 +1727,11 @@ export default function MusicPlayPage() {
   const handleLock = async () => {
     try {
       await api('/api/classroom-desk/lock', { method: 'POST', auth: false });
-    } catch {
-      // ignore
+      showNotice('鎖起來了');
+      await fetchState(true);
+    } catch (err) {
+      showNotice(`沒有鎖起來：${err instanceof ApiError ? err.message : '請再試一次'}`);
     }
-    showNotice('鎖起來了');
-    await Promise.all([fetchState(true), fetchQrToken()]);
   };
 
   const handleJump = async (id: number) => {
@@ -1721,7 +1760,16 @@ export default function MusicPlayPage() {
   };
 
   const reorderWaiting = async (fromIdx: number, toIdx: number) => {
-    if (!current || fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= waiting.length || toIdx >= waiting.length) {
+    if (
+      !canControlRef.current ||
+      busyRef.current ||
+      !current ||
+      fromIdx === toIdx ||
+      fromIdx < 0 ||
+      toIdx < 0 ||
+      fromIdx >= waiting.length ||
+      toIdx >= waiting.length
+    ) {
       return;
     }
     const prevQueue = queue;
@@ -1740,10 +1788,12 @@ export default function MusicPlayPage() {
       });
       await fetchState(true);
     } catch (err) {
-      setQueue(prevQueue);
-      showNotice(err instanceof ApiError ? err.message : '排序失敗');
+      if (mountedRef.current) {
+        setQueue(prevQueue);
+        showNotice(err instanceof ApiError ? err.message : '排序失敗');
+      }
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
@@ -1768,7 +1818,7 @@ export default function MusicPlayPage() {
   };
 
   const handleCardDragOver = (e: DragEvent<HTMLLIElement>, targetId: number) => {
-    if (dragId === null || dragId === targetId) return;
+    if (!canControl || dragId === null || dragId === targetId) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
     const rect = e.currentTarget.getBoundingClientRect();
@@ -1787,7 +1837,7 @@ export default function MusicPlayPage() {
           ? 'before'
           : 'after';
     clearDragState();
-    if (!Number.isFinite(rawId) || rawId === targetId) return;
+    if (!canControlRef.current || !Number.isFinite(rawId) || rawId === targetId) return;
     const fromIdx = waiting.findIndex((s) => s.id === rawId);
     const targetIdx = waiting.findIndex((s) => s.id === targetId);
     if (fromIdx === -1 || targetIdx === -1) return;
@@ -1820,16 +1870,22 @@ export default function MusicPlayPage() {
     }, 250);
   };
 
+  const loadPlayed = useCallback(async () => {
+    setPlayedError('');
+    try {
+      const res = await api<{ success: true; data: MusicHistoryItem[] }>('/api/music/history', { auth: false });
+      if (mountedRef.current) setPlayed(res.data);
+    } catch (err) {
+      if (mountedRef.current) {
+        setPlayedError(err instanceof ApiError ? err.message : '讀不到播過的歌，請再試一次。');
+      }
+    }
+  }, []);
+
   useEffect(() => {
     if (tab !== 'played') return;
-    let live = true;
-    api<{ success: true; data: MusicHistoryItem[] }>('/api/music/history', { auth: false })
-      .then((res) => live && setPlayed(res.data))
-      .catch(() => live && showNotice('讀不到播過的歌'));
-    return () => {
-      live = false;
-    };
-  }, [tab, currentItemId, showNotice]);
+    void loadPlayed();
+  }, [tab, currentItemId, loadPlayed]);
 
   // Exchange the display's current QR token for a server-signed guest badge (cached
   // in memory until shortly before it expires).
@@ -2098,6 +2154,8 @@ export default function MusicPlayPage() {
                   })}
                 </ol>
               )
+            ) : playedError ? (
+              <InlineError message={playedError} onRetry={() => void loadPlayed()} />
             ) : !played ? (
               <ListSkeleton rows={4} />
             ) : (

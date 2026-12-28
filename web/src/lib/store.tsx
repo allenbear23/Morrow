@@ -38,16 +38,10 @@ function needsTodosForPath(pathname: string): boolean {
   );
 }
 
-type Ctx = {
+type AuthCtx = {
   user: User | null;
   isAdmin: boolean;
   sessionReady: boolean;
-  items: ItemStore;
-  itemsState: LoadState;
-  itemsError: string;
-  reloadItems: () => Promise<void>;
-  /** Applies a change to the newest copy of the items and saves it; resolves { ok, error }. */
-  changeItems: (change: (store: ItemStore) => ItemStore) => Promise<ChangeItemsResult>;
   openSheet: (s: SheetState) => void;
   /** Opens sign-in sheet and stores slot if not signed in; returns true when blocked. */
   needLogin: (reason: string, slot?: Slot) => boolean;
@@ -57,6 +51,17 @@ type Ctx = {
   online: boolean;
 };
 
+type ItemsCtx = {
+  items: ItemStore;
+  itemsState: LoadState;
+  itemsError: string;
+  reloadItems: () => Promise<void>;
+  /** Applies a change to the newest copy of the items and saves it; resolves { ok, error }. */
+  changeItems: (change: (store: ItemStore) => ItemStore) => Promise<ChangeItemsResult>;
+};
+
+type Ctx = AuthCtx & ItemsCtx;
+
 type OverlayCtx = {
   sheet: SheetState;
   openSheet: (s: SheetState) => void;
@@ -64,13 +69,26 @@ type OverlayCtx = {
   setUndo: (u: Undo) => void;
 };
 
-const AppContext = createContext<Ctx | null>(null);
+const AuthContext = createContext<AuthCtx | null>(null);
+const ItemsContext = createContext<ItemsCtx | null>(null);
 const OverlayContext = createContext<OverlayCtx | null>(null);
 
-export function useApp(): Ctx {
-  const ctx = useContext(AppContext);
-  if (!ctx) throw new Error('useApp outside AppProvider');
+export function useAuth(): AuthCtx {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth outside AppProvider');
   return ctx;
+}
+
+export function useItems(): ItemsCtx {
+  const ctx = useContext(ItemsContext);
+  if (!ctx) throw new Error('useItems outside AppProvider');
+  return ctx;
+}
+
+export function useApp(): Ctx {
+  const auth = useAuth();
+  const items = useItems();
+  return useMemo<Ctx>(() => ({ ...auth, ...items }), [auth, items]);
 }
 
 export function useOverlays(): OverlayCtx {
@@ -94,6 +112,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [sheet, setSheet] = useState<SheetState>(null);
   const [undo, setUndo] = useState<Undo>(null);
   const [online, setOnline] = useState(true);
+  const userRef = useRef<User | null>(null);
   const hadData = useRef(false);
   const autoLoginPrompted = useRef(false);
   const wasOnline = useRef(true);
@@ -103,6 +122,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const saving = useRef(0);
   const lastSave = useRef<Promise<unknown>>(Promise.resolve());
   const signedOut = useRef(false);
+
+  const hasActiveSession = useCallback(() => Boolean(userRef.current) || hasSessionHint(), []);
 
   const clearPrivateData = useCallback(() => {
     authEpoch.current += 1;
@@ -115,14 +136,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setUser = useCallback((u: User | null, admin?: boolean) => {
-    authEpoch.current += 1;
+    const prevId = userRef.current?.userId ?? null;
+    const nextId = u?.userId ?? null;
+    userRef.current = u;
+    if (prevId !== nextId) {
+      authEpoch.current += 1;
+    }
     setUserState(u);
     setIsAdmin(admin ?? Boolean(u?.isAdmin));
     if (!u) clearPrivateData();
   }, [clearPrivateData]);
 
   const reloadItems = useCallback(async () => {
-    if (!hasSessionHint()) {
+    if (!hasActiveSession()) {
       clearPrivateData();
       return;
     }
@@ -145,7 +171,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setItemsState(offline ? 'offline' : 'error');
       setItemsError((e as Error).message);
     }
-  }, [clearPrivateData]);
+  }, [clearPrivateData, hasActiveSession]);
 
   /**
    * Shows a change at once and saves it behind the screen. Changes are serialized one after another,
@@ -153,7 +179,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
    */
   const changeItems = useCallback(
     (change: (s: ItemStore) => ItemStore): Promise<ChangeItemsResult> => {
-      if (!hasSessionHint()) return Promise.resolve({ ok: false, error: '尚未登入。' });
+      if (!hasActiveSession()) return Promise.resolve({ ok: false, error: '尚未登入。' });
       const epoch = authEpoch.current;
       const isCurrent = () => epoch === authEpoch.current;
       saving.current += 1;
@@ -211,7 +237,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       lastSave.current = result;
       return result;
     },
-    []
+    [hasActiveSession]
   );
 
   const needLogin = useCallback(
@@ -235,6 +261,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onUnauthorized = () => {
       clearSession();
+      userRef.current = null;
       setUserState(null);
       setIsAdmin(false);
       clearPrivateData();
@@ -303,7 +330,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     window.addEventListener('online', update);
     window.addEventListener('offline', update);
     const onVisible = () => {
-      if (document.visibilityState === 'visible' && needsTodosRef.current && hasSessionHint()) void reloadItems();
+      if (document.visibilityState === 'visible' && needsTodosRef.current && hasActiveSession()) void reloadItems();
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
@@ -312,7 +339,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('offline', update);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [reloadItems, setUser]);
+  }, [reloadItems, setUser, hasActiveSession]);
 
   useEffect(() => {
     signedOut.current = sessionReady && !user;
@@ -342,10 +369,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, [setUser]);
 
+  const userId = user?.userId ?? null;
+
   // Private class timetable data is loaded only on routes that use it after session confirmation.
   useEffect(() => {
     if (!sessionReady) return;
-    if (!user) {
+    if (!userId) {
       clearPrivateData();
       return;
     }
@@ -359,23 +388,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
     }
     void reloadItems();
-  }, [sessionReady, user, needsTodos, reloadItems, clearPrivateData]);
+  }, [sessionReady, userId, needsTodos, reloadItems, clearPrivateData]);
 
   useEffect(() => {
-    // Re-fetch when connectivity comes back for an active session on a timetable route.
-    if (online && !wasOnline.current && needsTodosRef.current && hasSessionHint()) void reloadItems();
+    // Re-fetch when connectivity comes back; clear stale offline state even on non-timetable routes.
+    if (online && !wasOnline.current) {
+      if (needsTodosRef.current && hasActiveSession()) {
+        void reloadItems();
+      } else {
+        setItemsState((state) => (state === 'offline' ? 'ready' : state));
+      }
+    }
     wasOnline.current = online;
-  }, [online, reloadItems]);
+  }, [online, reloadItems, hasActiveSession]);
 
   // Ask visitors to sign in once the session check settles and no one is signed in.
-  // Skip the timetable, whose own page asks, and /admin, which has its own admin-key login card.
+  // Skip routes that handle their own sign-in, guest QR access, or public reading content.
   useEffect(() => {
     if (!sessionReady || autoLoginPrompted.current) return;
     if (user) {
       autoLoginPrompted.current = true;
       return;
     }
-    if (typeof window !== 'undefined' && /^\/(?:$|timetable|admin|slides\/admin|slides\/desk|music\/play|music\/admin)(?:\/|$)/.test(window.location.pathname)) {
+    if (
+      typeof window !== 'undefined' &&
+      /^\/(?:$|timetable|admin|slides\/admin|slides\/desk|music|guide|terms|privacy|confirm-task|me)(?:\/|$)/.test(
+        window.location.pathname
+      )
+    ) {
       autoLoginPrompted.current = true;
       return;
     }
@@ -389,24 +429,32 @@ export function AppProvider({ children }: { children: ReactNode }) {
     );
   }, [sessionReady, user]);
 
-  const value = useMemo<Ctx>(
+  const effectiveOnline = online && (!needsTodos || itemsState !== 'offline');
+
+  const authValue = useMemo<AuthCtx>(
     () => ({
       user,
       isAdmin,
       sessionReady,
-      items,
-      itemsState,
-      itemsError,
-      reloadItems,
-      changeItems,
       openSheet: setSheet,
       needLogin,
       login,
       setUser,
       setUndo,
-      online: online && itemsState !== 'offline',
+      online: effectiveOnline,
     }),
-    [user, isAdmin, sessionReady, items, itemsState, itemsError, reloadItems, changeItems, needLogin, login, setUser, online]
+    [user, isAdmin, sessionReady, needLogin, login, setUser, effectiveOnline]
+  );
+
+  const itemsValue = useMemo<ItemsCtx>(
+    () => ({
+      items,
+      itemsState,
+      itemsError,
+      reloadItems,
+      changeItems,
+    }),
+    [items, itemsState, itemsError, reloadItems, changeItems]
   );
 
   const overlayValue = useMemo<OverlayCtx>(
@@ -420,9 +468,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   return (
-    <AppContext.Provider value={value}>
-      <OverlayContext.Provider value={overlayValue}>{children}</OverlayContext.Provider>
-    </AppContext.Provider>
+    <AuthContext.Provider value={authValue}>
+      <ItemsContext.Provider value={itemsValue}>
+        <OverlayContext.Provider value={overlayValue}>{children}</OverlayContext.Provider>
+      </ItemsContext.Provider>
+    </AuthContext.Provider>
   );
 }
 

@@ -17,6 +17,28 @@ let lockedScrollY = 0;
 let lockedStartHref = '';
 let savedBodyStyles: SavedBodyStyles | null = null;
 
+const openSheets: HTMLDialogElement[] = [];
+const sheetListeners = new Set<() => void>();
+
+function notifySheetListeners(): void {
+  for (const listener of sheetListeners) listener();
+}
+
+export function subscribeTopSheet(listener: () => void): () => void {
+  sheetListeners.add(listener);
+  return () => {
+    sheetListeners.delete(listener);
+  };
+}
+
+export function getTopSheet(): HTMLDialogElement | null {
+  for (let i = openSheets.length - 1; i >= 0; i -= 1) {
+    const el = openSheets[i];
+    if (el && el.isConnected && el.open) return el;
+  }
+  return null;
+}
+
 /**
  * Lets sheet content dismiss itself through the same animated close path as
  * the close button, instead of unmounting the dialog from parent state.
@@ -66,8 +88,13 @@ export function Sheet({ title, onClose, children, actions }: { title: ReactNode;
     activeScrollLocks += 1;
 
     if (!dialog.open) dialog.showModal();
+    openSheets.push(dialog);
+    notifySheetListeners();
 
     return () => {
+      const idx = openSheets.lastIndexOf(dialog);
+      if (idx >= 0) openSheets.splice(idx, 1);
+
       if (closeTimer.current !== null) {
         clearTimeout(closeTimer.current);
         closeTimer.current = null;
@@ -88,6 +115,7 @@ export function Sheet({ title, onClose, children, actions }: { title: ReactNode;
       }
 
       if (dialog.open) dialog.close();
+      notifySheetListeners();
       if (opener?.isConnected) opener.focus({ preventScroll: true });
     };
   }, []);

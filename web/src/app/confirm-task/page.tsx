@@ -15,9 +15,11 @@ import { api, ApiError } from '../../lib/api';
 import { homeWeek, nextSchoolDay, schoolDayOf } from '../../lib/dates';
 import { OTHER_PERIOD } from '../../lib/school';
 import { useApp, type Slot } from '../../lib/store';
+import { useNow } from '../../lib/useNow';
 
 export default function ConfirmTaskPage() {
   const app = useApp();
+  const now = useNow();
   const [taskId, setTaskId] = useState<string | null>(null);
   const [record, setRecord] = useState<PendingTaskRecord | null>(null);
   const [loading, setLoading] = useState(true);
@@ -28,14 +30,14 @@ export default function ConfirmTaskPage() {
   const [authRequired, setAuthRequired] = useState(false);
 
   const fallbackSlot = useMemo<Slot>(() => {
-    const now = new Date();
+    if (!now) return { week: 1, day: 1, period: OTHER_PERIOD };
     const next = nextSchoolDay(now);
     return {
       week: homeWeek(now),
       day: schoolDayOf(next) ?? 1,
       period: OTHER_PERIOD,
     };
-  }, []);
+  }, [now]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);

@@ -13,6 +13,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -40,20 +41,24 @@ jobs:
       - name: Typecheck shared and worker
         run: npm run typecheck
 
-      - name: Typecheck web
-        run: npm run typecheck:web
-
       - name: Run unit tests
         run: npm test
 
       - name: Build web static export
         run: npm run build:web
 
+      - name: Typecheck web (with generated Next.js route types)
+        run: npm run typecheck:web
+
       - name: Verify Cloudflare Worker bundle and 50% size ceiling
         run: npm run check:bundle
 
+      - name: Verify test-site Worker configuration dry-run
+        run: npx --no-install wrangler deploy --dry-run --config test-site/wrangler.toml
+
   server:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

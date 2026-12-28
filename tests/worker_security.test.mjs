@@ -674,6 +674,24 @@ describe('worker security & access control', () => {
     const origFetch = globalThis.fetch;
     globalThis.fetch = async (url) => {
       const href = String(url);
+      if (href.startsWith('https://api.line.me/oauth2/v2.1/verify?')) {
+        if (href.includes('bad-client-token')) {
+          return new Response(
+            JSON.stringify({ client_id: '9999999999', expires_in: 3600 }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (href.includes('expired-token')) {
+          return new Response(
+            JSON.stringify({ client_id: '2011709555', expires_in: 0 }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(
+          JSON.stringify({ client_id: '2011709555', expires_in: 3600 }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
       if (href === 'https://api.line.me/v2/profile') {
         return new Response(
           JSON.stringify({
@@ -696,6 +714,19 @@ describe('worker security & access control', () => {
       });
     };
     try {
+      // SEC-05: mismatched client_id and expired tokens must be rejected before /v2/profile.
+      for (const badToken of ['bad-client-token', 'expired-token']) {
+        const rejected = await app.fetch(
+          new Request('https://morrow.test/api/auth/session', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ accessToken: badToken }),
+          }),
+          env
+        );
+        assert.equal(rejected.status, 401, `expected 401 for ${badToken}`);
+      }
+
       const loginRes = await app.fetch(
         new Request('https://morrow.test/api/auth/session', {
           method: 'POST',

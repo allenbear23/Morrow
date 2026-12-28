@@ -207,7 +207,7 @@ button:disabled { cursor: default; opacity: 0.5; }
   font-size: var(--subtitle-size);
   white-space: pre-line;
 }
-.inline-error .link-button { flex: none; margin-left: auto; white-space: nowrap; color: var(--danger); min-height: 32px; }
+.inline-error .link-button { flex: none; margin-left: auto; white-space: nowrap; color: var(--danger); min-height: var(--touch-target); }
 .done-note {
   margin: 0;
   display: flex;

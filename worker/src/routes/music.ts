@@ -270,12 +270,36 @@ async function hasMusicDisplayAccess(
 
 const MUSIC_QR_ROTATE_SEC = 180; // Rotate every 3 minutes
 const MUSIC_GUEST_TTL_MS = 12 * 60 * 60 * 1000; // Server-issued guest badge lifetime (12 hours)
+const MUSIC_GUEST_COOKIE = 'morrow_music_guest';
 const MUSIC_GUEST_ID_RE = /^[a-f0-9]{24,48}$/;
 const MUSIC_GUEST_TOKEN_PREFIX = 'g1';
 // Full HMAC-SHA256 is 32 bytes (43 base64url chars); guest signatures are never truncated.
 const MUSIC_GUEST_SIG_RE = /^[A-Za-z0-9_-]{43}$/;
 // Small allowance for clock skew between isolates when sanity-checking `exp`.
 const MUSIC_GUEST_CLOCK_SKEW_MS = 60_000;
+
+function extractMusicGuestCookie(c: Context<AppEnv>): string | null {
+  const rawCookie = c.req.header('cookie') ?? '';
+  if (!rawCookie) return null;
+  const match = rawCookie.match(new RegExp(`(?:^|;\\s*)${MUSIC_GUEST_COOKIE}=([^;]+)`));
+  if (!match?.[1]) return null;
+  try {
+    return decodeURIComponent(match[1].trim());
+  } catch {
+    return match[1].trim();
+  }
+}
+
+function buildMusicGuestCookieHeader(token: string | null, expiresAtMs?: number): string {
+  if (!token) {
+    return `${MUSIC_GUEST_COOKIE}=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=Lax`;
+  }
+  const maxAge = Math.max(
+    1,
+    Math.floor(((expiresAtMs ?? Date.now() + MUSIC_GUEST_TTL_MS) - Date.now()) / 1000)
+  );
+  return `${MUSIC_GUEST_COOKIE}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
+}
 
 // Per-isolate fallback secret when env secrets are unset (never a hardcoded constant).
 let ephemeralMusicQrSecret: string | null = null;
@@ -470,15 +494,22 @@ async function resolveMusicActor(
     resp: c.json({ success: false, error: '跨站請求已被拒絕', code: 'CSRF_ORIGIN_MISMATCH' }, 403),
   });
 
-  // QR guests are identified ONLY by a server-signed guest badge. Self-reported
-  // identifiers (X-Music-Client-Id, X-Music-Qr-Token) never establish an identity here.
+  // QR guests are identified ONLY by a server-signed guest badge (HttpOnly cookie or
+  // explicit X-Music-Guest-Token header/body). Self-reported IDs never establish identity.
   const headerGuestToken = c.req.header('X-Music-Guest-Token') ?? '';
   const bodyGuestToken = typeof opts?.bodyGuestToken === 'string' ? opts.bodyGuestToken : '';
-  const guestToken = (headerGuestToken || bodyGuestToken).trim();
+  const cookieGuestToken = extractMusicGuestCookie(c) ?? '';
+  const guestToken = (headerGuestToken || bodyGuestToken || cookieGuestToken).trim();
+  const fromCookieOnly = !headerGuestToken && !bodyGuestToken && Boolean(cookieGuestToken);
   if (guestToken) {
     if (isCrossSiteCookieMutation(c)) return rejectCrossSite();
     const guest = await verifyMusicGuestToken(c.env, guestToken);
-    if (!guest) return { ok: false, resp: guestBadgeRequired(c) };
+    if (!guest) {
+      if (fromCookieOnly) {
+        c.header('Set-Cookie', buildMusicGuestCookieHeader(null));
+      }
+      return { ok: false, resp: guestBadgeRequired(c) };
+    }
     return {
       ok: true,
       actor: {
@@ -542,6 +573,21 @@ async function resolveMusicActor(
 export function createMusicRoutes(): Hono<AppEnv> {
   const router = new Hono<AppEnv>();
 
+  // Match /api/classroom-desk/unlock's strict brute-force ceiling whenever raw
+  // X-Desk-Key header auth is attempted on any music route (prevents 1200 req/min
+  // passkey probing and D1 read-quota exhaustion via /api/music/state).
+  const deskKeyHeaderLimiter = createRateLimiter({
+    windowMs: 5 * 60_000,
+    maxRequests: 10,
+    message: '金鑰嘗試次數過多，請 5 分鐘後再試',
+  });
+  router.use('/api/music/*', async (c, next) => {
+    if ((c.req.header('X-Desk-Key') ?? '').trim()) {
+      return deskKeyHeaderLimiter(c, next);
+    }
+    return next();
+  });
+
   const requestLimiter = createRateLimiter({
     windowMs: 60_000,
     maxRequests: 15,
@@ -583,18 +629,25 @@ export function createMusicRoutes(): Hono<AppEnv> {
   });
 
   // Rotating QR Code token endpoint for classroom big-screen display
-  // Requires an authenticated class member/admin session OR a valid Classroom Desk key/cookie.
+  // Restricted to admin sessions OR an active Classroom Desk key/cookie (not arbitrary students).
   router.get('/api/music/qr', qrLimiter, async (c) => {
     c.header('Cache-Control', 'no-store');
-    const access = await hasMusicDisplayAccess(c);
+    const access = await hasMusicControlAccess(c);
+    if (access.rateLimited) {
+      return c.json(
+        { success: false, error: '金鑰嘗試次數過多，請 5 分鐘後再試', code: 'RATE_LIMITED' },
+        429
+      );
+    }
     if (!access.ok) {
+      const loggedIn = Boolean(c.get('user'));
       return c.json(
         {
           success: false,
-          error: '需要班級成員登入或有效的班級電腦限時金鑰',
-          code: 'UNAUTHORIZED',
+          error: '需要管理員登入或有效的班級講台限時金鑰',
+          code: loggedIn ? 'FORBIDDEN' : 'UNAUTHORIZED',
         },
-        401
+        loggedIn ? 403 : 401
       );
     }
     const nowBucket = Math.floor(Date.now() / (MUSIC_QR_ROTATE_SEC * 1000));
@@ -611,7 +664,8 @@ export function createMusicRoutes(): Hono<AppEnv> {
   });
 
   // Exchange a valid rotating QR token for a short-lived server-signed guest badge.
-  // The badge (not the QR token or any client-reported ID) authorises guest mutations.
+  // Reuses an existing valid HttpOnly guest cookie instead of minting a fresh identity
+  // (preventing Sybil vote-skip & ban evasion) while returning the same JSON payload.
   router.post('/api/music/guest', guestBadgeLimiter, async (c) => {
     c.header('Cache-Control', 'no-store');
     if (isCrossSiteCookieMutation(c)) {
@@ -644,7 +698,44 @@ export function createMusicRoutes(): Hono<AppEnv> {
       );
     }
 
+    // A banned signed-in user must not evade bans by minting a fresh guest badge.
+    const signedInUser = c.get('user');
+    if (signedInUser) {
+      const userBannedUntil = await getMusicUserBanUntil(c.env, signedInUser.userId);
+      if (userBannedUntil) {
+        const mins = Math.max(1, Math.ceil((userBannedUntil - Date.now()) / 60_000));
+        return c.json(
+          { success: false, error: `你目前已被暫停點歌，請於約 ${mins} 分鐘後再試`, code: 'USER_BANNED' },
+          403
+        );
+      }
+    }
+
+    // Reuse an existing valid HttpOnly guest cookie so re-scanning never rotates guestId.
+    const existingCookie = extractMusicGuestCookie(c);
+    if (existingCookie) {
+      const existing = await verifyMusicGuestToken(c.env, existingCookie);
+      if (existing) {
+        const guestBannedUntil = await getMusicUserBanUntil(c.env, existing.guestId);
+        if (guestBannedUntil) {
+          const mins = Math.max(1, Math.ceil((guestBannedUntil - Date.now()) / 60_000));
+          return c.json(
+            { success: false, error: `你目前已被暫停點歌，請於約 ${mins} 分鐘後再試`, code: 'USER_BANNED' },
+            403
+          );
+        }
+        const reused: MusicGuestBadge = {
+          guestId: existing.guestId,
+          guestToken: existingCookie,
+          expiresAt: existing.expiresAt,
+        };
+        c.header('Set-Cookie', buildMusicGuestCookieHeader(reused.guestToken, reused.expiresAt));
+        return c.json({ success: true, data: reused });
+      }
+    }
+
     const badge = await mintMusicGuestBadge(c.env);
+    c.header('Set-Cookie', buildMusicGuestCookieHeader(badge.guestToken, badge.expiresAt));
     return c.json({ success: true, data: badge });
   });
 
@@ -652,36 +743,29 @@ export function createMusicRoutes(): Hono<AppEnv> {
   router.get('/api/music/state', async (c) => {
     c.header('Cache-Control', 'no-store');
     const sinceParam = Number(c.req.query('since') ?? '');
+    const sinceVersion = Number.isInteger(sinceParam) && sinceParam > 0 ? sinceParam : undefined;
     const user = c.get('user');
     const isAdminViewer = Boolean(user?.isAdmin);
     let viewerUserId: string | null = user?.userId ?? null;
     if (!viewerUserId) {
-      const guestToken = (c.req.header('X-Music-Guest-Token') ?? '').trim();
+      const guestToken = (
+        c.req.header('X-Music-Guest-Token') ??
+        extractMusicGuestCookie(c) ??
+        ''
+      ).trim();
       if (guestToken) {
         // Invalid/expired badges simply fall back to an anonymous viewer here.
         const guest = await verifyMusicGuestToken(c.env, guestToken);
         if (guest) viewerUserId = guest.guestId;
       }
     }
-    const [{ settings, queue }, control] = await Promise.all([
-      readMusicState(c.env, viewerUserId),
+    const [state, control] = await Promise.all([
+      readMusicState(c.env, viewerUserId, Date.now(), sinceVersion),
       hasMusicControlAccess(c),
     ]);
-    // Non-admin viewers only see their own requester identifier (so they can withdraw
-    // their own songs); everyone else's is redacted to an empty string.
-    const visibleQueue = isAdminViewer
-      ? queue
-      : queue.map((item) => ({
-          ...item,
-          requesterId: item.isMine ? item.requesterId : '',
-          requesterPicture: '',
-        }));
+    const { settings, queue, unchanged } = state;
 
-    if (
-      Number.isInteger(sinceParam) &&
-      sinceParam > 0 &&
-      sinceParam === settings.version
-    ) {
+    if (unchanged) {
       return c.json({
         success: true,
         unchanged: true,
@@ -693,6 +777,16 @@ export function createMusicRoutes(): Hono<AppEnv> {
         },
       });
     }
+
+    // Non-admin viewers only see their own requester identifier (so they can withdraw
+    // their own songs); everyone else's is redacted to an empty string.
+    const visibleQueue = isAdminViewer
+      ? queue
+      : queue.map((item) => ({
+          ...item,
+          requesterId: item.isMine ? item.requesterId : '',
+          requesterPicture: '',
+        }));
 
     return c.json({
       success: true,
@@ -774,7 +868,11 @@ export function createMusicRoutes(): Hono<AppEnv> {
       // keep search access for the badge's lifetime without rescanning.
       let validGuest = false;
       if (!validQr) {
-        const guestToken = (c.req.header('X-Music-Guest-Token') ?? '').trim();
+        const guestToken = (
+          c.req.header('X-Music-Guest-Token') ??
+          extractMusicGuestCookie(c) ??
+          ''
+        ).trim();
         validGuest = guestToken
           ? Boolean(await verifyMusicGuestToken(c.env, guestToken))
           : false;
@@ -936,6 +1034,12 @@ export function createMusicRoutes(): Hono<AppEnv> {
       requesterName: user.displayName,
       requesterPicture: user.pictureUrl ?? '',
     });
+    if (!item) {
+      return c.json(
+        { success: false, error: '這首歌已經在排隊清單中囉', code: 'DUPLICATE_SONG' },
+        409
+      );
+    }
 
     return c.json({ success: true, data: item }, 201);
   });
@@ -965,7 +1069,20 @@ export function createMusicRoutes(): Hono<AppEnv> {
     if (!user.isAdmin && row.requester_id !== user.userId) {
       return c.json({ success: false, error: '只能撤回自己點播的歌曲', code: 'FORBIDDEN' }, 403);
     }
-    await deleteQueueItemById(c.env, id);
+    const deleted = user.isAdmin
+      ? await deleteQueueItemById(c.env, id)
+      : await deleteQueueItemById(c.env, id, { excludeHead: true, ownerUserId: user.userId });
+    if (!deleted) {
+      // Re-check whether the song raced into position 0 (now playing) or was already removed.
+      const latest = await getRawMusicQueue(c.env);
+      if (latest[0] && Number(latest[0].id) === id) {
+        return c.json(
+          { success: false, error: '正在播放中的歌曲無法撤回，可改用投票切歌', code: 'CANNOT_WITHDRAW_PLAYING' },
+          400
+        );
+      }
+      return c.json({ success: false, error: '找不到這首歌曲', code: 'NOT_FOUND' }, 404);
+    }
     return c.json({ success: true, deleted: true });
   });
 
@@ -991,6 +1108,12 @@ export function createMusicRoutes(): Hono<AppEnv> {
     }
     if (outcome.status === 'already_voted') {
       return c.json({ success: false, error: '你已經投過這首歌的切歌票了', code: 'ALREADY_VOTED' }, 409);
+    }
+    if (outcome.status === 'conflict') {
+      return c.json(
+        { success: false, error: '目前有多人同時投票，請再試一次', code: 'VOTE_CONFLICT' },
+        409
+      );
     }
     if (outcome.status === 'skipped') {
       return c.json({
@@ -1070,27 +1193,23 @@ export function createMusicRoutes(): Hono<AppEnv> {
         rawVideoId = body.videoId;
       }
     } catch {
-      // Empty or non-JSON body is allowed for authorized callers.
+      // Missing or malformed JSON falls through to videoId validation below.
     }
 
-    if (rawVideoId !== undefined && rawVideoId !== null && rawVideoId !== '') {
-      const videoId = typeof rawVideoId === 'string' ? rawVideoId.trim() : '';
-      if (!VIDEO_ID_RE.test(videoId)) {
-        return c.json(
-          { success: false, error: '缺少有效的 videoId', code: 'VALIDATION_ERROR' },
-          400
-        );
-      }
-      // Idempotent advance: only pops if the ended video is still at the head of the queue.
-      const result = await popQueueItemIfVideoMatches(c.env, videoId);
-      if (result.status !== 'popped') {
-        return c.json({ success: true, data: null, alreadyAdvanced: true });
-      }
-      return c.json({ success: true, data: presentHistoryItem(result.item, auth.isAdmin) });
+    const videoId = typeof rawVideoId === 'string' ? rawVideoId.trim() : '';
+    if (!VIDEO_ID_RE.test(videoId)) {
+      return c.json(
+        { success: false, error: '缺少有效的 videoId', code: 'VALIDATION_ERROR' },
+        400
+      );
     }
 
-    const popped = await popFirstQueueItemToHistory(c.env);
-    return c.json({ success: true, data: presentHistoryItem(popped, auth.isAdmin) });
+    // Idempotent advance: only pops if the ended video is still at the head of the queue.
+    const result = await popQueueItemIfVideoMatches(c.env, videoId);
+    if (result.status !== 'popped') {
+      return c.json({ success: true, data: null, alreadyAdvanced: true });
+    }
+    return c.json({ success: true, data: presentHistoryItem(result.item, auth.isAdmin) });
   });
 
   router.post('/api/music/skip', controlLimiter, async (c) => {

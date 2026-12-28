@@ -2,6 +2,7 @@
 
 import { readEnvString, type WorkerEnv } from '../env.ts';
 import {
+  claimSettingOnce,
   getAllTodos,
   getSetting,
   getSettings,
@@ -214,96 +215,123 @@ export async function sendDailyReminder(
   const now = options.referenceDate ?? new Date();
   const todayKey = getTaipeiNowParts(now).dateKey;
   const requestedTarget = (options.targetGroupId ?? '').trim();
+  const defaultTargetDate = nextBusinessDay(todayKey);
+  const targetDateKey = options.targetDate ?? defaultTargetDate;
+  const isCustomTargetDate = Boolean(options.targetDate && options.targetDate !== defaultTargetDate);
+
+  // Only record daily idempotency state on scheduled/default-group/default-date sends;
+  // manual test sends (forceSend), custom target groups, or custom dates must never
+  // suppress that evening's scheduled class push.
+  const shouldRecordDailyDate = !options.forceSend && !requestedTarget && !isCustomTargetDate;
+
+  let claimedDailyDate = false;
+  let previousDailyDate = '';
 
   if (!options.forceSend) {
     if (!isSchoolDay(todayKey)) {
       const reason = isHoliday(todayKey) ? 'holiday' : 'weekend';
       return { skipped: true, reason, date: todayKey };
     }
-    const lastSent = await getSetting(env, 'last_daily_schedule_date');
+    const lastSent = (await getSetting(env, 'last_daily_schedule_date')) ?? '';
     if (lastSent === todayKey) {
       return { skipped: true, reason: 'already_sent_today', date: todayKey };
     }
+    previousDailyDate = lastSent;
   }
 
-  const targetDateKey = options.targetDate ?? nextBusinessDay(todayKey);
   if (!options.forceSend && (isWeekend(targetDateKey) || isHoliday(targetDateKey))) {
     const dow = dayOfWeekOfKey(targetDateKey);
     const reason = dow === 0 || dow === 6 ? 'weekend' : 'holiday';
     return { skipped: true, reason, date: targetDateKey };
   }
 
-  // Preferred path: ask the secondary account bridge to send the query command so the
-  // main bot replies with the schedule. Falls back to the official LINE push on any failure.
-  const secondary = await resolveSecondaryBotConfig(env).catch(() => null);
-  if (secondary && secondary.enabled && secondary.ready) {
-    const settings = await getSettings(env);
-    const mainGroupId = (settings.line_group_id ?? '').trim();
-    const configuredTarget = (secondary.configuredTargetGroupId ?? '').trim();
-    let target = requestedTarget || configuredTarget || mainGroupId || '';
-    // The bridge cannot resolve official LINE `C…` group ids (its local group list is
-    // empty), so translate a known official id to its D1-stored group name first.
-    // The helper leaves bridge mids (lowercase `c…`) and plain group names untouched.
-    if (target) {
-      target = await resolveBridgeTargetName(env, target);
+  if (shouldRecordDailyDate) {
+    // Atomic D1 claim prevents duplicate sends across isolates or duplicate cron deliveries.
+    claimedDailyDate = await claimSettingOnce(env, 'last_daily_schedule_date', todayKey);
+    if (!claimedDailyDate) {
+      return { skipped: true, reason: 'already_sent_today', date: todayKey };
     }
+  }
 
-    if (!target || OFFICIAL_LINE_GROUP_ID_PATTERN.test(target)) {
-      // Empty target or an official id the bridge cannot resolve: skip the bridge
-      // entirely instead of letting it time out, and fall back to the official push.
-      await recordLinePushLog(env, {
-        targetId: target || null,
-        messageType: 'secondary_daily_reminder',
-        status: 'failed',
-        errorMessage: target ? 'unresolved_official_group' : 'no_target',
-      }).catch(() => undefined);
-    } else {
-      const result = await bridgeTrigger(secondary, { target, force: true });
-      if (result.ok && !result.data.skipped) {
-        await setSetting(env, 'last_daily_schedule_date', todayKey);
-        return {
-          skipped: false,
-          targetDate: targetDateKey,
-          targetGroupId:
-            requestedTarget || configuredTarget || mainGroupId || result.data.target,
-          via: 'secondary',
-          message: '明日課表與提醒已透過副帳號觸發推播',
-        };
+  try {
+    // Preferred path: ask the secondary account bridge to send the query command so the
+    // main bot replies with the schedule. Bypass bridgeTrigger when an explicit non-default
+    // targetDate was requested, since the bridge command only queries tomorrow's schedule.
+    if (!isCustomTargetDate) {
+      const secondary = await resolveSecondaryBotConfig(env).catch(() => null);
+      if (secondary && secondary.enabled && secondary.ready) {
+        const settings = await getSettings(env);
+        const mainGroupId = (settings.line_group_id ?? '').trim();
+        const configuredTarget = (secondary.configuredTargetGroupId ?? '').trim();
+        let target = requestedTarget || configuredTarget || mainGroupId || '';
+        // The bridge cannot resolve official LINE `C…` group ids (its local group list is
+        // empty), so translate a known official id to its D1-stored group name first.
+        // The helper leaves bridge mids (lowercase `c…`) and plain group names untouched.
+        if (target) {
+          target = await resolveBridgeTargetName(env, target);
+        }
+
+        if (!target || OFFICIAL_LINE_GROUP_ID_PATTERN.test(target)) {
+          // Empty target or an official id the bridge cannot resolve: skip the bridge
+          // entirely instead of letting it time out, and fall back to the official push.
+          await recordLinePushLog(env, {
+            targetId: target || null,
+            messageType: 'secondary_daily_reminder',
+            status: 'failed',
+            errorMessage: target ? 'unresolved_official_group' : 'no_target',
+          }).catch(() => undefined);
+        } else {
+          const result = await bridgeTrigger(secondary, { target, force: true });
+          if (result.ok && !result.data.skipped) {
+            return {
+              skipped: false,
+              targetDate: targetDateKey,
+              targetGroupId:
+                requestedTarget || configuredTarget || mainGroupId || result.data.target,
+              via: 'secondary',
+              message: '明日課表與提醒已透過副帳號觸發推播',
+            };
+          }
+          await recordLinePushLog(env, {
+            targetId: target || null,
+            messageType: 'secondary_daily_reminder',
+            status: 'failed',
+            errorMessage: result.ok
+              ? sanitizeBridgeText(`skipped:${result.data.reason ?? 'unknown'}`, secondary.token)
+              : sanitizeBridgeText(result.error, secondary.token),
+          }).catch(() => undefined);
+        }
       }
-      await recordLinePushLog(env, {
-        targetId: target || null,
-        messageType: 'secondary_daily_reminder',
-        status: 'failed',
-        errorMessage: result.ok
-          ? sanitizeBridgeText(`skipped:${result.data.reason ?? 'unknown'}`, secondary.token)
-          : sanitizeBridgeText(result.error, secondary.token),
-      }).catch(() => undefined);
     }
-  }
 
-  // A bridge-only mid (lowercase `c` + 32 hex) cannot be delivered by the official
-  // LINE account. Never pass it to the official push API; fail with a clear error
-  // so the admin UI can say only the secondary account can reach this group. When no
-  // target was explicitly requested (e.g. cron), keep falling back to line_group_id
-  // unless that stored gate itself is a bridge mid.
-  const lineCredential = readEnvString(env, 'LINE_CHANNEL_ACCESS_TOKEN');
-  const groupId = requestedTarget || (await getSetting(env, 'line_group_id')) || '';
-  if (groupId && BRIDGE_GROUP_ID_PATTERN.test(groupId)) {
-    throw new SecondaryOnlyTargetError();
-  }
-  if (!lineCredential || !groupId) {
-    throw new Error('未設定完整的 LINE Token 或目標 Group ID，無法發送');
-  }
+    // A bridge-only mid (lowercase `c` + 32 hex) cannot be delivered by the official
+    // LINE account. Never pass it to the official push API; fail with a clear error
+    // so the admin UI can say only the secondary account can reach this group. When no
+    // target was explicitly requested (e.g. cron), keep falling back to line_group_id
+    // unless that stored gate itself is a bridge mid.
+    const lineCredential = readEnvString(env, 'LINE_CHANNEL_ACCESS_TOKEN');
+    const groupId = requestedTarget || (await getSetting(env, 'line_group_id')) || '';
+    if (groupId && BRIDGE_GROUP_ID_PATTERN.test(groupId)) {
+      throw new SecondaryOnlyTargetError();
+    }
+    if (!lineCredential || !groupId) {
+      throw new Error('未設定完整的 LINE Token 或目標 Group ID，無法發送');
+    }
 
-  const data = await buildScheduleDataForTargetDate(env, targetDateKey);
-  await sendLinePushMessage(env, lineCredential, groupId, [data.flexMessage]);
-  await setSetting(env, 'last_daily_schedule_date', todayKey);
+    const data = await buildScheduleDataForTargetDate(env, targetDateKey);
+    await sendLinePushMessage(env, lineCredential, groupId, [data.flexMessage]);
 
-  return {
-    skipped: false,
-    targetDate: targetDateKey,
-    targetGroupId: groupId,
-    via: 'official',
-    message: '明日課表與提醒已成功推播至 LINE 群組',
-  };
+    return {
+      skipped: false,
+      targetDate: targetDateKey,
+      targetGroupId: groupId,
+      via: 'official',
+      message: '明日課表與提醒已成功推播至 LINE 群組',
+    };
+  } catch (err) {
+    if (claimedDailyDate) {
+      await setSetting(env, 'last_daily_schedule_date', previousDailyDate).catch(() => undefined);
+    }
+    throw err;
+  }
 }

@@ -120,14 +120,13 @@ export async function getWeatherForecast(
     }
   }
 
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 4000);
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 4000);
     const res = await fetch(apiUrl, {
       signal: controller.signal,
       headers: { 'User-Agent': 'Morrow-ClassBot/2.0' },
     });
-    clearTimeout(timeoutId);
 
     if (!res.ok) return null;
 
@@ -135,9 +134,9 @@ export async function getWeatherForecast(
     const times = data.daily?.time;
     if (!Array.isArray(times) || times.length === 0) return null;
 
-    let targetIndex = times.indexOf(targetDateKey);
+    const targetIndex = times.indexOf(targetDateKey);
     if (targetIndex === -1) {
-      targetIndex = times.length > 1 ? 1 : 0;
+      return null;
     }
 
     const code = data.daily?.weather_code?.[targetIndex] ?? 2;
@@ -191,5 +190,7 @@ export async function getWeatherForecast(
     return result;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timeoutId);
   }
 }

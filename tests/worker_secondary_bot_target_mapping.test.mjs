@@ -449,7 +449,7 @@ describe('secondary bot admin routes resolve D1 group names for bridge targets',
       new Request('https://morrow.test/api/reminder/send', {
         method: 'POST',
         headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ date: '2026-09-23', targetGroupId: OFFICIAL_GROUP_ID }),
+        body: JSON.stringify({ targetGroupId: OFFICIAL_GROUP_ID }),
       }),
       env
     );

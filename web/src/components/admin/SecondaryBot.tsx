@@ -506,6 +506,10 @@ function QrSheet({ onClose }: { onClose: () => void }) {
 
   const waiting = qr.status === 'waiting_scan' || qr.status === 'waiting_pin';
   const who = qr.user?.displayName;
+  const safeQrDataUrl =
+    qr.qrDataUrl && /^data:image\/(?:png|webp);base64,[A-Za-z0-9+/=]+$/.test(qr.qrDataUrl) ? qr.qrDataUrl : null;
+  const safeQrUrl =
+    qr.url && /^(?:https:\/\/line\.me\/|line:\/\/)/i.test(qr.url) ? qr.url : null;
 
   return (
     <Sheet title="掃碼登入副帳號" onClose={onClose}>
@@ -515,10 +519,10 @@ function QrSheet({ onClose }: { onClose: () => void }) {
         {waiting && (
           <div className="login-code">
             <p>{qr.status === 'waiting_pin' ? '在手機上輸入這個碼。' : '用副帳號的 LINE 掃這個。'}</p>
-            {qr.qrDataUrl && <img src={qr.qrDataUrl} alt="LINE 登入 QR Code" width={220} height={220} />}
+            {safeQrDataUrl && <img src={safeQrDataUrl} alt="LINE 登入 QR Code" width={220} height={220} />}
             {qr.pin && <strong className="login-pin">{qr.pin}</strong>}
-            {qr.url && (
-              <a className="key is-big" href={qr.url} target="_blank" rel="noopener noreferrer">
+            {safeQrUrl && (
+              <a className="key is-big" href={safeQrUrl} target="_blank" rel="noopener noreferrer">
                 {'在這支手機打開'}
               </a>
             )}

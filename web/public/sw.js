@@ -5,9 +5,35 @@
 //   network first with cache fallback, so new releases show promptly and offline still works.
 // - /api/*, non-GET, Range and cross-origin requests are never intercepted or cached.
 // Bump CACHE when caching behavior changes; activate deletes every older cache.
-const CACHE = 'morrow-v4';
+const CACHE = 'morrow-v5';
 
 const IMAGE_PATH = /\.(?:png|svg|ico|webp|jpe?g|gif)$/i;
+const SENSITIVE_QUERY_KEYS = [
+  'code',
+  'state',
+  'liff.state',
+  'error',
+  'error_description',
+  'error_uri',
+  'friendship_status_changed',
+  'k',
+  'id',
+  'taskId',
+  'gc_connected',
+  'gc_error',
+  'admin_token',
+];
+
+function hasSensitiveQuery(url) {
+  if (!url.search) return false;
+  for (const key of SENSITIVE_QUERY_KEYS) {
+    if (url.searchParams.has(key)) return true;
+  }
+  for (const key of url.searchParams.keys()) {
+    if (key.startsWith('gc_')) return true;
+  }
+  return false;
+}
 
 self.addEventListener('install', () => self.skipWaiting());
 
@@ -72,16 +98,18 @@ async function staleWhileRevalidate(event, request) {
   return response;
 }
 
-async function networkFirst(event, request) {
+async function networkFirst(event, request, url) {
   const cache = await caches.open(CACHE);
+  const sensitive = hasSensitiveQuery(url);
+  const cacheKey = request.mode === 'navigate' && url.search ? `${url.origin}${url.pathname}` : request;
   try {
     const response = await fetch(request);
-    if (isCacheable(response)) {
-      event.waitUntil(cache.put(request, response.clone()).catch(() => undefined));
+    if (!sensitive && isCacheable(response)) {
+      event.waitUntil(cache.put(cacheKey, response.clone()).catch(() => undefined));
     }
     return response;
   } catch (error) {
-    const cached = await cache.match(request);
+    const cached = (await cache.match(cacheKey)) || (cacheKey !== request ? await cache.match(request) : undefined);
     if (cached) return cached;
     throw error;
   }
@@ -102,6 +130,6 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(staleWhileRevalidate(event, request));
   } else {
     // HTML navigations (/ and /mo/ included), RSC payloads (.txt, ?_rsc), manifest.json, etc.
-    event.respondWith(networkFirst(event, request));
+    event.respondWith(networkFirst(event, request, url));
   }
 });

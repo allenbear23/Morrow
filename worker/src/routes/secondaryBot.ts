@@ -155,7 +155,7 @@ export function createSecondaryBotRoutes(): Hono<AppEnv> {
     message: '副帳號收回操作過於頻繁，請稍後再試',
   });
 
-  router.get('/api/secondary-bot/status', requireAdmin, async (c) => {
+  router.get('/api/secondary-bot/status', readLimiter, requireAdmin, async (c) => {
     const config = await resolveSecondaryBotConfig(c.env);
     const base = {
       enabled: config.enabled,

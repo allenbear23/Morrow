@@ -41,8 +41,8 @@ export function Scene({ title, say, below, left, right, sky = 'after', day, thin
         <h1>{title}</h1>
         <span>{right}</span>
       </div>
-      <div className={`scene-say${typeof say === 'string' && say.length > LONG_SAY ? ' is-long' : ''}`} role="status">
-        <p>{say}</p>
+      <div className={`scene-say${typeof say === 'string' && say.length > LONG_SAY ? ' is-long' : ''}`}>
+        <p role="status">{say}</p>
         {below}
       </div>
       <div className="scene-horizon" aria-hidden="true">

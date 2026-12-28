@@ -1093,7 +1093,7 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
         new Request('https://morrow.test/api/reminder/send', {
           method: 'POST',
           headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ date: '2026-09-23', targetGroupId: officialGroupId }),
+          body: JSON.stringify({ targetGroupId: officialGroupId }),
         }),
         env
       );
@@ -1179,7 +1179,7 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
       new Request('https://morrow.test/api/reminder/send', {
         method: 'POST',
         headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ date: '2026-09-23', targetGroupId: officialGroupId }),
+        body: JSON.stringify({ targetGroupId: officialGroupId }),
       }),
       env
     );
@@ -1231,7 +1231,7 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
       new Request('https://morrow.test/api/reminder/send', {
         method: 'POST',
         headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ date: '2026-09-23', targetGroupId: officialGroupId }),
+        body: JSON.stringify({ targetGroupId: officialGroupId }),
       }),
       env
     );
@@ -1281,7 +1281,7 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
       new Request('https://morrow.test/api/reminder/send', {
         method: 'POST',
         headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ date: '2026-09-23', targetGroupId: officialGroupId }),
+        body: JSON.stringify({ targetGroupId: officialGroupId }),
       }),
       env
     );
@@ -1325,7 +1325,7 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
         new Request('https://morrow.test/api/reminder/send', {
           method: 'POST',
           headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ date: '2026-09-23', targetGroupId: officialGroupId }),
+          body: JSON.stringify({ targetGroupId: officialGroupId }),
         }),
         env
       );
@@ -1404,7 +1404,7 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
       new Request('https://morrow.test/api/reminder/send', {
         method: 'POST',
         headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ date: '2026-09-23', targetGroupId: officialGroupId }),
+        body: JSON.stringify({ targetGroupId: officialGroupId }),
       }),
       failingEnv
     );
@@ -1459,7 +1459,7 @@ describe('secondary bot Worker routes (mocked bridge)', () => {
       new Request('https://morrow.test/api/reminder/send', {
         method: 'POST',
         headers: authHeaders(admin.token, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ date: '2026-09-23', targetGroupId: officialGroupId }),
+        body: JSON.stringify({ targetGroupId: officialGroupId }),
       }),
       env
     );

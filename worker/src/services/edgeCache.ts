@@ -6,7 +6,7 @@
 // poison the cache. Freshness windows are evaluated explicitly from an internal
 // stored-at timestamp; the stored HTTP max-age only controls physical retention.
 
-import { getTaipeiNowParts } from '../../../shared/dates.ts';
+import { addDaysToKey, getTaipeiNowParts } from '../../../shared/dates.ts';
 
 export const EDGE_CACHE_ORIGIN = 'https://edge-cache.morrow.internal';
 export const EDGE_CACHE_STATUS_HEADER = 'X-Morrow-Cache';
@@ -39,6 +39,12 @@ export const PUBLIC_CONFIG_EDGE_CACHE_POLICY: EdgeCachePolicy = {
   freshMs: 300_000,
   staleMs: 300_000,
   staleIfErrorMs: 300_000,
+};
+
+export const LEADERBOARD_EDGE_CACHE_POLICY: EdgeCachePolicy = {
+  freshMs: 30_000,
+  staleMs: 180_000,
+  staleIfErrorMs: 120_000,
 };
 
 export interface EdgeCacheKeyInput {
@@ -75,6 +81,10 @@ export function dutiesTodayCacheKey(dateKey: string): string {
 
 export function publicConfigCacheKey(): string {
   return buildEdgeCacheKey({ path: '/api/public-config' });
+}
+
+export function leaderboardCacheKey(period: 'week' | 'all'): string {
+  return buildEdgeCacheKey({ path: '/api/leaderboard', query: { period } });
 }
 
 // Recently served duty date keys (bounded) so invalidation can also clear
@@ -190,11 +200,6 @@ async function readCachedEntry(cache: Cache, key: string): Promise<CachedEntry |
     if (!Number.isFinite(storedAt) || storedAt <= 0) return null;
     const bodyText = await res.text();
     if (!bodyText.trim()) return null;
-    try {
-      JSON.parse(bodyText);
-    } catch {
-      return null;
-    }
     return { bodyText, headers: new Headers(res.headers), storedAt };
   } catch {
     return null;
@@ -445,7 +450,12 @@ export async function invalidateDutiesTodayCache(
   dateKeys?: string | readonly string[]
 ): Promise<void> {
   const dates = new Set<string>(trackedDutiesDateKeys);
-  dates.add(getTaipeiNowParts().dateKey);
+  const todayKey = getTaipeiNowParts().dateKey;
+  // Deterministic rolling 7-day window guarantees cross-isolate invalidation for
+  // upcoming duty queries even if another isolate served ?date=YYYY-MM-DD.
+  for (let offset = 0; offset < 7; offset += 1) {
+    dates.add(addDaysToKey(todayKey, offset));
+  }
   if (typeof dateKeys === 'string') {
     if (dateKeys) dates.add(dateKeys);
   } else if (dateKeys) {
@@ -459,4 +469,8 @@ export async function invalidateDutiesTodayCache(
 
 export async function invalidatePublicConfigCache(): Promise<void> {
   await invalidateEdgeCacheKeys([publicConfigCacheKey()]);
+}
+
+export async function invalidateLeaderboardCache(): Promise<void> {
+  await invalidateEdgeCacheKeys([leaderboardCacheKey('week'), leaderboardCacheKey('all')]);
 }

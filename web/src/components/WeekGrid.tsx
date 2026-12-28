@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef } from 'react';
+import { memo } from 'react';
 import { dateKey, dateOf, fullKey } from '../lib/dates';
 import { KEYS, readLocal } from '../lib/api';
 import { flow, useRemembered } from './Skeleton';
@@ -220,7 +221,7 @@ export function WeekSkeleton({ week, moment }: { week: number | null; moment: Mo
   );
 }
 
-export function WeekGrid({ week, now, items, enterDirection = 0, motionToken = 0, onOpen, onSwipeWeek }: Props) {
+export const WeekGrid = memo(function WeekGrid({ week, now, items, enterDirection = 0, motionToken = 0, onOpen, onSwipeWeek }: Props) {
   const moment = momentOf(now);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -676,4 +677,12 @@ export function WeekGrid({ week, now, items, enterDirection = 0, motionToken = 0
       </div>
     </div>
   );
-}
+}, (prev, next) =>
+  prev.week === next.week &&
+  prev.now === next.now &&
+  prev.items === next.items &&
+  prev.enterDirection === next.enterDirection &&
+  prev.motionToken === next.motionToken &&
+  prev.onOpen === next.onOpen &&
+  Boolean(prev.onSwipeWeek) === Boolean(next.onSwipeWeek)
+);

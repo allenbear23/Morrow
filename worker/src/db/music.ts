@@ -190,15 +190,77 @@ export async function getRawMusicQueue(env: WorkerEnv): Promise<MusicQueueRow[]>
 
 const SELECT_HEAD = 'SELECT * FROM music_queue ORDER BY sort_order ASC, id ASC LIMIT 1';
 
+const SELECT_HEAD_VOTE =
+  'SELECT id, votes, vote_started_at FROM music_queue ORDER BY sort_order ASC, id ASC LIMIT 1';
+
 /**
  * The settings and the queue in one trip to the database. Every open song page asks for them every few
  * seconds, and each trip takes longer than all the rest of the answer.
+ *
+ * When `sinceVersion` is supplied (> 0), reads only `music_settings` + the head queue row (2 rows)
+ * so unchanged polls avoid scanning/mapping the full `music_queue` table.
  */
 export async function readMusicState(
   env: WorkerEnv,
   viewerUserId: string | null,
-  nowMs = Date.now()
-): Promise<{ settings: MusicSettings; queue: MusicQueueItem[] }> {
+  nowMs = Date.now(),
+  sinceVersion?: number
+): Promise<{ unchanged: boolean; settings: MusicSettings; queue: MusicQueueItem[] }> {
+  const hasSince =
+    typeof sinceVersion === 'number' && Number.isInteger(sinceVersion) && sinceVersion > 0;
+
+  if (hasSince) {
+    const [settingsRes, headRes] = await env.DB.batch<unknown>([
+      env.DB.prepare(SELECT_SETTINGS),
+      env.DB.prepare(SELECT_HEAD_VOTE),
+    ]);
+    const row = settingsRes?.results?.[0] as MusicSettingsRow | undefined;
+    const settings = row ? mapSettingsRow(row) : await getMusicSettings(env);
+    const first = headRes?.results?.[0] as
+      | Pick<MusicQueueRow, 'id' | 'votes' | 'vote_started_at'>
+      | undefined;
+
+    if (first && voteIsOver(first, settings, nowMs)) {
+      const updRes = await env.DB.prepare(
+        "UPDATE music_queue SET votes = 0, voted_ids = '[]', vote_started_at = NULL WHERE id = ? AND votes > 0 AND vote_started_at = ?"
+      )
+        .bind(first.id, first.vote_started_at)
+        .run();
+      const postStmts: D1PreparedStatement[] = [];
+      if (Number(updRes.meta?.changes ?? 0) === 1) {
+        postStmts.push(
+          env.DB.prepare(
+            'UPDATE music_settings SET version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = 1'
+          )
+        );
+      }
+      postStmts.push(env.DB.prepare(SELECT_SETTINGS), env.DB.prepare(SELECT_QUEUE));
+      const postRes = await env.DB.batch<unknown>(postStmts);
+      const freshRow = postRes[postRes.length - 2]?.results?.[0] as MusicSettingsRow | undefined;
+      const freshSettings = freshRow
+        ? mapSettingsRow(freshRow)
+        : { ...settings, version: settings.version + (Number(updRes.meta?.changes ?? 0) === 1 ? 1 : 0) };
+      const freshRows = (postRes[postRes.length - 1]?.results ?? []) as MusicQueueRow[];
+      return {
+        unchanged: false,
+        settings: freshSettings,
+        queue: freshRows.map((r) => mapQueueRow(r, viewerUserId)),
+      };
+    }
+
+    if (settings.version === sinceVersion) {
+      return { unchanged: true, settings, queue: [] };
+    }
+
+    const queueRes = await env.DB.prepare(SELECT_QUEUE).all<MusicQueueRow>();
+    const rows = queueRes.results ?? [];
+    return {
+      unchanged: false,
+      settings,
+      queue: rows.map((r) => mapQueueRow(r, viewerUserId)),
+    };
+  }
+
   const [settingsRes, queueRes] = await env.DB.batch<unknown>([
     env.DB.prepare(SELECT_SETTINGS),
     env.DB.prepare(SELECT_QUEUE),
@@ -230,6 +292,7 @@ export async function readMusicState(
         ...rows.slice(1),
       ];
       return {
+        unchanged: false,
         settings: freshSettings,
         queue: updatedRows.map((r) => mapQueueRow(r, viewerUserId)),
       };
@@ -243,11 +306,12 @@ export async function readMusicState(
     const retrySettings = retryRow ? mapSettingsRow(retryRow) : settings;
     const retryRows = (retryQueueRes?.results ?? []) as MusicQueueRow[];
     return {
+      unchanged: false,
       settings: retrySettings,
       queue: retryRows.map((r) => mapQueueRow(r, viewerUserId)),
     };
   }
-  return { settings, queue: rows.map((r) => mapQueueRow(r, viewerUserId)) };
+  return { unchanged: false, settings, queue: rows.map((r) => mapQueueRow(r, viewerUserId)) };
 }
 
 function voteIsOver(
@@ -291,61 +355,74 @@ export async function enqueueMusicSong(
     requesterName: string;
     requesterPicture: string;
   }
-): Promise<MusicQueueItem> {
-  // Compute next sort_order inline to save a round-trip and avoid max_order races.
-  const insertRes = await env.DB.prepare(
-    `INSERT INTO music_queue
-       (video_id, title, channel, thumbnail, requester_id, requester_name, requester_picture,
-        votes, voted_ids, vote_started_at, sort_order, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 0, '[]', NULL,
-             COALESCE((SELECT MAX(sort_order) FROM music_queue), 0) + 1,
-             CURRENT_TIMESTAMP)`
-  )
-    .bind(
-      params.videoId,
-      params.title,
-      params.channel,
-      params.thumbnail,
-      params.requesterId,
-      params.requesterName,
-      params.requesterPicture
-    )
-    .run();
-  const id = Number(insertRes.meta?.last_row_id ?? 0);
-
+): Promise<MusicQueueItem | null> {
+  // Single atomic D1 batch: guard stats/version updates and the queue insert with
+  // `WHERE NOT EXISTS (SELECT 1 FROM music_queue WHERE video_id = ?)` so concurrent
+  // duplicate requests never double-insert or double-increment request counts.
   const batchStmts: D1PreparedStatement[] = [
     env.DB.prepare(
       `INSERT INTO music_songs (video_id, title, channel, thumbnail, request_count, last_requested_at)
-       VALUES (?, ?, ?, ?, 1, CURRENT_TIMESTAMP)
+       SELECT ?, ?, ?, ?, 1, CURRENT_TIMESTAMP
+       WHERE NOT EXISTS (SELECT 1 FROM music_queue WHERE video_id = ?)
        ON CONFLICT(video_id) DO UPDATE SET
          title = excluded.title,
          channel = excluded.channel,
          thumbnail = excluded.thumbnail,
          request_count = request_count + 1,
          last_requested_at = CURRENT_TIMESTAMP`
-    ).bind(params.videoId, params.title, params.channel, params.thumbnail),
+    ).bind(params.videoId, params.title, params.channel, params.thumbnail, params.videoId),
     env.DB.prepare(
-      'UPDATE music_settings SET version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = 1'
-    ),
+      `UPDATE music_settings
+       SET version = version + 1, updated_at = CURRENT_TIMESTAMP
+       WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM music_queue WHERE video_id = ?)`
+    ).bind(params.videoId),
   ];
 
   if (params.requesterId) {
     batchStmts.push(
       env.DB.prepare(
         `INSERT INTO music_users (user_id, display_name, picture_url, request_count, updated_at)
-         VALUES (?, ?, ?, 1, CURRENT_TIMESTAMP)
+         SELECT ?, ?, ?, 1, CURRENT_TIMESTAMP
+         WHERE NOT EXISTS (SELECT 1 FROM music_queue WHERE video_id = ?)
          ON CONFLICT(user_id) DO UPDATE SET
            display_name = excluded.display_name,
            picture_url = excluded.picture_url,
            request_count = request_count + 1,
            updated_at = CURRENT_TIMESTAMP`
-      ).bind(params.requesterId, params.requesterName, params.requesterPicture)
+      ).bind(params.requesterId, params.requesterName, params.requesterPicture, params.videoId)
     );
   }
 
-  batchStmts.push(env.DB.prepare('SELECT * FROM music_queue WHERE id = ?').bind(id));
+  const queueInsertIndex = batchStmts.length;
+  batchStmts.push(
+    env.DB.prepare(
+      `INSERT INTO music_queue
+         (video_id, title, channel, thumbnail, requester_id, requester_name, requester_picture,
+          votes, voted_ids, vote_started_at, sort_order, created_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, 0, '[]', NULL,
+              COALESCE((SELECT MAX(sort_order) FROM music_queue), 0) + 1,
+              CURRENT_TIMESTAMP
+       WHERE NOT EXISTS (SELECT 1 FROM music_queue WHERE video_id = ?)`
+    ).bind(
+      params.videoId,
+      params.title,
+      params.channel,
+      params.thumbnail,
+      params.requesterId,
+      params.requesterName,
+      params.requesterPicture,
+      params.videoId
+    ),
+    env.DB.prepare('SELECT * FROM music_queue WHERE video_id = ? ORDER BY id DESC LIMIT 1').bind(
+      params.videoId
+    )
+  );
 
   const batchRes = await env.DB.batch<unknown>(batchStmts);
+  const insertRes = batchRes[queueInsertIndex];
+  if (Number(insertRes?.meta?.changes ?? 0) !== 1) {
+    return null;
+  }
   const row = batchRes[batchRes.length - 1]?.results?.[0] as MusicQueueRow | undefined;
   if (!row) throw new Error('Failed to load queued song');
   return mapQueueRow(row, params.requesterId);
@@ -442,10 +519,34 @@ export async function popQueueItemIfVideoMatches(
   return { status: 'popped', item };
 }
 
-export async function deleteQueueItemById(env: WorkerEnv, id: number): Promise<boolean> {
-  const delRes = await env.DB.prepare('DELETE FROM music_queue WHERE id = ?')
-    .bind(id)
-    .run();
+export async function deleteQueueItemById(
+  env: WorkerEnv,
+  id: number,
+  options?: { excludeHead?: boolean; ownerUserId?: string }
+): Promise<boolean> {
+  let delRes: D1Result<unknown>;
+  if (options?.excludeHead) {
+    if (options.ownerUserId !== undefined) {
+      delRes = await env.DB.prepare(
+        `DELETE FROM music_queue
+         WHERE id = ?
+           AND requester_id = ?
+           AND id <> (SELECT id FROM music_queue ORDER BY sort_order ASC, id ASC LIMIT 1)`
+      )
+        .bind(id, options.ownerUserId)
+        .run();
+    } else {
+      delRes = await env.DB.prepare(
+        `DELETE FROM music_queue
+         WHERE id = ?
+           AND id <> (SELECT id FROM music_queue ORDER BY sort_order ASC, id ASC LIMIT 1)`
+      )
+        .bind(id)
+        .run();
+    }
+  } else {
+    delRes = await env.DB.prepare('DELETE FROM music_queue WHERE id = ?').bind(id).run();
+  }
   if (Number(delRes.meta?.changes ?? 0) !== 1) return false;
   await env.DB.prepare(
     'UPDATE music_settings SET version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = 1'
@@ -464,49 +565,70 @@ export async function jumpQueueItemToFront(env: WorkerEnv, targetId: number): Pr
   const target = rows[targetIdx]!;
   const rest = rows.filter((r) => Number(r.id) !== targetId && Number(r.id) !== Number(current.id));
 
-  // Delete current first so concurrent jump/skip cannot insert duplicate music_history rows.
-  const delRes = await env.DB.prepare('DELETE FROM music_queue WHERE id = ?')
-    .bind(current.id)
-    .run();
+  // Bundle history insert, current head delete, reorder, and version bump into a
+  // single atomic D1 batch. Every mutation is guarded by target existence so a
+  // concurrently deleted target never deletes the currently playing song.
+  const stmts: D1PreparedStatement[] = [
+    env.DB.prepare(
+      `INSERT INTO music_history (video_id, title, channel, thumbnail, requester_id, requester_name, played_at)
+       SELECT ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP
+       WHERE EXISTS (SELECT 1 FROM music_queue WHERE id = ?)
+         AND EXISTS (SELECT 1 FROM music_queue WHERE id = ?)`
+    ).bind(
+      current.video_id,
+      current.title,
+      current.channel ?? '',
+      current.thumbnail ?? '',
+      current.requester_id ?? '',
+      current.requester_name ?? '',
+      current.id,
+      target.id
+    ),
+    env.DB.prepare(
+      'DELETE FROM music_history WHERE id NOT IN (SELECT id FROM music_history ORDER BY id DESC LIMIT 100)'
+    ),
+    env.DB.prepare(
+      `DELETE FROM music_queue
+       WHERE id = ?
+         AND EXISTS (SELECT 1 FROM music_queue WHERE id = ?)`
+    ).bind(current.id, target.id),
+  ];
 
-  const stmts: D1PreparedStatement[] = [];
-  if (Number(delRes.meta?.changes ?? 0) === 1) {
-    stmts.push(
-      env.DB.prepare(
-        `INSERT INTO music_history (video_id, title, channel, thumbnail, requester_id, requester_name, played_at)
-         VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`
-      ).bind(
-        current.video_id,
-        current.title,
-        current.channel ?? '',
-        current.thumbnail ?? '',
-        current.requester_id ?? '',
-        current.requester_name ?? ''
-      ),
-      env.DB.prepare(
-        'DELETE FROM music_history WHERE id NOT IN (SELECT id FROM music_history ORDER BY id DESC LIMIT 100)'
-      )
-    );
-  }
-
-  const ordered = [target, ...rest];
-  ordered.forEach((row, idx) => {
-    stmts.push(
-      env.DB.prepare('UPDATE music_queue SET sort_order = ? WHERE id = ?').bind(idx + 1, row.id)
-    );
-  });
+  const targetUpdateIndex = stmts.length;
   stmts.push(
     env.DB.prepare(
-      'UPDATE music_settings SET version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = 1'
-    )
+      "UPDATE music_queue SET sort_order = 1, votes = 0, voted_ids = '[]', vote_started_at = NULL WHERE id = ?"
+    ).bind(target.id)
   );
-  await env.DB.batch(stmts);
-  return true;
+
+  rest.forEach((row, idx) => {
+    stmts.push(
+      env.DB.prepare(
+        `UPDATE music_queue
+         SET sort_order = ?
+         WHERE id = ?
+           AND EXISTS (SELECT 1 FROM music_queue WHERE id = ?)`
+      ).bind(idx + 2, row.id, target.id)
+    );
+  });
+
+  stmts.push(
+    env.DB.prepare(
+      `UPDATE music_settings
+       SET version = version + 1, updated_at = CURRENT_TIMESTAMP
+       WHERE id = 1
+         AND EXISTS (SELECT 1 FROM music_queue WHERE id = ?)`
+    ).bind(target.id)
+  );
+
+  const results = await env.DB.batch<unknown>(stmts);
+  return Number(results[targetUpdateIndex]?.meta?.changes ?? 0) === 1;
 }
 
 export async function reorderMusicQueue(env: WorkerEnv, orderedIds: number[]): Promise<void> {
   const rows = await getRawMusicQueue(env);
   if (rows.length === 0) return;
+  const prevHeadId = Number(rows[0]!.id);
   const existingSet = new Set(rows.map((r) => Number(r.id)));
   const finalOrder: number[] = [];
   const seen = new Set<number>();
@@ -525,9 +647,15 @@ export async function reorderMusicQueue(env: WorkerEnv, orderedIds: number[]): P
     }
   }
 
-  const stmts = finalOrder.map((id, idx) =>
-    env.DB.prepare('UPDATE music_queue SET sort_order = ? WHERE id = ?').bind(idx + 1, id)
-  );
+  const headChanged = finalOrder.length > 0 && finalOrder[0] !== prevHeadId;
+  const stmts = finalOrder.map((id, idx) => {
+    if (headChanged && (id === prevHeadId || idx === 0)) {
+      return env.DB.prepare(
+        "UPDATE music_queue SET sort_order = ?, votes = 0, voted_ids = '[]', vote_started_at = NULL WHERE id = ?"
+      ).bind(idx + 1, id);
+    }
+    return env.DB.prepare('UPDATE music_queue SET sort_order = ? WHERE id = ?').bind(idx + 1, id);
+  });
   stmts.push(
     env.DB.prepare(
       'UPDATE music_settings SET version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = 1'
@@ -693,6 +821,7 @@ export async function castVoteSkip(
 ): Promise<
   | { status: 'empty' }
   | { status: 'already_voted' }
+  | { status: 'conflict' }
   | { status: 'voted'; votes: number; threshold: number }
   | { status: 'skipped'; title: string }
 > {
@@ -773,9 +902,5 @@ export async function castVoteSkip(
   }
   const finalVoted = parseVotedIds(finalHead.voted_ids);
   if (finalVoted.includes(userId)) return { status: 'already_voted' };
-  return {
-    status: 'voted',
-    votes: Number(finalHead.votes ?? 0),
-    threshold: settings.skipThreshold,
-  };
+  return { status: 'conflict' };
 }

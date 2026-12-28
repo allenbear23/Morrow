@@ -282,12 +282,12 @@ describe('Music auth hardening & moderation', () => {
     assert.equal(searchRes.status, 401);
   });
 
-  it('allows member session, admin session, and classroom desk key (header & cookie) on /qr and /finish', async () => {
+  it('restricts /qr and /finish to admin session and classroom desk key (header & cookie), rejecting regular members', async () => {
     const member = await createMemberSession(env, db);
     const admin = await createAdminSession(env, db);
     const deskKeyRecord = await createDeskKey(env, 'K7M9P2');
 
-    // Member can fetch QR, but cannot bypass skip voting via /finish (requires admin or desk key)
+    // SEC-03 & SEC-02: Regular members are rejected (403) on /qr and /finish.
     seedQueueSong('aaaaaaaaaaa', 'Song A', 1);
     const memberQr = await app.fetch(
       new Request('https://morrow.test/api/music/qr', {
@@ -295,9 +295,7 @@ describe('Music auth hardening & moderation', () => {
       }),
       env
     );
-    assert.equal(memberQr.status, 200);
-    const memberQrJson = await memberQr.json();
-    assert.ok(memberQrJson.data.token.includes('.'));
+    assert.equal(memberQr.status, 403);
 
     const memberFinish = await app.fetch(
       new Request('https://morrow.test/api/music/finish', {
@@ -313,7 +311,32 @@ describe('Music auth hardening & moderation', () => {
     assert.equal(memberFinish.status, 403);
     assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM music_queue').get().n, 1);
 
-    const adminFinish = await app.fetch(
+    // Admin can fetch QR; /finish requires an explicit valid videoId.
+    const adminQrFirst = await app.fetch(
+      new Request('https://morrow.test/api/music/qr', {
+        headers: { Authorization: `Bearer ${admin.token}` },
+      }),
+      env
+    );
+    assert.equal(adminQrFirst.status, 200);
+    const adminQrFirstJson = await adminQrFirst.json();
+    assert.ok(adminQrFirstJson.data.token.includes('.'));
+
+    const missingVideoFinish = await app.fetch(
+      new Request('https://morrow.test/api/music/finish', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${admin.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({}),
+      }),
+      env
+    );
+    assert.equal(missingVideoFinish.status, 400);
+    assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM music_queue').get().n, 1);
+
+    const adminFinishFirst = await app.fetch(
       new Request('https://morrow.test/api/music/finish', {
         method: 'POST',
         headers: {
@@ -324,7 +347,7 @@ describe('Music auth hardening & moderation', () => {
       }),
       env
     );
-    assert.equal(adminFinish.status, 200);
+    assert.equal(adminFinishFirst.status, 200);
     assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM music_queue').get().n, 0);
 
     // X-Desk-Key header can fetch QR & advance finished video
@@ -466,8 +489,8 @@ describe('Music auth hardening & moderation', () => {
   });
 
   it('requires a server-issued guest badge for QR guest mutations and isolates QR guest ownership', async () => {
-    const member = await createMemberSession(env, db);
-    const qrToken = await qrTokenFor(member.token);
+    const admin = await createAdminSession(env, db);
+    const qrToken = await qrTokenFor(admin.token);
 
     // A bare QR token (even with a self-reported client ID) can no longer mutate.
     const bareReq = await requestSong(
@@ -537,8 +560,8 @@ describe('Music auth hardening & moderation', () => {
   });
 
   it('refuses QR-token-only mutations with client-reported IDs and gives classroom-stage no privilege', async () => {
-    const member = await createMemberSession(env, db);
-    const qrToken = await qrTokenFor(member.token);
+    const admin = await createAdminSession(env, db);
+    const qrToken = await qrTokenFor(admin.token);
     const seeded = seedQueueSong('aaaaaaaaaaa', 'Owned by claimed id', 1, 'qr:client_alpha_1234');
 
     // Create: valid QR token + self-reported IDs (including the old classroom-stage id) -> 401.
@@ -597,7 +620,7 @@ describe('Music auth hardening & moderation', () => {
   it('isolates guest ownership and redacts other guests identifiers in state', async () => {
     const member = await createMemberSession(env, db);
     const admin = await createAdminSession(env, db);
-    const qrToken = await qrTokenFor(member.token);
+    const qrToken = await qrTokenFor(admin.token);
     const badgeA = await mintGuestBadge(qrToken);
     const badgeB = await mintGuestBadge(qrToken);
 
@@ -706,7 +729,7 @@ describe('Music auth hardening & moderation', () => {
     const member = await createMemberSession(env, db, 'U_MEMBER_SECRET', '班級成員');
     const admin = await createAdminSession(env, db, 'U_ADMIN_SECRET', '管理員');
     await createDeskKey(env, 'H7K2M9');
-    const qrToken = await qrTokenFor(member.token);
+    const qrToken = await qrTokenFor(admin.token);
     const badge = await mintGuestBadge(qrToken);
 
     // One LINE member request and one QR guest request (both become music_users rows).
@@ -824,12 +847,12 @@ describe('Music auth hardening & moderation', () => {
     assert.equal(adminMemberRow.pictureUrl, 'https://example.test/member.png');
     assert.ok(adminBoard.data.users.some((u) => u.userId === badge.guestId));
 
-    // /finish: a non-admin desk key never receives the requesterId; an admin does.
+    // /finish: a non-admin Classroom Desk never receives the requesterId; an admin does.
     seedQueueSong('ccccccccccc', 'Desk finishing', 1, 'U_OTHER_SECRET');
     const deskFinish = await app.fetch(
       new Request('https://morrow.test/api/music/finish', {
         method: 'POST',
-        headers: { 'X-Desk-Key': 'H7K2M9', 'Content-Type': 'application/json' },
+        headers: { 'X-Desk-Key': 'H7K-2M9', 'Content-Type': 'application/json' },
         body: JSON.stringify({ videoId: 'ccccccccccc' }),
       }),
       env
@@ -851,8 +874,8 @@ describe('Music auth hardening & moderation', () => {
   });
 
   it('rejects forged, tampered, expired, or cross-domain guest badges', async () => {
-    const member = await createMemberSession(env, db);
-    const qrToken = await qrTokenFor(member.token);
+    const admin = await createAdminSession(env, db);
+    const qrToken = await qrTokenFor(admin.token);
 
     // Minting requires a valid QR token.
     const noQr = await app.fetch(
@@ -997,11 +1020,11 @@ describe('Music auth hardening & moderation', () => {
   });
 
   it('keeps guest badges usable after the QR token expires, enforces badge TTL, and keys votes by badge identity', async () => {
-    const member = await createMemberSession(env, db);
+    const admin = await createAdminSession(env, db);
     const start = Date.now();
     mock.timers.enable({ apis: ['Date'], now: start });
     try {
-      const qrToken = await qrTokenFor(member.token);
+      const qrToken = await qrTokenFor(admin.token);
       const badgeA = await mintGuestBadge(qrToken);
       const badgeB = await mintGuestBadge(qrToken);
       assert.equal(badgeA.expiresAt, start + 12 * 60 * 60 * 1000);

@@ -13,10 +13,16 @@ import { fileURLToPath } from 'node:url';
 const SECRET_SETTING_KEYS = new Set([
   'line_channel_access_token',
   'line_channel_secret',
-  'gemini_api_key',
   'line_liff_id',
-  'session_secret',
+  'gemini_api_key',
+  'yt_api_key',
   'admin_key',
+  'session_secret',
+  'cloudflare_turnstile_secret_key',
+  'secondary_bot_token',
+  'secondary_bot_storage',
+  'google_oauth_client_id',
+  'google_oauth_client_secret',
 ]);
 
 const TABLE_SCHEMAS = {

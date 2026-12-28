@@ -10,7 +10,7 @@ import { Leaderboard, LeaderboardSkeleton } from '../../components/Leaderboard';
 import { Scene } from '../../components/Scene';
 import { SeatSheet } from '../../components/SeatSheet';
 import { Sheet } from '../../components/Sheet';
-import { BlankKey, BlankSay, useLikelyAdmin, useLikelySignedIn, useRemembered } from '../../components/Skeleton';
+import { BlankKey, BlankSay, flow, useLikelyAdmin, useLikelySignedIn, useRemembered } from '../../components/Skeleton';
 import { hasSessionHint, KEYS, preload, readLocal } from '../../lib/api';
 import { useNextDuty } from '../../lib/useDuties';
 import { isInLine, loadLiff, askToSignOut, publicConfig, shareInLine } from '../../lib/auth';
@@ -76,7 +76,11 @@ export default function MePage() {
         {(nextDuty || nextDuty === undefined || (waiting && likelySeated)) && (
           <p className="fact">
             <span>{'下次值日'}</span>
-            <strong>{nextDuty?.replaceAll('-', '.')}</strong>
+            {nextDuty ? (
+              <strong>{nextDuty.replaceAll('-', '.')}</strong>
+            ) : (
+              <i ref={flow} className="skeleton-line is-title" aria-hidden="true" />
+            )}
           </p>
         )}
         {user ? <Leaderboard me={user.userId} /> : waiting && <LeaderboardSkeleton />}

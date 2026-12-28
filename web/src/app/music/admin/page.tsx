@@ -2,12 +2,13 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { AdminKeyForm } from '../../../components/AdminKeyForm';
 import { Note } from '../../../components/Confirm';
 import { Group, SetRow } from '../../../components/Group';
 import { Icon } from '../../../components/Icon';
 import { Scene } from '../../../components/Scene';
 import { Sheet } from '../../../components/Sheet';
-import { BlankSay } from '../../../components/Skeleton';
+import { BlankSay, ListSkeleton } from '../../../components/Skeleton';
 import { api, ApiError } from '../../../lib/api';
 import { useApp } from '../../../lib/store';
 import type { MusicBannedUser, MusicQueueItem, MusicSettings } from '../../../../../shared/contracts';
@@ -69,6 +70,10 @@ export default function MusicAdminPage() {
   const [bannedUsers, setBannedUsers] = useState<MusicBannedUser[]>([]);
   const [newWord, setNewWord] = useState('');
   const [saving, setSaving] = useState(false);
+  const [addingWord, setAddingWord] = useState(false);
+  const [busyWord, setBusyWord] = useState<string | null>(null);
+  const [busyUserId, setBusyUserId] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState(false);
   const [picked, setPicked] = useState<MusicQueueItem | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const noteTimerRef = useRef<number | null>(null);
@@ -105,6 +110,7 @@ export default function MusicAdminPage() {
 
   const handleSaveSettings = async (e: FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     const nextSkip = parseSettingDraft(
       drafts.skipThreshold,
       settings.skipThreshold,
@@ -145,7 +151,8 @@ export default function MusicAdminPage() {
 
   const handleAddWord = async (e: FormEvent) => {
     e.preventDefault();
-    if (!newWord.trim()) return;
+    if (!newWord.trim() || addingWord) return;
+    setAddingWord(true);
     try {
       const res = await api<{ success: true; data: string[] }>('/api/music/admin/banned-words', {
         method: 'POST',
@@ -155,10 +162,14 @@ export default function MusicAdminPage() {
       setNewWord('');
     } catch (err) {
       showNote(err instanceof ApiError ? err.message : '新增失敗', false);
+    } finally {
+      setAddingWord(false);
     }
   };
 
   const handleRemoveWord = async (word: string) => {
+    if (busyWord !== null) return;
+    setBusyWord(word);
     try {
       const res = await api<{ success: true; data: string[] }>('/api/music/admin/banned-words', {
         method: 'DELETE',
@@ -167,10 +178,14 @@ export default function MusicAdminPage() {
       setBannedWords(res.data);
     } catch (err) {
       showNote(err instanceof ApiError ? err.message : '移除失敗', false);
+    } finally {
+      setBusyWord(null);
     }
   };
 
   const handleBanUser = async (userId: string, displayName: string) => {
+    if (busyAction) return;
+    setBusyAction(true);
     setPicked(null);
     try {
       const res = await api<{ success: true; data: MusicBannedUser[] }>('/api/music/admin/ban', {
@@ -181,10 +196,14 @@ export default function MusicAdminPage() {
       showNote(`${displayName || '這個人'} ${BAN_MINUTES} 分鐘不能點歌`, true);
     } catch (err) {
       showNote(err instanceof ApiError ? err.message : '停權失敗', false);
+    } finally {
+      setBusyAction(false);
     }
   };
 
   const handleUnban = async (userId: string) => {
+    if (busyUserId !== null) return;
+    setBusyUserId(userId);
     try {
       const res = await api<{ success: true; data: MusicBannedUser[] }>('/api/music/admin/unban', {
         method: 'POST',
@@ -193,16 +212,22 @@ export default function MusicAdminPage() {
       setBannedUsers(res.data);
     } catch (err) {
       showNote(err instanceof ApiError ? err.message : '解除失敗', false);
+    } finally {
+      setBusyUserId(null);
     }
   };
 
   const handleDelete = async (item: MusicQueueItem) => {
+    if (busyAction) return;
+    setBusyAction(true);
     setPicked(null);
     try {
       await api(`/api/music/admin/queue/${item.id}`, { method: 'DELETE' });
       await loadAll();
     } catch (err) {
       showNote(err instanceof ApiError ? err.message : '刪除失敗', false);
+    } finally {
+      setBusyAction(false);
     }
   };
 
@@ -211,11 +236,7 @@ export default function MusicAdminPage() {
       <main className="page">
         <Scene title="點歌管理" say={app.sessionReady ? '這裡要管理員' : <BlankSay />} left={BACK} right={STAGE} />
         <div className="ground is-narrow is-stack">
-          {app.sessionReady && !app.user && (
-            <button type="button" className="key is-line is-big" onClick={app.login}>
-              {'用 LINE 登入'}
-            </button>
-          )}
+          {!app.sessionReady ? <ListSkeleton rows={3} /> : <AdminKeyForm />}
         </div>
       </main>
     );
@@ -292,14 +313,14 @@ export default function MusicAdminPage() {
               aria-label="不能點的字"
               maxLength={40}
             />
-            <button type="submit" className="key add-key" disabled={!newWord.trim()} aria-label="加進去">
+            <button type="submit" className="key add-key" disabled={!newWord.trim() || addingWord} aria-label="加進去">
               <Icon name="plus" />
             </button>
           </form>
           {bannedWords.length > 0 && (
             <div className="words">
               {bannedWords.map((word) => (
-                <button key={word} type="button" className="key" onClick={() => void handleRemoveWord(word)} aria-label={`拿掉${word}`}>
+                <button key={word} type="button" className="key" disabled={busyWord === word} onClick={() => void handleRemoveWord(word)} aria-label={`拿掉${word}`}>
                   <span className="board-name">{word}</span>
                   <Icon name="close" />
                 </button>
@@ -315,8 +336,8 @@ export default function MusicAdminPage() {
                 <li key={u.userId}>
                   <span className="board-name">{u.displayName}</span>
                   <span className="tag">{`剩 ${Math.max(1, Math.ceil((u.bannedUntil - Date.now()) / 60_000))} 分`}</span>
-                  <button type="button" className="key is-small" onClick={() => void handleUnban(u.userId)}>
-                    {'放行'}
+                  <button type="button" className="key is-small" disabled={busyUserId === u.userId} onClick={() => void handleUnban(u.userId)}>
+                    {busyUserId === u.userId ? '放行中…' : '放行'}
                   </button>
                 </li>
               ))}
@@ -331,11 +352,11 @@ export default function MusicAdminPage() {
             <p className="answer">{picked.title}</p>
             <div className="key-pair">
               {picked.requesterId && (
-                <button type="button" className="key" onClick={() => void handleBanUser(picked.requesterId, picked.requesterName)}>
+                <button type="button" className="key" disabled={busyAction} onClick={() => void handleBanUser(picked.requesterId, picked.requesterName)}>
                   {`停權 ${BAN_MINUTES} 分`}
                 </button>
               )}
-              <button type="button" className="key cat-exam" onClick={() => void handleDelete(picked)}>
+              <button type="button" className="key cat-exam" disabled={busyAction} onClick={() => void handleDelete(picked)}>
                 {'刪掉'}
               </button>
             </div>

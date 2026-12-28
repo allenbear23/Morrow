@@ -31,8 +31,8 @@ crons = ["*/15 * * * SUN-FRI", "*/10 * * * *"]
 SITE_URL = "https://morrow.allenwesu.workers.dev"
 ENVIRONMENT = "production"
 TRUST_CLOUDFLARE = "1"
-WEATHER_ENABLED = "1"
-WEATHER_LOCATION = "臺北市"
+# 天氣開關與地點由管理後台（D1 settings.weather_enabled / weather_location）控制，
+# 預設值已由 migrations/0001_initial.sql 寫入，不再以 [vars] 強制覆寫。
 # 副帳號功能由管理後台（D1 settings.secondary_bot_enabled）控制，不再以環境變數覆寫。
 # 正式環境以 [vars] 鎖定橋接服務公開 https:// 網址：設定後管理後台不可修改（PATCH 回傳 BRIDGE_URL_ENV_LOCKED）。
 # 正式站使用 Render 免費 Web Service（無持久磁碟）：憑證經 Worker 內部 API 存 D1，

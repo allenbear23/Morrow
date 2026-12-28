@@ -68,6 +68,12 @@ function checkDepMap(label, section, deps, allowed) {
 // The secondary bot in server/ is checked on its own, by `npm run test:server`.
 const checked = process.argv[2] ? [process.argv[2]] : ['root', 'web'];
 for (const label of checked) {
+  if (!Object.prototype.hasOwnProperty.call(ALLOWLIST, label)) {
+    errors.push(
+      `Unknown target "${label}" (expected one of: ${Object.keys(ALLOWLIST).join(', ')})`
+    );
+    continue;
+  }
   const config = ALLOWLIST[label];
   checkNpmrc(label, config.npmrc);
   if (!existsSync(config.packageJson)) {
