@@ -1361,6 +1361,7 @@ export const MusicSearchResultSchema = z.object({
   channel: z.string(),
   thumbnail: z.string(),
   source: z.enum(['youtube', 'history']),
+  durationSec: z.number().int().min(0).optional(),
 });
 export type MusicSearchResult = z.infer<typeof MusicSearchResultSchema>;
 
@@ -1392,6 +1393,7 @@ export const MusicRecommendationSchema = z.object({
   thumbnail: z.string(),
   reason: z.string(),
   source: z.enum(['youtube', 'history']),
+  durationSec: z.number().int().min(0).optional(),
 });
 export type MusicRecommendation = z.infer<typeof MusicRecommendationSchema>;
 

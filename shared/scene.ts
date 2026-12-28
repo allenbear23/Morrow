@@ -88,6 +88,29 @@ export function headline(moment: Moment, open: readonly OpenItem[]): string {
   return `${moment.when}有 ${open.length} 件事`;
 }
 
+function toMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  return (h ?? 0) * 60 + (m ?? 0);
+}
+
+/** Live remaining minutes to the next bell during school hours, or null after school. */
+export function countdownLabel(now: Date, moment: Moment): string | null {
+  if (moment.mode !== 'lessons') return null;
+  const { timeHHMM } = getTaipeiNowParts(now);
+  const nowMin = toMinutes(timeHHMM);
+  if (moment.current !== null) {
+    const left = toMinutes(endOf(moment.current)) - nowMin;
+    if (left <= 0) return null;
+    return left <= 1 ? '快下課了' : `距離下課 ${left} 分鐘`;
+  }
+  if (moment.next !== null) {
+    const left = toMinutes(startOf(moment.next)) - nowMin;
+    if (left <= 0) return null;
+    return left <= 1 ? '馬上上課' : `距離下節 ${left} 分鐘`;
+  }
+  return null;
+}
+
 /** The name of a week as seen from today. */
 export function weekName(week: number, now: Date): string {
   const distance = week - weekOf(now);

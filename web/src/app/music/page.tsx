@@ -44,6 +44,15 @@ const REC_THINKING_STEPS = [
   '快好了，正在整理推薦清單…',
 ] as const;
 
+function formatDurationSec(sec?: number): string {
+  if (!sec || !Number.isFinite(sec) || sec <= 0) return '';
+  const total = Math.round(sec);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = String(total % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+}
+
 const PENDING_MUSIC_KEY = 'morrow_pending_music';
 const QR_TOKEN_KEY = 'morrow_music_qr_key';
 const QR_NICK_KEY = 'morrow_music_nickname';
@@ -471,7 +480,13 @@ export default function MusicPage() {
         );
         setQuery('');
         setSearchResults(null);
-        showNote('排進去了', true);
+        const ahead = queue.length;
+        showNote(
+          ahead === 0
+            ? '排進去了，馬上就會播放'
+            : `排進去了，前面還有 ${ahead} 首（約 ${ahead * 4} 分鐘後）`,
+          true
+        );
         await fetchState(true);
       } catch (err) {
         if (err instanceof ApiError && err.code === 'QR_TOKEN_REQUIRED_OR_EXPIRED') {
@@ -975,21 +990,31 @@ export default function MusicPage() {
         {searchResults ? (
           <Group title={searchResults.length > 0 ? '找到這些' : `沒有「${lastSearchedQuery}」`}>
             <ul className="list">
-              {searchResults.map((song) => (
-                <li key={song.videoId}>
-                  <img src={song.thumbnail} alt="" className="song-picture" loading="lazy" decoding="async" />
-                  <span className="song-name">{song.title}</span>
-                  <button
-                    type="button"
-                    className="list-tool"
-                    aria-label={`點${song.title}`}
-                    disabled={submitting}
-                    onClick={() => void submitSong(song.videoId)}
-                  >
-                    <Icon name="plus" />
-                  </button>
-                </li>
-              ))}
+              {searchResults.map((song) => {
+                const dur = formatDurationSec(song.durationSec);
+                return (
+                  <li key={song.videoId}>
+                    <span className="song-thumb-wrap">
+                      <img src={song.thumbnail} alt="" className="song-picture" loading="lazy" decoding="async" />
+                      {dur && (
+                        <span className={`song-dur${(song.durationSec ?? 0) >= 600 ? ' is-long' : ''}`}>
+                          {dur}
+                        </span>
+                      )}
+                    </span>
+                    <span className="song-name">{song.title}</span>
+                    <button
+                      type="button"
+                      className="list-tool"
+                      aria-label={`點${song.title}`}
+                      disabled={submitting}
+                      onClick={() => void submitSong(song.videoId)}
+                    >
+                      <Icon name="plus" />
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
             <div className="key-pair">
               <button type="button" className="key" onClick={() => setSearchResults(null)}>
@@ -1031,7 +1056,7 @@ export default function MusicPage() {
                       <li key={item.id} className={isMine ? 'is-me' : undefined}>
                         <span className="board-rank">{i + 1}</span>
                         <span className="song-name">{item.title}</span>
-                        {isMine && <span className="tag">{'我點的'}</span>}
+                        {isMine && <span className="tag">{`我點的 · 約 ${(i + 1) * 4} 分`}</span>}
                         {(isMine || app.isAdmin) && (
                           <button
                             type="button"
@@ -1217,6 +1242,7 @@ export default function MusicPage() {
                   <ul className="list rec-list">
                     {recResults.map((song) => {
                       const checked = recSelected.has(song.videoId);
+                      const dur = formatDurationSec(song.durationSec);
                       return (
                         <li key={song.videoId}>
                           <label className="rec-row">
@@ -1228,13 +1254,20 @@ export default function MusicPage() {
                                 onChange={() => toggleRecPick(song.videoId)}
                               />
                             </span>
-                            <img
-                              src={song.thumbnail}
-                              alt=""
-                              className="song-picture"
-                              loading="lazy"
-                              decoding="async"
-                            />
+                            <span className="song-thumb-wrap">
+                              <img
+                                src={song.thumbnail}
+                                alt=""
+                                className="song-picture"
+                                loading="lazy"
+                                decoding="async"
+                              />
+                              {dur && (
+                                <span className={`song-dur${(song.durationSec ?? 0) >= 600 ? ' is-long' : ''}`}>
+                                  {dur}
+                                </span>
+                              )}
+                            </span>
                             <span className="rec-info">
                               <span className="song-name">{song.title}</span>
                               {song.reason && <span className="rec-reason">{song.reason}</span>}

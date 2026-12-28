@@ -64,7 +64,7 @@ declare global {
           events?: {
             onReady?: (e: { target: YTPlayer }) => void;
             onStateChange?: (e: { data: number }) => void;
-            onError?: () => void;
+            onError?: (e?: { data?: number }) => void;
           };
         }
       ) => YTPlayer;
@@ -1300,10 +1300,17 @@ export default function MusicPlayPage() {
           }
           syncAmbientToMain(e.data === 1 || e.data === 2);
         },
-        onError: () => {
+        onError: (e?: { data?: number }) => {
           setIsPlaying(false);
           const active = currentQueueItemRef.current;
-          showNotice('這首不能播，換下一首');
+          const code = e?.data;
+          const reason =
+            code === 101 || code === 150
+              ? '此影片禁止嵌入，自動換下一首'
+              : code === 100
+                ? '影片已移除或設為私人，自動換下一首'
+                : '這首無法播放，自動換下一首';
+          showNotice(reason);
           if (errorSkipTimerRef.current !== null) window.clearTimeout(errorSkipTimerRef.current);
           errorSkipTimerRef.current = window.setTimeout(() => {
             errorSkipTimerRef.current = null;

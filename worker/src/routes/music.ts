@@ -339,6 +339,44 @@ async function resolveRecommendedSong(
   return null;
 }
 
+export function parseIsoDurationSec(iso: string): number | undefined {
+  const m = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i.exec(iso.trim());
+  if (!m) return undefined;
+  const h = Number(m[1] ?? 0);
+  const min = Number(m[2] ?? 0);
+  const s = Number(m[3] ?? 0);
+  const total = h * 3600 + min * 60 + s;
+  return Number.isFinite(total) && total > 0 ? total : undefined;
+}
+
+async function fetchYouTubeDurations(
+  ytKey: string | null,
+  videoIds: readonly string[]
+): Promise<Map<string, number>> {
+  const map = new Map<string, number>();
+  if (!ytKey) return map;
+  const unique = Array.from(new Set(videoIds.filter((id) => VIDEO_ID_RE.test(id)))).slice(0, 50);
+  if (unique.length === 0) return map;
+  try {
+    const url =
+      `https://www.googleapis.com/youtube/v3/videos?part=contentDetails` +
+      `&id=${encodeURIComponent(unique.join(','))}&key=${encodeURIComponent(ytKey)}`;
+    const res = await fetch(url);
+    if (!res.ok) return map;
+    const json = (await res.json()) as {
+      items?: Array<{ id?: string; contentDetails?: { duration?: string } }>;
+    };
+    for (const item of json.items ?? []) {
+      const id = item.id ?? '';
+      const dur = item.contentDetails?.duration ? parseIsoDurationSec(item.contentDetails.duration) : undefined;
+      if (id && dur !== undefined) map.set(id, dur);
+    }
+  } catch {
+    // Duration enrichment is best-effort
+  }
+  return map;
+}
+
 export function extractYouTubeVideoId(input: string): string | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
@@ -1218,6 +1256,17 @@ export function createMusicRoutes(): Hono<AppEnv> {
       results = await searchLocalMusicSongs(c.env, q, 8);
     }
 
+    if (results.length > 0 && ytKey) {
+      const durations = await fetchYouTubeDurations(
+        ytKey,
+        results.map((r) => r.videoId)
+      );
+      results = results.map((r) => {
+        const d = durations.get(r.videoId);
+        return d !== undefined ? { ...r, durationSec: d } : r;
+      });
+    }
+
     if (searchCache.size > 120) {
       const oldest = searchCache.keys().next().value;
       if (oldest) searchCache.delete(oldest);
@@ -1353,6 +1402,18 @@ export function createMusicRoutes(): Hono<AppEnv> {
       seenIds.add(item.videoId);
       results.push(item);
       if (results.length >= count) break;
+    }
+
+    if (results.length > 0 && ytKey) {
+      const durations = await fetchYouTubeDurations(
+        ytKey,
+        results.map((r) => r.videoId)
+      );
+      for (let i = 0; i < results.length; i += 1) {
+        const item = results[i]!;
+        const d = durations.get(item.videoId);
+        if (d !== undefined) results[i] = { ...item, durationSec: d };
+      }
     }
 
     if (results.length > 0) {

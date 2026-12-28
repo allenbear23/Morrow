@@ -222,6 +222,34 @@ label.key.is-main:has(> input:focus-visible) { outline: 3px solid #ffffff; outli
 .facts dt { flex: none; color: var(--ink-soft); }
 .facts dd { margin: 0; min-width: 0; font-weight: 700; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 
+.today-focus {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--face);
+  box-shadow: inset 0 0 0 1px var(--rim);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 140ms ease;
+}
+.today-focus:hover { background: color-mix(in srgb, var(--face) 80%, var(--rim)); }
+.today-focus.is-me {
+  background: color-mix(in srgb, var(--main) 10%, var(--face));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--main) 28%, transparent);
+}
+.today-focus-left { flex: none; font-weight: 700; color: var(--main); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.today-focus-right { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 6px; color: var(--ink-soft); font-weight: 600; }
+.today-focus-right > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.today-focus-right .icon { flex: none; width: 15px; height: 15px; opacity: 0.55; }
+
 .duty-home { margin-top: 4px; }
 .duty-home .list-main { flex: none; font-weight: 600; }
 .duty-people { flex: 1; min-width: 0; text-align: right; font-weight: 700; line-height: 1.4; overflow-wrap: anywhere; }
@@ -231,7 +259,10 @@ label.key.is-main:has(> input:focus-visible) { outline: 3px solid #ffffff; outli
 .song-ask .input { min-height: 56px; padding: 0 18px; font-size: 17px; }
 .song-ai-key { background: var(--face); color: var(--main); border: 1.5px solid var(--edge); }
 .song-ai-key:hover:not(:disabled) { border-color: var(--main); }
-.song-picture { flex: none; width: 64px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 9px; background: var(--face); }
+.song-picture { flex: none; width: 64px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 9px; background: var(--face); display: block; }
+.song-thumb-wrap { position: relative; flex: none; display: inline-flex; }
+.song-dur { position: absolute; right: 3px; bottom: 3px; padding: 1px 5px; border-radius: 5px; background: rgba(20, 18, 16, 0.82); color: #fff; font-size: 10px; font-weight: 700; line-height: 1.35; font-variant-numeric: tabular-nums; pointer-events: none; }
+.song-dur.is-long { background: #C44614; }
 .song-name { flex: 1; min-width: 0; margin: 8px 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; line-height: 1.35; overflow-wrap: anywhere; }
 .is-me .song-name { font-weight: 700; }
 .board .group { margin-top: 16px; }

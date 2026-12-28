@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { byImportance, headline, momentOf, weekHeadline, weekName } from '@shared/scene';
+import { byImportance, countdownLabel, headline, momentOf, weekHeadline, weekName } from '@shared/scene';
 import { DaySheet, dutyNames, type DayRow } from './DaySheet';
 import { Group } from './Group';
 import { Icon } from './Icon';
@@ -159,6 +159,17 @@ export function TimetableView() {
   const running = examOn(today);
   const countdown = running ? null : nextExamCountdown(today);
   const exam: ExamPeriod | null = running ?? countdown?.exam ?? null;
+  const bellText = week === home ? countdownLabel(now, moment) : null;
+  const myDuty =
+    week === home && app.user?.seatNumber
+      ? duties.find((d) => d.assignedList.some((a) => a.seatNumber === app.user?.seatNumber)) ?? null
+      : null;
+  const compactDuty =
+    myDuty
+      ? `你${moment.when}輪值：${myDuty.title}`
+      : duties.length > 0
+        ? `${duties[0]!.title}：${dutyNames(duties[0]!)}${duties.length > 1 ? ` 等 ${duties.length} 項` : ''}`
+        : '';
 
   return (
     <main className="page">
@@ -184,6 +195,19 @@ export function TimetableView() {
         }
       />
       <div className={app.online ? 'ground' : 'ground is-stale'}>
+        {week === home && (bellText || compactDuty) && (
+          <button
+            type="button"
+            className={`today-focus${myDuty ? ' is-me' : ''}`}
+            onClick={() => setPanel('day')}
+          >
+            <span className="today-focus-left">{bellText ?? `${moment.when}輪值`}</span>
+            <span className="today-focus-right">
+              <span>{compactDuty || (rows.length > 0 ? `今日 ${rows.length} 件待辦` : '查看今日詳情')}</span>
+              <Icon name="chevronRight" />
+            </span>
+          </button>
+        )}
         <WeekGrid
           week={week}
           now={now}
