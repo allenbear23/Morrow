@@ -19,6 +19,7 @@ import {
 } from '../lib/school';
 import type { Slot } from '../lib/store';
 import { CategoryPicker, InlineError } from './Controls';
+import { Icon } from './Icon';
 import { Sheet } from './Sheet';
 
 export interface ReviewRow {
@@ -78,6 +79,7 @@ const WEEK_NUMBERS = Array.from({ length: TOTAL_WEEKS }, (_, i) => i + 1);
 export function TaskReview({
   initialRows,
   fallbackSlot,
+  transcript,
   backLabel,
   onBack,
   onSubmit,
@@ -88,6 +90,7 @@ export function TaskReview({
 }: {
   initialRows: ReviewRow[];
   fallbackSlot: Slot;
+  transcript?: string;
   backLabel?: string;
   onBack?: () => void;
   onSubmit: (chosen: ReviewRow[]) => Promise<void>;
@@ -120,6 +123,15 @@ export function TaskReview({
 
   return (
     <div className="review">
+      {transcript && (
+        <div className="mo-transcript" role="status">
+          <Icon name="mic" />
+          <div className="mo-transcript-body">
+            <span>{'語音辨識內容'}</span>
+            <p>{transcript}</p>
+          </div>
+        </div>
+      )}
       <ul className="list">
         {rows.map((r) => (
           <li key={r.id}>

@@ -154,14 +154,30 @@ export function MoPaste({
   const [recording, setRecording] = useState(false);
   const [recordSec, setRecordSec] = useState(0);
   const [voiceError, setVoiceError] = useState('');
+  const [transcript, setTranscript] = useState('');
   const widget = useRef<HTMLDivElement>(null);
   const widgetId = useRef<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const waveRafRef = useRef<number>(0);
+  const waveBarsRef = useRef<Array<HTMLSpanElement | null>>([]);
   const chunksRef = useRef<Blob[]>([]);
   const recordTimerRef = useRef<number | null>(null);
   const recordStartRef = useRef<number>(0);
   const cancelRecordRef = useRef<boolean>(false);
+  const autoFilledTextRef = useRef<string>('');
+  const textRef = useRef(text);
+  const tokenRef = useRef(token);
+  const siteKeyRef = useRef(siteKey);
+  const configStatusRef = useRef(configStatus);
+  const onlineRef = useRef(app.online);
+
+  useEffect(() => { textRef.current = text; }, [text]);
+  useEffect(() => { tokenRef.current = token; }, [token]);
+  useEffect(() => { siteKeyRef.current = siteKey; }, [siteKey]);
+  useEffect(() => { configStatusRef.current = configStatus; }, [configStatus]);
+  useEffect(() => { onlineRef.current = app.online; }, [app.online]);
 
   const words = recording
     ? '我在聽…'
@@ -178,6 +194,7 @@ export function MoPaste({
   useEffect(() => {
     return () => {
       if (recordTimerRef.current !== null) window.clearInterval(recordTimerRef.current);
+      if (waveRafRef.current) window.cancelAnimationFrame(waveRafRef.current);
       cancelRecordRef.current = true;
       try {
         if (recorderRef.current && recorderRef.current.state !== 'inactive') {
@@ -185,6 +202,10 @@ export function MoPaste({
         }
       } catch {
         // ignore
+      }
+      if (audioCtxRef.current) {
+        void audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
       }
       streamRef.current?.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
@@ -323,11 +344,69 @@ export function MoPaste({
     updateFiles(filesRef.current.filter((_, j) => j !== index));
   }
 
+  function stopWaveform() {
+    if (waveRafRef.current) {
+      window.cancelAnimationFrame(waveRafRef.current);
+      waveRafRef.current = 0;
+    }
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+  }
+
+  function startWaveform(stream: MediaStream) {
+    stopWaveform();
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    try {
+      const ctx = new AudioCtx();
+      audioCtxRef.current = ctx;
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
+      }
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 64;
+      analyser.smoothingTimeConstant = 0.72;
+      source.connect(analyser);
+
+      const bins = new Uint8Array(analyser.frequencyBinCount);
+      const barCount = 24;
+      const half = barCount / 2;
+      let lastPaint = 0;
+
+      const tick = (now: number) => {
+        waveRafRef.current = window.requestAnimationFrame(tick);
+        if (now - lastPaint < 32) return; // ~30fps cap for smooth low-CPU rendering
+        lastPaint = now;
+        analyser.getByteFrequencyData(bins);
+        for (let i = 0; i < barCount; i++) {
+          const el = waveBarsRef.current[i];
+          if (!el) continue;
+          // Mirror around center with natural speech frequency bins (1..14)
+          const dist = Math.abs(i - (half - 0.5)) / half;
+          const binIdx = Math.min(bins.length - 1, 1 + Math.floor(dist * 13));
+          const raw = (bins[binIdx] ?? 0) / 255;
+          const envelope = 1 - dist * 0.42;
+          const level = Math.max(0.14, Math.min(1, 0.14 + Math.pow(raw, 0.82) * 0.96 * envelope));
+          el.style.transform = `scaleY(${level.toFixed(3)})`;
+        }
+      };
+      waveRafRef.current = window.requestAnimationFrame(tick);
+    } catch {
+      // Fallback: static CSS bars stay visible if AudioContext is blocked
+    }
+  }
+
   function releaseRecorderResources() {
     if (recordTimerRef.current !== null) {
       window.clearInterval(recordTimerRef.current);
       recordTimerRef.current = null;
     }
+    stopWaveform();
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     recorderRef.current = null;
@@ -353,6 +432,13 @@ export function MoPaste({
     if (app.needLogin('使用 Mo 語音輸入要先用 LINE 登入。', propSlot)) return;
     setVoiceError('');
     setFailure('');
+    setTranscript('');
+    // If the box still only holds the previous auto-filled voice transcript, clear it so old voice doesn't leak into the new clip.
+    if (autoFilledTextRef.current && textRef.current.trim() === autoFilledTextRef.current) {
+      setText('');
+      textRef.current = '';
+      autoFilledTextRef.current = '';
+    }
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       setVoiceError('這個瀏覽器不支援錄音，請直接打字或貼上公告。');
       return;
@@ -384,7 +470,7 @@ export function MoPaste({
         if (wasCancelled || blobs.length === 0) return;
         const blob = new Blob(blobs, { type: recMime });
         if (blob.size < 400) {
-          setVoiceError('錄音太短了，請按住麥克風再講一次。');
+          setVoiceError('錄音太短了，請點麥克風再講一次。');
           return;
         }
         if (blob.size > MAX_FILE_BYTES) {
@@ -397,9 +483,12 @@ export function MoPaste({
             const withoutOldVoice = filesRef.current.filter((f) => !f.mimeType.startsWith('audio/'));
             const nextFiles = [...withoutOldVoice.slice(0, MAX_FILES - 1), att];
             updateFiles(nextFiles);
+            const latestSiteKey = siteKeyRef.current;
+            const latestToken = tokenRef.current;
+            const latestConfigPending = Boolean(userId && configStatusRef.current !== 'ready');
             // Auto-submit immediately if Turnstile is already ready so voice feels 1-tap.
-            if (app.online && !configPending && !(siteKey && !token)) {
-              void parse(nextFiles);
+            if (onlineRef.current && !latestConfigPending && !(latestSiteKey && !latestToken)) {
+              void parse(nextFiles, latestToken, textRef.current);
             }
           })
           .catch(() => setVoiceError('語音處理失敗，請再試一次。'));
@@ -409,6 +498,7 @@ export function MoPaste({
       setRecordSec(0);
       setRecording(true);
       recorder.start(250);
+      startWaveform(stream);
 
       recordTimerRef.current = window.setInterval(() => {
         const sec = Math.floor((Date.now() - recordStartRef.current) / 1000);
@@ -469,34 +559,45 @@ export function MoPaste({
     if (problem) setFileError(problem);
   }
 
-  async function parse(overrideFiles?: AttachmentItem[]) {
+  async function parse(overrideFiles?: AttachmentItem[], overrideToken?: string, overrideText?: string) {
     if (app.needLogin('使用 Mo 助理整理公告要先用 LINE 登入。', propSlot)) return;
-    if (configPending) {
+    const token = overrideToken ?? tokenRef.current;
+    const activeText = (overrideText ?? textRef.current).trim();
+    const activeConfigPending = Boolean(userId && configStatusRef.current !== 'ready');
+    if (activeConfigPending) {
       setFailure('人機驗證還在載入，請稍等一下再試。');
       return;
     }
-    if (siteKey && !token) {
+    if (siteKeyRef.current && !token) {
       setFailure('請先完成上方的人機驗證。');
       return;
     }
-    const sendFiles = overrideFiles ?? files;
+    const sendFiles = overrideFiles ?? filesRef.current;
     const hadAudio = sendFiles.some((f) => f.mimeType.startsWith('audio/'));
     setBusy(true);
     setFailure('');
     setVoiceError('');
     setAnswer(null);
+    if (!hadAudio) setTranscript('');
     try {
       const reply = await api<AiParseResponse>('/api/ai/parse', {
         method: 'POST',
         body: {
-          text: text.trim(),
+          text: activeText,
           turnstileToken: token || undefined,
           attachments: sendFiles.map((f) => ({ mimeType: f.mimeType, data: f.data })),
         },
       });
 
-      if (reply.transcript && !text.trim()) {
-        setText(reply.transcript);
+      const heard = reply.transcript?.trim() || '';
+      if (heard) {
+        setTranscript(heard);
+        if (!activeText) {
+          setText(heard);
+          autoFilledTextRef.current = heard;
+        }
+      } else if (hadAudio) {
+        setTranscript('');
       }
       if (hadAudio) {
         updateFiles(filesRef.current.filter((f) => !f.mimeType.startsWith('audio/')));
@@ -580,6 +681,8 @@ export function MoPaste({
       setAdded(chosen.length);
       setRows(null);
       setText('');
+      setTranscript('');
+      autoFilledTextRef.current = '';
       updateFiles([]);
     } else {
       setSaveError(`沒有加入：${saveErr || '請再試一次。'}`);
@@ -608,6 +711,7 @@ export function MoPaste({
       <TaskReview
         initialRows={rows}
         fallbackSlot={fallbackSlot}
+        transcript={transcript}
         backLabel="重新貼"
         onBack={() => setRows(null)}
         onSubmit={addSelected}
@@ -661,14 +765,26 @@ export function MoPaste({
       {tooLong && <p className="inline-error">{`太長了，請刪掉 ${text.length - MAX_CHARS} 個字。`}</p>}
       {recording && (
         <div className="mo-recording" role="status" aria-live="polite">
-          <span className="mo-rec-dot" aria-hidden="true" />
-          <span className="mo-rec-time">{`正在錄音 ${formatRecordTime(recordSec)}`}</span>
-          <button type="button" className="link-button" onClick={() => finishRecording(true)}>
-            {'取消'}
-          </button>
-          <button type="button" className="link-button" onClick={() => finishRecording(false)}>
-            {'完成'}
-          </button>
+          <div className="mo-rec-head">
+            <span className="mo-rec-dot" aria-hidden="true" />
+            <span className="mo-rec-time">{`正在錄音 ${formatRecordTime(recordSec)}`}</span>
+            <button type="button" className="link-button" onClick={() => finishRecording(true)}>
+              {'取消'}
+            </button>
+            <button type="button" className="link-button" onClick={() => finishRecording(false)}>
+              {'完成'}
+            </button>
+          </div>
+          <div className="mo-waveform" aria-hidden="true">
+            {Array.from({ length: 24 }, (_, idx) => (
+              <span
+                key={idx}
+                ref={(el) => {
+                  waveBarsRef.current[idx] = el;
+                }}
+              />
+            ))}
+          </div>
         </div>
       )}
       {voiceError && <p className="inline-error" role="alert">{voiceError}</p>}
@@ -770,6 +886,16 @@ export function MoPaste({
                 : MO_TEXT_STEPS
           }
         />
+      )}
+
+      {transcript && !busy && !recording && (
+        <div className="mo-transcript" role="status">
+          <Icon name="mic" />
+          <div className="mo-transcript-body">
+            <span>{'語音辨識內容'}</span>
+            <p>{transcript}</p>
+          </div>
+        </div>
       )}
 
       {answer && !busy && (
