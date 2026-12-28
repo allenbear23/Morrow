@@ -161,7 +161,7 @@ export function MoPaste({
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const waveRafRef = useRef<number>(0);
-  const waveBarsRef = useRef<Array<HTMLSpanElement | null>>([]);
+  const waveCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const recordTimerRef = useRef<number | null>(null);
   const recordStartRef = useRef<number>(0);
@@ -369,35 +369,104 @@ export function MoPaste({
       }
       const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
-      analyser.fftSize = 64;
-      analyser.smoothingTimeConstant = 0.72;
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.65;
       source.connect(analyser);
 
-      const bins = new Uint8Array(analyser.frequencyBinCount);
-      const barCount = 24;
-      const half = barCount / 2;
-      let lastPaint = 0;
+      const timeData = new Uint8Array(analyser.fftSize);
+      const BAR_W = 2;
+      const BAR_GAP = 2;
+      const STEP = BAR_W + BAR_GAP;
+      const SAMPLE_MS = 40; // ~25 new fine bars per second, rendered at 60fps with sub-pixel scroll
+      let history: number[] = [];
+      let peakHold = 0;
+      let lastSampleAt = 0;
+      let smoothed = 0.04;
 
       const tick = (now: number) => {
         waveRafRef.current = window.requestAnimationFrame(tick);
-        if (now - lastPaint < 32) return; // ~30fps cap for smooth low-CPU rendering
-        lastPaint = now;
-        analyser.getByteFrequencyData(bins);
-        for (let i = 0; i < barCount; i++) {
-          const el = waveBarsRef.current[i];
-          if (!el) continue;
-          // Mirror around center with natural speech frequency bins (1..14)
-          const dist = Math.abs(i - (half - 0.5)) / half;
-          const binIdx = Math.min(bins.length - 1, 1 + Math.floor(dist * 13));
-          const raw = (bins[binIdx] ?? 0) / 255;
-          const envelope = 1 - dist * 0.42;
-          const level = Math.max(0.14, Math.min(1, 0.14 + Math.pow(raw, 0.82) * 0.96 * envelope));
-          el.style.transform = `scaleY(${level.toFixed(3)})`;
+        const canvas = waveCanvasRef.current;
+        if (!canvas) return;
+        const rect = canvas.getBoundingClientRect();
+        const cssW = Math.max(120, Math.round(rect.width));
+        const cssH = Math.max(36, Math.round(rect.height));
+        const dpr = Math.min(window.devicePixelRatio || 1, 3);
+        const targetW = Math.round(cssW * dpr);
+        const targetH = Math.round(cssH * dpr);
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
         }
+        const g = canvas.getContext('2d');
+        if (!g) return;
+
+        // Compute true instantaneous RMS + peak from time-domain PCM samples
+        analyser.getByteTimeDomainData(timeData);
+        let sumSq = 0;
+        let maxAbs = 0;
+        for (let i = 0; i < timeData.length; i++) {
+          const v = ((timeData[i] ?? 128) - 128) / 128;
+          const a = Math.abs(v);
+          sumSq += v * v;
+          if (a > maxAbs) maxAbs = a;
+        }
+        const rms = Math.sqrt(sumSq / timeData.length);
+        const energy = rms * 0.72 + maxAbs * 0.28;
+        const perceptual = Math.min(1, Math.pow(energy * 3.4, 0.72));
+        if (perceptual > peakHold) peakHold = perceptual;
+
+        const maxBars = Math.ceil(cssW / STEP) + 2;
+        if (history.length !== maxBars) {
+          const next = new Array<number>(maxBars).fill(0.03);
+          const copyLen = Math.min(history.length, maxBars);
+          for (let i = 0; i < copyLen; i++) {
+            next[maxBars - 1 - i] = history[history.length - 1 - i] ?? 0.03;
+          }
+          history = next;
+        }
+
+        if (lastSampleAt === 0) lastSampleAt = now;
+        if (now - lastSampleAt >= SAMPLE_MS) {
+          smoothed = smoothed * 0.35 + peakHold * 0.65;
+          history.shift();
+          history.push(Math.max(0.03, smoothed));
+          peakHold = 0;
+          lastSampleAt = now;
+        }
+
+        const phase = Math.min(1, (now - lastSampleAt) / SAMPLE_MS);
+        const midY = cssH / 2;
+        const maxHalfH = Math.max(6, midY - 3);
+
+        g.save();
+        g.scale(dpr, dpr);
+        g.clearRect(0, 0, cssW, cssH);
+
+        // Subtle studio hairline baseline
+        g.fillStyle = 'rgba(229, 72, 77, 0.16)';
+        g.fillRect(0, midY - 0.5, cssW, 1);
+
+        // Fine scrolling pill bars (Apple Voice Memos style)
+        for (let i = 0; i < history.length; i++) {
+          const amp = history[i] ?? 0.03;
+          const x = cssW - (history.length - 1 - i) * STEP - phase * STEP - BAR_W;
+          if (x + BAR_W < 0 || x > cssW) continue;
+          // Soft fade on the far left edge as older samples exit
+          const edgeAlpha = x < 24 ? Math.max(0.15, x / 24) : 1;
+          const barHalfH = Math.max(1.5, amp * maxHalfH);
+          const barH = barHalfH * 2;
+          const y = midY - barHalfH;
+          const intensity = 0.45 + Math.min(0.55, amp * 0.75);
+          g.fillStyle = `rgba(229, 72, 77, ${(edgeAlpha * intensity).toFixed(3)})`;
+          g.beginPath();
+          g.roundRect(x, y, BAR_W, barH, BAR_W / 2);
+          g.fill();
+        }
+        g.restore();
       };
       waveRafRef.current = window.requestAnimationFrame(tick);
     } catch {
-      // Fallback: static CSS bars stay visible if AudioContext is blocked
+      // Fallback: recording indicator stays visible if AudioContext is blocked
     }
   }
 
@@ -775,16 +844,7 @@ export function MoPaste({
               {'完成'}
             </button>
           </div>
-          <div className="mo-waveform" aria-hidden="true">
-            {Array.from({ length: 24 }, (_, idx) => (
-              <span
-                key={idx}
-                ref={(el) => {
-                  waveBarsRef.current[idx] = el;
-                }}
-              />
-            ))}
-          </div>
+          <canvas ref={waveCanvasRef} className="mo-waveform-canvas" aria-hidden="true" />
         </div>
       )}
       {voiceError && <p className="inline-error" role="alert">{voiceError}</p>}
@@ -829,54 +889,7 @@ export function MoPaste({
         </div>
       )}
 
-      <div className="add-line is-three">
-        <button
-          type="submit"
-          className="key is-main is-big"
-          disabled={recording || busy || tooLong || (!text.trim() && files.length === 0) || !app.online || verificationBlocked}
-        >
-          {busy ? (
-            <>
-              <span className="mo-spinner" aria-hidden="true" />
-              {'Mo 思考中…'}
-            </>
-          ) : verificationBlocked ? (
-            blockedLabel
-          ) : (
-            '交給 Mo'
-          )}
-        </button>
-        <button
-          type="button"
-          className={`key add-key${recording ? ' is-recording' : ''}`}
-          disabled={busy || !app.online}
-          aria-pressed={recording}
-          aria-label={recording ? '停止錄音' : '語音輸入'}
-          onClick={() => {
-            if (recording) finishRecording(false);
-            else void startRecording();
-          }}
-        >
-          <Icon name={recording ? 'stop' : 'mic'} />
-        </button>
-        <label className={`key add-key${files.length >= MAX_FILES ? ' is-over' : ''}`}>
-          <Icon name="image" />
-          <span className="visually-hidden">{'加照片或 PDF'}</span>
-          <input
-            type="file"
-            accept="image/*,application/pdf"
-            multiple
-            className="visually-hidden"
-            disabled={recording || busy || files.length >= MAX_FILES}
-            onChange={(e) => {
-              void addFiles(e.target.files);
-              e.target.value = '';
-            }}
-          />
-        </label>
-      </div>
-
-      {busy && (
+      {busy ? (
         <MoThinking
           steps={
             files.some((f) => f.mimeType.startsWith('audio/'))
@@ -886,6 +899,44 @@ export function MoPaste({
                 : MO_TEXT_STEPS
           }
         />
+      ) : (
+        <div className="add-line is-three">
+          <button
+            type="submit"
+            className="key is-main is-big"
+            disabled={recording || tooLong || (!text.trim() && files.length === 0) || !app.online || verificationBlocked}
+          >
+            {verificationBlocked ? blockedLabel : '交給 Mo'}
+          </button>
+          <button
+            type="button"
+            className={`key add-key${recording ? ' is-recording' : ''}`}
+            disabled={!app.online}
+            aria-pressed={recording}
+            aria-label={recording ? '停止錄音' : '語音輸入'}
+            onClick={() => {
+              if (recording) finishRecording(false);
+              else void startRecording();
+            }}
+          >
+            <Icon name={recording ? 'stop' : 'mic'} />
+          </button>
+          <label className={`key add-key${files.length >= MAX_FILES ? ' is-over' : ''}`}>
+            <Icon name="image" />
+            <span className="visually-hidden">{'加照片或 PDF'}</span>
+            <input
+              type="file"
+              accept="image/*,application/pdf"
+              multiple
+              className="visually-hidden"
+              disabled={recording || files.length >= MAX_FILES}
+              onChange={(e) => {
+                void addFiles(e.target.files);
+                e.target.value = '';
+              }}
+            />
+          </label>
+        </div>
       )}
 
       {transcript && !busy && !recording && (

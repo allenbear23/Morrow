@@ -837,23 +837,10 @@ a.list-main { text-decoration: none; }
   background: #e5484d; animation: mo-rec-pulse 1.1s ease-in-out infinite;
 }
 .mo-rec-time { flex: 1; font-variant-numeric: tabular-nums; }
-.mo-waveform {
-  height: 36px;
-  padding: 2px 4px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 3px;
-}
-.mo-waveform > span {
-  flex: 1;
-  max-width: 5px;
-  height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(to top, color-mix(in srgb, #e5484d 84%, var(--main)), #e5484d);
-  transform: scaleY(0.16);
-  transform-origin: center center;
-  transition: transform 0.06s linear;
+.mo-waveform-canvas {
+  display: block;
+  width: 100%;
+  height: 44px;
 }
 .mo-transcript {
   display: flex;
