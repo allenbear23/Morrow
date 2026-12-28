@@ -830,6 +830,58 @@ describe('server/config.js remote settings bridge', () => {
     );
   });
 
+  it('fails closed when secondary_bot_instance_lease cannot be read remotely, while other keys fall back locally', async () => {
+    const paths = localEnv('remote-instance-lease-fail-closed');
+    const localConfig = loadConfig();
+    await localConfig.setSetting(
+      'secondary_bot_instance_lease',
+      JSON.stringify({ owner: 'stale-local-owner', expiresAt: Date.now() + 60_000 })
+    );
+    await localConfig.setSetting('secondary_bot_token', 'local-fallback-token');
+
+    setEnv({
+      BRIDGE_REMOTE_SETTINGS_URL: remoteBaseUrl,
+      BRIDGE_REMOTE_SETTINGS_TOKEN: REMOTE_TOKEN,
+      ...paths,
+    });
+    remoteRules.set('GET:secondary_bot_instance_lease', { status: 500 });
+    remoteRules.set('GET:secondary_bot_token', { status: 500 });
+    const config = loadConfig();
+
+    const capture = captureWarnings();
+    try {
+      await assert.rejects(
+        config.getSetting('secondary_bot_instance_lease'),
+        (err) => {
+          assert.match(
+            err.message,
+            /無法從遠端讀取 secondary_bot_instance_lease: HTTP 500/
+          );
+          assert.equal(err.message.includes(REMOTE_TOKEN), false);
+          return true;
+        }
+      );
+      // Other non-enabled keys keep the local fallback behavior.
+      assert.equal(await config.getSetting('secondary_bot_token'), 'local-fallback-token');
+    } finally {
+      capture.restore();
+    }
+
+    assert.ok(
+      capture.warnings.some(
+        (line) =>
+          line.includes('無法確認跨實例租約') &&
+          line.includes('secondary_bot_instance_lease')
+      ),
+      'expected a fail-closed warning for the instance lease'
+    );
+    assert.equal(capture.warnings.some((line) => line.includes(REMOTE_TOKEN)), false);
+    assert.deepEqual(
+      requests.map((request) => request.method),
+      ['GET', 'GET']
+    );
+  });
+
   it('warns and stays local-only when only one remote env variable is set', async () => {
     setEnv({
       BRIDGE_REMOTE_SETTINGS_URL: remoteBaseUrl,

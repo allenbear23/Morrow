@@ -7,9 +7,10 @@
  * 若同時設定 BRIDGE_REMOTE_SETTINGS_URL 與 BRIDGE_REMOTE_SETTINGS_TOKEN，設定會優先
  * 讀寫 Cloudflare Worker 的 D1 內部 API（Render 免費方案重啟後仍能保留登入憑證）；
  * 遠端失敗時會節流警告並退回本地 SQLite/JSON 快取，寫入失敗不會中斷發送流程。
- * 例外：secondary_bot_enabled 與 secondary_bot_qr_restricted_until 的遠端讀取失敗會
- * fail-closed（丟錯），避免在無法確認開關或 QR 限制冷卻狀態時誤動作；遠端寫入失敗
- * 的 key 會在同一 process 內以 pending 本地值優先，直到之後的遠端寫入成功為止。
+ * 例外：secondary_bot_enabled、secondary_bot_qr_restricted_until 與
+ * secondary_bot_instance_lease 的遠端讀取失敗會 fail-closed（丟錯），避免在無法確認
+ * 開關、QR 限制冷卻狀態或跨實例租約時誤動作；遠端寫入失敗的 key 會在同一 process
+ * 內以 pending 本地值優先，直到之後的遠端寫入成功為止。
  */
 const fs = require('fs');
 const path = require('path');
@@ -367,6 +368,15 @@ async function getSetting(key) {
           `[SecondaryBot][config] 遠端設定讀取失敗，無法確認 QR 限制冷卻狀態 (secondary_bot_qr_restricted_until): ${detail}`
         );
         throw new Error(`無法從遠端讀取 secondary_bot_qr_restricted_until: ${detail}`);
+      }
+      if (normalizedKey === 'secondary_bot_instance_lease') {
+        // Fail closed: a stale local lease value could make this process believe
+        // it still owns the bridge (or clear a lease another instance acquired).
+        warnRemoteFailure(
+          'read',
+          `[SecondaryBot][config] 遠端設定讀取失敗，無法確認跨實例租約 (secondary_bot_instance_lease): ${detail}`
+        );
+        throw new Error(`無法從遠端讀取 secondary_bot_instance_lease: ${detail}`);
       }
       warnRemoteFailure(
         'read',

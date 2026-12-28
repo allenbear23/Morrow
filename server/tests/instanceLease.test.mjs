@@ -264,6 +264,32 @@ describe('server/instanceLease.js cross-instance lease', () => {
     );
   });
 
+  it('release reports failure when clearing the key cannot be persisted', async () => {
+    const now = Date.now();
+    assert.equal(await lease.acquireInstanceLease({ now, verifyDelayMs: 0 }), true);
+    const selfLease = await config.getSetting(lease.LEASE_KEY);
+
+    const originalSetSetting = config.setSetting;
+    const originalHasPending = config.hasPendingSettingWrite;
+    let pendingClear = false;
+    config.setSetting = async (key, value, ...rest) => {
+      if (key === lease.LEASE_KEY && String(value) === '') {
+        pendingClear = true;
+        return undefined;
+      }
+      return originalSetSetting.call(config, key, value, ...rest);
+    };
+    config.hasPendingSettingWrite = (key) => pendingClear && key === lease.LEASE_KEY;
+    try {
+      assert.equal(await lease.releaseInstanceLease(), false);
+      assert.equal(await config.getSetting(lease.LEASE_KEY), selfLease);
+    } finally {
+      config.setSetting = originalSetSetting;
+      config.hasPendingSettingWrite = originalHasPending;
+      await config.setSetting(lease.LEASE_KEY, '');
+    }
+  });
+
   it('releases ownership by clearing the key and can acquire again immediately', async () => {
     const now = Date.now();
     let lostCalls = 0;

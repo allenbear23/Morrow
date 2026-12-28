@@ -347,6 +347,13 @@ async function releaseInstanceLease() {
           maybeOwner = false;
         } else {
           await config.setSetting(LEASE_KEY, '');
+          if (
+            typeof config.hasPendingSettingWrite === 'function' &&
+            config.hasPendingSettingWrite(LEASE_KEY)
+          ) {
+            ok = false;
+            logFailure('租約清除未能持久化，將由 TTL 到期後由新 instance 接手');
+          }
         }
       }
     } catch (err) {
