@@ -973,6 +973,40 @@ describe('server/bridge-server.js', () => {
     await new Promise((resolve) => setTimeout(resolve, 60));
   });
 
+  it('rejects new requests on kept-alive sockets once shutdown drain begins', async () => {
+    const { createBridgeServer } = bridgeServerModule;
+    const bot = {
+      async checkSecondaryBotStatus() {
+        return { online: true };
+      },
+    };
+    const server = createBridgeServer({
+      token,
+      bot,
+      logger: { log() {}, error() {} },
+      getSetting: async () => '1',
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    const base = `http://127.0.0.1:${port}`;
+    const first = await fetch(`${base}/health`);
+    assert.equal(first.status, 200);
+    await first.arrayBuffer();
+
+    server.markClosing();
+    const blocked = await fetch(`${base}/status`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(blocked.status, 503);
+    assert.equal((await blocked.json()).code, 'SHUTTING_DOWN');
+    const health = await fetch(`${base}/health`);
+    assert.equal(health.status, 200);
+    await health.arrayBuffer();
+
+    await new Promise((resolve) => server.close(resolve));
+    if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+  });
+
   it('continues shutdown when releasing the instance lease throws', async () => {
     const { createBridgeServer, shutdownBridgeServer } = bridgeServerModule;
     let shutdownCalled = false;

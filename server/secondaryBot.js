@@ -1529,6 +1529,10 @@ function setQrRestrictionUntil(until) {
 // QR 登入：更嚴格節流 + 身分驗證限制冷卻 + 風控學習
 // ============================================
 async function startSecondaryBotQrLogin(force = false) {
+  // 服務關機中（租約可能即將釋放）：不可再啟動 QR 流程或呼叫 LINE。
+  if (shuttingDown) {
+    return { status: 'error', error: '副帳號橋接服務正在關閉，請稍後再試。' };
+  }
   // session 清除進行中：不設 isLoggingIn、不呼叫 LINE、不排 QR。
   if (sessionClearing) {
     return { status: 'error', error: '副帳號正在登出中，請稍後再試。' };
@@ -2057,6 +2061,8 @@ function pickMessageVariant() {
 }
 
 async function unsendSecondaryBotMessage(messageId, expectedSession = null) {
+  // 關機中：不可再對 LINE 發出收回請求（租約可能已交棒給新實例）。
+  if (shuttingDown) return false;
   if (!client || !messageId || sessionClearing || Date.now() < qrRestrictionUntil) return false;
   if (
     expectedSession &&

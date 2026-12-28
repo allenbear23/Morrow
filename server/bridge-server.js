@@ -573,6 +573,8 @@ function createBridgeHandler(options = {}) {
     UNAUTHORIZED_RATE_LIMIT_MAX
   );
   let inFlight = 0;
+  // Set during shutdown drain: reject new work on already-open keep-alive sockets.
+  let closing = false;
 
   const readLocalSetting =
     typeof options.getSetting === 'function'
@@ -620,7 +622,7 @@ function createBridgeHandler(options = {}) {
     );
   };
 
-  return async function bridgeHandler(req, res) {
+  const bridgeHandler = async function bridgeHandler(req, res) {
     const method = String(req.method || 'GET').toUpperCase();
     let pathname = '/';
     try {
@@ -650,6 +652,16 @@ function createBridgeHandler(options = {}) {
     // GET /health is intentionally public so managed platforms (Render) can
     // probe liveness without the bridge token. It only reports ok/service/time.
     const isPublicHealth = method === 'GET' && pathname === '/health';
+
+    if (closing && !isPublicHealth) {
+      sendJson(res, 503, {
+        success: false,
+        error: '橋接服務正在關閉，請稍後再試',
+        code: 'SHUTTING_DOWN',
+      });
+      log(`${method} ${pathname} -> 503 (shutting down)`);
+      return;
+    }
 
     if (!isPublicHealth && !isAuthorized(req, token)) {
       const attempt = unauthorizedLimiter.allow(clientIp, now);
@@ -750,6 +762,12 @@ function createBridgeHandler(options = {}) {
       inFlight -= 1;
     }
   };
+
+  bridgeHandler.markClosing = () => {
+    closing = true;
+  };
+
+  return bridgeHandler;
 }
 
 function createBridgeServer(options = {}) {
@@ -773,12 +791,16 @@ function createBridgeServer(options = {}) {
   server.headersTimeout = 10_000;
   server.keepAliveTimeout = 5_000;
   server.getInFlightCount = () => activeRequests;
+  server.markClosing = () => {
+    if (typeof handler.markClosing === 'function') handler.markClosing();
+  };
   return server;
 }
 
 // Render allows up to ~60s of shutdown time. Keep the lease while requests are
-// draining; the grace window must exceed server.requestTimeout (15s) so a slow
-// in-flight request cannot rotate the refresh token after the lease is released.
+// draining (renewal keeps running until the drain succeeds); if in-flight work
+// is still running when the grace window ends, the lease is NOT released and
+// SQLite stays open so it simply expires by TTL.
 const DEFAULT_SHUTDOWN_GRACE_MS = 20_000;
 
 async function shutdownBridgeServer(server, bot, options = {}) {
@@ -808,13 +830,15 @@ async function shutdownBridgeServer(server, bot, options = {}) {
       /* ignore */
     }
   }
-  if (bot && typeof bot.stopInstanceLeaseRenewal === 'function') {
-    try {
-      bot.stopInstanceLeaseRenewal();
-    } catch {
-      /* ignore */
+  const stopLeaseRenewal = () => {
+    if (bot && typeof bot.stopInstanceLeaseRenewal === 'function') {
+      try {
+        bot.stopInstanceLeaseRenewal();
+      } catch {
+        /* ignore */
+      }
     }
-  }
+  };
 
   const drainAll = (async () => {
     if (server) {
@@ -837,6 +861,17 @@ async function shutdownBridgeServer(server, bot, options = {}) {
       }
       if (server.getInFlightCount() > 0) return false;
     }
+    // No handler is running now: fence new requests on kept-alive sockets before
+    // stopping the LINE session so nothing can start during shutdown.
+    if (server) {
+      try {
+        if (typeof server.markClosing === 'function') server.markClosing();
+        if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+      } catch {
+        /* ignore */
+      }
+    }
+    stopLeaseRenewal();
     if (bot && typeof bot.shutdownSecondaryBot === 'function') {
       await bot.shutdownSecondaryBot().catch(() => {});
     }
@@ -862,6 +897,7 @@ async function shutdownBridgeServer(server, bot, options = {}) {
     console.warn(
       '[secondary-bridge] 關機期限內仍有請求或憑證寫入未完成，保留租約至 TTL 到期，不關閉 SQLite'
     );
+    stopLeaseRenewal();
     return;
   }
 

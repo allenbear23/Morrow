@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../worker/src/index.ts';
+import { LEASE_CONDITIONAL_UPDATE } from '../worker/src/routes/bridgeSettings.ts';
 import { createSession } from '../worker/src/security.ts';
 import { clearIsolateCache } from '../worker/src/db/cache.ts';
 import { invalidateSettingsCache } from '../worker/src/db/repositories.ts';
@@ -430,7 +431,8 @@ describe('internal bridge settings API', () => {
   });
 
   it('stores the instance lease as plaintext JSON and keeps unknown keys rejected', async () => {
-    const lease = JSON.stringify({ owner: 'instance-abc', expiresAt: 1790000000000 });
+    const leaseExpiresAt = Date.now() + 60_000;
+    const lease = JSON.stringify({ owner: 'instance-abc', expiresAt: leaseExpiresAt });
 
     const put = await request(app, env, 'PUT', 'secondary_bot_instance_lease', {
       token: BRIDGE_TOKEN,
@@ -447,7 +449,7 @@ describe('internal bridge settings API', () => {
     const stored = db.tables.bridge_settings.get('secondary_bot_instance_lease');
     assert.equal(stored, lease);
     assert.equal(stored?.startsWith('enc:v1:'), false);
-    assert.deepEqual(JSON.parse(stored), { owner: 'instance-abc', expiresAt: 1790000000000 });
+    assert.deepEqual(JSON.parse(stored), { owner: 'instance-abc', expiresAt: leaseExpiresAt });
     assert.equal(db.tables.settings.has('secondary_bot_instance_lease'), false);
 
     const get = await request(app, env, 'GET', 'secondary_bot_instance_lease', {
@@ -563,6 +565,8 @@ describe('internal bridge settings API', () => {
       { value: JSON.stringify({ owner: 'x'.repeat(201), expiresAt: now + 60_000 }) },
       { value: JSON.stringify({ owner: 'owner-x', expiresAt: 'soon' }) },
       { value: JSON.stringify({ owner: 'owner-x', expiresAt: now + 20 * 60_000 }) },
+      { value: JSON.stringify({ owner: 'owner-x', expiresAt: now - 1_000 }) },
+      { value: JSON.stringify({ owner: 'owner-x', expiresAt: now + 5_000 }) },
       { value: '' },
       { value: '', owner: '' },
       { value: '', owner: 'x'.repeat(201) },
@@ -573,6 +577,62 @@ describe('internal bridge settings API', () => {
       assert.equal((await res.json()).code, 'VALIDATION_ERROR');
     }
     assert.equal(db.tables.bridge_settings.get(KEY), before);
+  });
+
+  it('runs the lease conditional SQL against real SQLite semantics', () => {
+    // The D1 mock is hand-written JS; exercise the exact Worker SQL string on
+    // node:sqlite so a typo or JSON1 misuse cannot slip past the mock.
+    const sqlite = new DatabaseSync(':memory:');
+    sqlite.exec('CREATE TABLE bridge_settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)');
+    const KEY = 'secondary_bot_instance_lease';
+    const now = 1_700_000_000_000;
+    const insert = sqlite.prepare(
+      'INSERT OR IGNORE INTO bridge_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)'
+    );
+    const update = sqlite.prepare(LEASE_CONDITIONAL_UPDATE);
+    const write = (value, owner) => {
+      const ins = insert.run(KEY, value);
+      if (ins.changes > 0) return true;
+      return update.run(value, KEY, owner, now).changes > 0;
+    };
+    const lease = (owner, expiresAt) => JSON.stringify({ owner, expiresAt });
+    const stored = () => sqlite.prepare('SELECT value FROM bridge_settings WHERE key = ?').get(KEY);
+
+    // Free row (absent) -> first writer wins, second owner is refused.
+    assert.equal(write(lease('a', now + 60_000), 'a'), true);
+    assert.equal(write(lease('b', now + 60_000), 'b'), false);
+    assert.equal(stored().value, lease('a', now + 60_000));
+
+    // Same owner renews with a later expiry.
+    assert.equal(write(lease('a', now + 120_000), 'a'), true);
+    assert.equal(stored().value, lease('a', now + 120_000));
+
+    // A stale owner cannot clear or overwrite the live lease.
+    assert.equal(write('', 'b'), false);
+    assert.equal(write(lease('b', now + 60_000), 'b'), false);
+    assert.equal(stored().value, lease('a', now + 120_000));
+
+    // Expired lease may be taken over by another owner.
+    sqlite.prepare('UPDATE bridge_settings SET value = ? WHERE key = ?').run(lease('a', now - 1), KEY);
+    assert.equal(write(lease('b', now + 60_000), 'b'), true);
+    assert.equal(stored().value, lease('b', now + 60_000));
+
+    // Owner release clears only the same owner; then a new owner can acquire.
+    assert.equal(write('', 'a'), false);
+    assert.equal(write('', 'b'), true);
+    assert.equal(stored().value, '');
+    assert.equal(write(lease('c', now + 60_000), 'c'), true);
+    assert.equal(stored().value, lease('c', now + 60_000));
+
+    // Malformed / incomplete stored values count as free.
+    sqlite.prepare('UPDATE bridge_settings SET value = ? WHERE key = ?').run('not-json', KEY);
+    assert.equal(write(lease('d', now + 60_000), 'd'), true);
+    sqlite.prepare('UPDATE bridge_settings SET value = ? WHERE key = ?').run('{"expiresAt":null}', KEY);
+    assert.equal(write(lease('e', now + 60_000), 'e'), true);
+    sqlite.prepare('UPDATE bridge_settings SET value = ? WHERE key = ?').run('["x"]', KEY);
+    assert.equal(write(lease('f', now + 60_000), 'f'), true);
+    assert.equal(stored().value, lease('f', now + 60_000));
+    sqlite.close();
   });
 
   it('respects ENV_SETTING_MAP overrides when reading mirror settings', async () => {

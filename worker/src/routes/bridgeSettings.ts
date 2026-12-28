@@ -49,9 +49,13 @@ const LEASE_OWNER_MAX_LENGTH = 200;
 // A lease is only a deploy-overlap guard; reject absurd expiries from a buggy
 // client so one instance cannot lock the bridge indefinitely.
 const LEASE_MAX_FUTURE_MS = 10 * 60_000;
+// Reject leases that are already (or almost) expired so a bridge whose clock is
+// far behind the Worker cannot store a lease it believes is valid for 60s while
+// another instance may already take over. Client TTL is 60s, so 15s is safe.
+const LEASE_MIN_FUTURE_MS = 15_000;
 // Atomic acquire/renew/release guard: apply only when the stored lease is
 // free/malformed, belongs to the same owner, or has already expired.
-const LEASE_CONDITIONAL_UPDATE =
+export const LEASE_CONDITIONAL_UPDATE =
   "UPDATE bridge_settings SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = ? AND (value = '' OR CASE WHEN json_valid(value) = 1 THEN (COALESCE(json_extract(value, '$.owner'), '') = '' OR json_extract(value, '$.expiresAt') IS NULL OR json_extract(value, '$.owner') = ? OR CAST(json_extract(value, '$.expiresAt') AS INTEGER) <= ?) ELSE 1 END)";
 
 function bytesToBase64Url(bytes: Uint8Array): string {
@@ -304,6 +308,9 @@ export function createBridgeSettingsRoutes(): Hono<AppEnv> {
         }
         if (lease.expiresAt > now + LEASE_MAX_FUTURE_MS) {
           return validationError(c, '租約到期時間過長');
+        }
+        if (lease.expiresAt <= now + LEASE_MIN_FUTURE_MS) {
+          return validationError(c, '租約到期時間必須在未來');
         }
         leaseOwner = lease.owner.trim();
       }
