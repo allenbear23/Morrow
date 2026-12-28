@@ -698,7 +698,10 @@ function createBridgeHandler(options = {}) {
         return;
       }
 
-      if (method === 'POST' && STATE_CHANGING_PATHS.has(pathname)) {
+      const isDisabledCheckedRoute =
+        (method === 'POST' && STATE_CHANGING_PATHS.has(pathname)) ||
+        (method === 'GET' && pathname === '/groups');
+      if (isDisabledCheckedRoute) {
         if (await isSecondaryBotDisabled()) {
           sendJson(
             res,
@@ -706,6 +709,26 @@ function createBridgeHandler(options = {}) {
             { success: false, error: '副帳號功能已停用', code: 'SECONDARY_BOT_DISABLED' }
           );
           log(`${method} ${pathname} -> 403`);
+          return;
+        }
+      }
+
+      if (method === 'GET' && pathname === '/status') {
+        if (await isSecondaryBotDisabled()) {
+          sendJson(res, 200, {
+            success: true,
+            data: {
+              online: false,
+              status: 'offline',
+              login_status: 'idle',
+              connectedClients: 0,
+              user: null,
+              error: null,
+              embedded: true,
+              deviceProfile: null,
+            },
+          });
+          log(`${method} ${pathname} -> 200 (disabled)`);
           return;
         }
       }
@@ -730,20 +753,89 @@ function createBridgeHandler(options = {}) {
 }
 
 function createBridgeServer(options = {}) {
+  let activeRequests = 0;
   const handler = createBridgeHandler(options);
   const server = http.createServer((req, res) => {
-    void handler(req, res).catch(() => {
-      if (!res.headersSent) {
-        sendJson(res, 500, { success: false, error: '橋接服務內部錯誤', code: 'BRIDGE_ERROR' });
-      } else if (!res.writableEnded) {
-        res.end();
-      }
-    });
+    activeRequests += 1;
+    void handler(req, res)
+      .catch(() => {
+        if (!res.headersSent) {
+          sendJson(res, 500, { success: false, error: '橋接服務內部錯誤', code: 'BRIDGE_ERROR' });
+        } else if (!res.writableEnded) {
+          res.end();
+        }
+      })
+      .finally(() => {
+        activeRequests -= 1;
+      });
   });
   server.requestTimeout = 15_000;
   server.headersTimeout = 10_000;
   server.keepAliveTimeout = 5_000;
+  server.getInFlightCount = () => activeRequests;
   return server;
+}
+
+const DEFAULT_SHUTDOWN_GRACE_MS = 8_000;
+
+async function shutdownBridgeServer(server, bot, options = {}) {
+  const graceMs =
+    typeof options.graceMs === 'number' && Number.isFinite(options.graceMs) && options.graceMs >= 0
+      ? options.graceMs
+      : DEFAULT_SHUTDOWN_GRACE_MS;
+  const configMod = options.configMod || require('./config');
+  const deadline = Date.now() + graceMs;
+
+  if (bot && typeof bot.stopKeepAliveTimer === 'function') {
+    try {
+      bot.stopKeepAliveTimer();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  const closePromise = server
+    ? new Promise((resolve) => {
+        try {
+          if (typeof server.closeIdleConnections === 'function') {
+            server.closeIdleConnections();
+          }
+          server.close(() => resolve());
+        } catch {
+          resolve();
+        }
+      })
+    : Promise.resolve();
+
+  const waitForInFlight = async () => {
+    if (!server || typeof server.getInFlightCount !== 'function') return;
+    while (server.getInFlightCount() > 0 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  };
+
+  const drainTasks = async () => {
+    await waitForInFlight();
+    if (bot && typeof bot.shutdownSecondaryBot === 'function') {
+      await bot.shutdownSecondaryBot().catch(() => {});
+    }
+    if (configMod && typeof configMod.flushAllPendingSettings === 'function') {
+      await configMod.flushAllPendingSettings().catch(() => {});
+    }
+  };
+
+  const remainingMs = Math.max(0, deadline - Date.now());
+  await Promise.race([
+    Promise.allSettled([closePromise, drainTasks()]),
+    new Promise((resolve) => {
+      const t = setTimeout(resolve, remainingMs);
+      if (typeof t.unref === 'function') t.unref();
+    }),
+  ]);
+
+  if (configMod && typeof configMod.closeSqliteDb === 'function') {
+    configMod.closeSqliteDb();
+  }
 }
 
 function resolveBridgeConfig(env = process.env) {
@@ -760,11 +852,9 @@ function resolveBridgeConfig(env = process.env) {
 }
 
 /**
- * `server/secondaryBot.js` passes a Node `http(s).Agent` as the `dispatcher` fetch
- * option. Node's built-in fetch (undici) only accepts undici dispatchers, so every
- * outbound request failed with `TypeError: agent.dispatch is not a function`
- * (surfacing as "fetch failed"). Wrap fetch once at bridge startup to drop
- * non-undici dispatchers; undici's built-in keep-alive pool takes over.
+ * `server/secondaryBot.js` previously passed a Node `http(s).Agent` as the
+ * `dispatcher` fetch option. Node's built-in fetch (undici) only accepts undici
+ * dispatchers, so keep this idempotent compat wrapper exported for safety.
  */
 function installFetchDispatcherCompat(target = globalThis) {
   if (!target || typeof target.fetch !== 'function') return false;
@@ -843,7 +933,7 @@ function startBridgeServer(env = process.env) {
       void warmSecondaryBotOnStartup(bot, config.token).catch((err) => {
         console.warn(`[secondary-bridge] 副帳號啟動暖機失敗: ${sanitizeMessage(err, config.token)}`);
       });
-      resolve({ server, config });
+      resolve({ server, config, bot });
     });
   });
 }
@@ -857,15 +947,32 @@ if (require.main === module) {
     process.exit(1);
   }
 
-  void startBridgeServer(process.env).catch((err) => {
-    console.error(`[secondary-bridge] 啟動失敗：${sanitizeMessage(err, config.token)}`);
-    process.exit(1);
-  });
+  void startBridgeServer(process.env)
+    .then(({ server, bot }) => {
+      let shuttingDown = false;
+      const handleSignal = (signal) => {
+        if (shuttingDown) return;
+        shuttingDown = true;
+        console.log(`[secondary-bridge] 收到 ${signal}，正在優雅關閉橋接服務...`);
+        void shutdownBridgeServer(server, bot)
+          .catch(() => {})
+          .finally(() => {
+            process.exit(0);
+          });
+      };
+      process.once('SIGTERM', () => handleSignal('SIGTERM'));
+      process.once('SIGINT', () => handleSignal('SIGINT'));
+    })
+    .catch((err) => {
+      console.error(`[secondary-bridge] 啟動失敗：${sanitizeMessage(err, config.token)}`);
+      process.exit(1);
+    });
 }
 
 module.exports = {
   createBridgeHandler,
   createBridgeServer,
+  shutdownBridgeServer,
   getClientIp,
   resolveBridgeConfig,
   installFetchDispatcherCompat,

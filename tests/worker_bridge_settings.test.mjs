@@ -113,7 +113,9 @@ describe('internal bridge settings API', () => {
     });
     // The PUT response must never echo the stored value back.
     assert.equal(JSON.stringify(putBody).includes('line-credential-1'), false);
-    assert.equal(db.tables.bridge_settings.get('secondary_bot_token'), 'line-credential-1');
+    const stored1 = db.tables.bridge_settings.get('secondary_bot_token');
+    assert.match(stored1 ?? '', /^enc:v1:[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+    assert.equal(stored1?.includes('line-credential-1'), false);
     // Secrets must never be written into the legacy settings table.
     assert.equal(db.tables.settings.get('secondary_bot_token'), '');
 
@@ -132,11 +134,21 @@ describe('internal bridge settings API', () => {
       body: { value: 'line-credential-2' },
     });
     assert.equal(overwrite.status, 200);
-    assert.equal(db.tables.bridge_settings.get('secondary_bot_token'), 'line-credential-2');
+    const stored2 = db.tables.bridge_settings.get('secondary_bot_token');
+    assert.match(stored2 ?? '', /^enc:v1:[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+    assert.notEqual(stored2, stored1);
     const after = await request(app, env, 'GET', 'secondary_bot_token', {
       token: BRIDGE_TOKEN,
     });
     assert.equal((await after.json()).data.value, 'line-credential-2');
+
+    // Backwards compatibility: legacy plaintext rows in D1 still read back transparently.
+    db.tables.bridge_settings.set('secondary_bot_token', 'legacy-plaintext-token');
+    const legacyGet = await request(app, env, 'GET', 'secondary_bot_token', {
+      token: BRIDGE_TOKEN,
+    });
+    assert.equal(legacyGet.status, 200);
+    assert.equal((await legacyGet.json()).data.value, 'legacy-plaintext-token');
 
     // A known key with no stored row returns value: null.
     const missingRow = await request(app, env, 'GET', 'secondary_bot_risk_patterns', {

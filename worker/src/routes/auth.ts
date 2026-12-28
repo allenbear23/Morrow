@@ -178,7 +178,7 @@ export function createAuthRoutes(): Hono<AppEnv> {
       profile = await verifyLineIdToken(c.env, parsed.data.idToken).catch(() => null);
     }
     if (!profile && parsed.data.accessToken) {
-      profile = await verifyLineAccessToken(parsed.data.accessToken).catch(() => null);
+      profile = await verifyLineAccessToken(parsed.data.accessToken, c.env).catch(() => null);
     }
     if (!profile && parsed.data.code && parsed.data.redirectUri) {
       profile = await exchangeLineAuthCode(
@@ -294,6 +294,13 @@ export function createAuthRoutes(): Hono<AppEnv> {
         success: true,
         expiresAt: session.expiresAt,
         isAdmin: true,
+        user: {
+          userId: session.user.userId,
+          displayName: session.user.displayName,
+          isAdmin: true,
+          pictureUrl: null,
+          seatNumber: null,
+        },
       })
     );
   });

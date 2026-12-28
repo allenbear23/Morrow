@@ -298,8 +298,12 @@
   .contribution-celebration .contribution-spark {
     animation: none !important;
     transform: none !important;
+  }
+  .contribution-celebration .contribution-halo,
+  .contribution-celebration .contribution-spark {
     opacity: 0;
   }
+  .contribution-celebration .contribution-mo,
   .contribution-celebration .contribution-mo-drift {
     opacity: 1;
   }

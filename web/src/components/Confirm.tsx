@@ -47,9 +47,11 @@ function Alert({ ask, onAnswer }: { ask: Omit<Ask, 'resolve'>; onAnswer: (ok: bo
   const box = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = box.current;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (dialog && !dialog.open) dialog.showModal();
     return () => {
       if (dialog?.open) dialog.close();
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
     };
   }, []);
 

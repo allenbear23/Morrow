@@ -2,6 +2,7 @@
 // shared between Cloudflare Workers (runtime validation) and Next.js Web (static types).
 
 import { z } from 'zod';
+import { isValidDateKey } from './dates.ts';
 import { ALLOWED_ATTACHMENT_MIMES, TODO_CATEGORIES } from './school.ts';
 import { ALLOWED_SLIDE_EXTENSIONS, SLIDE_MAX_FILE_BYTES } from './slideFiles.ts';
 
@@ -11,7 +12,10 @@ export { ALLOWED_ATTACHMENT_MIMES, ALLOWED_SLIDE_EXTENSIONS, SLIDE_MAX_FILE_BYTE
 // Primitives & Envelopes
 // ---------------------------------------------------------------------------
 
-export const DateKeySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD');
+export const DateKeySchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD')
+  .refine(isValidDateKey, 'Expected a valid calendar date (YYYY-MM-DD)');
 export const TimeHHMMSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Expected HH:MM');
 export const SchoolDaySchema = z.union([
   z.literal(1),
@@ -85,6 +89,22 @@ export function isPublicHttpsUrl(value: string): boolean {
     if (parsed.username || parsed.password) return false;
     if (isPrivateHostname(parsed.hostname)) return false;
     return true;
+  } catch {
+    return false;
+  }
+}
+
+const GOOGLE_CLASSROOM_LINK_HOSTS: ReadonlySet<string> = new Set([
+  'classroom.google.com',
+  'drive.google.com',
+]);
+
+/** Public HTTPS URL strictly on classroom.google.com or drive.google.com. */
+export function isGoogleClassroomUrl(value: string): boolean {
+  if (!isPublicHttpsUrl(value)) return false;
+  try {
+    const host = new URL(value).hostname.toLowerCase();
+    return GOOGLE_CLASSROOM_LINK_HOSTS.has(host);
   } catch {
     return false;
   }
@@ -165,6 +185,15 @@ export const AdminLoginResponseSchema = z.object({
   success: z.literal(true),
   expiresAt: z.number().int().positive(),
   isAdmin: z.literal(true),
+  user: z
+    .object({
+      userId: z.string().min(1),
+      displayName: z.string(),
+      isAdmin: z.literal(true),
+      pictureUrl: z.string().nullable(),
+      seatNumber: z.number().int().min(1).max(99).nullable(),
+    })
+    .optional(),
 });
 export type AdminLoginResponse = z.infer<typeof AdminLoginResponseSchema>;
 
@@ -265,6 +294,18 @@ export const TodoSourceSchema = z.object({
 });
 export type TodoSource = z.infer<typeof TodoSourceSchema>;
 
+// Stricter write-side schema: new/client-submitted source links must target Google Classroom/Drive.
+const TodoSourceWriteSchema = TodoSourceSchema.extend({
+  link: z
+    .string()
+    .max(1024)
+    .refine(
+      (v) => !v || isGoogleClassroomUrl(v),
+      'Expected Google Classroom or Google Drive HTTPS URL'
+    )
+    .optional(),
+});
+
 export const TodoItemSchema = z.object({
   text: z.string().trim().min(1).max(300),
   category: z.string().max(24).optional(),
@@ -276,8 +317,14 @@ export const TodoItemSchema = z.object({
 });
 export type TodoItem = z.infer<typeof TodoItemSchema>;
 
+const TodoItemWriteSchema = TodoItemSchema.extend({
+  source: TodoSourceWriteSchema.nullable().optional(),
+});
+
 export const TodoStoreSchema = z.record(z.string(), z.array(TodoItemSchema));
 export type TodoStore = z.infer<typeof TodoStoreSchema>;
+
+const TodoStoreWriteSchema = z.record(z.string(), z.array(TodoItemWriteSchema));
 
 export const GetTodosResponseSchema = z.object({
   success: z.literal(true),
@@ -286,7 +333,7 @@ export const GetTodosResponseSchema = z.object({
 export type GetTodosResponse = z.infer<typeof GetTodosResponseSchema>;
 
 export const SaveTodosRequestSchema = z.object({
-  todos: TodoStoreSchema,
+  todos: TodoStoreWriteSchema,
   baseUpdatedAt: z.string().max(64).optional(),
 });
 export type SaveTodosRequest = z.infer<typeof SaveTodosRequestSchema>;
@@ -502,6 +549,8 @@ export const SeatReminderSchema = z.object({
   seat_max: z.number().int().min(1).max(99),
   exclude_seats: z.string().default(''),
   schedule_time: TimeHHMMSchema,
+  // Read schema tolerates legacy '7' rows in production D1 (normalized to Sunday=0 on read);
+  // write schema below enforces 0..6.
   schedule_days: z.string().regex(/^[0-7](?:,[0-7])*$/),
   send_format: SeatReminderFormatSchema,
   current_state: z.record(z.string(), z.unknown()).default({}),
@@ -520,7 +569,7 @@ const SeatReminderInputObjectSchema = z.object({
   seat_max: z.number().int().min(1).max(99).default(45),
   exclude_seats: z.string().max(200).default(''),
   schedule_time: TimeHHMMSchema.default('07:30'),
-  schedule_days: z.string().regex(/^[0-7](?:,[0-7])*$/).default('1,2,3,4,5'),
+  schedule_days: z.string().regex(/^[0-6](?:,[0-6])*$/).default('1,2,3,4,5'),
   send_format: SeatReminderFormatSchema.default('text'),
   current_state: z.record(z.string(), z.unknown()).optional(),
   is_active: z.boolean().default(true),

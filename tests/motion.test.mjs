@@ -582,6 +582,9 @@ describe('component motion wiring (source regression)', () => {
 describe('test wiring', () => {
   it('runs the motion suite from npm test', () => {
     const tests = packageJson.scripts.test.split(/\s+/);
-    assert.ok(tests.includes('tests/motion.test.mjs'), 'package.json test script includes motion suite');
+    assert.ok(
+      tests.includes('tests/motion.test.mjs') || tests.includes('tests/*.test.mjs'),
+      'package.json test script includes motion suite'
+    );
   });
 });

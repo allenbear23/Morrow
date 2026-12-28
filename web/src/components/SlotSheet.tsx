@@ -63,9 +63,8 @@ function itemSubtitle(item: Item): string {
   return firstLine.trim();
 }
 
-function replaceOne(items: Item[], target: Item, fallbackIndex: number, map: (it: Item) => Item | null): Item[] {
-  let matched = items.findIndex((it) => sameItem(it, target));
-  if (matched < 0 && fallbackIndex >= 0 && fallbackIndex < items.length) matched = fallbackIndex;
+function replaceOne(items: Item[], target: Item, map: (it: Item) => Item | null): Item[] {
+  const matched = items.findIndex((it) => sameItem(it, target));
   if (matched < 0) return items;
   const nextItem = map(items[matched]!);
   if (nextItem === null) return items.filter((_, i) => i !== matched);
@@ -199,32 +198,39 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
   const app = useApp();
   const [editing, setEditing] = useState<{ item: Item; index: number } | null>(null);
   const [viewing, setViewing] = useState<{ item: Item; index: number } | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<{ message: string; retry: () => void } | null>(null);
   const writable = app.online;
 
-  async function run(label: string, change: (items: Item[]) => Item[], retry: () => void) {
+  async function run(label: string, change: (items: Item[]) => Item[], retry: () => void, targetKey: string) {
+    if (busyKey !== null) return false;
     if (app.needLogin(`${label}要先用 LINE 登入。`)) return false;
+    setBusyKey(targetKey);
     app.setUndo(null);
     setError(null);
-    const { ok, error: saveErr } = await app.changeItems((store) => {
-      const next = change(store[slotKey] ?? []);
-      if (next.length > 0) store[slotKey] = next;
-      else delete store[slotKey];
-      return store;
-    });
-    if (!ok) setError({ message: saveErr ? `${label}沒有成功：${saveErr}` : `${label}沒有成功`, retry });
-    return ok;
+    try {
+      const { ok, error: saveErr } = await app.changeItems((store) => {
+        const next = change(store[slotKey] ?? []);
+        if (next.length > 0) store[slotKey] = next;
+        else delete store[slotKey];
+        return store;
+      });
+      if (!ok) setError({ message: saveErr ? `${label}沒有成功：${saveErr}` : `${label}沒有成功`, retry });
+      return ok;
+    } finally {
+      setBusyKey(null);
+    }
   }
 
-  const toggle = (item: Item, index: number) => {
+  const toggle = (item: Item, targetKey: string) => {
     const go = () =>
-      run('勾完成', (items) => replaceOne(items, item, index, (it) => ({ ...it, done: !it.done })), go);
+      run('勾完成', (items) => replaceOne(items, item, (it) => ({ ...it, done: !it.done })), go, targetKey);
     void go();
   };
 
-  const remove = (item: Item, index: number) => {
+  const remove = (item: Item, targetKey: string) => {
     const go = async () => {
-      const ok = await run('刪除', (items) => replaceOne(items, item, index, () => null), go);
+      const ok = await run('刪除', (items) => replaceOne(items, item, () => null), go, targetKey);
       if (!ok) return;
       const points = item.author?.userId ? pointsForCategory(categoryOf(item)) : 0;
       if (item.author?.userId) {
@@ -245,19 +251,20 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
     void go();
   };
 
-  const save = (item: Item, index: number, words: string, category: Category, detail: string) => {
+  const save = (item: Item, targetKey: string, words: string, category: Category, detail: string) => {
     const trimmedDetail = detail.trim();
     const go = async () => {
       const ok = await run(
         '修改',
         (items) =>
-          replaceOne(items, item, index, (it) => {
+          replaceOne(items, item, (it) => {
             const next: Item = { ...it, text: storedText(words, category), category };
             if (trimmedDetail) next.detail = trimmedDetail;
             else delete next.detail;
             return next;
           }),
-        go
+        go,
+        targetKey
       );
       if (ok) setEditing(null);
     };
@@ -272,14 +279,16 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
         {list.map((item, i) => {
           const category = categoryOf(item);
           const key = itemKey(item, i);
+          const itemBusy = busyKey !== null;
           const detailed = hasDetailView(item);
           if (editing && editing.index === i && sameItem(editing.item, item)) {
             return (
               <li key={key}>
                 <EditItem
                   item={item}
+                  busy={itemBusy}
                   onCancel={() => setEditing(null)}
-                  onSave={(w, c, d) => save(item, i, w, c, d)}
+                  onSave={(w, c, d) => save(item, key, w, c, d)}
                 />
               </li>
             );
@@ -288,13 +297,13 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
           return (
             <li key={key} className={item.done ? 'is-done' : undefined}>
               <label className="check">
-                <input type="checkbox" checked={!!item.done} disabled={!writable} onChange={() => toggle(item, i)} />
+                <input type="checkbox" checked={!!item.done} disabled={!writable || itemBusy} onChange={() => toggle(item, key)} />
                 <span className="visually-hidden">{item.done ? '標成未完成' : '標成已完成'}</span>
               </label>
               <button
                 type="button"
                 className={`list-main${detailed ? ' is-two' : ''}`}
-                disabled={!detailed && !writable}
+                disabled={!detailed && (!writable || itemBusy)}
                 onClick={() => {
                   if (detailed) {
                     setViewing({ item, index: i });
@@ -315,8 +324,8 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
               <button
                 type="button"
                 className="list-tool"
-                disabled={!writable}
-                onClick={() => remove(item, i)}
+                disabled={!writable || itemBusy}
+                onClick={() => remove(item, key)}
                 aria-label="刪除"
               >
                 <Icon name="trash" />
@@ -346,10 +355,12 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
 
 function EditItem({
   item,
+  busy = false,
   onSave,
   onCancel,
 }: {
   item: Item;
+  busy?: boolean;
   onSave: (words: string, c: Category, detail: string) => void;
   onCancel: () => void;
 }) {
@@ -362,7 +373,7 @@ function EditItem({
       className="edit"
       onSubmit={(e) => {
         e.preventDefault();
-        if (words.trim()) onSave(words, category, detail);
+        if (!busy && words.trim()) onSave(words, category, detail);
       }}
     >
       <input
@@ -394,11 +405,11 @@ function EditItem({
         </button>
       )}
       <div className="button-row">
-        <button type="button" className="key" onClick={onCancel}>
+        <button type="button" className="key" disabled={busy} onClick={onCancel}>
           {'取消'}
         </button>
-        <button type="submit" className="key is-main" disabled={!words.trim()}>
-          {'儲存'}
+        <button type="submit" className="key is-main" disabled={busy || !words.trim()}>
+          {busy ? '儲存中…' : '儲存'}
         </button>
       </div>
     </form>

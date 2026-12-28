@@ -133,12 +133,27 @@ function firstLineSnippet(text: string, fallback = ''): string {
   return line.trim();
 }
 
+const GC_ERROR_MESSAGES: Record<string, string> = {
+  oauth_denied: '已取消 Google 授權。',
+  invalid_state: '授權驗證逾時或無效，請重新點選連結。',
+  session_mismatch: '管理員登入狀態已變更，請重新登入後再試。',
+  token_exchange_failed: 'Google 權杖交換失敗，請檢查 OAuth 設定後重試。',
+  oauth_not_configured: '伺服器尚未設定 Google OAuth 金鑰。',
+  sync_failed: '已連結 Google Classroom，但首次同步失敗，請按「立即同步」重試。',
+};
+
+function explainGcError(code: string): string {
+  return GC_ERROR_MESSAGES[code] ?? '連結失敗，請再試一次。';
+}
+
 export function GoogleClassroomTab() {
   const [data, setData] = useState<ClassroomStatusData | null>(null);
   const [error, setError] = useState('');
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [autoSyncBusy, setAutoSyncBusy] = useState(false);
+  const [busyCourseId, setBusyCourseId] = useState<string | null>(null);
   const [filter, setFilter] = useState<ItemFilter>('all');
   const [showAllCourses, setShowAllCourses] = useState(false);
   const [selectedRecord, setSelectedRecord] = useState<AddedRecord | null>(null);
@@ -154,13 +169,14 @@ export function GoogleClassroomTab() {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const gcError = params.get('gc_error');
     if (params.get('gc_connected') === '1') {
       setNote({ ok: true, text: '已成功連結 Google Classroom 並完成首次同步！' });
       params.delete('gc_connected');
       const qs = params.toString();
       window.history.replaceState(null, '', qs ? `${window.location.pathname}?${qs}` : window.location.pathname);
-    } else if (params.get('gc_error')) {
-      setNote({ ok: false, text: `連結失敗：${params.get('gc_error')}` });
+    } else if (gcError) {
+      setNote({ ok: false, text: explainGcError(gcError) });
       params.delete('gc_error');
       const qs = params.toString();
       window.history.replaceState(null, '', qs ? `${window.location.pathname}?${qs}` : window.location.pathname);
@@ -177,6 +193,7 @@ export function GoogleClassroomTab() {
   }, [data?.recentItems, filter]);
 
   const connect = async () => {
+    if (busy) return;
     setBusy(true);
     setNote(null);
     try {
@@ -189,6 +206,7 @@ export function GoogleClassroomTab() {
   };
 
   const disconnect = async () => {
+    if (busy) return;
     if (
       !(await confirm(
         '中斷 Google Classroom 連結？',
@@ -213,6 +231,7 @@ export function GoogleClassroomTab() {
   };
 
   const syncNow = async () => {
+    if (syncing) return;
     setSyncing(true);
     setNote(null);
     try {
@@ -234,6 +253,8 @@ export function GoogleClassroomTab() {
   };
 
   const toggleAutoSync = async (next: boolean) => {
+    if (autoSyncBusy) return;
+    setAutoSyncBusy(true);
     setNote(null);
     try {
       await api('/api/admin/google-classroom/settings', {
@@ -243,10 +264,14 @@ export function GoogleClassroomTab() {
       setData((prev) => (prev ? { ...prev, autoSyncEnabled: next } : prev));
     } catch (e) {
       setNote({ ok: false, text: `設定未儲存：${(e as Error).message}` });
+    } finally {
+      setAutoSyncBusy(false);
     }
   };
 
   const toggleCourse = async (course: ClassroomCourse, enabled: boolean) => {
+    if (busyCourseId !== null) return;
+    setBusyCourseId(course.courseId);
     setNote(null);
     try {
       await api(`/api/admin/google-classroom/courses/${encodeURIComponent(course.courseId)}`, {
@@ -263,6 +288,8 @@ export function GoogleClassroomTab() {
       );
     } catch (e) {
       setNote({ ok: false, text: `無法更新課程設定：${(e as Error).message}` });
+    } finally {
+      setBusyCourseId(null);
     }
   };
 
@@ -297,81 +324,69 @@ export function GoogleClassroomTab() {
 
   return (
     <>
-      <Group
-        title="Google Classroom 同步"
-        tool={
-          data.connected ? (
-            <button type="button" className="key is-small" disabled={syncing} onClick={() => void syncNow()}>
-              {syncing ? '同步中…' : '立即同步'}
-            </button>
-          ) : null
-        }
-      >
-        <Note note={note} />
-        <Facts
-          rows={[
-            ['OAuth 金鑰', data.configured ? '已設定' : '尚未設定（需設定 GOOGLE_OAUTH_CLIENT_ID / SECRET）'],
-            ['連結狀態', data.connected ? `已連結（${data.email || 'Google 帳號'}）` : '未連結'],
-            data.connected && ['最後同步', formatTime(data.lastSyncedAt)],
-            data.connected && ['保留資料', `${data.courseCount} 門課程・${data.itemCount} 筆作業／公告`],
-            data.connected && ['已加入課表', `${addedRecords.length} 筆紀錄`],
-            data.lastError && ['最近錯誤', data.lastError],
-          ]}
-        />
+      <Group title="Classroom 同步">
+        <div className="edit">
+          <Note note={note} />
+          <Facts
+            rows={[
+              ['OAuth 金鑰', data.configured ? '已設定' : '尚未設定（需設定 GOOGLE_OAUTH_CLIENT_ID / SECRET）'],
+              ['連結狀態', data.connected ? `已連結（${data.email || 'Google 帳號'}）` : '未連結'],
+              data.connected && ['最後同步', formatTime(data.lastSyncedAt)],
+              data.connected && ['保留資料', `${data.courseCount} 門課程・${data.itemCount} 筆作業／公告`],
+              data.connected && ['已加入課表', `${addedRecords.length} 筆紀錄`],
+              data.lastError && ['最近錯誤', data.lastError],
+            ]}
+          />
 
-        {!data.configured && (
-          <div className="answer" style={{ marginTop: 12 }}>
-            <strong>{'Google Cloud OAuth 重新導向 URI'}</strong>
-            <p style={{ marginBottom: 10 }}>
-              {'請在 Google Cloud Console 建立 Web OAuth 2.0 用戶端，並加入以下已授權的重新導向 URI：'}
-            </p>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-              <code style={{ fontSize: 12, wordBreak: 'break-all' }}>{data.redirectUri}</code>
-              <button type="button" className="key is-small" onClick={() => void copyRedirectUri()}>
-                {'複製 URI'}
-              </button>
+          {!data.configured && (
+            <div className="answer">
+              <strong>{'Google Cloud OAuth 重新導向 URI'}</strong>
+              <p style={{ marginBottom: 10 }}>
+                {'請在 Google Cloud Console 建立 Web OAuth 2.0 用戶端，並加入以下已授權的重新導向 URI：'}
+              </p>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <code style={{ fontSize: 12, wordBreak: 'break-all' }}>{data.redirectUri}</code>
+                <button type="button" className="key is-small" onClick={() => void copyRedirectUri()}>
+                  {'複製 URI'}
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        <div className="button-row" style={{ marginTop: 14 }}>
           {data.connected ? (
             <>
-              <button type="button" className="key is-main" disabled={syncing} onClick={() => void syncNow()}>
-                {syncing ? '同步與解析中…' : '立即同步並加入課表'}
+              <button type="button" className="key is-main is-big" disabled={syncing} onClick={() => void syncNow()}>
+                {syncing ? '同步中…' : '立即同步'}
               </button>
-              <button type="button" className="key" disabled={busy} onClick={() => void connect()}>
-                {'重新授權'}
-              </button>
-              <button type="button" className="key cat-exam" disabled={busy} onClick={() => void disconnect()}>
-                {'中斷連結'}
-              </button>
+              <div className="key-pair">
+                <button type="button" className="key" disabled={busy} onClick={() => void connect()}>
+                  {'重新授權'}
+                </button>
+                <button type="button" className="key cat-exam" disabled={busy} onClick={() => void disconnect()}>
+                  {'中斷連結'}
+                </button>
+              </div>
+              <SetRow name="自動同步">
+                <Switch on={data.autoSyncEnabled} disabled={autoSyncBusy} onChange={(on) => void toggleAutoSync(on)} />
+              </SetRow>
             </>
           ) : (
             <button
               type="button"
-              className="key is-main"
+              className="key is-main is-big"
               disabled={busy || !data.configured}
               onClick={() => void connect()}
             >
-              {busy ? '前往 Google 授權…' : '連結 Google Classroom（唯讀）'}
+              {busy ? '前往授權…' : '連結 Classroom'}
             </button>
           )}
         </div>
-
-        {data.connected && (
-          <div style={{ marginTop: 12 }}>
-            <SetRow name="上學日每小時自動同步並加入課表">
-              <Switch on={data.autoSyncEnabled} onChange={(on) => void toggleAutoSync(on)} />
-            </SetRow>
-          </div>
-        )}
       </Group>
 
       {data.connected && (
         <Group title={`已加入課表紀錄（${addedRecords.length}）`}>
           {addedRecords.length === 0 ? (
-            <p className="hint">{'目前尚無自動加入課表的紀錄，點上方「立即同步並加入課表」即可掃描最新作業與公告。'}</p>
+            <p className="hint">{'目前尚無自動加入課表的紀錄，點上方「立即同步」即可掃描最新作業與公告。'}</p>
           ) : (
             <ul className="list">
               {addedRecords.map((rec) => {
@@ -405,19 +420,20 @@ export function GoogleClassroomTab() {
           <p className="hint" style={{ marginBottom: 10 }}>
             {'僅保留今天起尚未截止的作業、近 30 天內更新的無截止日作業與近 14 天內的公告；已加入課表的紀錄不受影響。'}
           </p>
-          <div className="gc-filters" role="group" aria-label="篩選課堂內容">
+          <div className="segmented" role="tablist" aria-label="篩選課堂內容" style={{ marginBottom: 12 }}>
             {(
               [
-                ['all', `全部 (${data.recentItems.length})`],
-                ['added', `已加課表 (${data.recentItems.filter((i) => i.syncedTaskCount > 0).length})`],
-                ['announcement', `公告 (${data.recentItems.filter((i) => i.itemType === 'announcement').length})`],
-                ['coursework', `作業 (${data.recentItems.filter((i) => i.itemType === 'coursework').length})`],
+                ['all', `全部 ${data.recentItems.length}`],
+                ['added', `已加入 ${data.recentItems.filter((i) => i.syncedTaskCount > 0).length}`],
+                ['announcement', `公告 ${data.recentItems.filter((i) => i.itemType === 'announcement').length}`],
+                ['coursework', `作業 ${data.recentItems.filter((i) => i.itemType === 'coursework').length}`],
               ] as const
             ).map(([key, label]) => (
               <button
                 key={key}
                 type="button"
-                className={`key${filter === key ? ' is-main is-down' : ''}`}
+                role="tab"
+                aria-selected={filter === key}
                 onClick={() => setFilter(key)}
               >
                 {label}
@@ -471,18 +487,22 @@ export function GoogleClassroomTab() {
                 className="key is-small"
                 onClick={() => setShowAllCourses((v) => !v)}
               >
-                {showAllCourses ? '收合' : `展開全部 (${data.courses.length})`}
+                {showAllCourses ? '收合' : `全部 (${data.courses.length})`}
               </button>
             ) : null
           }
         >
-          <div className="list">
+          <div className="list gc-courses">
             {visibleCourses.map((course) => (
               <SetRow
                 key={course.courseId}
                 name={course.section ? `${course.name}（${course.section}）` : course.name}
               >
-                <Switch on={course.enabled} onChange={(on) => void toggleCourse(course, on)} />
+                <Switch
+                  on={course.enabled}
+                  disabled={busyCourseId === course.courseId}
+                  onChange={(on) => void toggleCourse(course, on)}
+                />
               </SetRow>
             ))}
           </div>

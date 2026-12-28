@@ -44,11 +44,7 @@ export function createApp(): Hono<AppEnv> {
   app.use('/api/*', generalApiLimiter);
   app.use('/api/*', async (c, next) => {
     const path = c.req.path;
-    if (
-      path === '/api/public-config' ||
-      path === '/api/webhook' ||
-      path === '/api/admin/google-classroom/callback'
-    ) {
+    if (path === '/api/public-config' || path === '/api/webhook') {
       c.set('user', null);
       c.set('sessionToken', null);
       return next();

@@ -23,8 +23,8 @@ export function SetRow({ name, children }: { name: string; children: ReactNode }
   );
 }
 
-export function Switch({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
-  return <input type="checkbox" role="switch" className="switch" checked={on} onChange={(e) => onChange(e.target.checked)} />;
+export function Switch({ on, disabled = false, onChange }: { on: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
+  return <input type="checkbox" role="switch" className="switch" checked={on} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />;
 }
 
 /** Facts in two columns: what it is, and its value. */

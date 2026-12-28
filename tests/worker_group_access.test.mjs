@@ -87,6 +87,9 @@ describe('LINE class-group access control', () => {
         method: init?.method,
         auth: init?.headers?.Authorization,
       });
+      if (href.startsWith('https://api.line.me/oauth2/v2.1/verify?')) {
+        return jsonResponse({ client_id: '2011709555', expires_in: 3600 });
+      }
       if (href === 'https://api.line.me/v2/profile') {
         if (profileStatus !== 200) {
           return jsonResponse({ message: 'profile failed' }, profileStatus);

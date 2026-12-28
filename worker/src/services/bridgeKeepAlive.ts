@@ -3,6 +3,7 @@
 // the LINE session. A dedicated */10 cron pings the public /health endpoint
 // (no bearer token, no cookies) to keep the bridge warm.
 
+import { getSetting } from '../db/repositories.ts';
 import { readEnvString, type WorkerEnv } from '../env.ts';
 import { normalizeBridgeBaseUrl } from './secondaryBotBridge.ts';
 
@@ -11,12 +12,18 @@ export const BRIDGE_KEEPALIVE_CRON = '*/10 * * * *';
 
 /**
  * Ping `${SECONDARY_BOT_URL}/health`. Returns true only on a 2xx response.
- * Never throws; unset/invalid URL, network errors and timeouts return false.
+ * Never throws; disabled secondary bot, unset/invalid URL, network errors and timeouts return false.
  *
  * Default timeout (20s) covers a Render free-tier cold start (~8-60s) so the
  * first ping after a restart actually completes instead of aborting mid-boot.
  */
 export async function pingBridgeHealth(env: WorkerEnv, timeoutMs = 20_000): Promise<boolean> {
+  if (readEnvString(env, 'SECONDARY_BOT_ENABLED') === '0') return false;
+  if (env.DB) {
+    const enabled = await getSetting(env, 'secondary_bot_enabled').catch(() => null);
+    if (enabled === '0') return false;
+  }
+
   const base = normalizeBridgeBaseUrl(readEnvString(env, 'SECONDARY_BOT_URL'));
   if (!base) return false;
 

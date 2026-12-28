@@ -126,7 +126,9 @@ export default function MusicPage() {
   const [searchResults, setSearchResults] = useState<MusicSearchResult[] | null>(null);
 
   const [history, setHistory] = useState<MusicHistoryItem[] | null>(null);
+  const [historyError, setHistoryError] = useState('');
   const [leaders, setLeaders] = useState<{ users: MusicUserLeader[]; songs: MusicSongLeader[] } | null>(null);
+  const [leadersError, setLeadersError] = useState('');
   const [busyId, setBusyId] = useState<number | string | null>(null);
   const [qrToken, setQrToken] = useState('');
   const [guestId, setGuestId] = useState('');
@@ -297,27 +299,29 @@ export default function MusicPage() {
   }, [viewerKey, fetchState]);
 
   const loadHistory = useCallback(async () => {
+    setHistoryError('');
     try {
       const res = await api<{ success: true; data: MusicHistoryItem[] }>('/api/music/history', {
         auth: false,
       });
       setHistory(res.data);
-    } catch {
-      showNote('無法載入播放紀錄', false);
+    } catch (err) {
+      setHistoryError(err instanceof ApiError ? err.message : '讀不到播放紀錄，請再試一次。');
     }
-  }, [showNote]);
+  }, []);
 
   const loadLeaders = useCallback(async () => {
+    setLeadersError('');
     try {
       const res = await api<{
         success: true;
         data: { users: MusicUserLeader[]; songs: MusicSongLeader[] };
       }>('/api/music/leaderboards', { auth: false });
       setLeaders(res.data);
-    } catch {
-      showNote('無法載入排行榜', false);
+    } catch (err) {
+      setLeadersError(err instanceof ApiError ? err.message : '讀不到排行榜，請再試一次。');
     }
-  }, [showNote]);
+  }, []);
 
   // When the server rejects a stale/unknown guest badge, drop it and try once more with
   // the QR token still in hand (a fresh badge is minted only if that QR is still valid).
@@ -712,11 +716,7 @@ export default function MusicPage() {
             {tab === 'queue' &&
               (loading ? (
                 <ListSkeleton name="queue" />
-              ) : loadError ? (
-                <button type="button" className="key is-big" onClick={retryLoad}>
-                  {'再試一次'}
-                </button>
-              ) : (
+              ) : loadError ? null : (
                 <ol className="list">
                   {waiting.length === 0 && <li className="board-empty">{'沒有人在排隊'}</li>}
                   {waiting.map((item, i) => {
@@ -744,7 +744,9 @@ export default function MusicPage() {
               ))}
 
             {tab === 'history' &&
-              (history === null ? (
+              (historyError ? (
+                <InlineError message={historyError} onRetry={() => void loadHistory()} />
+              ) : history === null ? (
                 <ListSkeleton rows={3} />
               ) : (
                 <ul className="list">
@@ -767,7 +769,9 @@ export default function MusicPage() {
               ))}
 
             {tab === 'leaderboard' &&
-              (leaders === null ? (
+              (leadersError ? (
+                <InlineError message={leadersError} onRetry={() => void loadLeaders()} />
+              ) : leaders === null ? (
                 <ListSkeleton rows={3} />
               ) : (
                 <>

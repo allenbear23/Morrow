@@ -344,7 +344,7 @@ function Handed({ item, preview, download, remove, onRemoved }: {
   const { confirm, sheet } = useConfirm();
 
   const takeBack = async () => {
-    if (!remove || !(await confirm('收回這一份？', '收回後就看不到了，要再交一次。', '收回', true))) return;
+    if (!remove || busy || !(await confirm('收回這一份？', '收回後就看不到了，要再交一次。', '收回', true))) return;
     setBusy(true);
     setError('');
     try {
@@ -352,6 +352,7 @@ function Handed({ item, preview, download, remove, onRemoved }: {
       onRemoved();
     } catch (e) {
       setError((e as Error).message);
+    } finally {
       setBusy(false);
     }
   };
@@ -391,10 +392,13 @@ function SendSheet({ kind, file: firstFile, report, onClose, onSent }: {
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState('');
   const shown = useRef(true);
+  const uploadAbort = useRef<AbortController | null>(null);
   useEffect(() => {
     shown.current = true;
     return () => {
       shown.current = false;
+      uploadAbort.current?.abort();
+      uploadAbort.current = null;
     };
   }, []);
 
@@ -407,6 +411,8 @@ function SendSheet({ kind, file: firstFile, report, onClose, onSent }: {
     if (!ready || busy) return;
     setError('');
     setProgress(0);
+    const controller = new AbortController();
+    uploadAbort.current = controller;
     const path = report ? `/api/presentations/${report.id}/submissions` : '/api/quick-slides';
     const words = {
       title: title.trim(),
@@ -417,6 +423,7 @@ function SendSheet({ kind, file: firstFile, report, onClose, onSent }: {
       if (kind === 'link') {
         await api<PresentationSubmissionSingleResponse | QuickSlideSingleResponse>(path, {
           method: 'POST',
+          signal: controller.signal,
           body: { ...words, linkUrl: linkUrl.trim() },
         });
       } else if (file) {
@@ -424,16 +431,19 @@ function SendSheet({ kind, file: firstFile, report, onClose, onSent }: {
         form.append('file', file);
         for (const [name, value] of Object.entries(words)) if (value || report) form.append(name, value);
         await apiUpload<PresentationSubmissionSingleResponse | QuickSlideSingleResponse>(path, form, {
+          signal: controller.signal,
           onProgress: (done) => {
             if (shown.current) setProgress(done);
           },
         });
       }
-      onSent();
+      if (shown.current) onSent();
     } catch (e) {
       if (!shown.current) return;
       setError((e as Error).message || '沒有交出去，請再試一次。');
       setProgress(null);
+    } finally {
+      if (uploadAbort.current === controller) uploadAbort.current = null;
     }
   };
 

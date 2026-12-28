@@ -6,6 +6,8 @@ import { api, preload } from './api';
 
 export type Duty = DutyEntry;
 
+const EMPTY_DUTIES: Duty[] = [];
+
 /** Who is on duty on one school day. Empty until it is known, and when it cannot be read. */
 export function useDuties(userId: string | null, dateKey: string | null): Duty[] {
   const [loaded, setLoaded] = useState<{ for: string; duties: Duty[] } | null>(null);
@@ -17,18 +19,18 @@ export function useDuties(userId: string | null, dateKey: string | null): Duty[]
       if (dateKey) preload(path);
       return;
     }
-    let cancelled = false;
-    api<TodayDutiesResponse>(path)
+    const controller = new AbortController();
+    api<TodayDutiesResponse>(path, { signal: controller.signal })
       .then((response) => {
-        if (!cancelled) setLoaded({ for: wanted, duties: response.data });
+        if (!controller.signal.aborted) setLoaded({ for: wanted, duties: response.data });
       })
       .catch(() => null);
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [wanted, dateKey]);
 
-  return loaded && loaded.for === wanted ? loaded.duties : [];
+  return loaded && loaded.for === wanted ? loaded.duties : EMPTY_DUTIES;
 }
 
 /** The day this member is on duty next. Undefined until it is known, and null when there is none to tell. */
@@ -38,16 +40,16 @@ export function useNextDuty(userId: string | null, seat: number | null): string 
 
   useEffect(() => {
     if (!wanted) return;
-    let cancelled = false;
-    api<NextDutyResponse>('/api/duties/next')
+    const controller = new AbortController();
+    api<NextDutyResponse>('/api/duties/next', { signal: controller.signal })
       .then((response) => {
-        if (!cancelled) setLoaded({ for: wanted, dateKey: response.dateKey });
+        if (!controller.signal.aborted) setLoaded({ for: wanted, dateKey: response.dateKey });
       })
       .catch(() => {
-        if (!cancelled) setLoaded({ for: wanted, dateKey: null });
+        if (!controller.signal.aborted) setLoaded({ for: wanted, dateKey: null });
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [wanted]);
 

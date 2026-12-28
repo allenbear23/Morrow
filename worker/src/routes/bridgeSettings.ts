@@ -11,7 +11,7 @@
 
 import { Hono, type Context } from 'hono';
 import { getSettings } from '../db/repositories.ts';
-import { readEnvString } from '../env.ts';
+import { readEnvString, type WorkerEnv } from '../env.ts';
 import { createRateLimiter, timingSafeEqualStrings, type AppEnv } from '../security.ts';
 
 /** Keys persisted in the dedicated bridge_settings table (read/write). */
@@ -29,8 +29,88 @@ export const BRIDGE_MIRROR_SETTINGS_KEYS: ReadonlySet<string> = new Set([
   'line_group_id',
 ]);
 
+/** Bridge keys containing LINE credentials/session state encrypted at rest in D1. */
+const ENCRYPTED_BRIDGE_SETTINGS_KEYS: ReadonlySet<string> = new Set([
+  'secondary_bot_token',
+  'secondary_bot_storage',
+]);
+
+const ENC_PREFIX = 'enc:v1:';
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
 /** Maximum stored value length (characters) accepted from the bridge. */
 export const BRIDGE_SETTING_VALUE_MAX_LENGTH = 65536;
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  const SLICE = 0x4000;
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += SLICE) {
+    const sub = bytes.subarray(i, Math.min(i + SLICE, bytes.length));
+    parts.push(String.fromCharCode.apply(null, sub as unknown as number[]));
+  }
+  return btoa(parts.join('')).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function base64UrlToBytes(input: string): Uint8Array {
+  const padded = input.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((input.length + 3) % 4);
+  const bin = atob(padded);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+async function deriveBridgeAesKey(env: WorkerEnv): Promise<CryptoKey | null> {
+  const secret = readEnvString(env, 'SESSION_SECRET');
+  if (!secret) return null;
+  const material = await crypto.subtle.digest(
+    'SHA-256',
+    textEncoder.encode(`bridge-settings-aes:v1:${secret}`)
+  );
+  return crypto.subtle.importKey('raw', material, { name: 'AES-GCM' }, false, [
+    'encrypt',
+    'decrypt',
+  ]);
+}
+
+async function encryptBridgeSettingValue(env: WorkerEnv, plaintext: string): Promise<string> {
+  if (!plaintext) return '';
+  const key = await deriveBridgeAesKey(env);
+  if (!key) return plaintext;
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(iv);
+  const cipher = new Uint8Array(
+    await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, textEncoder.encode(plaintext))
+  );
+  return `${ENC_PREFIX}${bytesToBase64Url(iv)}.${bytesToBase64Url(cipher)}`;
+}
+
+async function decryptBridgeSettingValue(env: WorkerEnv, stored: string): Promise<string | null> {
+  if (!stored || !stored.startsWith(ENC_PREFIX)) {
+    // Legacy plaintext value or empty string: return as-is for backwards compatibility.
+    return stored;
+  }
+  const key = await deriveBridgeAesKey(env);
+  if (!key) return null;
+  const body = stored.slice(ENC_PREFIX.length);
+  const dot = body.indexOf('.');
+  if (dot <= 0 || dot >= body.length - 1) return null;
+  try {
+    const iv = base64UrlToBytes(body.slice(0, dot));
+    const cipher = base64UrlToBytes(body.slice(dot + 1));
+    const plain = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: iv as BufferSource },
+      key,
+      cipher as BufferSource
+    );
+    return textDecoder.decode(plain);
+  } catch (err) {
+    console.error('[bridge-settings] decrypt failed:', err instanceof Error ? err.message : String(err));
+    return null;
+  }
+}
 
 function extractBearerToken(c: Context<AppEnv>): string | null {
   const authHeader = c.req.header('authorization') ?? '';
@@ -123,7 +203,12 @@ export function createBridgeSettingsRoutes(): Hono<AppEnv> {
       const row = await c.env.DB.prepare('SELECT value FROM bridge_settings WHERE key = ?')
         .bind(key)
         .first<{ value: string }>();
-      value = typeof row?.value === 'string' ? row.value : null;
+      const rawValue = typeof row?.value === 'string' ? row.value : null;
+      if (rawValue !== null && ENCRYPTED_BRIDGE_SETTINGS_KEYS.has(key)) {
+        value = await decryptBridgeSettingValue(c.env, rawValue);
+      } else {
+        value = rawValue;
+      }
     } else {
       // Respect ENV_SETTING_MAP overrides (e.g. LINE_GROUP_ID) consistently with the rest of the Worker.
       const settings = await getSettings(c.env);
@@ -166,10 +251,14 @@ export function createBridgeSettingsRoutes(): Hono<AppEnv> {
       return validationError(c, 'value 超過長度上限');
     }
 
+    const storedValue = ENCRYPTED_BRIDGE_SETTINGS_KEYS.has(key)
+      ? await encryptBridgeSettingValue(c.env, value)
+      : value;
+
     await c.env.DB.prepare(
       'INSERT INTO bridge_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP'
     )
-      .bind(key, value)
+      .bind(key, storedValue)
       .run();
 
     noStore(c);

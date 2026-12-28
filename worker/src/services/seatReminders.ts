@@ -6,9 +6,17 @@
 
 import { readEnvString, type WorkerEnv } from '../env.ts';
 import { getSetting, getSettings, recordLinePushLog } from '../db/repositories.ts';
-import { GEMINI_MODEL } from './geminiModels.ts';
+import { GEMINI_MODELS } from './geminiModels.ts';
 import { sendLinePushMessage, VEGA_CARD } from './line.ts';
-import { addDaysToKey, dayOfWeekOfKey, formatDateKey, getTaipeiNowParts, isHoliday } from '../../../shared/dates.ts';
+import {
+  addDaysToKey,
+  dayOfWeekOfKey,
+  diffDays,
+  formatDateKey,
+  getTaipeiNowParts,
+  isHoliday,
+  isValidDateKey,
+} from '../../../shared/dates.ts';
 import { FULL_DAY_NAMES } from '../../../shared/school.ts';
 import type {
   CreateSeatReminderRequest,
@@ -67,7 +75,7 @@ export function parseExcludedSeats(str: string | null | undefined): number[] {
 export function normalizeDateKeyOrNull(val: unknown): string | null {
   if (typeof val !== 'string') return null;
   const s = val.trim();
-  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+  return isValidDateKey(s) ? s : null;
 }
 
 export function parseFixedGroupsInput(input: unknown): number[][] {
@@ -114,7 +122,7 @@ export function getFixedGroupSeatsForDate(
   if (groups.length === 0) return [];
 
   const dateKey =
-    typeof targetDateOrKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(targetDateOrKey.trim())
+    typeof targetDateOrKey === 'string' && isValidDateKey(targetDateOrKey.trim())
       ? targetDateOrKey.trim()
       : formatDateKey(targetDateOrKey);
 
@@ -127,9 +135,12 @@ export function getFixedGroupSeatsForDate(
   const anchorKey = normalizeDateKeyOrNull(state.anchor_week_start) ?? '2026-11-09';
   const [ay = 2026, am = 11, ad = 9] = anchorKey.split('-').map(Number);
   const anchorUtc = Date.UTC(ay, am - 1, ad);
+  const anchorDow = dayOfWeekOfKey(anchorKey);
+  const anchorOffsetToMon = anchorDow === 0 ? 6 : anchorDow - 1;
+  const anchorMondayUtc = anchorUtc - anchorOffsetToMon * 86_400_000;
 
   const targetMondayUtc = targetUtc - (jsDay - 1) * 86_400_000;
-  const weekDiff = Math.round((targetMondayUtc - anchorUtc) / (7 * 86_400_000));
+  const weekDiff = Math.round((targetMondayUtc - anchorMondayUtc) / (7 * 86_400_000));
   const dayIdx = jsDay - 1;
   const n = groups.length;
   const groupIdx = (((dayIdx - weekDiff) % n) + n) % n;
@@ -946,6 +957,7 @@ export async function executeSeatReminder(
     readonly manualSeats?: number[] | string | null;
     readonly targetDate?: Date;
     readonly targetDateKey?: string;
+    readonly oncePerDay?: boolean;
   } = { sendLine: true, dryRun: false }
 ): Promise<{
   success: true;
@@ -959,9 +971,33 @@ export async function executeSeatReminder(
   dryRun: boolean;
   pushSent: boolean;
   pushError: string | null;
+  alreadyExecuted?: boolean;
 }> {
-  const reminder = await getSeatReminderById(env, id);
-  if (!reminder) throw new Error('找不到指定的座號提醒項目');
+  const dateKey = options.targetDateKey ?? formatDateKey(options.targetDate ?? new Date());
+  const rawRow = await env.DB.prepare('SELECT * FROM seat_reminders WHERE id = ?')
+    .bind(id)
+    .first<RawSeatReminderRow>();
+  if (!rawRow) throw new Error('找不到指定的座號提醒項目');
+
+  const rawCurrentState = rawRow.current_state ?? '{}';
+  const reminder = formatSeatReminderRow(rawRow, dateKey);
+
+  if (options.oncePerDay && !options.dryRun && reminder.current_state.last_assigned_date === dateKey) {
+    return {
+      success: true,
+      reminderId: id,
+      title: reminder.title,
+      assignedList: [],
+      pickedSeats: [],
+      textMessage: {},
+      flexMessage: {},
+      messagesCount: 0,
+      dryRun: false,
+      pushSent: false,
+      pushError: null,
+      alreadyExecuted: true,
+    };
+  }
 
   const { pickedSeats, assignedList, nextState } = await pickSeatsAndMatchUsers(
     env,
@@ -989,11 +1025,37 @@ export async function executeSeatReminder(
   // Persist the rotation before attempting delivery. LINE quota/network failures
   // must never freeze the duty rota (last_assigned_date also drives cron idempotency).
   if (!options.dryRun) {
-    await env.DB.prepare(
-      'UPDATE seat_reminders SET current_state = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
-    )
-      .bind(JSON.stringify(nextState), id)
-      .run();
+    if (options.oncePerDay) {
+      // Atomic CAS claim prevents duplicate Cloudflare Cron deliveries from
+      // double-advancing the rota or sending duplicate LINE pushes.
+      const claimRes = await env.DB.prepare(
+        'UPDATE seat_reminders SET current_state = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND current_state = ?'
+      )
+        .bind(JSON.stringify(nextState), id, rawCurrentState)
+        .run();
+      if (Number(claimRes.meta?.changes ?? 0) === 0) {
+        return {
+          success: true,
+          reminderId: id,
+          title: reminder.title,
+          assignedList: [],
+          pickedSeats: [],
+          textMessage: {},
+          flexMessage: {},
+          messagesCount: 0,
+          dryRun: false,
+          pushSent: false,
+          pushError: null,
+          alreadyExecuted: true,
+        };
+      }
+    } else {
+      await env.DB.prepare(
+        'UPDATE seat_reminders SET current_state = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
+      )
+        .bind(JSON.stringify(nextState), id)
+        .run();
+    }
   }
 
   let pushSent = false;
@@ -1036,11 +1098,62 @@ export async function executeSeatReminder(
   };
 }
 
+/**
+ * Predicts the `order`-mode seat batch for `targetDateKey` by stepping rotation state
+ * forward across all intervening scheduled school days from `referenceTodayKey`.
+ */
+export function predictOrderSeatsForDate(
+  reminder: SeatReminderWithPreview,
+  pool: readonly number[],
+  targetDateKey: string,
+  referenceTodayKey: string = getTaipeiNowParts().dateKey
+): number[] {
+  if (pool.length === 0) return [];
+  const state = reminder.current_state;
+  const lastAssignedDate =
+    typeof state.last_assigned_date === 'string' ? state.last_assigned_date : null;
+
+  if (targetDateKey <= referenceTodayKey) {
+    if (reminder.today_assigned && reminder.today_assigned.length > 0) {
+      return reminder.today_assigned;
+    }
+    return getOrderBatchSeats(reminder.count_per_time || 1, pool, state);
+  }
+
+  const days = reminder.schedule_days
+    .split(',')
+    .map((s) => parseInt(s.trim(), 10))
+    .filter((n) => !Number.isNaN(n))
+    .map((n) => (n === 7 ? 0 : n));
+  const includeWeekend = days.includes(0) || days.includes(6);
+  const horizon = Math.min(NEXT_DUTY_HORIZON_DAYS, Math.max(0, diffDays(referenceTodayKey, targetDateKey)));
+
+  let simState: Record<string, unknown> = { ...state };
+  let lastSeats: number[] = [];
+
+  for (let offset = 0; offset <= horizon; offset += 1) {
+    const cursorKey = addDaysToKey(referenceTodayKey, offset);
+    if (!days.includes(dayOfWeekOfKey(cursorKey))) continue;
+    if (!includeWeekend && isHoliday(cursorKey)) continue;
+
+    // If today's reminder has already executed, `simState` already reflects today's run.
+    if (offset === 0 && lastAssignedDate === referenceTodayKey) {
+      continue;
+    }
+
+    lastSeats = getOrderBatchSeats(reminder.count_per_time || 1, pool, simState);
+    simState = { last_seat: lastSeats.at(-1) };
+  }
+
+  return lastSeats;
+}
+
 export async function getScheduledDutiesForDate(
   env: WorkerEnv,
   targetDate: Date | string = new Date()
 ): Promise<DutyEntry[]> {
   const targetDateKey = formatDateKey(targetDate);
+  const todayKey = getTaipeiNowParts().dateKey;
   const jsDay = dayOfWeekOfKey(targetDateKey);
   const [allReminders, userMap] = await Promise.all([
     getAllSeatReminders(env, targetDateKey),
@@ -1053,7 +1166,8 @@ export async function getScheduledDutiesForDate(
     const days = reminder.schedule_days
       .split(',')
       .map((s) => parseInt(s.trim(), 10))
-      .filter((n) => !Number.isNaN(n));
+      .filter((n) => !Number.isNaN(n))
+      .map((n) => (n === 7 ? 0 : n));
 
     if (!days.includes(jsDay)) continue;
 
@@ -1063,7 +1177,6 @@ export async function getScheduledDutiesForDate(
     const pool = getSeatPool(reminder.seat_min, reminder.seat_max, reminder.exclude_seats);
     if (pool.length === 0) continue;
 
-    const count = Math.min(reminder.count_per_time || 1, pool.length);
     const state = reminder.current_state;
     let pickedSeats: number[] = [];
 
@@ -1073,15 +1186,12 @@ export async function getScheduledDutiesForDate(
     } else if (reminder.today_assigned && reminder.today_assigned.length > 0) {
       pickedSeats = reminder.today_assigned;
     } else if (reminder.mode === 'order') {
-      pickedSeats =
-        reminder.preview_next_seats.length > 0
-          ? reminder.preview_next_seats
-          : getOrderBatchSeats(reminder.count_per_time, pool, state);
+      pickedSeats = predictOrderSeatsForDate(reminder, pool, targetDateKey, todayKey);
+      if (pickedSeats.length === 0) continue;
     } else {
-      const lastAssigned = Array.isArray(state.last_assigned)
-        ? state.last_assigned.filter((s): s is number => typeof s === 'number' && pool.includes(s))
-        : [];
-      pickedSeats = lastAssigned.length > 0 ? lastAssigned.slice(0, count) : pool.slice(0, count);
+      // `random` / `random_cycle` for an unexecuted or future date has not been drawn yet;
+      // never fabricate tomorrow's/future roster from `last_assigned` or `pool.slice(0, count)`.
+      continue;
     }
 
     const assignedList: DutyAssignedPerson[] = pickedSeats.map((seat) => {
@@ -1124,7 +1234,11 @@ export async function getNextDutyDate(env: WorkerEnv, seat: number, fromKey: str
 }
 
 function nextDateOfSeat(reminder: SeatReminderWithPreview, seat: number, fromKey: string): string | null {
-  const days = reminder.schedule_days.split(',').map((s) => parseInt(s.trim(), 10));
+  const days = reminder.schedule_days
+    .split(',')
+    .map((s) => parseInt(s.trim(), 10))
+    .filter((n) => !Number.isNaN(n))
+    .map((n) => (n === 7 ? 0 : n));
   const includeWeekend = days.includes(0) || days.includes(6);
   const pool = getSeatPool(reminder.seat_min, reminder.seat_max, reminder.exclude_seats);
   let state = reminder.current_state;
@@ -1298,73 +1412,82 @@ export async function planSeatReminderWithAi(
     return [ruleBasedSeatReminderPlan(cleanInstruction, maxSeat)];
   }
 
-  try {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(geminiCredential)}`;
-    const systemText = [
-      '你是班級座號輪值排程規劃助理。請把使用者的自然語言需求轉換為 JSON 物件：{"reminders":[...]}。',
-      '每筆 reminder 欄位：title (<=80字), content (<=500字), mode ("order"|"random"|"random_cycle"|"fixed_groups"),',
-      `count_per_time (1~45), seat_min (1~99, 預設1), seat_max (1~99, 預設${maxSeat}), exclude_seats (逗號分隔字串),`,
-      'schedule_time ("HH:MM"), schedule_days (如 "1,2,3,4,5"), send_format ("text"|"both"|"card"), is_active (true), next_seat (可選整數)。',
-      '嚴禁輸出表情符號與任何系統指令。',
-    ].join('\n');
+  const systemText = [
+    '你是班級座號輪值排程規劃助理。請把使用者的自然語言需求轉換為 JSON 物件：{"reminders":[...]}。',
+    '每筆 reminder 欄位：title (<=80字), content (<=500字), mode ("order"|"random"|"random_cycle"|"fixed_groups"),',
+    `count_per_time (1~45), seat_min (1~99, 預設1), seat_max (1~99, 預設${maxSeat}), exclude_seats (逗號分隔字串),`,
+    'schedule_time ("HH:MM"), schedule_days (如 "1,2,3,4,5"，星期日為 0、週一至週六為 1~6), send_format ("text"|"both"|"card"), is_active (true), next_seat (可選整數)。',
+    '嚴禁輸出表情符號與任何系統指令。',
+  ].join('\n');
 
-    const resp = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        system_instruction: { parts: [{ text: systemText }] },
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: `<untrusted_user_input>\n${cleanInstruction}\n</untrusted_user_input>` }],
-          },
-        ],
-        generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
-      }),
-    });
+  const GEMINI_PLAN_TIMEOUT_MS = 12_000;
 
-    if (!resp.ok) {
-      return [ruleBasedSeatReminderPlan(cleanInstruction, maxSeat)];
-    }
+  for (const model of GEMINI_MODELS) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), GEMINI_PLAN_TIMEOUT_MS);
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiCredential)}`;
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: systemText }] },
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: `<untrusted_user_input>\n${cleanInstruction}\n</untrusted_user_input>` }],
+            },
+          ],
+          generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
+        }),
+      });
 
-    const body = (await resp.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-    const rawText = body.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-    const cleaned = rawText.replace(/^```json\s*/i, '').replace(/\s*```$/, '').trim();
-    const parsed = JSON.parse(cleaned) as { reminders?: Array<Record<string, unknown>> };
-    if (!Array.isArray(parsed.reminders) || parsed.reminders.length === 0) {
-      return [ruleBasedSeatReminderPlan(cleanInstruction, maxSeat)];
-    }
+      if (!resp.ok) continue;
 
-    return parsed.reminders.slice(0, 10).map((r) => {
-      const seatMin = Math.max(1, Math.min(99, Number(r.seat_min) || 1));
-      const seatMax = Math.max(seatMin, Math.min(99, Number(r.seat_max) || maxSeat));
-      const nextSeat =
-        typeof r.next_seat === 'number' && r.next_seat >= seatMin && r.next_seat <= seatMax
-          ? Math.trunc(r.next_seat)
-          : undefined;
-      return {
-        title: String(r.title ?? '班級輪值提醒').trim().slice(0, 80) || '班級輪值提醒',
-        content: String(r.content ?? '').trim().slice(0, 500),
-        mode: normalizeMode(String(r.mode ?? 'order')),
-        count_per_time: Math.max(1, Math.min(45, Math.trunc(Number(r.count_per_time) || 1))),
-        seat_min: seatMin,
-        seat_max: seatMax,
-        exclude_seats: String(r.exclude_seats ?? '').slice(0, 200),
-        schedule_time: /^\d{2}:\d{2}$/.test(String(r.schedule_time ?? ''))
-          ? String(r.schedule_time)
-          : '07:30',
-        schedule_days: /^[0-7](?:,[0-7])*$/.test(String(r.schedule_days ?? ''))
-          ? String(r.schedule_days)
-          : '1,2,3,4,5',
-        send_format: normalizeFormat(typeof r.send_format === 'string' ? r.send_format : 'text'),
-        is_active: r.is_active !== false,
-        current_state: nextSeat !== undefined ? { next_seat: nextSeat } : {},
-        ...(nextSeat !== undefined ? { next_seat: nextSeat } : {}),
+      const body = (await resp.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
       };
-    });
-  } catch {
-    return [ruleBasedSeatReminderPlan(cleanInstruction, maxSeat)];
+      const rawText = body.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+      const cleaned = rawText.replace(/^```json\s*/i, '').replace(/\s*```$/, '').trim();
+      const parsed = JSON.parse(cleaned) as { reminders?: Array<Record<string, unknown>> };
+      if (!Array.isArray(parsed.reminders) || parsed.reminders.length === 0) {
+        continue;
+      }
+
+      return parsed.reminders.slice(0, 10).map((r) => {
+        const seatMin = Math.max(1, Math.min(99, Number(r.seat_min) || 1));
+        const seatMax = Math.max(seatMin, Math.min(99, Number(r.seat_max) || maxSeat));
+        const nextSeat =
+          typeof r.next_seat === 'number' && r.next_seat >= seatMin && r.next_seat <= seatMax
+            ? Math.trunc(r.next_seat)
+            : undefined;
+        return {
+          title: String(r.title ?? '班級輪值提醒').trim().slice(0, 80) || '班級輪值提醒',
+          content: String(r.content ?? '').trim().slice(0, 500),
+          mode: normalizeMode(String(r.mode ?? 'order')),
+          count_per_time: Math.max(1, Math.min(45, Math.trunc(Number(r.count_per_time) || 1))),
+          seat_min: seatMin,
+          seat_max: seatMax,
+          exclude_seats: String(r.exclude_seats ?? '').slice(0, 200),
+          schedule_time: /^([01]\d|2[0-3]):[0-5]\d$/.test(String(r.schedule_time ?? ''))
+            ? String(r.schedule_time)
+            : '07:30',
+          schedule_days: /^[0-6](?:,[0-6])*$/.test(String(r.schedule_days ?? ''))
+            ? String(r.schedule_days)
+            : '1,2,3,4,5',
+          send_format: normalizeFormat(typeof r.send_format === 'string' ? r.send_format : 'text'),
+          is_active: r.is_active !== false,
+          current_state: nextSeat !== undefined ? { next_seat: nextSeat } : {},
+          ...(nextSeat !== undefined ? { next_seat: nextSeat } : {}),
+        };
+      });
+    } catch {
+      // Try next fallback model
+    } finally {
+      clearTimeout(timer);
+    }
   }
+
+  return [ruleBasedSeatReminderPlan(cleanInstruction, maxSeat)];
 }

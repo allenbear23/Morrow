@@ -76,19 +76,25 @@ function getCurrentDeviceProfile() {
 }
 
 function selectNextDeviceProfile(reason = 'rotation') {
-  // 根據權重、banScore、上次使用時間選擇最佳裝置
+  // 根據權重、banScore、上次使用時間選擇最佳裝置（越久沒用分數越高，最高加成 168 小時）
   const now = Date.now();
-  const scored = DEVICE_POOL.map((d, i) => ({
-    ...d,
-    index: i,
-    score: d.weight * 1000 - d.banScore * 100 - d.consecutiveFails * 50 - (now - d.lastUsed) / 3600000, // 越久沒用分數越高
-  }));
+  const MAX_RECENCY_HOURS = 168;
+  const scored = DEVICE_POOL.map((d, i) => {
+    const unusedHours = d.lastUsed > 0
+      ? Math.min(Math.max(0, (now - d.lastUsed) / 3600000), MAX_RECENCY_HOURS)
+      : MAX_RECENCY_HOURS;
+    return {
+      profile: d,
+      index: i,
+      score: d.weight * 1000 - d.banScore * 100 - d.consecutiveFails * 50 + unusedHours,
+    };
+  });
   scored.sort((a, b) => b.score - a.score);
   const next = scored[0];
   if (next.index !== currentDeviceIndex) {
-    console.log(`[SecondaryBot] 裝置輪換: ${currentDeviceProfile.id} -> ${next.id} (原因: ${reason}, 分數: ${next.score.toFixed(1)})`);
+    console.log(`[SecondaryBot] 裝置輪換: ${currentDeviceProfile.id} -> ${next.profile.id} (原因: ${reason}, 分數: ${next.score.toFixed(1)})`);
     currentDeviceIndex = next.index;
-    currentDeviceProfile = next;
+    currentDeviceProfile = DEVICE_POOL[next.index];
   }
   currentDeviceProfile.lastUsed = now;
   return currentDeviceProfile;
@@ -130,6 +136,8 @@ class AdaptiveRateLimiter {
     this.successStreak = 0;
     this.failureStreak = 0;
     this.lastRequestTime = 0;
+    // 單調遞增的槽位預約時間：併發呼叫在 await 前就同步預約下一個槽位，避免同時衝出突發請求。
+    this.nextSlotAt = 0;
   }
 
   onSuccess() {
@@ -164,16 +172,24 @@ class AdaptiveRateLimiter {
   async waitForSlot(maxWaitMs = 5000) {
     // 單次等待上限為 maxWaitMs：interval 再大也不得超過，避免 bridge 請求逾時。
     const cap = Number.isFinite(maxWaitMs) && maxWaitMs > 0 ? maxWaitMs : 0;
-    const elapsed = Date.now() - this.lastRequestTime;
-    const needed = this.currentIntervalMs - elapsed;
+    const now = Date.now();
+    // 同步預約本次槽位（兼顧直接設定 lastRequestTime 的舊呼叫端/測試）：
+    const baseNext = Math.max(
+      this.nextSlotAt,
+      this.lastRequestTime > 0 ? this.lastRequestTime + this.currentIntervalMs : 0
+    );
+    const needed = baseNext - now;
+    let waitMs = 0;
     if (cap > 0 && needed > 0) {
       const baseWait = Math.min(needed, cap);
       // 加入抖動 ±15%，但總等待（含 jitter）不超過 maxWaitMs 與 needed。
       const jitter = baseWait * 0.15 * (Math.random() * 2 - 1);
-      const waitMs = Math.max(0, Math.min(cap, needed, baseWait + jitter));
-      if (waitMs > 0) {
-        await new Promise((resolve) => setTimeout(resolve, waitMs));
-      }
+      waitMs = Math.max(0, Math.min(cap, needed, baseWait + jitter));
+    }
+    const scheduledAt = now + waitMs;
+    this.nextSlotAt = Math.max(this.nextSlotAt, scheduledAt) + this.currentIntervalMs;
+    if (waitMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
     }
     this.lastRequestTime = Date.now();
   }
@@ -194,10 +210,22 @@ const rateLimiter = new AdaptiveRateLimiter();
 // ============================================
 // 風控錯誤碼學習機制
 // ============================================
+const MAX_RISK_PATTERNS = 100;
+const RISK_SAVE_DEBOUNCE_MS = 2000;
+
 class RiskControlLearner {
   constructor() {
     this.patterns = new Map(); // errorPattern -> { count, lastSeen, mitigation }
+    this.saveTimer = null;
     this.loadPatterns();
+  }
+
+  _trimPatterns() {
+    while (this.patterns.size > MAX_RISK_PATTERNS) {
+      const oldestKey = this.patterns.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.patterns.delete(oldestKey);
+    }
   }
 
   async loadPatterns() {
@@ -205,16 +233,35 @@ class RiskControlLearner {
       const saved = await getSetting('secondary_bot_risk_patterns');
       if (saved) {
         const parsed = JSON.parse(saved);
-        this.patterns = new Map(Object.entries(parsed));
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          this.patterns = new Map(Object.entries(parsed));
+          this._trimPatterns();
+        }
       }
     } catch {}
   }
 
   async savePatterns() {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
     try {
+      this._trimPatterns();
       const obj = Object.fromEntries(this.patterns);
       await setSetting('secondary_bot_risk_patterns', JSON.stringify(obj));
     } catch {}
+  }
+
+  scheduleSavePatterns() {
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      void this.savePatterns();
+    }, RISK_SAVE_DEBOUNCE_MS);
+    if (typeof this.saveTimer.unref === 'function') {
+      this.saveTimer.unref();
+    }
   }
 
   analyzeError(error, context = {}) {
@@ -245,8 +292,11 @@ class RiskControlLearner {
       entry.mitigations.push(mitigation);
     }
 
+    // Refresh insertion order for LRU eviction.
+    this.patterns.delete(key);
     this.patterns.set(key, entry);
-    this.savePatterns();
+    this._trimPatterns();
+    this.scheduleSavePatterns();
 
     return { key, count: entry.count, mitigation, mitigations: entry.mitigations };
   }
@@ -286,21 +336,6 @@ const riskLearner = new RiskControlLearner();
 // 真實 HTTP 客戶端行為模擬
 // ============================================
 function createRealisticFetch(deviceProfile) {
-  // 模擬真實瀏覽器的 Header 順序與值
-  const headerOrder = [
-    'user-agent',
-    'accept',
-    'accept-language',
-    'accept-encoding',
-    'x-line-application',
-    'x-line-carrier',
-    'x-line-device-id',
-    'authorization',
-    'content-type',
-    'content-length',
-    'connection',
-  ];
-
   const baseHeaders = {
     'user-agent': deviceProfile.userAgent,
     'accept': '*/*',
@@ -311,23 +346,12 @@ function createRealisticFetch(deviceProfile) {
     'connection': 'keep-alive',
   };
 
-  // 連線池模擬：保持連線、啟用壓縮
-  let keepAliveAgent = null;
-  try {
-    const http = require('http');
-    const https = require('https');
-    keepAliveAgent = {
-      http: new http.Agent({ keepAlive: true, maxSockets: 6, maxFreeSockets: 3, timeout: 60000 }),
-      https: new https.Agent({ keepAlive: true, maxSockets: 6, maxFreeSockets: 3, timeout: 60000 }),
-    };
-  } catch {}
-
+  // Node.js built-in fetch (undici) manages its own HTTP/1.1 & HTTP/2 keep-alive pool;
+  // do not pass Node http(s).Agent as `dispatcher` (undici rejects non-undici dispatchers).
   return async (input, init = {}) => {
-    const url = typeof input === 'string' ? input : input.url;
-    const isHttps = url.startsWith('https:');
     const headers = new Headers(init.headers || {});
 
-    // 注入基礎 Header，保持順序 (fetch 不保證順序，但 linejs 底層用 undici 支持)
+    // 注入基礎 Header
     for (const [k, v] of Object.entries(baseHeaders)) {
       if (!headers.has(k)) headers.set(k, v);
     }
@@ -347,8 +371,6 @@ function createRealisticFetch(deviceProfile) {
     const fetchOptions = {
       ...init,
       headers,
-      // @ts-ignore - undici 支援 dispatcher
-      dispatcher: keepAliveAgent?.[isHttps ? 'https' : 'http'],
       // 模擬 HTTP/2 優先級 (undici 支援 priority: high, low, auto)
       priority: init.method === 'GET' ? 'high' : 'auto',
     };
@@ -375,25 +397,29 @@ function createRealisticFetch(deviceProfile) {
   };
 }
 
-// 網路延遲模擬：log-normal 分佈 (中位數 ~30ms, 95th ~150ms)
+// 網路延遲模擬：log-normal 分佈 (中位數 ~30ms, 95th ~150ms, 上限 500ms)
+const MAX_SIMULATED_NETWORK_LATENCY_MS = 500;
 const latencySamples = { success: [], failure: [] };
 function simulateNetworkLatency() {
-  // 根據歷史樣本動態調整
-  const samples = latencySamples.success.length > 10 ? latencySamples.success : [30, 45, 25, 60, 40, 35, 50, 28, 32, 38];
-  const median = samples.sort((a, b) => a - b)[Math.floor(samples.length / 2)];
+  // 根據歷史樣本動態調整（複製後排序，避免原地 sort 破壞 FIFO 淘汰順序）
+  const rawSamples = latencySamples.success.length > 10
+    ? latencySamples.success
+    : [30, 45, 25, 60, 40, 35, 50, 28, 32, 38];
+  const sorted = [...rawSamples].sort((a, b) => a - b);
+  const median = Math.max(1, sorted[Math.floor(sorted.length / 2)] || 30);
   // log-normal: ln(x) ~ N(μ, σ)
   const mu = Math.log(median) - 0.5 * 0.5 * 0.5; // σ=0.5
   const sigma = 0.5;
-  const u = Math.random();
+  const u = Math.min(1 - 1e-6, Math.max(1e-6, Math.random()));
   const z = Math.sqrt(2) * erfinv(2 * u - 1);
-  return Math.max(1, Math.round(Math.exp(mu + sigma * z)));
+  return Math.min(MAX_SIMULATED_NETWORK_LATENCY_MS, Math.max(1, Math.round(Math.exp(mu + sigma * z))));
 }
 
 function erfinv(x) {
   // 近似反誤差函數
   const a = 0.147;
   const sign = x >= 0 ? 1 : -1;
-  const absX = Math.abs(x);
+  const absX = Math.min(1 - 1e-12, Math.abs(x));
   const ln = Math.log(1 - absX * absX);
   const v1 = 2 / (Math.PI * a) + ln / 2;
   const v2 = ln / a;
@@ -423,7 +449,7 @@ class HumanBehaviorSimulator {
   async thinkTime(baseMs = 800, variance = 0.4) {
     const mu = Math.log(baseMs) - 0.5 * variance * variance;
     const sigma = variance;
-    const u = Math.random();
+    const u = Math.min(1 - 1e-6, Math.max(1e-6, Math.random()));
     const z = Math.sqrt(2) * erfinv(2 * u - 1);
     const delay = Math.min(this.maxThinkMs, Math.max(100, Math.round(Math.exp(mu + sigma * z))));
     await new Promise(r => setTimeout(r, delay));
@@ -1034,6 +1060,16 @@ function getNextKeepAliveInterval() {
   return KEEP_ALIVE_BASE_MS + (Math.random() * 2 - 1) * KEEP_ALIVE_JITTER_MS;
 }
 
+async function isSecondaryBotDisabledFlag() {
+  try {
+    const value = await getSetting('secondary_bot_enabled');
+    return value !== null && value !== undefined && String(value) === '0';
+  } catch (err) {
+    console.warn('[SecondaryBot] 無法確認 secondary_bot_enabled 狀態，採 fail-closed 停用自動操作:', err?.message || String(err));
+    return true;
+  }
+}
+
 function startKeepAliveTimer() {
   if (keepAliveTimer) return;
   keepAliveActive = true;
@@ -1046,6 +1082,10 @@ function startKeepAliveTimer() {
       const kaClient = client;
       try {
         if (!keepAliveActive) return;
+        if (await isSecondaryBotDisabledFlag()) {
+          stopKeepAliveTimer();
+          return;
+        }
         if (isLoggingIn) return;
         if (client && qrStatus.status === 'logged_in') {
           await refreshSecondaryBotTokenIfNeeded(client).catch(async (err) => {
@@ -1063,7 +1103,7 @@ function startKeepAliveTimer() {
             await initSecondaryBot({ forceReconnect: true });
           });
         } else {
-          const savedToken = (await getSetting('secondary_bot_token')) || process.env.SECONDARY_BOT_TOKEN;
+          const savedToken = await getSetting('secondary_bot_token');
           if (savedToken && savedToken.trim()) {
             await initSecondaryBot();
           }
@@ -1113,7 +1153,15 @@ async function initSecondaryBot(options = {}) {
     await Promise.resolve();
     let activeBase = null;
     try {
-      const savedToken = (await getSetting('secondary_bot_token')) || process.env.SECONDARY_BOT_TOKEN;
+      if (await isSecondaryBotDisabledFlag()) {
+        stopKeepAliveTimer();
+        return;
+      }
+      if (sessionClearing || startEpoch !== sessionEpoch) return;
+
+      // 僅從持久化設定讀取 LINE 憑證，不再退回 process.env.SECONDARY_BOT_TOKEN：
+      // 避免登出／強制登出後復活舊憑證，也避免 Worker 橋接權杖環境變數誤設於 server 時外洩給 LINE。
+      const savedToken = await getSetting('secondary_bot_token');
       if (sessionClearing || startEpoch !== sessionEpoch) return;
       if (!savedToken || !savedToken.trim()) {
         console.log('[SecondaryBot] 尚未設定副機器人 Token，處於待掃碼狀態');
@@ -1121,7 +1169,7 @@ async function initSecondaryBot(options = {}) {
       }
 
       // LINE 限制冷卻（持久化於 secondary_bot_qr_restricted_until，重啟後仍生效）：
-      // 冷卻期間不可用已保存 token 或 env token 自動還原，也不可建立任何 LINE client 或送請求，
+      // 冷卻期間不可用已保存 token 自動還原，也不可建立任何 LINE client 或送請求，
       // 避免限制期間（ABUSE_BLOCK / BANNED / EXCESSIVE_ACCESS）持續用同一副帳號打 LINE。
       await ensureQrRestrictionLoaded();
       if (sessionClearing || startEpoch !== sessionEpoch) return;
@@ -1227,8 +1275,13 @@ async function initSecondaryBot(options = {}) {
       }
 
       // 嘗試 2：重新讀取最新 storage，以最新 accessToken（優先使用嘗試 1 續期取得者）還原。
-      // 嘗試 1 若已回報 LINE 帳號限制代碼，立刻停止（不可再用 accessToken 多打一次 LINE）。
-      if (!restoredClient && !isLineRestrictionError(attempt1Error)) {
+      // 嘗試 1 若已回報 LINE 帳號限制代碼或明確強制登出（V3_TOKEN_CLIENT_LOGGED_OUT），
+      // 立刻停止（不可再用 accessToken 多打一次 LINE）。
+      if (
+        !restoredClient &&
+        !isLineRestrictionError(attempt1Error) &&
+        !isDefinitiveLoggedOutError(attempt1Error)
+      ) {
         if (sessionClearing || startEpoch !== sessionEpoch) return;
         const latestSnapshot = await dbStorage.getAll();
         if (sessionClearing || startEpoch !== sessionEpoch) return;
@@ -1359,9 +1412,11 @@ async function initSecondaryBot(options = {}) {
 
 async function checkSecondaryBotStatus() {
   if (!sessionClearing && qrStatus.status !== 'logged_in' && !isLoggingIn && !qrStartPending && !client) {
-    const savedToken = await getSetting('secondary_bot_token');
-    if (!sessionClearing && savedToken && savedToken.trim()) {
-      await initSecondaryBot();
+    if (!(await isSecondaryBotDisabledFlag())) {
+      const savedToken = await getSetting('secondary_bot_token');
+      if (!sessionClearing && savedToken && savedToken.trim()) {
+        await initSecondaryBot();
+      }
     }
   }
   return {
@@ -1827,16 +1882,26 @@ async function getSecondaryBotQrStatus() {
   };
 }
 
+const pendingUnsendTimers = new Set();
+
+function clearPendingUnsendTimers() {
+  for (const timer of pendingUnsendTimers) {
+    clearTimeout(timer);
+  }
+  pendingUnsendTimers.clear();
+}
+
 // 清除目前副帳號 session（logout 與憑證 revoked 共用）：
 // 先同步遞增 session epoch + 清空狀態（讓 in-flight restore / QR / persist 全部失效，且 clearing 期間
 // /status 不再回 online），再停用同步 listener、等已排隊的憑證寫入結束，最後清 D1，
 // 避免舊 token 被寫回或 logout 後被還原復活。
 async function clearSecondaryBotSession({ error = null } = {}) {
-  // 1) 任何 await 前同步完成：進入 clearing、遞增 epoch、停 keepalive、抓出舊 base。
+  // 1) 任何 await 前同步完成：進入 clearing、遞增 epoch、停 keepalive、取消待收回計時器、抓出舊 base。
   sessionClearing = true;
   sessionEpoch += 1;
   const clearEpoch = sessionEpoch;
   stopKeepAliveTimer();
+  clearPendingUnsendTimers();
   const activeBase = client ? (client.base || client) : null;
 
   // 2) 同步清空狀態：clear 進行中 /status 不可再看到 online，restore / QR 也不得復活登入。
@@ -1900,9 +1965,46 @@ async function logoutSecondaryBot() {
   return { success: true };
 }
 
-// 記憶體防重複發送防抖鎖
-let lastSentSecBotTime = 0;
-let lastSentSecBotKey = '';
+// 記憶體防重複發送防抖鎖（原子化 Map：in-flight + 4 秒 TTL，避免併發重複發送）
+const SEND_DEDUP_TTL_MS = 4000;
+const MAX_SEND_DEDUP_ENTRIES = 256;
+const recentSendDedup = new Map();
+
+function pruneRecentSendDedup(now) {
+  for (const [k, expiresAt] of recentSendDedup) {
+    if (expiresAt <= now) recentSendDedup.delete(k);
+  }
+  while (recentSendDedup.size > MAX_SEND_DEDUP_ENTRIES) {
+    const oldest = recentSendDedup.keys().next().value;
+    if (oldest === undefined) break;
+    recentSendDedup.delete(oldest);
+  }
+}
+
+const MAX_GROUP_CONTACTS_CACHE = 64;
+
+function getCachedGroupContacts(chatMid) {
+  const entry = groupContactsCache.get(chatMid);
+  if (!entry) return null;
+  if (Date.now() >= entry.expiresAt) {
+    groupContactsCache.delete(chatMid);
+    return null;
+  }
+  // Refresh LRU order.
+  groupContactsCache.delete(chatMid);
+  groupContactsCache.set(chatMid, entry);
+  return entry.data;
+}
+
+function setCachedGroupContacts(chatMid, data) {
+  groupContactsCache.delete(chatMid);
+  groupContactsCache.set(chatMid, { data, expiresAt: Date.now() + CHAT_CACHE_TTL_MS });
+  while (groupContactsCache.size > MAX_GROUP_CONTACTS_CACHE) {
+    const oldest = groupContactsCache.keys().next().value;
+    if (oldest === undefined) break;
+    groupContactsCache.delete(oldest);
+  }
+}
 
 // 訊息變體 (避免完全相同特徵)。
 // 每個變體都必須是主帳號 Worker webhook 會確定回覆課表的指令：webhook 會 trim 後
@@ -1914,14 +2016,37 @@ function pickMessageVariant() {
   return MESSAGE_VARIANTS[Math.floor(Math.random() * MESSAGE_VARIANTS.length)];
 }
 
-async function unsendSecondaryBotMessage(messageId) {
-  if (!client || !messageId) return false;
+async function unsendSecondaryBotMessage(messageId, expectedSession = null) {
+  if (!client || !messageId || sessionClearing || Date.now() < qrRestrictionUntil) return false;
+  if (
+    expectedSession &&
+    (sessionEpoch !== expectedSession.epoch || client !== expectedSession.client)
+  ) {
+    return false;
+  }
   const opEpoch = sessionEpoch;
   const opClient = client;
   try {
     await behaviorSim.beforeUnsend();
-    const seq = await client.base.getReqseq();
-    await client.base.talk.unsendMessage({
+    // await 期間若發生登出、憑證失效、帳號限制或 session 更換，立刻中止收回。
+    if (
+      sessionClearing ||
+      sessionEpoch !== opEpoch ||
+      client !== opClient ||
+      Date.now() < qrRestrictionUntil
+    ) {
+      return false;
+    }
+    const seq = await opClient.base.getReqseq();
+    if (
+      sessionClearing ||
+      sessionEpoch !== opEpoch ||
+      client !== opClient ||
+      Date.now() < qrRestrictionUntil
+    ) {
+      return false;
+    }
+    await opClient.base.talk.unsendMessage({
       seq,
       messageId: String(messageId),
     });
@@ -1940,14 +2065,14 @@ async function ensureSecondaryBotClient() {
     throw new Error('副帳號正在登出中，請稍後再試');
   }
   if (!client || qrStatus.status !== 'logged_in') {
-    const savedToken = (await getSetting('secondary_bot_token')) || process.env.SECONDARY_BOT_TOKEN;
+    const savedToken = await getSetting('secondary_bot_token');
     if (sessionClearing) {
       throw new Error('副帳號正在登出中，請稍後再試');
     }
     if (!savedToken || !savedToken.trim()) {
       throw new Error('副帳號尚未登入，請先於管理後台點選「掃碼登入副帳號」完成登入。');
     }
-    // 限制冷卻期間不可觸發 restore / env token fallback（避免對 LINE 發出任何請求），並回報冷卻訊息。
+    // 限制冷卻期間不可觸發 restore（避免對 LINE 發出任何請求），並回報冷卻訊息。
     await ensureQrRestrictionLoaded();
     if (sessionClearing) {
       throw new Error('副帳號正在登出中，請稍後再試');
@@ -1968,8 +2093,15 @@ async function ensureSecondaryBotClient() {
 
 function isAuthRetryableError(err) {
   if (isCredentialRevokedError(err)) return true;
-  const msg = String(err && (err.message || err.code || err) || '');
-  return /MUST_REFRESH_V3_TOKEN|NOT_AUTHORIZED_DEVICE|V3_TOKEN_CLIENT_LOGGED_OUT|NotAuthorized|UNAUTHORIZED|Authentication|token|119|401/i.test(msg);
+  const status = Number(err?.status ?? err?.data?.status);
+  if (status === 401 || status === 119) return true;
+  const text = collectErrorCodeTexts(err).join('\n');
+  if (!text) return false;
+  return (
+    /(?:^|[^A-Za-z0-9_])(MUST_REFRESH_V3_TOKEN|NOT_AUTHORIZED_DEVICE|V3_TOKEN_CLIENT_LOGGED_OUT|AUTHENTICATION_FAILED|INVALID_AUTH_TOKEN|NotAuthorized|UNAUTHORIZED)(?=$|[^A-Za-z0-9_])/i.test(text) ||
+    /(?:^|[\s(=])(?:http\s*)?(?:status\s*[=:]?\s*)?(?:401|119)(?=$|[\s),;])/i.test(text) ||
+    /\b(?:auth(?:entication)?|access|refresh)\s+token\b/i.test(text)
+  );
 }
 
 async function withSecondaryBotAuthRetry(operation) {
@@ -1978,6 +2110,26 @@ async function withSecondaryBotAuthRetry(operation) {
   const opClient = activeClient;
   // 過期請求偵測：session 被清除/更換（epoch 變）或目前 client 已被換掉（新版 QR/restore）。
   const isStale = () => sessionEpoch !== opEpoch || client !== opClient;
+
+  const runRetryOperation = async (targetClient) => {
+    const isTargetStale = () => sessionEpoch !== opEpoch || client !== targetClient;
+    try {
+      return await operation(targetClient);
+    } catch (retryErr) {
+      if (isTargetStale()) throw retryErr;
+      if (isLineRestrictionError(retryErr)) {
+        await handleSecondaryBotSessionFailure(retryErr, { opEpoch, opClient: targetClient });
+        throw new Error(`LINE 限制了此副帳號（${getLineRestrictionCode(retryErr) || 'RESTRICTED'}），已停止自動操作並清除登入狀態，請稍後再重新掃碼。`);
+      }
+      if (isCredentialRevokedError(retryErr)) {
+        console.warn('[SecondaryBot] 強制續期/重連後重試仍偵測到登入狀態失效（revoked），將清除副帳號登入狀態');
+        await handleSecondaryBotSessionFailure(retryErr, { opEpoch, opClient: targetClient });
+        throw new Error('副帳號登入狀態已失效，請於管理後台重新掃碼登入。');
+      }
+      throw retryErr;
+    }
+  };
+
   try {
     return await operation(activeClient);
   } catch (err) {
@@ -2003,45 +2155,50 @@ async function withSecondaryBotAuthRetry(operation) {
         throw new Error('副帳號登入狀態已失效，請於管理後台重新掃碼登入。');
       }
       console.warn('[SecondaryBot] 偵測到登入狀態已失效（revoked），嘗試強制續期一次:', errMsg);
+      let refreshErr = null;
       const refreshed = await refreshSecondaryBotTokenIfNeeded(activeClient, { force: true })
         .then((ok) => ok === true)
-        .catch((refreshErr) => {
-          console.warn('[SecondaryBot] 強制續期失敗，將清除登入狀態:', refreshErr?.message || String(refreshErr));
+        .catch((caught) => {
+          refreshErr = caught;
+          console.warn('[SecondaryBot] 強制續期失敗，將清除登入狀態:', caught?.message || String(caught));
           return false;
         });
       // 續期期間 session 已被清除/替換：不可清掉或覆寫新的 session。
       if (isStale()) throw err;
+      if (refreshErr && isLineRestrictionError(refreshErr)) {
+        await handleSecondaryBotSessionFailure(refreshErr, { opEpoch, opClient });
+        throw new Error(`LINE 限制了此副帳號（${getLineRestrictionCode(refreshErr) || 'RESTRICTED'}），已停止自動操作並清除登入狀態，請稍後再重新掃碼。`);
+      }
       if (refreshed) {
         if (isStale()) throw err;
-        try {
-          return await operation(activeClient);
-        } catch (retryErr) {
-          if (isStale()) throw retryErr;
-          if (isLineRestrictionError(retryErr)) {
-            await handleSecondaryBotSessionFailure(retryErr, { opEpoch, opClient });
-            throw new Error(`LINE 限制了此副帳號（${getLineRestrictionCode(retryErr) || 'RESTRICTED'}），已停止自動操作並清除登入狀態，請稍後再重新掃碼。`);
-          }
-          if (isCredentialRevokedError(retryErr)) {
-            // 續期後重試仍被登出：清除 session 並要求重新掃碼（log 不含 token 值）。
-            console.warn('[SecondaryBot] 強制續期後重試仍偵測到登入狀態失效（revoked），將清除副帳號登入狀態');
-            await handleSecondaryBotSessionFailure(retryErr, { opEpoch, opClient });
-            throw new Error('副帳號登入狀態已失效，請於管理後台重新掃碼登入。');
-          }
-          throw retryErr;
-        }
+        return await runRetryOperation(activeClient);
       }
       if (isStale()) throw err;
-      await handleSecondaryBotSessionFailure(err, { opEpoch, opClient });
+      await handleSecondaryBotSessionFailure(refreshErr && isCredentialRevokedError(refreshErr) ? refreshErr : err, { opEpoch, opClient });
       throw new Error('副帳號登入狀態已失效，請於管理後台重新掃碼登入。');
     }
 
     console.warn('[SecondaryBot] 偵測到憑證逾時或異常，嘗試自動續期並重連:', err?.message || String(err));
     if (isStale()) throw err;
-    const refreshed = await refreshSecondaryBotTokenIfNeeded(activeClient, { force: true }).catch(() => false);
+    let refreshErr = null;
+    const refreshed = await refreshSecondaryBotTokenIfNeeded(activeClient, { force: true })
+      .then((ok) => ok === true)
+      .catch((caught) => {
+        refreshErr = caught;
+        return false;
+      });
     if (isStale()) throw err;
+    if (refreshErr && isLineRestrictionError(refreshErr)) {
+      await handleSecondaryBotSessionFailure(refreshErr, { opEpoch, opClient });
+      throw new Error(`LINE 限制了此副帳號（${getLineRestrictionCode(refreshErr) || 'RESTRICTED'}），已停止自動操作並清除登入狀態，請稍後再重新掃碼。`);
+    }
+    if (refreshErr && isCredentialRevokedError(refreshErr)) {
+      await handleSecondaryBotSessionFailure(refreshErr, { opEpoch, opClient });
+      throw new Error('副帳號登入狀態已失效，請於管理後台重新掃碼登入。');
+    }
     if (refreshed) {
       if (isStale()) throw err;
-      return await operation(activeClient);
+      return await runRetryOperation(activeClient);
     }
     // 只有仍屬於同一 session 的請求才可觸發強制重連，避免過期請求覆寫新 session。
     if (isStale()) throw err;
@@ -2051,7 +2208,7 @@ async function withSecondaryBotAuthRetry(operation) {
     const retryClient = await ensureSecondaryBotClient();
     // ensure 期間若 session 又變了、client 尚未被換成新的（重連未生效），或又被換掉，放棄這次重試。
     if (sessionEpoch !== opEpoch || client !== retryClient || retryClient === opClient) throw err;
-    return await operation(retryClient);
+    return await runRetryOperation(retryClient);
   }
 }
 
@@ -2065,248 +2222,296 @@ async function sendViaSecondaryBot(target, message, options = {}) {
   if (!cleanTarget) throw new Error('未提供副帳號發送目標 (群組名稱或 ID)');
   if (!cleanMsg) throw new Error('未提供發送內容');
 
-  // 防短時間重複發送
+  // 原子化防短時間重複發送：在第一個 await 前即同步佔位，避免併發重複發送。
   const sendKey = `${cleanTarget}::${cleanMsg}`;
-  const now = Date.now();
-  if (!options.dryRun && now - lastSentSecBotTime < 4000 && lastSentSecBotKey === sendKey) {
-    console.warn(`[SecondaryBot] 4 秒內偵測到重複發送請求 (${sendKey})，自動略過重複發送`);
-    return { success: true, deduplicated: true, message: cleanMsg };
-  }
-
-  const activeClient = await ensureSecondaryBotClient();
-  const opEpoch = sessionEpoch;
-  const opClient = client;
-
-  // 認證類失敗（憑證失效 / LINE 帳號限制）：交共用 helper 清除 session，並停止本次操作。
-  // 先記錄失敗當下 session 是否仍屬於本次操作：clear 會同步遞增 epoch 並清空 client，
-  // 所以必須在任何 await 前判斷，才能在清除成功時回傳 friendly error、session 已被替換時重拋原錯誤。
-  const throwIfAuthFailure = async (error) => {
-    const isAuthFailure = isLineRestrictionError(error) || isCredentialRevokedError(error);
-    if (!isAuthFailure) return;
-    const wasCurrent = sessionEpoch === opEpoch && client === opClient;
-    await handleSecondaryBotSessionFailure(error, { opEpoch, opClient });
-    if (!wasCurrent) throw error;
-    if (isLineRestrictionError(error)) {
-      throw new Error(`LINE 限制了此副帳號（${getLineRestrictionCode(error) || 'RESTRICTED'}），已停止自動操作並清除登入狀態，請稍後再重新掃碼。`);
+  let dedupReserved = false;
+  if (!options.dryRun) {
+    const now = Date.now();
+    pruneRecentSendDedup(now);
+    const existingExpiresAt = recentSendDedup.get(sendKey);
+    if (existingExpiresAt && existingExpiresAt > now) {
+      console.warn(`[SecondaryBot] 4 秒內偵測到重複發送請求 (${sendKey})，自動略過重複發送`);
+      return { success: true, deduplicated: true, message: cleanMsg };
     }
-    throw new Error('副帳號登入狀態已失效，請於管理後台重新掃碼登入。');
-  };
-
-  console.log(`[SecondaryBot] 正在搜尋目標群組: "${cleanTarget}"...`);
-  let chats;
-  if (joinedChatsCache.data && Date.now() < joinedChatsCache.expiresAt) {
-    chats = joinedChatsCache.data;
-  } else {
-    chats = await withSecondaryBotAuthRetry(c => c.fetchJoinedChats());
-    joinedChatsCache = { data: chats, expiresAt: Date.now() + CHAT_CACHE_TTL_MS };
+    // In-flight 期間給較寬的佔位上限，發送完成後會更新為 now + SEND_DEDUP_TTL_MS；失敗則移除以允許重試。
+    recentSendDedup.set(sendKey, now + 30_000);
+    dedupReserved = true;
   }
 
-  const searchTargets = [cleanTarget];
-  if (/^[Cc][0-9a-f]{32}$/.test(cleanTarget)) {
-    try {
-      const mapped = await db.get('SELECT group_name FROM line_groups WHERE LOWER(group_id) = LOWER(?)', [cleanTarget]);
-      if (mapped && mapped.group_name && !searchTargets.includes(mapped.group_name.trim())) {
-        searchTargets.push(mapped.group_name.trim());
-        console.log(`[SecondaryBot] 已自動將官方群組 ID (${cleanTarget}) 對映至群組名稱: "${mapped.group_name.trim()}"`);
+  try {
+    await ensureSecondaryBotClient();
+    let opEpoch = sessionEpoch;
+    let opClient = client;
+
+    const assertOpSessionCurrent = () => {
+      if (sessionClearing) {
+        throw new Error('副帳號正在登出中，請稍後再試');
       }
-    } catch (e) { /* ignore */ }
-  }
+      if (Date.now() < qrRestrictionUntil) {
+        throw new Error(getRestrictionCooldownMessage());
+      }
+      if (!opClient || sessionEpoch !== opEpoch || client !== opClient) {
+        throw new Error('副帳號登入狀態已變更或失效，已中止發送。');
+      }
+    };
 
-  let targetChat = null;
-  for (const cand of searchTargets) {
-    const candLower = cand.toLowerCase();
-    targetChat = chats.find(c => {
-      const name = (c.name || c.raw?.chatName || '').trim();
-      return (name && name === cand) || c.mid === cand;
-    });
-    if (targetChat) break;
+    // 認證類失敗（憑證失效 / LINE 帳號限制）：交共用 helper 清除 session，並停止本次操作。
+    // 先記錄失敗當下 session 是否仍屬於本次操作：clear 會同步遞增 epoch 並清空 client，
+    // 所以必須在任何 await 前判斷，才能在清除成功時回傳 friendly error、session 已被替換時重拋原錯誤。
+    const throwIfAuthFailure = async (error) => {
+      const isAuthFailure = isLineRestrictionError(error) || isCredentialRevokedError(error);
+      if (!isAuthFailure) return;
+      const wasCurrent = sessionEpoch === opEpoch && client === opClient;
+      await handleSecondaryBotSessionFailure(error, { opEpoch, opClient });
+      if (!wasCurrent) throw error;
+      if (isLineRestrictionError(error)) {
+        throw new Error(`LINE 限制了此副帳號（${getLineRestrictionCode(error) || 'RESTRICTED'}），已停止自動操作並清除登入狀態，請稍後再重新掃碼。`);
+      }
+      throw new Error('副帳號登入狀態已失效，請於管理後台重新掃碼登入。');
+    };
 
-    targetChat = chats.find(c => {
-      const name = (c.name || c.raw?.chatName || '').trim().toLowerCase();
-      return (name && name === candLower) || (c.mid && c.mid.toLowerCase() === candLower);
-    });
-    if (targetChat) break;
-
-    targetChat = chats.find(c => {
-      const name = (c.name || c.raw?.chatName || '').trim().toLowerCase();
-      if (!name) return false;
-      return name.includes(candLower) || candLower.includes(name);
-    });
-    if (targetChat) break;
-  }
-
-  if (!targetChat && (cleanTarget.startsWith('c') || cleanTarget.startsWith('u') || cleanTarget.startsWith('r'))) {
-    try {
-      targetChat = await client.getChat(cleanTarget);
-    } catch (e) {
-      await throwIfAuthFailure(e);
-    }
-  }
-
-  if (!targetChat) {
-    const chatNames = chats.map(c => c.name || c.raw?.chatName).filter(Boolean);
-    throw new Error(`副帳號尚未加入名稱為「${searchTargets[searchTargets.length - 1]}」的群組。副帳號目前所在群組有: [${chatNames.join('、') || '無'}]`);
-  }
-
-  // 構造 Mention metadata
-  let contentMetadata = undefined;
-  const mentionees = [];
-  if (Array.isArray(options.mentions) && options.mentions.length > 0) {
-    let groupContacts = [];
-    const cachedContacts = groupContactsCache.get(targetChat.mid);
-    if (cachedContacts && Date.now() < cachedContacts.expiresAt) {
-      groupContacts = cachedContacts.data;
+    console.log(`[SecondaryBot] 正在搜尋目標群組: "${cleanTarget}"...`);
+    let chats;
+    if (joinedChatsCache.data && Date.now() < joinedChatsCache.expiresAt) {
+      chats = joinedChatsCache.data;
     } else {
+      chats = await withSecondaryBotAuthRetry(c => c.fetchJoinedChats());
+      // 若 fetchJoinedChats 觸發了強制重連，client 可能已更新為新實例；
+      // 重新綁定 opEpoch/opClient，避免後續 sendMessage 發生限制/revoked 時被誤判為過期 client。
+      opEpoch = sessionEpoch;
+      opClient = client;
+      assertOpSessionCurrent();
+      joinedChatsCache = { data: chats, expiresAt: Date.now() + CHAT_CACHE_TTL_MS };
+    }
+
+    const searchTargets = [cleanTarget];
+    if (/^[Cc][0-9a-f]{32}$/.test(cleanTarget)) {
       try {
-        const chatInfo = await client.base.talk.getChats({ chatMids: [targetChat.mid], withMembers: true });
-        const rawMids = chatInfo.chats?.[0]?.extra?.groupExtra?.memberMids;
-        if (rawMids && typeof rawMids === 'object') {
-          const mids = Object.keys(rawMids);
-          if (mids.length > 0) {
-            groupContacts = await client.base.talk.getContacts({ mids });
-            groupContactsCache.set(targetChat.mid, { data: groupContacts, expiresAt: Date.now() + CHAT_CACHE_TTL_MS });
-          }
+        // 先走 PRIMARY KEY 精確索引查詢，避免 LOWER(group_id) 全表掃描。
+        let mapped = await db.get('SELECT group_name FROM line_groups WHERE group_id = ?', [cleanTarget]);
+        if (!mapped) {
+          const altId = cleanTarget[0] === 'C'
+            ? `c${cleanTarget.slice(1).toLowerCase()}`
+            : `C${cleanTarget.slice(1).toLowerCase()}`;
+          mapped = await db.get('SELECT group_name FROM line_groups WHERE group_id = ?', [altId]);
         }
+        if (mapped && mapped.group_name && !searchTargets.includes(mapped.group_name.trim())) {
+          searchTargets.push(mapped.group_name.trim());
+          console.log(`[SecondaryBot] 已自動將官方群組 ID (${cleanTarget}) 對映至群組名稱: "${mapped.group_name.trim()}"`);
+        }
+      } catch (e) { /* ignore */ }
+    }
+
+    let targetChat = null;
+    for (const cand of searchTargets) {
+      const candLower = cand.toLowerCase();
+      targetChat = chats.find(c => {
+        const name = (c.name || c.raw?.chatName || '').trim();
+        return (name && name === cand) || c.mid === cand;
+      });
+      if (targetChat) break;
+
+      targetChat = chats.find(c => {
+        const name = (c.name || c.raw?.chatName || '').trim().toLowerCase();
+        return (name && name === candLower) || (c.mid && c.mid.toLowerCase() === candLower);
+      });
+      if (targetChat) break;
+
+      targetChat = chats.find(c => {
+        const name = (c.name || c.raw?.chatName || '').trim().toLowerCase();
+        if (!name) return false;
+        return name.includes(candLower) || candLower.includes(name);
+      });
+      if (targetChat) break;
+    }
+
+    if (!targetChat && (cleanTarget.startsWith('c') || cleanTarget.startsWith('u') || cleanTarget.startsWith('r'))) {
+      assertOpSessionCurrent();
+      try {
+        targetChat = await opClient.getChat(cleanTarget);
       } catch (e) {
         await throwIfAuthFailure(e);
-        console.warn('[SecondaryBot] 取得群組成員聯絡資訊略過:', e.message);
       }
     }
 
-    for (const m of options.mentions) {
-      if (m.all) {
-        let s = Number(m.start);
-        let e = Number(m.end);
-        const allAt = (start, end) => !isNaN(start) && !isNaN(end) && start >= 0 && end > start
-          && end <= cleanMsg.length && cleanMsg.slice(start, end) === '@All'
-          && isAllMentionBoundary(cleanMsg, start);
-        // 與 user mention 相同的區間防護：區間超出訊息、不是完整 '@All' token 時，
-        // 重新定位合法的 '@All'；找不到就不加入 mentionee，避免送出壞 metadata。
-        if (!allAt(s, e)) {
-          const idx = findAllMentionIndex(cleanMsg);
-          if (idx !== -1) {
-            s = idx;
-            e = idx + '@All'.length;
-          }
-        }
-        if (allAt(s, e)) {
-          mentionees.push({ S: String(s), E: String(e), A: "1" });
-        } else {
-          console.warn(`[SecondaryBot] 標記區間 [${s}, ${e}) 不是有效的 @All 區間，略過 MENTION metadata 防護崩潰`);
-        }
-      } else {
-        const targetMid = String(m.mid || '').trim().toLowerCase();
-        const targetName = String(m.name || options.mentionName || '').trim();
-        const matchResult = matchGroupMember(groupContacts, targetName, targetMid);
+    if (!targetChat) {
+      const chatNames = chats.map(c => c.name || c.raw?.chatName).filter(Boolean);
+      throw new Error(`副帳號尚未加入名稱為「${searchTargets[searchTargets.length - 1]}」的群組。副帳號目前所在群組有: [${chatNames.join('、') || '無'}]`);
+    }
 
-        if (matchResult) {
-          const matchedMid = matchResult.mid;
-          if (matchResult.method !== 'direct_mid') {
-            console.log(`[SecondaryBot] 成功智慧比對 (${matchResult.method})「${targetName}」-> ${matchedMid} (${matchResult.displayName})`);
+    // 構造 Mention metadata
+    let contentMetadata = undefined;
+    const mentionees = [];
+    if (Array.isArray(options.mentions) && options.mentions.length > 0) {
+      let groupContacts = getCachedGroupContacts(targetChat.mid) || [];
+      if (groupContacts.length === 0) {
+        assertOpSessionCurrent();
+        try {
+          const chatInfo = await opClient.base.talk.getChats({ chatMids: [targetChat.mid], withMembers: true });
+          const rawMids = chatInfo.chats?.[0]?.extra?.groupExtra?.memberMids;
+          if (rawMids && typeof rawMids === 'object') {
+            const mids = Object.keys(rawMids);
+            if (mids.length > 0) {
+              assertOpSessionCurrent();
+              groupContacts = await opClient.base.talk.getContacts({ mids });
+              setCachedGroupContacts(targetChat.mid, groupContacts);
+            }
           }
+        } catch (e) {
+          await throwIfAuthFailure(e);
+          console.warn('[SecondaryBot] 取得群組成員聯絡資訊略過:', e.message);
+        }
+      }
 
-          const cleanName = targetName.replace(/^[0-9\s號]+/, '').trim();
-          const displayName = String(matchResult.displayName || '').trim();
-          const allowedTags = [`@${targetName}`, `@${cleanName}`, `@${displayName}`].filter((t) => t.length > 1);
-          const tagAt = (start, end) => !isNaN(start) && !isNaN(end) && start >= 0 && end > start
-            && end <= cleanMsg.length && allowedTags.includes(cleanMsg.slice(start, end));
+      for (const m of options.mentions) {
+        if (m.all) {
           let s = Number(m.start);
           let e = Number(m.end);
-          if (!tagAt(s, e)) {
-            let foundIdx = -1;
-            let tagLen = 0;
-            for (const cand of allowedTags) {
-              const idx = cleanMsg.indexOf(cand);
-              if (idx !== -1) {
-                foundIdx = idx;
-                tagLen = cand.length;
-                break;
-              }
-            }
-            if (foundIdx !== -1) {
-              s = foundIdx;
-              e = foundIdx + tagLen;
+          const allAt = (start, end) => !isNaN(start) && !isNaN(end) && start >= 0 && end > start
+            && end <= cleanMsg.length && cleanMsg.slice(start, end) === '@All'
+            && isAllMentionBoundary(cleanMsg, start);
+          // 與 user mention 相同的區間防護：區間超出訊息、不是完整 '@All' token 時，
+          // 重新定位合法的 '@All'；找不到就不加入 mentionee，避免送出壞 metadata。
+          if (!allAt(s, e)) {
+            const idx = findAllMentionIndex(cleanMsg);
+            if (idx !== -1) {
+              s = idx;
+              e = idx + '@All'.length;
             }
           }
-
-          if (tagAt(s, e)) {
-            mentionees.push({ S: String(s), E: String(e), M: matchedMid });
+          if (allAt(s, e)) {
+            mentionees.push({ S: String(s), E: String(e), A: "1" });
           } else {
-            console.warn(`[SecondaryBot] 標記區間 [${s}, ${e}) 與標註名稱「${targetName}」不符，略過 MENTION metadata 防護崩潰`);
+            console.warn(`[SecondaryBot] 標記區間 [${s}, ${e}) 不是有效的 @All 區間，略過 MENTION metadata 防護崩潰`);
           }
         } else {
-          console.warn(`[SecondaryBot] 無法在群組中比對到成員「${targetName || targetMid}」，保留純文字標註`);
+          const targetMid = String(m.mid || '').trim().toLowerCase();
+          const targetName = String(m.name || options.mentionName || '').trim();
+          const matchResult = matchGroupMember(groupContacts, targetName, targetMid);
+
+          if (matchResult) {
+            const matchedMid = matchResult.mid;
+            if (matchResult.method !== 'direct_mid') {
+              console.log(`[SecondaryBot] 成功智慧比對 (${matchResult.method})「${targetName}」-> ${matchedMid} (${matchResult.displayName})`);
+            }
+
+            const cleanName = targetName.replace(/^[0-9\s號]+/, '').trim();
+            const displayName = String(matchResult.displayName || '').trim();
+            const allowedTags = [`@${targetName}`, `@${cleanName}`, `@${displayName}`].filter((t) => t.length > 1);
+            const tagAt = (start, end) => !isNaN(start) && !isNaN(end) && start >= 0 && end > start
+              && end <= cleanMsg.length && allowedTags.includes(cleanMsg.slice(start, end));
+            let s = Number(m.start);
+            let e = Number(m.end);
+            if (!tagAt(s, e)) {
+              let foundIdx = -1;
+              let tagLen = 0;
+              for (const cand of allowedTags) {
+                const idx = cleanMsg.indexOf(cand);
+                if (idx !== -1) {
+                  foundIdx = idx;
+                  tagLen = cand.length;
+                  break;
+                }
+              }
+              if (foundIdx !== -1) {
+                s = foundIdx;
+                e = foundIdx + tagLen;
+              }
+            }
+
+            if (tagAt(s, e)) {
+              mentionees.push({ S: String(s), E: String(e), M: matchedMid });
+            } else {
+              console.warn(`[SecondaryBot] 標記區間 [${s}, ${e}) 與標註名稱「${targetName}」不符，略過 MENTION metadata 防護崩潰`);
+            }
+          } else {
+            console.warn(`[SecondaryBot] 無法在群組中比對到成員「${targetName || targetMid}」，保留純文字標註`);
+          }
         }
+      }
+
+      if (mentionees.length > 0) {
+        contentMetadata = { MENTION: JSON.stringify({ MENTIONEES: mentionees }) };
       }
     }
 
-    if (mentionees.length > 0) {
-      contentMetadata = { MENTION: JSON.stringify({ MENTIONEES: mentionees }) };
+    if (options.dryRun) {
+      return {
+        success: true,
+        dryRun: true,
+        chatId: targetChat.mid,
+        chatName: targetChat.name || targetChat.raw?.chatName,
+        message: cleanMsg,
+        mentionees,
+        contentMetadata,
+      };
     }
-  }
 
-  if (options.dryRun) {
+    // 人類行為模擬：發送前思考 + 打字
+    await behaviorSim.beforeSend(cleanMsg);
+    assertOpSessionCurrent();
+
+    // 隨機化：只有明確 useVariant === true 且沒有任何 mention 時才使用訊息變體（預設不替換）
+    const variantMsg = (options.useVariant === true && !(Array.isArray(options.mentions) && options.mentions.length > 0)) ? pickMessageVariant() : cleanMsg;
+
+    // 真正送出前才等待限流槽位（dryRun 已在上面提前 return）；單次等待有上限（3 秒），
+    // 留足夠預算給 behaviorSim 與 LINE API，避免超過 Worker 的 15 秒逾時。
+    await rateLimiter.waitForSlot(3000);
+    assertOpSessionCurrent();
+
+    console.log(`[SecondaryBot] 找到群組: "${targetChat.name || targetChat.mid}"，發送訊息: "${variantMsg}" (裝置: ${currentDeviceProfile.id})`);
+    let sent;
+    try {
+      sent = await opClient.base.talk.sendMessage({
+        to: targetChat.mid,
+        text: variantMsg,
+        e2ee: false,
+        contentMetadata,
+      });
+      rateLimiter.onSuccess();
+      recordDeviceSuccess();
+    } catch (err) {
+      riskLearner.analyzeError(err, { phase: 'send_message', target: cleanTarget });
+      rateLimiter.onFailure(err);
+      await throwIfAuthFailure(err);
+      throw err;
+    }
+
+    if (dedupReserved) {
+      recentSendDedup.set(sendKey, Date.now() + SEND_DEDUP_TTL_MS);
+    }
+    const msgId = sent && sent.id;
+    console.log(`[SecondaryBot] 發送成功 (ID: ${msgId || '未知'}): "${variantMsg}" -> "${targetChat.name || targetChat.mid}"`);
+
+    // 隨機化：unsend 延遲抖動 (2-4 秒) + 人類猶豫；綁定 session epoch/client 並於 clear 時取消。
+    if (options.unsendAfterMs && msgId) {
+      const baseDelay = parseInt(options.unsendAfterMs, 10) || 2500;
+      const unsendDelay = baseDelay + Math.random() * 1500;
+      const expectedSession = { epoch: opEpoch, client: opClient };
+      const timer = setTimeout(() => {
+        pendingUnsendTimers.delete(timer);
+        unsendSecondaryBotMessage(msgId, expectedSession).catch(() => {});
+      }, unsendDelay);
+      pendingUnsendTimers.add(timer);
+      if (typeof timer.unref === 'function') {
+        timer.unref();
+      }
+    }
+
     return {
       success: true,
-      dryRun: true,
+      messageId: msgId,
       chatId: targetChat.mid,
       chatName: targetChat.name || targetChat.raw?.chatName,
-      message: cleanMsg,
-      mentionees,
-      contentMetadata,
+      message: variantMsg,
+      deviceProfile: currentDeviceProfile.id,
     };
-  }
-
-  // 人類行為模擬：發送前思考 + 打字
-  await behaviorSim.beforeSend(cleanMsg);
-
-  // 隨機化：只有明確 useVariant === true 且沒有任何 mention 時才使用訊息變體（預設不替換）
-  const variantMsg = (options.useVariant === true && !(Array.isArray(options.mentions) && options.mentions.length > 0)) ? pickMessageVariant() : cleanMsg;
-
-  // 真正送出前才等待限流槽位（dryRun 已在上面提前 return）；單次等待有上限（3 秒），
-  // 留足夠預算給 behaviorSim 與 LINE API，避免超過 Worker 的 15 秒逾時。
-  await rateLimiter.waitForSlot(3000);
-
-  console.log(`[SecondaryBot] 找到群組: "${targetChat.name || targetChat.mid}"，發送訊息: "${variantMsg}" (裝置: ${currentDeviceProfile.id})`);
-  let sent;
-  try {
-    sent = await client.base.talk.sendMessage({
-      to: targetChat.mid,
-      text: variantMsg,
-      e2ee: false,
-      contentMetadata,
-    });
-    rateLimiter.onSuccess();
-    recordDeviceSuccess();
   } catch (err) {
-    riskLearner.analyzeError(err, { phase: 'send_message', target: cleanTarget });
-    rateLimiter.onFailure(err);
-    await throwIfAuthFailure(err);
+    if (dedupReserved) {
+      recentSendDedup.delete(sendKey);
+    }
     throw err;
   }
-
-  lastSentSecBotTime = Date.now();
-  lastSentSecBotKey = sendKey;
-  const msgId = sent && sent.id;
-  console.log(`[SecondaryBot] 發送成功 (ID: ${msgId || '未知'}): "${variantMsg}" -> "${targetChat.name || targetChat.mid}"`);
-
-  // 隨機化：unsend 延遲抖動 (2-4 秒) + 人類猶豫
-  if (options.unsendAfterMs && msgId) {
-    const baseDelay = parseInt(options.unsendAfterMs, 10) || 2500;
-    const unsendDelay = baseDelay + Math.random() * 1500;
-    setTimeout(() => {
-      unsendSecondaryBotMessage(msgId).catch(() => {});
-    }, unsendDelay);
-  }
-
-  return {
-    success: true,
-    messageId: msgId,
-    chatId: targetChat.mid,
-    chatName: targetChat.name || targetChat.raw?.chatName,
-    message: variantMsg,
-    deviceProfile: currentDeviceProfile.id,
-  };
 }
 
 // ============================================
@@ -2460,6 +2665,15 @@ let qrRestrictionLoaded = false;
 let joinedChatsCache = { data: null, expiresAt: 0 };
 const groupContactsCache = new Map();
 
+async function shutdownSecondaryBot() {
+  stopKeepAliveTimer();
+  clearPendingUnsendTimers();
+  if (riskLearner && riskLearner.saveTimer) {
+    await riskLearner.savePatterns().catch(() => {});
+  }
+  await waitForCredentialPersistQueue().catch(() => {});
+}
+
 module.exports = {
   initSecondaryBot,
   checkSecondaryBotStatus,
@@ -2467,6 +2681,7 @@ module.exports = {
   getSecondaryBotQrStatus,
   logoutSecondaryBot,
   clearSecondaryBotSession,
+  shutdownSecondaryBot,
   sendViaSecondaryBot,
   triggerScheduleViaSecondaryBot,
   getSecondaryBotJoinedGroups,
@@ -2479,9 +2694,11 @@ module.exports = {
   DbSettingsStorage,
   dbStorage,
   persistSecondaryBotCredentials,
+  waitForCredentialPersistQueue,
   attachAuthTokenSync,
   attachClientPersistence,
   mergeCredentialPayload,
+  isAuthRetryableError,
   isCredentialRevokedError,
   isDefinitiveLoggedOutError,
   isLineRestrictionError,
@@ -2494,6 +2711,10 @@ module.exports = {
   refreshSecondaryBotTokenIfNeeded,
   ensureSecondaryBotClient,
   stopKeepAliveTimer,
+  clearPendingUnsendTimers,
+  simulateNetworkLatency,
+  recordLatencySample,
+  latencySamples,
   DEVICE_POOL,
   getCurrentDeviceProfile,
   selectNextDeviceProfile,

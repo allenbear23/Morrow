@@ -3,11 +3,10 @@
 
 import { readEnvString, type WorkerEnv } from '../env.ts';
 import {
-  getAllTodos,
+  mutateTodosWithCas,
   recordContributions,
   recordUser,
   revokeContributions,
-  saveAllTodos,
 } from '../db/repositories.ts';
 import { GEMINI_MODELS } from './geminiModels.ts';
 import {
@@ -27,6 +26,7 @@ import {
 import {
   dayOfWeekOfKey,
   getTaipeiNowParts,
+  isValidDateKey,
   weekOf,
   clampWeek,
 } from '../../../shared/dates.ts';
@@ -400,14 +400,18 @@ export async function parseTasksWithGemini(
     userParts.push({ inline_data: { mime_type: f.mimeType, data: f.data } });
   }
 
+  const GEMINI_FETCH_TIMEOUT_MS = 12_000;
   let lastErr: Error | null = null;
 
   for (const model of GEMINI_MODELS) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), GEMINI_FETCH_TIMEOUT_MS);
     try {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiCredential)}`;
       const resp = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           system_instruction: { parts: [{ text: systemPrompt }] },
           contents: [{ role: 'user', parts: userParts }],
@@ -544,7 +548,7 @@ export async function parseTasksWithGemini(
       const processedTasks: AiParsedTask[] = [];
       for (const task of rawTasks) {
         let dateStr = typeof task.date === 'string' ? task.date.trim() : taipeiNow.dateKey;
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+        if (!isValidDateKey(dateStr)) {
           dateStr = taipeiNow.dateKey;
         }
         const weekNum = clampWeek(weekOf(dateStr));
@@ -629,6 +633,8 @@ export async function parseTasksWithGemini(
       });
     } catch (err) {
       lastErr = err instanceof Error ? err : new Error(String(err));
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -645,13 +651,17 @@ export async function appendTasksToTodos(
   tasks: readonly TaskToAppend[],
   authorInfo: TodoAuthor
 ): Promise<number> {
-  const currentTodos = await getAllTodos(env);
-  const committedItems: TodoItem[] = [];
+  if (tasks.length === 0) return 0;
 
-  for (const t of tasks) {
-    const weekNum = t.week ?? clampWeek(weekOf(t.date));
+  const fallbackDateKey = getTaipeiNowParts().dateKey;
+  const prepared: Array<{ readonly slotKey: string; readonly item: TodoItem }> = [];
+  const baseCreatedMs = Date.now();
+
+  for (let i = 0; i < tasks.length; i += 1) {
+    const t = tasks[i]!;
+    const safeDate = isValidDateKey(t.date) ? t.date : fallbackDateKey;
+    const weekNum = t.week ?? clampWeek(weekOf(safeDate));
     const standardKey = `w${weekNum}_${t.period}-${t.day_of_week}`;
-    const existingList = currentTodos[standardKey] ?? [];
 
     const cat: TodoCategory =
       t.category === 'exam' || t.category === 'homework' || t.category === 'bring'
@@ -679,14 +689,24 @@ export async function appendTasksToTodos(
         pictureUrl: authorInfo.pictureUrl ?? '',
         seatNumber: authorInfo.seatNumber ?? null,
       },
-      createdAt: new Date().toISOString(),
+      // Offset by index ms so multi-task batches never collide on identical createdAt under CF Workers clock freeze.
+      createdAt: new Date(baseCreatedMs + i).toISOString(),
     };
 
-    currentTodos[standardKey] = [...existingList, item];
-    committedItems.push(item);
+    prepared.push({ slotKey: standardKey, item });
   }
 
-  await saveAllTodos(env, currentTodos);
+  const committedItems = prepared.map((p) => p.item);
+
+  await mutateTodosWithCas(env, (currentTodos) => {
+    const nextTodos: TodoStore = { ...currentTodos };
+    for (const { slotKey, item } of prepared) {
+      const existingList = Object.hasOwn(nextTodos, slotKey) ? (nextTodos[slotKey] ?? []) : [];
+      nextTodos[slotKey] = [...existingList, item];
+    }
+    return { nextTodos, changed: true, result: committedItems.length };
+  });
+
   if (committedItems.length > 0) {
     await recordContributions(env, committedItems).catch(() => undefined);
   }
@@ -709,10 +729,14 @@ export interface DeleteTasksAccess {
   isAdmin?: boolean;
 }
 
+function todoIdentitySig(slotKey: string, item: TodoItem): string {
+  return `${slotKey}|${item.author?.userId ?? ''}|${item.createdAt ?? ''}|${item.text}`;
+}
+
 export async function deleteTasksFromTodos(
   env: WorkerEnv,
   parsedResult: AiParseResponse,
-  currentTodos: TodoStore,
+  snapshotTodos?: TodoStore | null,
   access: DeleteTasksAccess = {}
 ): Promise<{
   deletedCount: number;
@@ -728,19 +752,26 @@ export async function deleteTasksFromTodos(
 
   const matchedIds = parsedResult.matched_ids ?? [];
   const criteria = parsedResult.delete_criteria;
-  const targets = new Set<TodoItem>();
 
-  for (const id of matchedIds) {
-    const lastUnderscore = id.lastIndexOf('_');
-    if (lastUnderscore <= 0) continue;
-    const key = id.slice(0, lastUnderscore);
-    const indexPart = id.slice(lastUnderscore + 1);
-    if (!/^\d+$/.test(indexPart)) continue;
-    if (!Object.hasOwn(currentTodos, key)) continue;
-    const slot = currentTodos[key];
-    if (!Array.isArray(slot)) continue;
-    const item = slot[Number(indexPart)];
-    if (item && canDelete(item)) targets.add(item);
+  // If the caller provided the pre-Gemini snapshot used to generate matched_ids,
+  // resolve those indices into content/author signatures so concurrent slot edits
+  // cannot shift array indices onto an unintended item inside the CAS loop.
+  const snapshotTargetSigs = new Set<string>();
+  if (snapshotTodos && matchedIds.length > 0) {
+    for (const id of matchedIds) {
+      const lastUnderscore = id.lastIndexOf('_');
+      if (lastUnderscore <= 0) continue;
+      const key = id.slice(0, lastUnderscore);
+      const indexPart = id.slice(lastUnderscore + 1);
+      if (!/^\d+$/.test(indexPart)) continue;
+      if (!Object.hasOwn(snapshotTodos, key)) continue;
+      const slot = snapshotTodos[key];
+      if (!Array.isArray(slot)) continue;
+      const item = slot[Number(indexPart)];
+      if (item && canDelete(item)) {
+        snapshotTargetSigs.add(todoIdentitySig(key, item));
+      }
+    }
   }
 
   const hasSpecificFilter = Boolean(
@@ -750,126 +781,180 @@ export async function deleteTasksFromTodos(
         criteria.keywords.length > 0)
   );
 
-  if (targets.size === 0 && criteria && hasSpecificFilter) {
-    const kwList = criteria.keywords.filter((k) => k.trim().length > 0);
-    for (const [key, items] of Object.entries(currentTodos)) {
-      if (!Array.isArray(items)) continue;
-      const m = key.match(/^w(\d+)_(\d+)-(\d+)$/);
-      if (!m?.[1] || !m[2] || !m[3]) continue;
-      const kWeek = parseInt(m[1], 10);
-      const kP1 = parseInt(m[2], 10);
-      const kP2 = parseInt(m[3], 10);
+  const casOutcome = await mutateTodosWithCas<{
+    deletedCount: number;
+    deletedItems: Array<TodoItem & { day_name: string; period_name: string; subject: string }>;
+    deletedTargets: TodoItem[];
+    error?: string;
+  }>(env, (liveTodos) => {
+    const targets = new Set<TodoItem>();
 
-      if (criteria.week_num && kWeek !== criteria.week_num) continue;
-
-      let slotMatches = true;
-      if (criteria.period && criteria.day_of_week) {
-        slotMatches =
-          (kP1 === criteria.period && kP2 === criteria.day_of_week) ||
-          (kP1 === criteria.day_of_week && kP2 === criteria.period);
-      } else if (criteria.period) {
-        slotMatches = kP1 === criteria.period || kP2 === criteria.period;
-      } else if (criteria.day_of_week) {
-        slotMatches = kP1 === criteria.day_of_week || kP2 === criteria.day_of_week;
-      }
-      if (!slotMatches) continue;
-
-      for (const it of items) {
-        if (!canDelete(it)) continue;
-        let score = 0;
-        if (kwList.some((kw) => it.text.includes(kw))) score += 2;
-        if (criteria.subject && it.text.includes(criteria.subject)) score += 2;
-        if (criteria.category && criteria.category !== 'all') {
-          if (it.category === criteria.category) {
-            score += 1;
-          } else if (
-            criteria.category !== 'other' &&
-            it.text.includes(CATEGORY_LABELS[criteria.category] ?? '')
-          ) {
-            score += 1;
+    if (snapshotTargetSigs.size > 0) {
+      for (const [key, slot] of Object.entries(liveTodos)) {
+        if (!Array.isArray(slot)) continue;
+        for (const item of slot) {
+          if (snapshotTargetSigs.has(todoIdentitySig(key, item)) && canDelete(item)) {
+            targets.add(item);
           }
         }
-        if (criteria.period && criteria.day_of_week && kwList.length === 0 && !criteria.subject) {
-          score += 1;
-        }
-        if (score > 0) {
-          targets.add(it);
-        }
       }
-    }
-  }
-
-  // Blanket wipe guard: refuse deleting > 5 items at once
-  if (targets.size > 5) {
-    return {
-      deletedCount: 0,
-      deletedItems: [],
-      error: '刪除條件過於寬鬆或涉及過多事項，已觸發防護攔截。',
-    };
-  }
-
-  if (targets.size === 0) {
-    return { deletedCount: 0, deletedItems: [] };
-  }
-
-  const deletedItemsList: Array<
-    TodoItem & { day_name: string; period_name: string; subject: string }
-  > = [];
-  const deletedTargets: TodoItem[] = [];
-  let deletedCount = 0;
-
-  for (const [key, items] of Object.entries(currentTodos)) {
-    if (!Array.isArray(items)) continue;
-    const remaining: TodoItem[] = [];
-    let changed = false;
-    for (const it of items) {
-      // Match exact item references only (never text equality across authors/slots).
-      if (targets.has(it) && canDelete(it)) {
-        changed = true;
-        deletedCount += 1;
-        deletedTargets.push(it);
-        if (!deletedItemsList.some((d) => d.text === it.text)) {
-          const m = key.match(/^w(\d+)_(\d+)-(\d+)$/);
-          let dayName = '';
-          let periodName = '';
-          let slotSubject = '';
-          if (m?.[1] && m[2] && m[3]) {
-            const w = parseInt(m[1], 10);
-            const p = parseInt(m[2], 10);
-            const d = parseInt(m[3], 10);
-            dayName = isSchoolDayNumber(d) ? FULL_DAY_NAMES[d] : `星期${d}`;
-            periodName = isPeriod(p) ? PERIOD_NAME[p] : `第${p}節`;
-            slotSubject =
-              isSchoolDayNumber(d) && isPeriod(p) ? subjectFor(w, d, p).full : '';
-          }
-          deletedItemsList.push({
-            ...it,
-            day_name: dayName,
-            period_name: periodName,
-            subject: slotSubject,
-          });
-        }
-      } else {
-        remaining.push(it);
-      }
-    }
-    if (!changed) continue;
-    if (remaining.length > 0) {
-      currentTodos[key] = remaining;
     } else {
-      delete currentTodos[key];
+      for (const id of matchedIds) {
+        const lastUnderscore = id.lastIndexOf('_');
+        if (lastUnderscore <= 0) continue;
+        const key = id.slice(0, lastUnderscore);
+        const indexPart = id.slice(lastUnderscore + 1);
+        if (!/^\d+$/.test(indexPart)) continue;
+        if (!Object.hasOwn(liveTodos, key)) continue;
+        const slot = liveTodos[key];
+        if (!Array.isArray(slot)) continue;
+        const item = slot[Number(indexPart)];
+        if (item && canDelete(item)) targets.add(item);
+      }
     }
+
+    if (targets.size === 0 && criteria && hasSpecificFilter) {
+      const kwList = criteria.keywords.filter((k) => k.trim().length > 0);
+      for (const [key, items] of Object.entries(liveTodos)) {
+        if (!Array.isArray(items)) continue;
+        const m = key.match(/^w(\d+)_(\d+)-(\d+)$/);
+        if (!m?.[1] || !m[2] || !m[3]) continue;
+        const kWeek = parseInt(m[1], 10);
+        const kP1 = parseInt(m[2], 10);
+        const kP2 = parseInt(m[3], 10);
+
+        // Only swap (kP1, kP2) for unambiguously legacy-inverted keys where kP2 > 5
+        // (period 6/7/9 stored in the second position); canonical keys are w{week}_{period}-{day}.
+        const isLegacySwapped = kP1 >= 1 && kP1 <= 5 && kP2 > 5;
+        const slotPeriod = isLegacySwapped ? kP2 : kP1;
+        const slotDay = isLegacySwapped ? kP1 : kP2;
+
+        if (criteria.week_num && kWeek !== criteria.week_num) continue;
+        if (criteria.period && slotPeriod !== criteria.period) continue;
+        if (criteria.day_of_week && slotDay !== criteria.day_of_week) continue;
+
+        for (const it of items) {
+          if (!canDelete(it)) continue;
+          let score = 0;
+          if (kwList.some((kw) => it.text.includes(kw))) score += 2;
+          if (criteria.subject && it.text.includes(criteria.subject)) score += 2;
+          if (criteria.category && criteria.category !== 'all') {
+            if (it.category === criteria.category) {
+              score += 1;
+            } else if (
+              criteria.category !== 'other' &&
+              it.text.includes(CATEGORY_LABELS[criteria.category] ?? '')
+            ) {
+              score += 1;
+            }
+          }
+          if (criteria.period && criteria.day_of_week && kwList.length === 0 && !criteria.subject) {
+            score += 1;
+          }
+          if (score > 0) {
+            targets.add(it);
+          }
+        }
+      }
+    }
+
+    // Blanket wipe guard: refuse deleting > 5 items at once
+    if (targets.size > 5) {
+      return {
+        nextTodos: liveTodos,
+        changed: false,
+        result: {
+          deletedCount: 0,
+          deletedItems: [],
+          deletedTargets: [],
+          error: '刪除條件過於寬鬆或涉及過多事項，已觸發防護攔截。',
+        },
+      };
+    }
+
+    if (targets.size === 0) {
+      return {
+        nextTodos: liveTodos,
+        changed: false,
+        result: { deletedCount: 0, deletedItems: [], deletedTargets: [] },
+      };
+    }
+
+    const nextTodos: TodoStore = { ...liveTodos };
+    const deletedItemsList: Array<
+      TodoItem & { day_name: string; period_name: string; subject: string }
+    > = [];
+    const deletedTargets: TodoItem[] = [];
+    let deletedCount = 0;
+
+    for (const [key, items] of Object.entries(nextTodos)) {
+      if (!Array.isArray(items)) continue;
+      const remaining: TodoItem[] = [];
+      let changed = false;
+      for (const it of items) {
+        // Match exact item references only (never text equality across authors/slots).
+        if (targets.has(it) && canDelete(it)) {
+          changed = true;
+          deletedCount += 1;
+          deletedTargets.push(it);
+          if (!deletedItemsList.some((d) => d.text === it.text)) {
+            const m = key.match(/^w(\d+)_(\d+)-(\d+)$/);
+            let dayName = '';
+            let periodName = '';
+            let slotSubject = '';
+            if (m?.[1] && m[2] && m[3]) {
+              const w = parseInt(m[1], 10);
+              const raw1 = parseInt(m[2], 10);
+              const raw2 = parseInt(m[3], 10);
+              const swapped = raw1 >= 1 && raw1 <= 5 && raw2 > 5;
+              const p = swapped ? raw2 : raw1;
+              const d = swapped ? raw1 : raw2;
+              dayName = isSchoolDayNumber(d) ? FULL_DAY_NAMES[d] : `星期${d}`;
+              periodName = isPeriod(p) ? PERIOD_NAME[p] : `第${p}節`;
+              slotSubject =
+                isSchoolDayNumber(d) && isPeriod(p) ? subjectFor(w, d, p).full : '';
+            }
+            deletedItemsList.push({
+              ...it,
+              day_name: dayName,
+              period_name: periodName,
+              subject: slotSubject,
+            });
+          }
+        } else {
+          remaining.push(it);
+        }
+      }
+      if (!changed) continue;
+      if (remaining.length > 0) {
+        nextTodos[key] = remaining;
+      } else {
+        delete nextTodos[key];
+      }
+    }
+
+    return {
+      nextTodos,
+      changed: deletedCount > 0,
+      result: {
+        deletedCount,
+        deletedItems: deletedItemsList,
+        deletedTargets,
+      },
+    };
+  });
+
+  if (casOutcome.result.error) {
+    return { deletedCount: 0, deletedItems: [], error: casOutcome.result.error };
   }
 
-  if (deletedCount === 0) {
-    return { deletedCount: 0, deletedItems: [] };
+  // Revoke contributions ONLY after the CAS todo deletion has persisted cleanly.
+  if (casOutcome.saved && casOutcome.result.deletedTargets.length > 0) {
+    await revokeContributions(env, casOutcome.result.deletedTargets).catch(() => undefined);
   }
-
-  await revokeContributions(env, deletedTargets).catch(() => undefined);
-  await saveAllTodos(env, currentTodos);
 
   return {
-    deletedCount,
-    deletedItems: deletedItemsList,
+    deletedCount: casOutcome.result.deletedCount,
+    deletedItems: casOutcome.result.deletedItems,
   };
 }

@@ -251,12 +251,18 @@ function buildChunkedFileResponse(opts: {
       }
       try {
         const end = Math.min(nextChunk + CHUNKS_PER_STREAM_QUERY, opts.totalChunks);
+        const expectedCount = end - nextChunk;
         const rows = await opts.readRange(nextChunk, end);
-        if (rows.length === 0) {
-          controller.close();
+        if (rows.length !== expectedCount) {
+          controller.error(new Error('Slide file chunks missing or cleared during download'));
           return;
         }
-        for (const row of rows) {
+        for (let i = 0; i < rows.length; i += 1) {
+          const row = rows[i]!;
+          if (row.chunkIndex !== nextChunk + i) {
+            controller.error(new Error('Slide file chunk sequence corrupted'));
+            return;
+          }
           controller.enqueue(base64ToUint8Array(row.data));
         }
         nextChunk = end;
@@ -633,11 +639,12 @@ export function createPresentationRoutes(): Hono<AppEnv> {
       );
     }
 
-    if (file.size <= 0) {
+    const fileSize = file.size;
+    if (fileSize <= 0) {
       return c.json({ success: false, error: '檔案內容為空，請確認後再上傳', code: 'EMPTY_FILE' }, 400);
     }
 
-    if (file.size > SLIDE_MAX_FILE_BYTES) {
+    if (fileSize > SLIDE_MAX_FILE_BYTES) {
       return c.json(
         {
           success: false,
@@ -648,20 +655,9 @@ export function createPresentationRoutes(): Hono<AppEnv> {
       );
     }
 
-    const rawBuffer = await file.arrayBuffer();
-    const bytes = new Uint8Array(rawBuffer);
-    if (bytes.byteLength === 0 || bytes.byteLength > SLIDE_MAX_FILE_BYTES) {
-      return c.json(
-        {
-          success: false,
-          error: `檔案大小超過 ${Math.round(SLIDE_MAX_FILE_BYTES / (1024 * 1024))} MB 上限`,
-          code: 'FILE_TOO_LARGE',
-        },
-        413
-      );
-    }
-
-    if (!hasMagicSignature(bytes, ext)) {
+    // Read only the leading magic bytes instead of buffering the entire multi-MB file in heap.
+    const headBytes = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+    if (!hasMagicSignature(headBytes, ext)) {
       return c.json(
         {
           success: false,
@@ -677,7 +673,7 @@ export function createPresentationRoutes(): Hono<AppEnv> {
     const existingMine = presentation.mySubmission;
     const previousBytes =
       existingMine && existingMine.hasFile ? existingMine.fileSize : 0;
-    const projectedBytes = stats.usedBytes - previousBytes + bytes.byteLength;
+    const projectedBytes = stats.usedBytes - previousBytes + fileSize;
     if (projectedBytes > SLIDE_TOTAL_STORAGE_LIMIT_BYTES) {
       return c.json(
         {
@@ -702,7 +698,7 @@ export function createPresentationRoutes(): Hono<AppEnv> {
       linkUrl: '',
       fileName: cleanName,
       fileMime: CANONICAL_SLIDE_MIMES[ext],
-      fileBytes: bytes,
+      fileBlob: file,
       existingSubmissionId: existingMine?.id ?? null,
     });
 
@@ -913,11 +909,12 @@ export function createPresentationRoutes(): Hono<AppEnv> {
       );
     }
 
-    if (file.size <= 0) {
+    const fileSize = file.size;
+    if (fileSize <= 0) {
       return c.json({ success: false, error: '檔案內容為空，請確認後再上傳', code: 'EMPTY_FILE' }, 400);
     }
 
-    if (file.size > SLIDE_MAX_FILE_BYTES) {
+    if (fileSize > SLIDE_MAX_FILE_BYTES) {
       return c.json(
         {
           success: false,
@@ -928,20 +925,9 @@ export function createPresentationRoutes(): Hono<AppEnv> {
       );
     }
 
-    const rawBuffer = await file.arrayBuffer();
-    const bytes = new Uint8Array(rawBuffer);
-    if (bytes.byteLength === 0 || bytes.byteLength > SLIDE_MAX_FILE_BYTES) {
-      return c.json(
-        {
-          success: false,
-          error: `檔案大小超過 ${Math.round(SLIDE_MAX_FILE_BYTES / (1024 * 1024))} MB 上限`,
-          code: 'FILE_TOO_LARGE',
-        },
-        413
-      );
-    }
-
-    if (!hasMagicSignature(bytes, ext)) {
+    // Read only the leading magic bytes instead of buffering the entire multi-MB file in heap.
+    const headBytes = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+    if (!hasMagicSignature(headBytes, ext)) {
       return c.json(
         {
           success: false,
@@ -952,8 +938,43 @@ export function createPresentationRoutes(): Hono<AppEnv> {
       );
     }
 
+    // Per-user quick-slide quota for non-admins so one student cannot exhaust class storage.
+    const QUICK_SLIDE_MAX_FILES_PER_USER = 5;
+    const QUICK_SLIDE_MAX_BYTES_PER_USER = 50 * 1024 * 1024;
+    if (!user.isAdmin) {
+      const mySlides = await listQuickSlides(c.env, user.userId);
+      let activeCount = 0;
+      let activeBytes = 0;
+      for (const s of mySlides) {
+        if (s.submissionType === 'file' && s.hasFile) {
+          activeCount += 1;
+          activeBytes += s.fileSize;
+        }
+      }
+      if (activeCount >= QUICK_SLIDE_MAX_FILES_PER_USER) {
+        return c.json(
+          {
+            success: false,
+            error: `每人最多同時保留 ${QUICK_SLIDE_MAX_FILES_PER_USER} 份快速上傳簡報檔案，請先刪除舊檔案或改貼雲端簡報連結`,
+            code: 'USER_QUOTA_EXCEEDED',
+          },
+          400
+        );
+      }
+      if (activeBytes + fileSize > QUICK_SLIDE_MAX_BYTES_PER_USER) {
+        return c.json(
+          {
+            success: false,
+            error: `個人快速上傳簡報總容量上限為 ${Math.round(QUICK_SLIDE_MAX_BYTES_PER_USER / (1024 * 1024))} MB，請先刪除舊檔案或改貼雲端簡報連結`,
+            code: 'USER_QUOTA_EXCEEDED',
+          },
+          400
+        );
+      }
+    }
+
     const stats = await getPresentationStorageStats(c.env);
-    if (stats.usedBytes + bytes.byteLength > SLIDE_TOTAL_STORAGE_LIMIT_BYTES) {
+    if (stats.usedBytes + fileSize > SLIDE_TOTAL_STORAGE_LIMIT_BYTES) {
       return c.json(
         {
           success: false,
@@ -974,8 +995,22 @@ export function createPresentationRoutes(): Hono<AppEnv> {
       linkUrl: '',
       fileName: cleanName,
       fileMime: CANONICAL_SLIDE_MIMES[ext],
-      fileBytes: bytes,
+      fileBlob: file,
     });
+
+    // Re-check total storage after insert to close concurrent upload races past the global cap.
+    const postStats = await getPresentationStorageStats(c.env);
+    if (postStats.usedBytes > SLIDE_TOTAL_STORAGE_LIMIT_BYTES) {
+      await deleteQuickSlide(c.env, saved.id).catch(() => undefined);
+      return c.json(
+        {
+          success: false,
+          error: '班級資料庫簡報儲存空間已滿，請通知管理員清理舊簡報檔案，或改貼雲端簡報連結',
+          code: 'STORAGE_QUOTA_EXCEEDED',
+        },
+        507
+      );
+    }
 
     return c.json(QuickSlideSingleResponseSchema.parse({ success: true, data: saved }), 201);
   });

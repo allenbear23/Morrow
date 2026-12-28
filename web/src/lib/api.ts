@@ -137,12 +137,23 @@ export async function api<T = unknown>(
 export function apiUpload<T = unknown>(
   path: string,
   formData: FormData,
-  { auth = true, onProgress }: { auth?: boolean; onProgress?: (percent: number) => void } = {}
+  { auth = true, onProgress, signal }: { auth?: boolean; onProgress?: (percent: number) => void; signal?: AbortSignal } = {}
 ): Promise<T> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new ApiError('上傳已取消。', 0, 'ABORTED'));
+      return;
+    }
+
     const xhr = new XMLHttpRequest();
     xhr.open('POST', API_BASE + path, true);
     xhr.withCredentials = Boolean(API_BASE);
+
+    const onAbort = () => xhr.abort();
+    const cleanup = () => {
+      signal?.removeEventListener('abort', onAbort);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
 
     if (onProgress && xhr.upload) {
       xhr.upload.onprogress = (event) => {
@@ -152,9 +163,16 @@ export function apiUpload<T = unknown>(
       };
     }
 
-    xhr.onerror = () => reject(new ApiError('連不上伺服器，請檢查網路。', 0, 'OFFLINE'));
-    xhr.onabort = () => reject(new ApiError('上傳已取消。', 0, 'ABORTED'));
+    xhr.onerror = () => {
+      cleanup();
+      reject(new ApiError('連不上伺服器，請檢查網路。', 0, 'OFFLINE'));
+    };
+    xhr.onabort = () => {
+      cleanup();
+      reject(new ApiError('上傳已取消。', 0, 'ABORTED'));
+    };
     xhr.onload = () => {
+      cleanup();
       if (xhr.status === 401 && auth && typeof window !== 'undefined') {
         window.dispatchEvent(new Event('morrow:unauthorized'));
       }

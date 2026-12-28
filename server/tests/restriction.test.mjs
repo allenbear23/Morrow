@@ -168,8 +168,7 @@ describe('secondaryBot LINE restriction and definitive logout handling', () => {
       }
     );
 
-    // 真正走 env token fallback：先清除已保存 token 並重設 initCooldownUntil（clear 會同步歸零），
-    // 讓下一次 init 只因 process.env.SECONDARY_BOT_TOKEN 進入還原流程，再被持久化冷卻擋下。
+    // 清除已保存 token 後，即使環境變數 SECONDARY_BOT_TOKEN 有值也不得復活舊憑證或呼叫 LINE。
     await bot.clearSecondaryBotSession({ error: null });
     assert.equal((await bot.getSecondaryBotQrStatus()).status, 'idle');
     const previousEnvToken = process.env.SECONDARY_BOT_TOKEN;
@@ -177,9 +176,8 @@ describe('secondaryBot LINE restriction and definitive logout handling', () => {
     try {
       await bot.initSecondaryBot();
       const envStatus = await bot.getSecondaryBotQrStatus();
-      assert.equal(envStatus.status, 'error');
-      assert.match(envStatus.error, /LINE 暫時限制了副帳號登入（常見於短時間多次掃碼或多次嘗試），已暫停自動操作，請靜候 \d+ 分鐘後再重新掃碼。/);
-      assert.equal(fetchStubCalls, 0, 'env token fallback must not call LINE during cooldown');
+      assert.equal(envStatus.status, 'idle');
+      assert.equal(fetchStubCalls, 0, 'env SECONDARY_BOT_TOKEN must never be used to call LINE');
     } finally {
       if (previousEnvToken === undefined) delete process.env.SECONDARY_BOT_TOKEN;
       else process.env.SECONDARY_BOT_TOKEN = previousEnvToken;
@@ -217,9 +215,9 @@ describe('secondaryBot LINE restriction and definitive logout handling', () => {
 
     // Send / unsend: direct-call auth failures clear the session instead of continuing.
     const sendBody = slice('async function sendViaSecondaryBot', 'async function resolveSecondaryBotTarget');
-    assert.match(sendBody, /const opEpoch = sessionEpoch;\s*const opClient = client;/);
+    assert.match(sendBody, /let opEpoch = sessionEpoch;\s*let opClient = client;/);
     assert.match(sendBody, /const throwIfAuthFailure = async \(error\) => \{[\s\S]*?handleSecondaryBotSessionFailure\(error, \{ opEpoch, opClient \}\)[\s\S]*?throw new Error\(`LINE 限制了此副帳號（\$\{getLineRestrictionCode\(error\) \|\| 'RESTRICTED'\}），已停止自動操作並清除登入狀態，請稍後再重新掃碼。`\);[\s\S]*?throw new Error\('副帳號登入狀態已失效，請於管理後台重新掃碼登入。'\);/);
-    const sendCatch = sendBody.slice(sendBody.indexOf('sent = await client.base.talk.sendMessage'));
+    const sendCatch = sendBody.slice(sendBody.indexOf('sent = await opClient.base.talk.sendMessage'));
     assert.match(sendCatch, /riskLearner\.analyzeError\(err[\s\S]*?rateLimiter\.onFailure\(err\);[\s\S]*?await throwIfAuthFailure\(err\);/);
 
     const unsendBody = slice('async function unsendSecondaryBotMessage', 'async function ensureSecondaryBotClient');

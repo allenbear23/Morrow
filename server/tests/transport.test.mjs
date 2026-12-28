@@ -320,8 +320,8 @@ describe('secondaryBot LEGY transport hardening', () => {
     assert.match(retryBody, /const opClient = activeClient;/);
     assert.match(retryBody, /const isStale = \(\) => sessionEpoch !== opEpoch \|\| client !== opClient;/);
     assert.match(retryBody, /if \(isCredentialRevokedError\(retryErr\)\)/);
-    assert.match(retryBody, /if \(isStale\(\)\) throw retryErr;/);
-    assert.match(retryBody, /if \(isCredentialRevokedError\(retryErr\)\) \{\s*\/\/[^\n]*\n\s*console\.warn\([^\n]*\);\s*await handleSecondaryBotSessionFailure\(retryErr, \{ opEpoch, opClient \}\);\s*throw new Error\('副帳號登入狀態已失效，請於管理後台重新掃碼登入。'\);/);
+    assert.match(retryBody, /if \(isTargetStale\(\)\) throw retryErr;/);
+    assert.match(retryBody, /if \(isCredentialRevokedError\(retryErr\)\) \{\s*console\.warn\([^\n]*\);\s*await handleSecondaryBotSessionFailure\(retryErr, \{ opEpoch, opClient: targetClient \}\);\s*throw new Error\('副帳號登入狀態已失效，請於管理後台重新掃碼登入。'\);/);
     assert.match(retryBody, /if \(sessionEpoch !== opEpoch\) throw err;/);
   });
 
@@ -440,8 +440,11 @@ describe('secondaryBot LEGY transport hardening', () => {
       ensureBody,
       /await ensureQrRestrictionLoaded\(\);[\s\S]*?if \(Date\.now\(\) < qrRestrictionUntil\) \{\s*throw new Error\(getRestrictionCooldownMessage\(\)\);/
     );
-    // restore：限制優先於其他錯誤，且嘗試 1 遇限制就不再嘗試 2（避免多打一次 LINE）。
-    assert.match(initBody, /if \(!restoredClient && !isLineRestrictionError\(attempt1Error\)\) \{/);
+    // restore：限制優先於其他錯誤，且嘗試 1 遇限制或明確強制登出就不再嘗試 2（避免多打一次 LINE）。
+    assert.match(
+      initBody,
+      /if \(\s*!restoredClient &&\s*!isLineRestrictionError\(attempt1Error\) &&\s*!isDefinitiveLoggedOutError\(attempt1Error\)\s*\) \{/
+    );
     assert.match(
       initBody,
       /const finalError = attemptErrors\.find\(\(e\) => isLineRestrictionError\(e\)\)\s*\|\| attemptErrors\.find\(\(e\) => isCredentialRevokedError\(e\)\)\s*\|\| attempt2Error\s*\|\| attempt1Error/
@@ -467,7 +470,7 @@ describe('secondaryBot LEGY transport hardening', () => {
     const sendEnd = source.indexOf('async function resolveSecondaryBotTarget', sendStart);
     assert.ok(sendStart !== -1 && sendEnd !== -1);
     const sendBody = source.slice(sendStart, sendEnd);
-    assert.match(sendBody, /const opEpoch = sessionEpoch;\s*const opClient = client;/);
+    assert.match(sendBody, /let opEpoch = sessionEpoch;\s*let opClient = client;/);
     // wasCurrent 必須在 helper 清除 session（遞增 epoch、清空 client）之前擷取，否則 friendly error 永遠到不了。
     assert.match(
       sendBody,
@@ -475,7 +478,7 @@ describe('secondaryBot LEGY transport hardening', () => {
     );
     assert.doesNotMatch(sendBody, /handleSecondaryBotSessionFailure\(error, \{ opEpoch, opClient \}\)\) return;/);
     assert.match(sendBody, /const isAuthFailure = isLineRestrictionError\(error\) \|\| isCredentialRevokedError\(error\);\s*if \(!isAuthFailure\) return;/);
-    assert.match(sendBody, /try \{\s*targetChat = await client\.getChat\(cleanTarget\);\s*\} catch \(e\) \{\s*await throwIfAuthFailure\(e\);\s*\}/);
+    assert.match(sendBody, /try \{\s*targetChat = await opClient\.getChat\(cleanTarget\);\s*\} catch \(e\) \{\s*await throwIfAuthFailure\(e\);\s*\}/);
     assert.match(sendBody, /await throwIfAuthFailure\(e\);\s*console\.warn\('\[SecondaryBot\] 取得群組成員聯絡資訊略過:'/);
     assert.match(sendBody, /riskLearner\.analyzeError\(err, \{ phase: 'send_message', target: cleanTarget \}\);\s*rateLimiter\.onFailure\(err\);\s*await throwIfAuthFailure\(err\);\s*throw err;/);
     assert.match(sendBody, STOPPED_MSG_RE);
@@ -486,7 +489,7 @@ describe('secondaryBot LEGY transport hardening', () => {
     const unsendEnd = source.indexOf('async function ensureSecondaryBotClient', unsendStart);
     assert.ok(unsendStart !== -1 && unsendEnd !== -1);
     const unsendBody = source.slice(unsendStart, unsendEnd);
-    assert.match(unsendBody, /if \(!client \|\| !messageId\) return false;\s*const opEpoch = sessionEpoch;\s*const opClient = client;/);
+    assert.match(unsendBody, /if \(!client \|\| !messageId \|\| sessionClearing \|\| Date\.now\(\) < qrRestrictionUntil\) return false;[\s\S]*?const opEpoch = sessionEpoch;\s*const opClient = client;/);
     assert.match(unsendBody, /handleSecondaryBotSessionFailure\(err, \{ opEpoch, opClient \}\);\s*return false;/);
 
     // QR 登入失敗：LINE 帳號限制時暫停掃碼 24h 並回報含代碼的 pinned error（兩種分支都適用）。

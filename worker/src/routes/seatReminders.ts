@@ -243,15 +243,30 @@ export function createSeatReminderRoutes(): Hono<AppEnv> {
 
     let sendLine = false;
     let manualSeats: number[] | string | null = null;
-    try {
-      const raw = await c.req.json();
-      const parsed = TriggerBodySchema.safeParse(raw);
-      if (parsed.success) {
-        sendLine = parsed.data.sendLine === true || parsed.data.sendLine === 'true';
-        manualSeats = parsed.data.manualSeats ?? null;
+    const rawText = await c.req.text().catch(() => '');
+    if (rawText.trim()) {
+      let raw: unknown;
+      try {
+        raw = JSON.parse(rawText);
+      } catch {
+        return c.json(
+          { success: false, error: '請求內容必須為有效的 JSON 格式', code: 'INVALID_JSON' },
+          400
+        );
       }
-    } catch {
-      // Empty body defaults to sendLine=false
+      const parsed = TriggerBodySchema.safeParse(raw);
+      if (!parsed.success) {
+        return c.json(
+          {
+            success: false,
+            error: parsed.error.issues[0]?.message ?? '參數格式錯誤',
+            code: 'VALIDATION_ERROR',
+          },
+          400
+        );
+      }
+      sendLine = parsed.data.sendLine === true || parsed.data.sendLine === 'true';
+      manualSeats = parsed.data.manualSeats ?? null;
     }
 
     try {

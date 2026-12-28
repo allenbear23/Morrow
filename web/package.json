@@ -1,6 +1,7 @@
 {
   "name": "morrow-web",
   "private": true,
+  "type": "module",
   "scripts": {
     "dev": "next dev",
     "build": "next build && node ../scripts/generate-static-csp-hashes.mjs",

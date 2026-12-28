@@ -254,7 +254,11 @@ export async function getPresentationStorageStats(
        FROM quick_slides`
     )
       .first<RawStorageStatsRow>()
-      .catch(() => null),
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/no such table/i.test(msg)) return null;
+        throw err;
+      }),
   ]);
 
   return {
@@ -527,6 +531,62 @@ export async function getSubmissionByUser(
   return row ? mapSubmissionRow(row) : null;
 }
 
+export interface SlideByteSource {
+  readonly size: number;
+  readSlice(start: number, end: number): Promise<Uint8Array>;
+}
+
+function resolveSlideByteSource(
+  fileBlob?: Blob | null,
+  fileBytes?: Uint8Array | null
+): SlideByteSource | null {
+  if (fileBlob && fileBlob.size > 0) {
+    return {
+      size: fileBlob.size,
+      async readSlice(start: number, end: number): Promise<Uint8Array> {
+        const buf = await fileBlob.slice(start, end).arrayBuffer();
+        return new Uint8Array(buf);
+      },
+    };
+  }
+  if (fileBytes && fileBytes.byteLength > 0) {
+    return {
+      size: fileBytes.byteLength,
+      async readSlice(start: number, end: number): Promise<Uint8Array> {
+        return fileBytes.subarray(start, end);
+      },
+    };
+  }
+  return null;
+}
+
+async function writeChunksStreamed(
+  env: WorkerEnv,
+  insertSql: string,
+  rowId: number,
+  source: SlideByteSource
+): Promise<number> {
+  const totalChunks = Math.ceil(source.size / SLIDE_CHUNK_BYTES);
+  for (let i = 0; i < totalChunks; i += CHUNKS_PER_WRITE_BATCH) {
+    const batchEnd = Math.min(i + CHUNKS_PER_WRITE_BATCH, totalChunks);
+    const batch: D1PreparedStatement[] = [];
+    for (let idx = i; idx < batchEnd; idx += 1) {
+      const start = idx * SLIDE_CHUNK_BYTES;
+      const end = Math.min(start + SLIDE_CHUNK_BYTES, source.size);
+      const slice = await source.readSlice(start, end);
+      const b64 = uint8ArrayToBase64(slice);
+      batch.push(env.DB.prepare(insertSql).bind(rowId, idx, b64));
+    }
+    await env.DB.batch(batch);
+  }
+  return totalChunks;
+}
+
+const INSERT_SUBMISSION_CHUNK_SQL =
+  'INSERT INTO presentation_file_chunks (submission_id, chunk_index, data) VALUES (?, ?, ?)';
+const INSERT_QUICK_SLIDE_CHUNK_SQL =
+  'INSERT INTO quick_slide_chunks (slide_id, chunk_index, data) VALUES (?, ?, ?)';
+
 export interface UpsertSubmissionParams {
   presentationId: number;
   userId: string;
@@ -541,73 +601,109 @@ export interface UpsertSubmissionParams {
   fileName: string;
   fileMime: string;
   fileBytes?: Uint8Array | null;
+  fileBlob?: Blob | null;
   /** Optional known submission id from an earlier lookup to skip a redundant SELECT. */
   existingSubmissionId?: number | null;
 }
 
-async function writeSubmissionChunksBatched(
+function buildUpdateSubmissionStmt(
   env: WorkerEnv,
   submissionId: number,
-  chunks: readonly string[]
-): Promise<void> {
-  for (let i = 0; i < chunks.length; i += CHUNKS_PER_WRITE_BATCH) {
-    const batch = chunks.slice(i, i + CHUNKS_PER_WRITE_BATCH).map((data, offset) =>
-      env.DB.prepare(
-        'INSERT INTO presentation_file_chunks (submission_id, chunk_index, data) VALUES (?, ?, ?)'
-      ).bind(submissionId, i + offset, data)
-    );
-    await env.DB.batch(batch);
-  }
+  params: UpsertSubmissionParams,
+  fileSize: number,
+  chunkCount: number
+): D1PreparedStatement {
+  return env.DB.prepare(
+    `UPDATE presentation_submissions
+     SET display_name = ?,
+         seat_number = ?,
+         group_label = ?,
+         members_text = ?,
+         title = ?,
+         note = ?,
+         submission_type = ?,
+         link_url = ?,
+         file_name = ?,
+         file_mime = ?,
+         file_size = ?,
+         chunk_count = ?,
+         file_cleared = 0,
+         updated_at = CURRENT_TIMESTAMP
+     WHERE id = ?`
+  ).bind(
+    params.displayName,
+    params.seatNumber,
+    params.groupLabel,
+    params.membersText,
+    params.title,
+    params.note,
+    params.submissionType,
+    params.submissionType === 'link' ? params.linkUrl : '',
+    params.submissionType === 'file' ? params.fileName : '',
+    params.submissionType === 'file' ? params.fileMime : '',
+    fileSize,
+    chunkCount,
+    submissionId
+  );
 }
 
+/**
+ * Updates an existing submission safely: sets chunk_count = 0 while replacing chunks
+ * so readers never see partial/missing chunks, checks `meta.changes === 1` to detect
+ * concurrent deletion, and rolls back partial chunks on write failure.
+ * Returns `false` if the row no longer existed before writing chunks.
+ */
 async function updateExistingSubmissionWithChunks(
   env: WorkerEnv,
   submissionId: number,
   params: UpsertSubmissionParams,
   fileSize: number,
-  chunks: readonly string[]
-): Promise<void> {
-  await env.DB.batch([
+  source: SlideByteSource | null
+): Promise<boolean> {
+  const prepRes = await env.DB.batch<unknown>([
     env.DB.prepare('DELETE FROM presentation_file_chunks WHERE submission_id = ?').bind(
       submissionId
     ),
-    env.DB.prepare(
-      `UPDATE presentation_submissions
-       SET display_name = ?,
-           seat_number = ?,
-           group_label = ?,
-           members_text = ?,
-           title = ?,
-           note = ?,
-           submission_type = ?,
-           link_url = ?,
-           file_name = ?,
-           file_mime = ?,
-           file_size = ?,
-           chunk_count = ?,
-           file_cleared = 0,
-           updated_at = CURRENT_TIMESTAMP
-       WHERE id = ?`
-    ).bind(
-      params.displayName,
-      params.seatNumber,
-      params.groupLabel,
-      params.membersText,
-      params.title,
-      params.note,
-      params.submissionType,
-      params.submissionType === 'link' ? params.linkUrl : '',
-      params.submissionType === 'file' ? params.fileName : '',
-      params.submissionType === 'file' ? params.fileMime : '',
-      fileSize,
-      chunks.length,
-      submissionId
-    ),
+    buildUpdateSubmissionStmt(env, submissionId, params, source ? 0 : fileSize, 0),
   ]);
-
-  if (chunks.length > 0) {
-    await writeSubmissionChunksBatched(env, submissionId, chunks);
+  const updatedChanges = Number(prepRes[1]?.meta?.changes ?? 0);
+  if (updatedChanges !== 1) {
+    return false;
   }
+
+  if (source) {
+    try {
+      const totalChunks = await writeChunksStreamed(
+        env,
+        INSERT_SUBMISSION_CHUNK_SQL,
+        submissionId,
+        source
+      );
+      const commitRes = await buildUpdateSubmissionStmt(
+        env,
+        submissionId,
+        params,
+        fileSize,
+        totalChunks
+      ).run();
+      if (Number(commitRes.meta?.changes ?? 0) !== 1) {
+        // Submission was concurrently deleted mid-upload; remove orphaned chunks.
+        await env.DB.prepare('DELETE FROM presentation_file_chunks WHERE submission_id = ?')
+          .bind(submissionId)
+          .run()
+          .catch(() => undefined);
+        return false;
+      }
+    } catch (err) {
+      // Clean up any partial chunks; metadata stays at chunk_count = 0 (hasFile = false).
+      await env.DB.prepare('DELETE FROM presentation_file_chunks WHERE submission_id = ?')
+        .bind(submissionId)
+        .run()
+        .catch(() => undefined);
+      throw err;
+    }
+  }
+  return true;
 }
 
 export async function upsertPresentationSubmission(
@@ -626,25 +722,30 @@ export async function upsertPresentationSubmission(
     existingId = existing ? Number(existing.id) : null;
   }
 
-  const chunks: string[] = [];
-  let fileSize = 0;
-  if (params.submissionType === 'file' && params.fileBytes) {
-    fileSize = params.fileBytes.byteLength;
-    for (let offset = 0; offset < fileSize; offset += SLIDE_CHUNK_BYTES) {
-      const slice = params.fileBytes.subarray(
-        offset,
-        Math.min(offset + SLIDE_CHUNK_BYTES, fileSize)
-      );
-      chunks.push(uint8ArrayToBase64(slice));
+  const source =
+    params.submissionType === 'file'
+      ? resolveSlideByteSource(params.fileBlob, params.fileBytes)
+      : null;
+  const fileSize = source ? source.size : 0;
+
+  let submissionId: number | null = null;
+  if (existingId !== null) {
+    const updated = await updateExistingSubmissionWithChunks(
+      env,
+      existingId,
+      params,
+      fileSize,
+      source
+    );
+    if (updated) {
+      submissionId = existingId;
     }
   }
 
-  let submissionId: number;
-  if (existingId !== null) {
-    submissionId = existingId;
-    await updateExistingSubmissionWithChunks(env, submissionId, params, fileSize, chunks);
-  } else {
+  if (submissionId === null) {
     try {
+      // Insert with chunk_count = 0 first when uploading a file so concurrent
+      // readers never observe missing chunks before all batches finish writing.
       const insertRes = await env.DB.prepare(
         `INSERT INTO presentation_submissions
            (presentation_id, user_id, display_name, seat_number, group_label, members_text, title, note,
@@ -665,18 +766,33 @@ export async function upsertPresentationSubmission(
           params.submissionType === 'link' ? params.linkUrl : '',
           params.submissionType === 'file' ? params.fileName : '',
           params.submissionType === 'file' ? params.fileMime : '',
-          fileSize,
-          chunks.length
+          source ? 0 : fileSize,
+          0
         )
         .run();
 
       submissionId = Number(insertRes.meta?.last_row_id ?? 0);
 
-      if (chunks.length > 0) {
+      if (source) {
         try {
-          await writeSubmissionChunksBatched(env, submissionId, chunks);
+          const totalChunks = await writeChunksStreamed(
+            env,
+            INSERT_SUBMISSION_CHUNK_SQL,
+            submissionId,
+            source
+          );
+          const commitRes = await buildUpdateSubmissionStmt(
+            env,
+            submissionId,
+            params,
+            fileSize,
+            totalChunks
+          ).run();
+          if (Number(commitRes.meta?.changes ?? 0) !== 1) {
+            throw new Error('Submission removed during chunk upload');
+          }
         } catch (err) {
-          // Roll back the metadata row if chunk persistence failed.
+          // Roll back the metadata row and any partial chunks if persistence failed.
           await env.DB.batch([
             env.DB.prepare('DELETE FROM presentation_file_chunks WHERE submission_id = ?').bind(
               submissionId
@@ -697,7 +813,14 @@ export async function upsertPresentationSubmission(
         .first<RawSubmissionRow>();
       if (!raced) throw err;
       submissionId = Number(raced.id);
-      await updateExistingSubmissionWithChunks(env, submissionId, params, fileSize, chunks);
+      const updated = await updateExistingSubmissionWithChunks(
+        env,
+        submissionId,
+        params,
+        fileSize,
+        source
+      );
+      if (!updated) throw err;
     }
   }
 
@@ -861,26 +984,20 @@ export interface CreateQuickSlideParams {
   linkUrl: string;
   fileName: string;
   fileMime: string;
-  fileBytes: Uint8Array | null;
+  fileBytes?: Uint8Array | null;
+  fileBlob?: Blob | null;
 }
 
 export async function createQuickSlide(
   env: WorkerEnv,
   params: CreateQuickSlideParams
 ): Promise<QuickSlide> {
-  const chunks: string[] = [];
-  let fileSize = 0;
-
-  if (params.submissionType === 'file' && params.fileBytes) {
-    fileSize = params.fileBytes.byteLength;
-    for (let offset = 0; offset < fileSize; offset += SLIDE_CHUNK_BYTES) {
-      const slice = params.fileBytes.subarray(
-        offset,
-        Math.min(offset + SLIDE_CHUNK_BYTES, fileSize)
-      );
-      chunks.push(uint8ArrayToBase64(slice));
-    }
-  }
+  const source =
+    params.submissionType === 'file'
+      ? resolveSlideByteSource(params.fileBlob, params.fileBytes)
+      : null;
+  const fileSize = source ? source.size : 0;
+  const totalChunks = source ? Math.ceil(source.size / SLIDE_CHUNK_BYTES) : 0;
 
   const insertRes = await env.DB.prepare(
     `INSERT INTO quick_slides
@@ -900,21 +1017,14 @@ export async function createQuickSlide(
       params.submissionType === 'file' ? params.fileName : '',
       params.submissionType === 'file' ? params.fileMime : '',
       fileSize,
-      chunks.length
+      totalChunks
     )
     .run();
 
   const slideId = Number(insertRes.meta?.last_row_id ?? 0);
-  if (chunks.length > 0) {
+  if (source) {
     try {
-      for (let i = 0; i < chunks.length; i += CHUNKS_PER_WRITE_BATCH) {
-        const batch = chunks.slice(i, i + CHUNKS_PER_WRITE_BATCH).map((data, offset) =>
-          env.DB.prepare(
-            'INSERT INTO quick_slide_chunks (slide_id, chunk_index, data) VALUES (?, ?, ?)'
-          ).bind(slideId, i + offset, data)
-        );
-        await env.DB.batch(batch);
-      }
+      await writeChunksStreamed(env, INSERT_QUICK_SLIDE_CHUNK_SQL, slideId, source);
     } catch (err) {
       await env.DB.batch([
         env.DB.prepare('DELETE FROM quick_slide_chunks WHERE slide_id = ?').bind(slideId),

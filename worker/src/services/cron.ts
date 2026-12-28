@@ -31,10 +31,25 @@ function parseHHMMToMinutes(hhmm: string): number | null {
   return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
 }
 
-function isInCronWindow(currentMinutes: number, targetHHMM: string): boolean {
+function isInCronWindow(
+  currentMinutes: number,
+  targetHHMM: string,
+  windowEndHour = 24
+): boolean {
   const targetMinutes = parseHHMMToMinutes(targetHHMM);
   if (targetMinutes === null) return false;
-  return currentMinutes >= targetMinutes && currentMinutes < targetMinutes + 15;
+  if (currentMinutes >= targetMinutes && currentMinutes < targetMinutes + 15) {
+    return true;
+  }
+  // Targets in the final 14 minutes before midnight (23:46-23:59) or before the
+  // seat-reminder overnight cutoff (21:46-21:59) have no later */15 tick inside
+  // the same active window, so fire them on the last tick (:45) of that hour.
+  const lastTickMinutes = (windowEndHour - 1) * 60 + 45;
+  return (
+    currentMinutes === lastTickMinutes &&
+    targetMinutes > lastTickMinutes &&
+    targetMinutes < windowEndHour * 60
+  );
 }
 
 function shouldRunWeeklyCleanup(
@@ -97,8 +112,9 @@ export async function runScheduledCron(
     isInCronWindow(currentMinutes, remindTime)
   ) {
     const lineCredential = readEnvString(env, 'LINE_CHANNEL_ACCESS_TOKEN');
-    const groupId = settings.line_group_id || '';
-    if (lineCredential && groupId) {
+    const groupId = (settings.line_group_id || '').trim();
+    const secondaryEnabled = (settings.secondary_bot_enabled ?? '0') === '1';
+    if ((lineCredential && groupId) || secondaryEnabled) {
       const res = await sendDailyReminder(env, { referenceDate: refDate }).catch((err) => {
         console.error('[cron] sendDailyReminder failed', err);
         return null;
@@ -119,9 +135,10 @@ export async function runScheduledCron(
       const days = reminder.schedule_days
         .split(',')
         .map((s) => parseInt(s.trim(), 10))
-        .filter((n) => !Number.isNaN(n));
+        .filter((n) => !Number.isNaN(n))
+        .map((n) => (n === 7 ? 0 : n));
       if (!days.includes(taipei.dayOfWeek)) continue;
-      if (!isInCronWindow(currentMinutes, reminder.schedule_time)) continue;
+      if (!isInCronWindow(currentMinutes, reminder.schedule_time, SEAT_REMINDER_END_HOUR)) continue;
 
       // Idempotency: skip if already assigned today
       if (reminder.current_state.last_assigned_date === taipei.dateKey) {
@@ -129,15 +146,18 @@ export async function runScheduledCron(
       }
 
       try {
-        // executeSeatReminder persists the assignment before LINE delivery, so a
-        // push failure still advances the rota and blocks duplicate same-day runs.
-        await executeSeatReminder(env, reminder.id, {
+        // executeSeatReminder atomically claims & persists the assignment before LINE
+        // delivery, so concurrent cron deliveries cannot double-push or double-advance.
+        const execRes = await executeSeatReminder(env, reminder.id, {
           sendLine: true,
           dryRun: false,
           targetDate: refDate,
           targetDateKey: taipei.dateKey,
+          oncePerDay: true,
         });
-        seatRemindersDispatched += 1;
+        if (!execRes.alreadyExecuted) {
+          seatRemindersDispatched += 1;
+        }
       } catch (err) {
         // Picking or persistence failed; keep state untouched for a later attempt.
         console.error('[cron] executeSeatReminder failed', { reminderId: reminder.id, err });
@@ -149,9 +169,12 @@ export async function runScheduledCron(
     }
   }
 
-  // 2.5 Hourly Google Classroom coursework/announcement sync during school-day active hours
+  // 2.5 Hourly Google Classroom coursework/announcement sync during school-day active hours.
+  // Defer to the next 15-minute tick if LINE pushes already consumed subrequests in this tick.
   let classroomTasksAdded = 0;
+  const pushedThisTick = dailyPushSent || seatRemindersDispatched > 0;
   if (
+    !pushedThisTick &&
     taipei.hour >= 7 &&
     taipei.hour < SEAT_REMINDER_END_HOUR &&
     (settings.google_classroom_auto_sync ?? '1') !== '0'

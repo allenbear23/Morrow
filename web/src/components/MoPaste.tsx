@@ -12,6 +12,7 @@ import { fullKey, homeWeek, nextSchoolDay, schoolDayOf } from '../lib/dates';
 import { CATEGORY_LABEL, storedText, type Item } from '../lib/items';
 import { OTHER_PERIOD, pointsForCategory } from '../lib/school';
 import { useApp, type Slot } from '../lib/store';
+import { useNow } from '../lib/useNow';
 import { InlineError } from './Controls';
 import { Icon } from './Icon';
 import { MoThinking } from './MoThinking';
@@ -82,7 +83,7 @@ function readBlobAsAttachment(blob: Blob, name: string, fallbackMime = 'audio/we
         size: blob.size,
       });
     };
-    reader.onerror = () => reject(reader.error);
+    reader.onerror = () => reject(reader.error ?? new Error('檔案讀取失敗'));
     reader.readAsDataURL(blob);
   });
 }
@@ -115,19 +116,24 @@ export function MoPaste({
   onThinking?: (thinking: boolean) => void;
 }) {
   const app = useApp();
+  const now = useNow();
   const fallbackSlot = useMemo<Slot>(() => {
     if (propSlot) return propSlot;
-    const now = new Date();
+    if (!now) return { week: 1, day: 1, period: OTHER_PERIOD };
     const next = nextSchoolDay(now);
     return {
       week: homeWeek(now),
       day: schoolDayOf(next) ?? 1,
       period: OTHER_PERIOD,
     };
-  }, [propSlot]);
+  }, [propSlot, now]);
 
   const [text, setText] = useState('');
   const [files, setFiles] = useState<AttachmentItem[]>([]);
+  const filesRef = useRef<AttachmentItem[]>(files);
+  useEffect(() => {
+    filesRef.current = files;
+  }, [files]);
   const [fileError, setFileError] = useState('');
   const [dragging, setDragging] = useState(false);
   const [siteKey, setSiteKey] = useState('');
@@ -308,6 +314,15 @@ export function MoPaste({
   const needTurnstile = Boolean(userId && siteKey && !token);
   const verificationBlocked = configPending || widgetFailed || needTurnstile;
 
+  function updateFiles(next: AttachmentItem[]) {
+    filesRef.current = next;
+    setFiles(next);
+  }
+
+  function removeFile(index: number) {
+    updateFiles(filesRef.current.filter((_, j) => j !== index));
+  }
+
   function releaseRecorderResources() {
     if (recordTimerRef.current !== null) {
       window.clearInterval(recordTimerRef.current);
@@ -379,9 +394,9 @@ export function MoPaste({
         const fallbackMime = /mp4|aac|m4a/i.test(recMime) ? 'audio/mp4' : 'audio/webm';
         void readBlobAsAttachment(blob, `語音輸入 (${formatRecordTime(elapsedSec)})`, fallbackMime)
           .then((att) => {
-            const withoutOldVoice = files.filter((f) => !f.mimeType.startsWith('audio/'));
+            const withoutOldVoice = filesRef.current.filter((f) => !f.mimeType.startsWith('audio/'));
             const nextFiles = [...withoutOldVoice.slice(0, MAX_FILES - 1), att];
-            setFiles(nextFiles);
+            updateFiles(nextFiles);
             // Auto-submit immediately if Turnstile is already ready so voice feels 1-tap.
             if (app.online && !configPending && !(siteKey && !token)) {
               void parse(nextFiles);
@@ -423,23 +438,35 @@ export function MoPaste({
       setFileError('僅支援圖片（JPG、PNG、WEBP、HEIC、GIF）、PDF 或語音檔案。');
       return;
     }
-    const next = [...files];
+    const loaded: AttachmentItem[] = [];
+    let problem = '';
     for (const f of picked) {
-      if (next.length >= MAX_FILES) {
-        setFileError(`最多附加 ${MAX_FILES} 個檔案。`);
-        break;
-      }
       if (f.size > MAX_FILE_BYTES) {
-        setFileError(`「${f.name}」超過 5 MB 上限。`);
+        problem = `「${f.name}」超過 5 MB 上限。`;
         continue;
       }
-      if (next.reduce((n, a) => n + a.size, 0) + f.size > MAX_TOTAL_BYTES) {
-        setFileError('所有附件合計不能超過 10 MB。');
-        break;
+      try {
+        loaded.push(await readFileAsAttachment(f));
+      } catch {
+        problem = `讀不到「${f.name || '檔案'}」，請換一個檔案試試。`;
       }
-      next.push(await readFileAsAttachment(f));
     }
-    setFiles(next);
+    if (loaded.length > 0) {
+      const next = [...filesRef.current];
+      for (const item of loaded) {
+        if (next.length >= MAX_FILES) {
+          problem = `最多附加 ${MAX_FILES} 個檔案。`;
+          break;
+        }
+        if (next.reduce((n, a) => n + a.size, 0) + item.size > MAX_TOTAL_BYTES) {
+          problem = '所有附件合計不能超過 10 MB。';
+          break;
+        }
+        next.push(item);
+      }
+      updateFiles(next);
+    }
+    if (problem) setFileError(problem);
   }
 
   async function parse(overrideFiles?: AttachmentItem[]) {
@@ -472,7 +499,7 @@ export function MoPaste({
         setText(reply.transcript);
       }
       if (hadAudio) {
-        setFiles((prev) => prev.filter((f) => !f.mimeType.startsWith('audio/')));
+        updateFiles(filesRef.current.filter((f) => !f.mimeType.startsWith('audio/')));
       }
 
       if (reply.action === 'injection_blocked') {
@@ -553,7 +580,7 @@ export function MoPaste({
       setAdded(chosen.length);
       setRows(null);
       setText('');
-      setFiles([]);
+      updateFiles([]);
     } else {
       setSaveError(`沒有加入：${saveErr || '請再試一次。'}`);
     }
@@ -654,7 +681,7 @@ export function MoPaste({
               <button
                 type="button"
                 className="list-tool"
-                onClick={() => setFiles(files.filter((_, j) => j !== i))}
+                onClick={() => removeFile(i)}
                 aria-label={`拿掉 ${f.name}`}
               >
                 <Icon name="close" />

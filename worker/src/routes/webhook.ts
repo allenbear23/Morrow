@@ -10,6 +10,7 @@ import {
   getPendingTask,
   getSettings,
   getUser,
+  isActiveGroupMember,
   isUserAdmin,
   markLineGroupMemberLeft,
   recordLinePushLog,
@@ -24,6 +25,7 @@ import {
   type AppEnv,
 } from '../security.ts';
 import {
+  checkGroupMembership,
   createAiTaskConfirmationCard,
   createAiTaskDeletionCard,
   createGroupBindCard,
@@ -51,8 +53,8 @@ import {
   buildSeatUserMap,
   getAllSeatReminders,
   getFixedGroupSeatsForDate,
-  getOrderBatchSeats,
   getSeatPool,
+  predictOrderSeatsForDate,
 } from '../services/seatReminders.ts';
 import { addDaysToKey, dayOfWeekOfKey, getTaipeiNowParts, isHoliday } from '../../../shared/dates.ts';
 import { FULL_DAY_NAMES } from '../../../shared/school.ts';
@@ -119,7 +121,8 @@ async function buildDutiesContextForAi(env: WorkerEnv, daysAhead = 7): Promise<s
         const days = reminder.schedule_days
           .split(',')
           .map((s) => parseInt(s.trim(), 10))
-          .filter((n) => !Number.isNaN(n));
+          .filter((n) => !Number.isNaN(n))
+          .map((n) => (n === 7 ? 0 : n));
         if (!days.includes(dow)) continue;
 
         const includeWeekend = days.includes(0) || days.includes(6);
@@ -128,7 +131,6 @@ async function buildDutiesContextForAi(env: WorkerEnv, daysAhead = 7): Promise<s
         const pool = getSeatPool(reminder.seat_min, reminder.seat_max, reminder.exclude_seats);
         if (pool.length === 0) continue;
 
-        const count = Math.min(reminder.count_per_time || 1, pool.length);
         const state = reminder.current_state;
         let pickedSeats: number[] = [];
 
@@ -138,15 +140,12 @@ async function buildDutiesContextForAi(env: WorkerEnv, daysAhead = 7): Promise<s
         } else if (dateKey === todayKey && reminder.today_assigned && reminder.today_assigned.length > 0) {
           pickedSeats = reminder.today_assigned;
         } else if (reminder.mode === 'order') {
-          pickedSeats =
-            reminder.preview_next_seats.length > 0
-              ? reminder.preview_next_seats
-              : getOrderBatchSeats(reminder.count_per_time, pool, state);
+          pickedSeats = predictOrderSeatsForDate(reminder, pool, dateKey, todayKey);
+          if (pickedSeats.length === 0) continue;
         } else {
-          const lastAssigned = Array.isArray(state.last_assigned)
-            ? state.last_assigned.filter((s): s is number => typeof s === 'number' && pool.includes(s))
-            : [];
-          pickedSeats = lastAssigned.length > 0 ? lastAssigned.slice(0, count) : pool.slice(0, count);
+          // Random / random_cycle reminders are not predetermined for future dates.
+          daySummaries.push(`${reminder.title}：待當日抽籤`);
+          continue;
         }
 
         const labels = pickedSeats.map((seat) => {
@@ -167,6 +166,45 @@ async function buildDutiesContextForAi(env: WorkerEnv, daysAhead = 7): Promise<s
   }
 }
 
+async function canUseScheduleCommand(
+  env: WorkerEnv,
+  lineCred: string,
+  configuredGroupId: string,
+  source: NonNullable<LineWebhookEvent['source']>
+): Promise<boolean> {
+  const groupId = source.groupId || source.roomId || '';
+  // Configured class group: always allowed.
+  if (groupId && configuredGroupId && groupId === configuredGroupId) {
+    return true;
+  }
+
+  const uid = (source.userId ?? '').trim();
+  if (!uid) return false;
+
+  // Admins may preview schedule cards in 1-on-1 DMs or unrelated test groups
+  // (last_daily_schedule_date is still only written for the configured class group).
+  if (await isUserAdmin(env, uid, true).catch(() => false)) {
+    return true;
+  }
+
+  // Non-admins in unrelated groups are rejected.
+  if (groupId) {
+    return false;
+  }
+
+  // 1-on-1 DM for non-admins: require verified active membership in configuredGroupId.
+  if (!configuredGroupId) return false;
+  if (await isActiveGroupMember(env, configuredGroupId, uid).catch(() => false)) {
+    return true;
+  }
+  const membership = await checkGroupMembership(lineCred, configuredGroupId, uid);
+  if (membership === 'member') {
+    await upsertLineGroupMember(env, configuredGroupId, uid).catch(() => undefined);
+    return true;
+  }
+  return false;
+}
+
 async function processWebhookEvents(
   env: WorkerEnv,
   events: readonly LineWebhookEvent[]
@@ -181,207 +219,280 @@ async function processWebhookEvents(
   let sawReplayProtectedEvent = false;
 
   for (const evt of events) {
-    const webhookEventId =
-      typeof evt.webhookEventId === 'string' ? evt.webhookEventId.trim() : '';
-    if (webhookEventId) {
-      sawReplayProtectedEvent = true;
-      // Persisted replay protection: skip events already accepted before.
-      // Semantics are at-most-once per webhookEventId: the row is recorded when
-      // the event is accepted, so a retry after a mid-processing crash is skipped.
-      // If the replay table is unavailable (e.g. migration not applied), fail open so
-      // a database problem does not drop valid webhook events.
-      try {
-        const inserted = await env.DB.prepare(
-          'INSERT OR IGNORE INTO webhook_events (event_id, received_at) VALUES (?, ?)'
-        )
-          .bind(webhookEventId, nowMs)
-          .run();
-        if (Number(inserted.meta?.changes ?? 0) === 0) continue;
-      } catch (err) {
-        console.error('[webhook] replay store unavailable', err);
+    try {
+      const webhookEventId =
+        typeof evt.webhookEventId === 'string' ? evt.webhookEventId.trim() : '';
+      if (webhookEventId) {
+        sawReplayProtectedEvent = true;
+        // Persisted replay protection: skip events already accepted before.
+        // Semantics are at-most-once per webhookEventId: the row is recorded when
+        // the event is accepted, so a retry after a mid-processing crash is skipped.
+        // If the replay table is unavailable (e.g. migration not applied), fail open so
+        // a database problem does not drop valid webhook events.
+        try {
+          const inserted = await env.DB.prepare(
+            'INSERT OR IGNORE INTO webhook_events (event_id, received_at) VALUES (?, ?)'
+          )
+            .bind(webhookEventId, nowMs)
+            .run();
+          if (Number(inserted.meta?.changes ?? 0) === 0) continue;
+        } catch (err) {
+          console.error('[webhook] replay store unavailable', err);
+        }
       }
-    }
 
-    if (evt.replyToken) {
-      if (processedReplyTokens.has(evt.replyToken)) continue;
-      processedReplyTokens.add(evt.replyToken);
-      if (processedReplyTokens.size > 500) {
-        const oldest = processedReplyTokens.values().next().value;
-        if (oldest) processedReplyTokens.delete(oldest);
+      if (evt.replyToken) {
+        if (processedReplyTokens.has(evt.replyToken)) continue;
+        processedReplyTokens.add(evt.replyToken);
+        if (processedReplyTokens.size > 500) {
+          const oldest = processedReplyTokens.values().next().value;
+          if (oldest) processedReplyTokens.delete(oldest);
+        }
       }
-    }
 
-    const source = evt.source ?? {};
-    const groupId = source.groupId || source.roomId || '';
+      const source = evt.source ?? {};
+      const groupId = source.groupId || source.roomId || '';
 
-    // Refresh group metadata only on join or once per 6-hour isolate window
-    // instead of firing an external LINE HTTP call + D1 write on every chat message.
-    if (groupId && evt.type !== 'leave') {
-      const groupSyncKey = `webhook_group_sync:${groupId}`;
-      if (evt.type === 'join' || !getCached<boolean>(groupSyncKey, nowMs)) {
-        const summary = lineCred ? await getGroupSummary(lineCred, groupId) : null;
-        await upsertLineGroup(
-          env,
-          groupId,
-          summary?.groupName ?? null,
-          summary?.pictureUrl ?? null
-        ).catch(() => undefined);
-        setCached(groupSyncKey, true, GROUP_SYNC_CACHE_TTL_MS, nowMs);
+      // Refresh group metadata only on join or once per 6-hour isolate window
+      // instead of firing an external LINE HTTP call + D1 write on every chat message.
+      if (groupId && evt.type !== 'leave') {
+        const groupSyncKey = `webhook_group_sync:${groupId}`;
+        if (evt.type === 'join' || !getCached<boolean>(groupSyncKey, nowMs)) {
+          const summary = lineCred ? await getGroupSummary(lineCred, groupId) : null;
+          await upsertLineGroup(
+            env,
+            groupId,
+            summary?.groupName ?? null,
+            summary?.pictureUrl ?? null
+          ).catch(() => undefined);
+          setCached(groupSyncKey, true, GROUP_SYNC_CACHE_TTL_MS, nowMs);
+        }
       }
-    }
 
-    if (evt.type === 'join' && groupId && evt.replyToken && lineCred) {
-      const card = createGroupWelcomeCard(groupId, settings.remind_time || '18:00', siteUrl);
-      await sendLineReplyMessage(lineCred, evt.replyToken, card).catch(() => undefined);
-      continue;
-    }
-
-    if (evt.type === 'leave' && groupId) {
-      invalidateCachePrefix(`webhook_group_sync:${groupId}`);
-      invalidateCachePrefix(`webhook_member_seen:${groupId}:`);
-      if (configuredGroupId === groupId) {
-        configuredGroupId = '';
-        await setSetting(env, 'line_group_id', '').catch(() => undefined);
+      if (evt.type === 'join' && groupId && evt.replyToken && lineCred) {
+        const card = createGroupWelcomeCard(groupId, settings.remind_time || '18:00', siteUrl);
+        await sendLineReplyMessage(lineCred, evt.replyToken, card).catch(() => undefined);
+        continue;
       }
-      continue;
-    }
 
-    // Track membership of the configured class group from signed webhooks.
-    // Only this group is recorded; unrelated groups the bot may be in are ignored.
-    if (groupId && configuredGroupId && groupId === configuredGroupId) {
-      if (evt.type === 'memberJoined') {
-        for (const member of evt.joined?.members ?? []) {
-          const uid = member.userId?.trim();
-          if (uid) {
-            await upsertLineGroupMember(env, groupId, uid).catch(() => undefined);
-            setCached(`webhook_member_seen:${groupId}:${uid}`, true, GROUP_MEMBER_SEEN_TTL_MS, nowMs);
-          }
+      if (evt.type === 'leave' && groupId) {
+        invalidateCachePrefix(`webhook_group_sync:${groupId}`);
+        invalidateCachePrefix(`webhook_member_seen:${groupId}:`);
+        if (configuredGroupId === groupId) {
+          configuredGroupId = '';
+          await setSetting(env, 'line_group_id', '').catch(() => undefined);
         }
         continue;
       }
 
-      if (evt.type === 'memberLeft') {
-        for (const member of evt.left?.members ?? []) {
-          const uid = member.userId?.trim();
-          if (!uid) continue;
-          invalidateCachePrefix(`webhook_member_seen:${groupId}:${uid}`);
-          await markLineGroupMemberLeft(env, groupId, uid).catch(() => undefined);
-          await revokeStudentSessionsForUser(env, uid).catch(() => undefined);
-        }
-        continue;
-      }
-
-      if (evt.type !== 'join' && evt.type !== 'leave') {
-        const uid = source.userId?.trim();
-        if (uid) {
-          const memberSeenKey = `webhook_member_seen:${groupId}:${uid}`;
-          if (!getCached<boolean>(memberSeenKey, nowMs)) {
-            await upsertLineGroupMember(env, groupId, uid).catch(() => undefined);
-            setCached(memberSeenKey, true, GROUP_MEMBER_SEEN_TTL_MS, nowMs);
-          }
-        }
-      }
-    }
-
-    if (evt.type === 'message' && evt.replyToken && lineCred) {
-      if (evt.message?.type !== 'text' || !evt.message.text) continue;
-      const text = evt.message.text.trim();
-
-      const mentionCmd = BOT_MENTION.test(text)
-        ? text.replace(BOT_MENTION_ALL, '').trim()
-        : '';
-      const isScheduleMention = SCHEDULE_COMMANDS.has(mentionCmd);
-      const isSlashCmd = text.startsWith('/') || text.startsWith('／') || isScheduleMention;
-
-      if (isSlashCmd) {
-        const cleanCmd = isScheduleMention
-          ? mentionCmd
-          : text.replace(new RegExp('^[/／]'), '').trim();
-        const cleanCmdLower = cleanCmd.toLowerCase();
-
-        if (SCHEDULE_COMMANDS.has(cleanCmd)) {
-          const preview = await buildTomorrowPreview(env);
-          await sendLineReplyMessage(lineCred, evt.replyToken, preview.flexMessage).catch(
-            () => undefined
-          );
-          // Intentional trade-off: when /課表 (or @Mo 課表) is triggered inside the
-          // configured class group, record last_daily_schedule_date so the 18:00 cron
-          // does not spam the class again that evening. Never set this from 1-on-1 DMs
-          // or unrelated groups.
-          if (source.type === 'group' && configuredGroupId && groupId === configuredGroupId) {
-            const todayKey = getTaipeiNowParts().dateKey;
-            await setSetting(env, 'last_daily_schedule_date', todayKey).catch(() => undefined);
-          }
-          await recordLinePushLog(env, {
-            targetId: groupId,
-            messageType: 'reply_schedule',
-            status: 'success',
-          }).catch(() => undefined);
-        } else if (cleanCmdLower === '群組id' || cleanCmdLower === 'groupid') {
-          const card = groupId
-            ? createGroupInfoCard(groupId, groupId === settings.line_group_id, siteUrl)
-            : createUserProfileCard(source.userId ?? '', siteUrl);
-          await sendLineReplyMessage(lineCred, evt.replyToken, card).catch(() => undefined);
-        } else if (cleanCmd === '綁定' || cleanCmd === '綁定群組' || cleanCmdLower === 'bind') {
-          if (!groupId) {
-            await sendLineReplyMessage(lineCred, evt.replyToken, {
-              type: 'text',
-              text: '綁定指令僅限於 LINE 群組中使用。',
-            }).catch(() => undefined);
-          } else {
-            const adminOk = source.userId
-              ? await isUserAdmin(env, source.userId, true)
-              : false;
-            if (!adminOk) {
-              await sendLineReplyMessage(lineCred, evt.replyToken, {
-                type: 'text',
-                text: '權限不足：推播群組設定僅限「系統管理員」操作。',
-              }).catch(() => undefined);
-            } else {
-              configuredGroupId = groupId;
-              await setSetting(env, 'line_group_id', groupId);
-              const bindCard = createGroupBindCard(groupId, siteUrl);
-              await sendLineReplyMessage(lineCred, evt.replyToken, bindCard).catch(() => undefined);
+      // Track membership of the configured class group from signed webhooks.
+      // Only this group is recorded; unrelated groups the bot may be in are ignored.
+      if (groupId && configuredGroupId && groupId === configuredGroupId) {
+        if (evt.type === 'memberJoined') {
+          for (const member of evt.joined?.members ?? []) {
+            const uid = member.userId?.trim();
+            if (uid) {
+              await upsertLineGroupMember(env, groupId, uid).catch(() => undefined);
+              setCached(`webhook_member_seen:${groupId}:${uid}`, true, GROUP_MEMBER_SEEN_TTL_MS, nowMs);
             }
           }
-        } else if (
-          cleanCmd === '介紹' ||
-          cleanCmd === '使用說明' ||
-          cleanCmd === '功能' ||
-          cleanCmd === '說明' ||
-          cleanCmdLower === 'help' ||
-          cleanCmd === '?'
-        ) {
-          const card = createGroupWelcomeCard(
-            groupId || '個人頻道',
-            settings.remind_time || '18:00',
-            siteUrl
-          );
-          await sendLineReplyMessage(lineCred, evt.replyToken, card).catch(() => undefined);
-        }
-        continue;
-      }
-
-      const pushGroupId = (settings.line_group_id ?? '').trim();
-      const isFromPushGroup = Boolean(pushGroupId && groupId && groupId === pushGroupId);
-      const hasMention = BOT_MENTION.test(text);
-
-      if (!isFromPushGroup) {
-        if (hasMention && !groupId) {
-          await sendLineReplyMessage(lineCred, evt.replyToken, {
-            type: 'text',
-            text: '@Mo AI 課表功能僅限於「班級官方推播群組」內使用，請至班級群組中使用。',
-          }).catch(() => undefined);
-        }
-        continue;
-      }
-
-      const cleanText = text.replace(BOT_MENTION_ALL, '').trim();
-
-      if (!hasMention) {
-        if (!mightBeScheduleRelated(cleanText) || cleanText.length > MAX_QA_INPUT_CHARS) {
           continue;
         }
+
+        if (evt.type === 'memberLeft') {
+          for (const member of evt.left?.members ?? []) {
+            const uid = member.userId?.trim();
+            if (!uid) continue;
+            invalidateCachePrefix(`webhook_member_seen:${groupId}:${uid}`);
+            await markLineGroupMemberLeft(env, groupId, uid).catch(() => undefined);
+            await revokeStudentSessionsForUser(env, uid).catch(() => undefined);
+          }
+          continue;
+        }
+
+        if (evt.type !== 'join' && evt.type !== 'leave') {
+          const uid = source.userId?.trim();
+          if (uid) {
+            const memberSeenKey = `webhook_member_seen:${groupId}:${uid}`;
+            if (!getCached<boolean>(memberSeenKey, nowMs)) {
+              await upsertLineGroupMember(env, groupId, uid).catch(() => undefined);
+              setCached(memberSeenKey, true, GROUP_MEMBER_SEEN_TTL_MS, nowMs);
+            }
+          }
+        }
+      }
+
+      if (evt.type === 'message' && evt.replyToken && lineCred) {
+        if (evt.message?.type !== 'text' || !evt.message.text) continue;
+        const text = evt.message.text.trim();
+
+        const mentionCmd = BOT_MENTION.test(text)
+          ? text.replace(BOT_MENTION_ALL, '').trim()
+          : '';
+        const isScheduleMention = SCHEDULE_COMMANDS.has(mentionCmd);
+        const isSlashCmd = text.startsWith('/') || text.startsWith('／') || isScheduleMention;
+
+        if (isSlashCmd) {
+          const cleanCmd = isScheduleMention
+            ? mentionCmd
+            : text.replace(new RegExp('^[/／]'), '').trim();
+          const cleanCmdLower = cleanCmd.toLowerCase();
+
+          if (SCHEDULE_COMMANDS.has(cleanCmd)) {
+            const allowed = await canUseScheduleCommand(env, lineCred, configuredGroupId, source);
+            if (!allowed) {
+              continue;
+            }
+            const preview = await buildTomorrowPreview(env);
+            let replyOk = false;
+            try {
+              await sendLineReplyMessage(lineCred, evt.replyToken, preview.flexMessage);
+              replyOk = true;
+            } catch (err) {
+              console.error('[webhook] reply_schedule failed', err);
+            }
+            if (replyOk) {
+              // Intentional trade-off: when /課表 (or @Mo 課表) succeeds inside the
+              // configured class group, record last_daily_schedule_date so the 18:00 cron
+              // does not spam the class again that evening. Never set this on reply failure,
+              // in 1-on-1 DMs, or in unrelated groups.
+              if (source.type === 'group' && configuredGroupId && groupId === configuredGroupId) {
+                const todayKey = getTaipeiNowParts().dateKey;
+                await setSetting(env, 'last_daily_schedule_date', todayKey).catch(() => undefined);
+              }
+              await recordLinePushLog(env, {
+                targetId: groupId,
+                messageType: 'reply_schedule',
+                status: 'success',
+              }).catch(() => undefined);
+            } else {
+              await recordLinePushLog(env, {
+                targetId: groupId,
+                messageType: 'reply_schedule',
+                status: 'failed',
+                errorMessage: 'reply_failed',
+              }).catch(() => undefined);
+            }
+          } else if (cleanCmdLower === '群組id' || cleanCmdLower === 'groupid') {
+            const card = groupId
+              ? createGroupInfoCard(groupId, groupId === configuredGroupId, siteUrl)
+              : createUserProfileCard(source.userId ?? '', siteUrl);
+            await sendLineReplyMessage(lineCred, evt.replyToken, card).catch(() => undefined);
+          } else if (cleanCmd === '綁定' || cleanCmd === '綁定群組' || cleanCmdLower === 'bind') {
+            if (!groupId) {
+              await sendLineReplyMessage(lineCred, evt.replyToken, {
+                type: 'text',
+                text: '綁定指令僅限於 LINE 群組中使用。',
+              }).catch(() => undefined);
+            } else {
+              const adminOk = source.userId
+                ? await isUserAdmin(env, source.userId, true)
+                : false;
+              if (!adminOk) {
+                await sendLineReplyMessage(lineCred, evt.replyToken, {
+                  type: 'text',
+                  text: '權限不足：推播群組設定僅限「系統管理員」操作。',
+                }).catch(() => undefined);
+              } else {
+                configuredGroupId = groupId;
+                await setSetting(env, 'line_group_id', groupId);
+                const bindCard = createGroupBindCard(groupId, siteUrl);
+                await sendLineReplyMessage(lineCred, evt.replyToken, bindCard).catch(() => undefined);
+              }
+            }
+          } else if (
+            cleanCmd === '介紹' ||
+            cleanCmd === '使用說明' ||
+            cleanCmd === '功能' ||
+            cleanCmd === '說明' ||
+            cleanCmdLower === 'help' ||
+            cleanCmd === '?'
+          ) {
+            const card = createGroupWelcomeCard(
+              groupId || '個人頻道',
+              settings.remind_time || '18:00',
+              siteUrl
+            );
+            await sendLineReplyMessage(lineCred, evt.replyToken, card).catch(() => undefined);
+          }
+          continue;
+        }
+
+        const isFromPushGroup = Boolean(configuredGroupId && groupId && groupId === configuredGroupId);
+        const hasMention = BOT_MENTION.test(text);
+
+        if (!isFromPushGroup) {
+          if (hasMention && !groupId) {
+            await sendLineReplyMessage(lineCred, evt.replyToken, {
+              type: 'text',
+              text: '@Mo AI 課表功能僅限於「班級官方推播群組」內使用，請至班級群組中使用。',
+            }).catch(() => undefined);
+          }
+          continue;
+        }
+
+        const cleanText = text.replace(BOT_MENTION_ALL, '').trim();
+
+        if (!hasMention) {
+          if (!mightBeScheduleRelated(cleanText) || cleanText.length > MAX_QA_INPUT_CHARS) {
+            continue;
+          }
+          if (isPromptInjectionAttempt(cleanText)) {
+            await sendLineReplyMessage(
+              lineCred,
+              evt.replyToken,
+              createPromptInjectionWarningCard(siteUrl)
+            ).catch(() => undefined);
+            continue;
+          }
+          const now = Date.now();
+          const cooldownKey = `query_${groupId}`;
+          if (now - (groupCooldowns.get(cooldownKey) ?? 0) < 3000) continue;
+          groupCooldowns.set(cooldownKey, now);
+
+          try {
+            const [allTodos, dutiesContext, classroomContext] = await Promise.all([
+              getAllTodos(env),
+              buildDutiesContextForAi(env),
+              buildClassroomContextForAi(env).catch(() => ''),
+            ]);
+            const parsedResult = await parseTasksWithGemini(env, cleanText, [], {
+              allTodos,
+              dutiesContext,
+              classroomContext,
+            });
+            if (parsedResult.action === 'answer' && parsedResult.answer) {
+              await sendLineReplyMessage(lineCred, evt.replyToken, {
+                type: 'text',
+                text: parsedResult.answer,
+              }).catch(() => undefined);
+            }
+          } catch {
+            // Ignore silent Q&A failures in group chat
+          }
+          continue;
+        }
+
+        // @Mo mentioned in official push group
+        if (!cleanText || cleanText.length < 2) {
+          await sendLineReplyMessage(lineCred, evt.replyToken, {
+            type: 'text',
+            text: [
+              '您好！請在 @Mo 後面附上課表問題或欲登記/刪除的課堂事項。',
+              '例如：「@Mo 明天要考數學嗎」或「@Mo 明天第三節數學小考」。',
+            ].join('\n'),
+          }).catch(() => undefined);
+          continue;
+        }
+
+        if (cleanText.length > MAX_AI_INPUT_CHARS) {
+          await sendLineReplyMessage(lineCred, evt.replyToken, {
+            type: 'text',
+            text: `訊息內容過長（目前 ${cleanText.length} 字，限制 ${MAX_AI_INPUT_CHARS} 字以內）。請精簡內容後再標註 @Mo。`,
+          }).catch(() => undefined);
+          continue;
+        }
+
         if (isPromptInjectionAttempt(cleanText)) {
           await sendLineReplyMessage(
             lineCred,
@@ -390,8 +501,9 @@ async function processWebhookEvents(
           ).catch(() => undefined);
           continue;
         }
+
         const now = Date.now();
-        const cooldownKey = `query_${groupId}`;
+        const cooldownKey = `mention_${groupId || source.userId || 'global'}`;
         if (now - (groupCooldowns.get(cooldownKey) ?? 0) < 3000) continue;
         groupCooldowns.set(cooldownKey, now);
 
@@ -406,225 +518,175 @@ async function processWebhookEvents(
             dutiesContext,
             classroomContext,
           });
-          if (parsedResult.action === 'answer' && parsedResult.answer) {
+
+          if (parsedResult.action === 'injection_blocked') {
+            await sendLineReplyMessage(
+              lineCred,
+              evt.replyToken,
+              createPromptInjectionWarningCard(siteUrl)
+            ).catch(() => undefined);
+          } else if (parsedResult.action === 'answer' && parsedResult.answer) {
             await sendLineReplyMessage(lineCred, evt.replyToken, {
               type: 'text',
               text: parsedResult.answer,
             }).catch(() => undefined);
-          }
-        } catch {
-          // Ignore silent Q&A failures in group chat
-        }
-        continue;
-      }
+          } else if (parsedResult.action === 'delete') {
+            const requesterUserId = (source.userId ?? '').trim();
+            // Only verified admins may delete other members' items; fail closed on errors.
+            const requesterIsAdmin = requesterUserId
+              ? await isUserAdmin(env, requesterUserId, true).catch(() => false)
+              : false;
+            const { deletedCount, deletedItems, error: delError } = await deleteTasksFromTodos(
+              env,
+              parsedResult,
+              allTodos,
+              { requesterUserId, isAdmin: requesterIsAdmin }
+            );
+            if (!delError && deletedCount > 0) {
+              await invalidateTodosCache();
+            }
+            if (delError) {
+              await sendLineReplyMessage(lineCred, evt.replyToken, {
+                type: 'text',
+                text: delError,
+              }).catch(() => undefined);
+            } else if (deletedCount > 0) {
+              const existingUser = source.userId
+                ? await getUser(env, source.userId).catch(() => null)
+                : null;
+              const authorName = existingUser?.displayName || '同學';
+              await sendLineReplyMessage(
+                lineCred,
+                evt.replyToken,
+                createAiTaskDeletionCard(deletedItems, siteUrl, authorName)
+              ).catch(() => undefined);
+            } else {
+              await sendLineReplyMessage(lineCred, evt.replyToken, {
+                type: 'text',
+                text: '未在課表中找到符合條件的事項可刪除。',
+              }).catch(() => undefined);
+            }
+          } else if (parsedResult.tasks.length > 0) {
+            const [userProfile, existingUser] = await Promise.all([
+              source.userId ? getLineUserProfile(lineCred, source.userId, groupId) : null,
+              source.userId ? getUser(env, source.userId).catch(() => null) : null,
+            ]);
+            const authorName =
+              existingUser?.displayName || userProfile?.displayName || '同學';
+            const pictureUrl = userProfile?.pictureUrl || existingUser?.pictureUrl || '';
+            const seatNumber = existingUser?.seatNumber ?? null;
 
-      // @Mo mentioned in official push group
-      if (!cleanText || cleanText.length < 2) {
-        await sendLineReplyMessage(lineCred, evt.replyToken, {
-          type: 'text',
-          text: [
-            '您好！請在 @Mo 後面附上課表問題或欲登記/刪除的課堂事項。',
-            '例如：「@Mo 明天要考數學嗎」或「@Mo 明天第三節數學小考」。',
-          ].join('\n'),
-        }).catch(() => undefined);
-        continue;
-      }
-
-      if (cleanText.length > MAX_AI_INPUT_CHARS) {
-        await sendLineReplyMessage(lineCred, evt.replyToken, {
-          type: 'text',
-          text: `訊息內容過長（目前 ${cleanText.length} 字，限制 ${MAX_AI_INPUT_CHARS} 字以內）。請精簡內容後再標註 @Mo。`,
-        }).catch(() => undefined);
-        continue;
-      }
-
-      if (isPromptInjectionAttempt(cleanText)) {
-        await sendLineReplyMessage(
-          lineCred,
-          evt.replyToken,
-          createPromptInjectionWarningCard(siteUrl)
-        ).catch(() => undefined);
-        continue;
-      }
-
-      const now = Date.now();
-      const cooldownKey = `mention_${groupId || source.userId || 'global'}`;
-      if (now - (groupCooldowns.get(cooldownKey) ?? 0) < 3000) continue;
-      groupCooldowns.set(cooldownKey, now);
-
-      try {
-        const [allTodos, dutiesContext, classroomContext] = await Promise.all([
-          getAllTodos(env),
-          buildDutiesContextForAi(env),
-          buildClassroomContextForAi(env).catch(() => ''),
-        ]);
-        const parsedResult = await parseTasksWithGemini(env, cleanText, [], {
-          allTodos,
-          dutiesContext,
-          classroomContext,
-        });
-
-        if (parsedResult.action === 'injection_blocked') {
-          await sendLineReplyMessage(
-            lineCred,
-            evt.replyToken,
-            createPromptInjectionWarningCard(siteUrl)
-          ).catch(() => undefined);
-        } else if (parsedResult.action === 'answer' && parsedResult.answer) {
-          await sendLineReplyMessage(lineCred, evt.replyToken, {
-            type: 'text',
-            text: parsedResult.answer,
-          }).catch(() => undefined);
-        } else if (parsedResult.action === 'delete') {
-          const requesterUserId = (source.userId ?? '').trim();
-          // Only verified admins may delete other members' items; fail closed on errors.
-          const requesterIsAdmin = requesterUserId
-            ? await isUserAdmin(env, requesterUserId, true).catch(() => false)
-            : false;
-          const { deletedCount, deletedItems, error: delError } = await deleteTasksFromTodos(
-            env,
-            parsedResult,
-            allTodos,
-            { requesterUserId, isAdmin: requesterIsAdmin }
-          );
-          if (!delError && deletedCount > 0) {
+            await appendTasksToTodos(env, parsedResult.tasks, {
+              userId: source.userId ?? '',
+              name: authorName,
+              displayName: authorName,
+              pictureUrl,
+              seatNumber,
+            });
             await invalidateTodosCache();
-          }
-          if (delError) {
-            await sendLineReplyMessage(lineCred, evt.replyToken, {
-              type: 'text',
-              text: delError,
-            }).catch(() => undefined);
-          } else if (deletedCount > 0) {
-            const existingUser = source.userId
-              ? await getUser(env, source.userId).catch(() => null)
-              : null;
-            const authorName = existingUser?.displayName || '同學';
+
             await sendLineReplyMessage(
               lineCred,
               evt.replyToken,
-              createAiTaskDeletionCard(deletedItems, siteUrl, authorName)
+              createAiTaskConfirmationCard(parsedResult.tasks, siteUrl, authorName)
             ).catch(() => undefined);
           } else {
             await sendLineReplyMessage(lineCred, evt.replyToken, {
               type: 'text',
-              text: '未在課表中找到符合條件的事項可刪除。',
+              text: '未在訊息中辨識出具體的事項或問題。請確認包含星期、節次/科目或待辦內容。',
             }).catch(() => undefined);
           }
-        } else if (parsedResult.tasks.length > 0) {
-          const [userProfile, existingUser] = await Promise.all([
+        } catch {
+          await sendLineReplyMessage(lineCred, evt.replyToken, {
+            type: 'text',
+            text: 'AI 解析服務暫時忙碌中，請稍後再試或直接至課表網站手動登記。',
+          }).catch(() => undefined);
+        }
+        continue;
+      }
+
+      if (evt.type === 'postback' && evt.postback?.data && lineCred) {
+        const params = new URLSearchParams(evt.postback.data);
+        const action = params.get('action');
+        const taskId = params.get('taskId');
+        if (!taskId) continue;
+
+        if (action === 'confirm_ai_task') {
+          if (configuredGroupId && groupId && groupId !== configuredGroupId) {
+            if (evt.replyToken) {
+              await sendLineReplyMessage(lineCred, evt.replyToken, {
+                type: 'text',
+                text: '僅限班級官方推播群組成員可執行此確認操作。',
+              }).catch(() => undefined);
+            }
+            continue;
+          }
+          const entry = await getPendingTask(env, taskId);
+          if (!entry || !entry.createdByUserId || entry.createdByUserId !== source.userId) {
+            if (evt.replyToken) {
+              await sendLineReplyMessage(lineCred, evt.replyToken, {
+                type: 'text',
+                text: '此確認卡片已過期或已處理完畢。',
+              }).catch(() => undefined);
+            }
+            continue;
+          }
+          const claimed = await deletePendingTask(env, taskId);
+          if (!claimed) {
+            if (evt.replyToken) {
+              await sendLineReplyMessage(lineCred, evt.replyToken, {
+                type: 'text',
+                text: '此確認卡片已過期或已處理完畢。',
+              }).catch(() => undefined);
+            }
+            continue;
+          }
+          const [profile, existingUser] = await Promise.all([
             source.userId ? getLineUserProfile(lineCred, source.userId, groupId) : null,
             source.userId ? getUser(env, source.userId).catch(() => null) : null,
           ]);
-          const authorName =
-            existingUser?.displayName || userProfile?.displayName || '同學';
-          const pictureUrl = userProfile?.pictureUrl || existingUser?.pictureUrl || '';
-          const seatNumber = existingUser?.seatNumber ?? null;
-
-          await appendTasksToTodos(env, parsedResult.tasks, {
+          const authorName = existingUser?.displayName || profile?.displayName || '同學';
+          await appendTasksToTodos(env, entry.tasks, {
             userId: source.userId ?? '',
             name: authorName,
             displayName: authorName,
-            pictureUrl,
-            seatNumber,
+            pictureUrl: profile?.pictureUrl || existingUser?.pictureUrl || '',
+            seatNumber: existingUser?.seatNumber ?? null,
           });
           await invalidateTodosCache();
-
-          await sendLineReplyMessage(
-            lineCred,
-            evt.replyToken,
-            createAiTaskConfirmationCard(parsedResult.tasks, siteUrl, authorName)
-          ).catch(() => undefined);
-        } else {
-          await sendLineReplyMessage(lineCred, evt.replyToken, {
-            type: 'text',
-            text: '未在訊息中辨識出具體的事項或問題。請確認包含星期、節次/科目或待辦內容。',
-          }).catch(() => undefined);
-        }
-      } catch {
-        await sendLineReplyMessage(lineCred, evt.replyToken, {
-          type: 'text',
-          text: 'AI 解析服務暫時忙碌中，請稍後再試或直接至課表網站手動登記。',
-        }).catch(() => undefined);
-      }
-      continue;
-    }
-
-    if (evt.type === 'postback' && evt.postback?.data && lineCred) {
-      const params = new URLSearchParams(evt.postback.data);
-      const action = params.get('action');
-      const taskId = params.get('taskId');
-      if (!taskId) continue;
-
-      if (action === 'confirm_ai_task') {
-        const pushGroupId = (settings.line_group_id ?? '').trim();
-        if (pushGroupId && groupId && groupId !== pushGroupId) {
+          if (evt.replyToken) {
+            await sendLineReplyMessage(
+              lineCred,
+              evt.replyToken,
+              createAiTaskConfirmationCard(entry.tasks, siteUrl, authorName)
+            ).catch(() => undefined);
+          }
+        } else if (action === 'dismiss_ai_task') {
+          const entry = await getPendingTask(env, taskId);
+          if (!entry || !entry.createdByUserId || entry.createdByUserId !== source.userId) {
+            if (evt.replyToken) {
+              await sendLineReplyMessage(lineCred, evt.replyToken, {
+                type: 'text',
+                text: '此確認卡片已過期或已處理完畢。',
+              }).catch(() => undefined);
+            }
+            continue;
+          }
+          await deletePendingTask(env, taskId);
           if (evt.replyToken) {
             await sendLineReplyMessage(lineCred, evt.replyToken, {
               type: 'text',
-              text: '僅限班級官方推播群組成員可執行此確認操作。',
+              text: '已忽略該排程項目，未寫入課表。',
             }).catch(() => undefined);
           }
-          continue;
-        }
-        const entry = await getPendingTask(env, taskId);
-        if (!entry || !entry.createdByUserId || entry.createdByUserId !== source.userId) {
-          if (evt.replyToken) {
-            await sendLineReplyMessage(lineCred, evt.replyToken, {
-              type: 'text',
-              text: '此確認卡片已過期或已處理完畢。',
-            }).catch(() => undefined);
-          }
-          continue;
-        }
-        const claimed = await deletePendingTask(env, taskId);
-        if (!claimed) {
-          if (evt.replyToken) {
-            await sendLineReplyMessage(lineCred, evt.replyToken, {
-              type: 'text',
-              text: '此確認卡片已過期或已處理完畢。',
-            }).catch(() => undefined);
-          }
-          continue;
-        }
-        const profile = source.userId
-          ? await getLineUserProfile(lineCred, source.userId, groupId)
-          : null;
-        const authorName = profile?.displayName || '同學';
-        await appendTasksToTodos(env, entry.tasks, {
-          userId: source.userId ?? '',
-          name: authorName,
-          displayName: authorName,
-          pictureUrl: profile?.pictureUrl || '',
-          seatNumber: null,
-        });
-        await invalidateTodosCache();
-        if (evt.replyToken) {
-          await sendLineReplyMessage(
-            lineCred,
-            evt.replyToken,
-            createAiTaskConfirmationCard(entry.tasks, siteUrl, authorName)
-          ).catch(() => undefined);
-        }
-      } else if (action === 'dismiss_ai_task') {
-        const entry = await getPendingTask(env, taskId);
-        if (!entry || !entry.createdByUserId || entry.createdByUserId !== source.userId) {
-          if (evt.replyToken) {
-            await sendLineReplyMessage(lineCred, evt.replyToken, {
-              type: 'text',
-              text: '此確認卡片已過期或已處理完畢。',
-            }).catch(() => undefined);
-          }
-          continue;
-        }
-        await deletePendingTask(env, taskId);
-        if (evt.replyToken) {
-          await sendLineReplyMessage(lineCred, evt.replyToken, {
-            type: 'text',
-            text: '已忽略該排程項目，未寫入課表。',
-          }).catch(() => undefined);
         }
       }
+    } catch (err) {
+      console.error('[webhook] event processing failed', {
+        eventType: evt.type,
+        webhookEventId: evt.webhookEventId,
+        err,
+      });
     }
   }
 

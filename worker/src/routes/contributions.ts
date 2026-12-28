@@ -6,6 +6,13 @@ import {
 } from '../../../shared/contracts.ts';
 import { queryLeaderboard, revokeContributions } from '../db/repositories.ts';
 import { createRateLimiter, requireAuth, type AppEnv } from '../security.ts';
+import {
+  LEADERBOARD_EDGE_CACHE_POLICY,
+  edgeJsonResponse,
+  invalidateLeaderboardCache,
+  leaderboardCacheKey,
+  serveWithEdgeCache,
+} from '../services/edgeCache.ts';
 import { parseJsonBody } from './validate.ts';
 
 export function createContributionRoutes(): Hono<AppEnv> {
@@ -20,22 +27,27 @@ export function createContributionRoutes(): Hono<AppEnv> {
   router.get('/api/leaderboard', requireAuth, async (c) => {
     const rawPeriod = c.req.query('period');
     const period: 'week' | 'all' = rawPeriod === 'week' ? 'week' : 'all';
-    const data = await queryLeaderboard(c.env, period);
 
-    c.header('Cache-Control', 'no-store');
-    return c.json(
-      LeaderboardResponseSchema.parse({
-        success: true,
-        period,
-        rules: {
-          exam: 3,
-          homework: 2,
-          bring: 2,
-          other: 1,
-        },
-        data,
-      })
-    );
+    return serveWithEdgeCache(c, {
+      key: leaderboardCacheKey(period),
+      policy: LEADERBOARD_EDGE_CACHE_POLICY,
+      origin: async () => {
+        const data = await queryLeaderboard(c.env, period);
+        return edgeJsonResponse(
+          LeaderboardResponseSchema.parse({
+            success: true,
+            period,
+            rules: {
+              exam: 3,
+              homework: 2,
+              bring: 2,
+              other: 1,
+            },
+            data,
+          })
+        );
+      },
+    });
   });
 
   router.post('/api/contributions/revoke', writeLimiter, requireAuth, async (c) => {
@@ -62,6 +74,9 @@ export function createContributionRoutes(): Hono<AppEnv> {
     }
 
     const result = await revokeContributions(c.env, allowedItems);
+    if (result.removed > 0) {
+      await invalidateLeaderboardCache();
+    }
     return c.json(
       RevokeContributionResponseSchema.parse({
         success: true,

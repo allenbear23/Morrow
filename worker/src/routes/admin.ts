@@ -32,6 +32,7 @@ import {
   invalidatePublicConfigCache,
 } from '../services/edgeCache.ts';
 import { recordAuditLog } from '../services/auditLog.ts';
+import { isValidDateKey } from '../../../shared/dates.ts';
 import { getGroupSummary, getLineQuotaInfo } from '../services/line.ts';
 import { buildTomorrowPreview, sendDailyReminder } from '../services/reminder.ts';
 import { parseJsonBody } from './validate.ts';
@@ -146,19 +147,33 @@ export function createAdminRoutes(): Hono<AppEnv> {
 
     let groups = initialGroups;
     if (selectedGroupId) {
-      const existing = initialGroups.find((g) => g.group_id === selectedGroupId);
+      const existingIdx = initialGroups.findIndex((g) => g.group_id === selectedGroupId);
+      const existing = existingIdx >= 0 ? initialGroups[existingIdx]! : undefined;
       const cacheKey = `admin_group_summary:${selectedGroupId}`;
       const recentlySynced = Boolean(getCached<boolean>(cacheKey));
       if (forceRefresh || !existing || !existing.group_name || !recentlySynced) {
         const summary = lineCred ? await getGroupSummary(lineCred, selectedGroupId) : null;
         if (!existing || summary?.groupName || summary?.pictureUrl) {
+          const nextName = summary?.groupName ?? existing?.group_name ?? null;
+          const nextPic = summary?.pictureUrl ?? existing?.picture_url ?? null;
           await upsertLineGroup(
             c.env,
             selectedGroupId,
             summary?.groupName ?? null,
             summary?.pictureUrl ?? null
           );
-          groups = await listLineGroups(c.env);
+          const nowSql = new Date().toISOString().slice(0, 19).replace('T', ' ');
+          const updatedGroup = {
+            group_id: selectedGroupId,
+            group_name: nextName,
+            picture_url: nextPic,
+            created_at: existing?.created_at ?? nowSql,
+            updated_at: nowSql,
+          };
+          groups = [
+            updatedGroup,
+            ...initialGroups.filter((g) => g.group_id !== selectedGroupId),
+          ];
         }
         setCached(cacheKey, true, 10 * 60_000);
       }
@@ -346,9 +361,15 @@ export function createAdminRoutes(): Hono<AppEnv> {
   async function handleReminderPreview(c: Context<AppEnv>): Promise<Response> {
     c.header('Cache-Control', 'no-store');
     const refDateStr = c.req.query('referenceDate');
+    if (refDateStr !== undefined && refDateStr !== '' && !isValidDateKey(refDateStr)) {
+      return c.json(
+        { success: false, error: '無效的參考日期格式 (預期有效的 YYYY-MM-DD)', code: 'VALIDATION_ERROR' },
+        400
+      );
+    }
     const data = await buildTomorrowPreview(
       c.env,
-      refDateStr && /^\d{4}-\d{2}-\d{2}$/.test(refDateStr) ? refDateStr : new Date()
+      refDateStr && isValidDateKey(refDateStr) ? refDateStr : new Date()
     );
     return c.json(ReminderPreviewResponseSchema.parse({ success: true, data }));
   }

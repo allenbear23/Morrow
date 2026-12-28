@@ -13,10 +13,29 @@ const CRC_TABLE = (() => {
   return table;
 })();
 
+const CRC_CHUNK_BYTES = 512 * 1024;
+
+function crc32Step(crc: number, bytes: Uint8Array, start: number, end: number): number {
+  let next = crc;
+  for (let i = start; i < end; i += 1) {
+    next = CRC_TABLE[(next ^ bytes[i]!) & 0xff]! ^ (next >>> 8);
+  }
+  return next;
+}
+
 function crc32(bytes: Uint8Array): number {
+  return (crc32Step(0xffffffff, bytes, 0, bytes.length) ^ 0xffffffff) >>> 0;
+}
+
+const yieldMainThread = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+async function crc32Async(bytes: Uint8Array, signal?: AbortSignal): Promise<number> {
   let crc = 0xffffffff;
-  for (let i = 0; i < bytes.length; i += 1) {
-    crc = CRC_TABLE[(crc ^ bytes[i]!) & 0xff]! ^ (crc >>> 8);
+  for (let offset = 0; offset < bytes.length; offset += CRC_CHUNK_BYTES) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const end = Math.min(bytes.length, offset + CRC_CHUNK_BYTES);
+    crc = crc32Step(crc, bytes, offset, end);
+    if (end < bytes.length) await yieldMainThread();
   }
   return (crc ^ 0xffffffff) >>> 0;
 }
@@ -34,74 +53,70 @@ export interface ZipEntryInput {
   modified?: Date;
 }
 
-export function buildZipBlob(entries: ZipEntryInput[]): Blob {
-  const encoder = new TextEncoder();
-  const localParts: Uint8Array[] = [];
-  const centralParts: Uint8Array[] = [];
-  const usedNames = new Map<string, number>();
+function buildZipHeaders(
+  nameBytes: Uint8Array,
+  dataLength: number,
+  crc: number,
+  time: number,
+  date: number,
+  offset: number
+): { localHeader: Uint8Array; centralHeader: Uint8Array } {
+  // Local file header (30 bytes + filename)
+  const localHeader = new Uint8Array(30 + nameBytes.length);
+  const lv = new DataView(localHeader.buffer);
+  lv.setUint32(0, 0x04034b50, true); // signature
+  lv.setUint16(4, 20, true); // version needed
+  lv.setUint16(6, 0x0800, true); // UTF-8 filename flag
+  lv.setUint16(8, 0, true); // STORE (no compression)
+  lv.setUint16(10, time, true);
+  lv.setUint16(12, date, true);
+  lv.setUint32(14, crc, true);
+  lv.setUint32(18, dataLength, true);
+  lv.setUint32(22, dataLength, true);
+  lv.setUint16(26, nameBytes.length, true);
+  lv.setUint16(28, 0, true);
+  localHeader.set(nameBytes, 30);
 
-  let offset = 0;
+  // Central directory header (46 bytes + filename)
+  const centralHeader = new Uint8Array(46 + nameBytes.length);
+  const cv = new DataView(centralHeader.buffer);
+  cv.setUint32(0, 0x02014b50, true);
+  cv.setUint16(4, 20, true);
+  cv.setUint16(6, 20, true);
+  cv.setUint16(8, 0x0800, true);
+  cv.setUint16(10, 0, true);
+  cv.setUint16(12, time, true);
+  cv.setUint16(14, date, true);
+  cv.setUint32(16, crc, true);
+  cv.setUint32(20, dataLength, true);
+  cv.setUint32(24, dataLength, true);
+  cv.setUint16(28, nameBytes.length, true);
+  cv.setUint16(30, 0, true);
+  cv.setUint16(32, 0, true);
+  cv.setUint16(34, 0, true);
+  cv.setUint16(36, 0, true);
+  cv.setUint32(38, 0, true);
+  cv.setUint32(42, offset, true);
+  centralHeader.set(nameBytes, 46);
 
-  for (const entry of entries) {
-    let cleanName = entry.name.replace(/^\/+/, '').replace(/\\/g, '/') || 'file';
-    const seen = usedNames.get(cleanName.toLowerCase()) ?? 0;
-    usedNames.set(cleanName.toLowerCase(), seen + 1);
-    if (seen > 0) {
-      const dot = cleanName.lastIndexOf('.');
-      cleanName =
-        dot > 0
-          ? `${cleanName.slice(0, dot)}_${seen + 1}${cleanName.slice(dot)}`
-          : `${cleanName}_${seen + 1}`;
-    }
+  return { localHeader, centralHeader };
+}
 
-    const nameBytes = encoder.encode(cleanName);
-    const data = entry.data;
-    const crc = crc32(data);
-    const { time, date } = dosDateTime(entry.modified ?? new Date());
-
-    // Local file header (30 bytes + filename)
-    const localHeader = new Uint8Array(30 + nameBytes.length);
-    const lv = new DataView(localHeader.buffer);
-    lv.setUint32(0, 0x04034b50, true); // signature
-    lv.setUint16(4, 20, true); // version needed
-    lv.setUint16(6, 0x0800, true); // UTF-8 filename flag
-    lv.setUint16(8, 0, true); // STORE (no compression)
-    lv.setUint16(10, time, true);
-    lv.setUint16(12, date, true);
-    lv.setUint32(14, crc, true);
-    lv.setUint32(18, data.length, true);
-    lv.setUint32(22, data.length, true);
-    lv.setUint16(26, nameBytes.length, true);
-    lv.setUint16(28, 0, true);
-    localHeader.set(nameBytes, 30);
-
-    // Central directory header (46 bytes + filename)
-    const centralHeader = new Uint8Array(46 + nameBytes.length);
-    const cv = new DataView(centralHeader.buffer);
-    cv.setUint32(0, 0x02014b50, true);
-    cv.setUint16(4, 20, true);
-    cv.setUint16(6, 20, true);
-    cv.setUint16(8, 0x0800, true);
-    cv.setUint16(10, 0, true);
-    cv.setUint16(12, time, true);
-    cv.setUint16(14, date, true);
-    cv.setUint32(16, crc, true);
-    cv.setUint32(20, data.length, true);
-    cv.setUint32(24, data.length, true);
-    cv.setUint16(28, nameBytes.length, true);
-    cv.setUint16(30, 0, true);
-    cv.setUint16(32, 0, true);
-    cv.setUint16(34, 0, true);
-    cv.setUint16(36, 0, true);
-    cv.setUint32(38, 0, true);
-    cv.setUint32(42, offset, true);
-    centralHeader.set(nameBytes, 46);
-
-    localParts.push(localHeader, data);
-    centralParts.push(centralHeader);
-    offset += localHeader.length + data.length;
+function uniqueEntryName(rawName: string, usedNames: Map<string, number>): string {
+  let cleanName = rawName.replace(/^\/+/, '').replace(/\\/g, '/') || 'file';
+  const seen = usedNames.get(cleanName.toLowerCase()) ?? 0;
+  usedNames.set(cleanName.toLowerCase(), seen + 1);
+  if (seen > 0) {
+    const dot = cleanName.lastIndexOf('.');
+    cleanName =
+      dot > 0
+        ? `${cleanName.slice(0, dot)}_${seen + 1}${cleanName.slice(dot)}`
+        : `${cleanName}_${seen + 1}`;
   }
+  return cleanName;
+}
 
+function finalizeZip(localParts: Uint8Array[], centralParts: Uint8Array[], entryCount: number, offset: number): Blob {
   let centralSize = 0;
   for (const part of centralParts) centralSize += part.length;
 
@@ -110,8 +125,8 @@ export function buildZipBlob(entries: ZipEntryInput[]): Blob {
   ev.setUint32(0, 0x06054b50, true);
   ev.setUint16(4, 0, true);
   ev.setUint16(6, 0, true);
-  ev.setUint16(8, entries.length, true);
-  ev.setUint16(10, entries.length, true);
+  ev.setUint16(8, entryCount, true);
+  ev.setUint16(10, entryCount, true);
   ev.setUint32(12, centralSize, true);
   ev.setUint32(16, offset, true);
   ev.setUint16(20, 0, true);
@@ -122,4 +137,55 @@ export function buildZipBlob(entries: ZipEntryInput[]): Blob {
     eocd as unknown as BlobPart,
   ];
   return new Blob(blobParts, { type: 'application/zip' });
+}
+
+export function buildZipBlob(entries: ZipEntryInput[]): Blob {
+  const encoder = new TextEncoder();
+  const localParts: Uint8Array[] = [];
+  const centralParts: Uint8Array[] = [];
+  const usedNames = new Map<string, number>();
+
+  let offset = 0;
+
+  for (const entry of entries) {
+    const cleanName = uniqueEntryName(entry.name, usedNames);
+    const nameBytes = encoder.encode(cleanName);
+    const data = entry.data;
+    const crc = crc32(data);
+    const { time, date } = dosDateTime(entry.modified ?? new Date());
+    const { localHeader, centralHeader } = buildZipHeaders(nameBytes, data.length, crc, time, date, offset);
+
+    localParts.push(localHeader, data);
+    centralParts.push(centralHeader);
+    offset += localHeader.length + data.length;
+  }
+
+  return finalizeZip(localParts, centralParts, entries.length, offset);
+}
+
+/** Main-thread-friendly async ZIP builder that yields between CRC32 chunks. */
+export async function buildZipBlobAsync(entries: ZipEntryInput[], signal?: AbortSignal): Promise<Blob> {
+  const encoder = new TextEncoder();
+  const localParts: Uint8Array[] = [];
+  const centralParts: Uint8Array[] = [];
+  const usedNames = new Map<string, number>();
+
+  let offset = 0;
+
+  for (const entry of entries) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const cleanName = uniqueEntryName(entry.name, usedNames);
+    const nameBytes = encoder.encode(cleanName);
+    const data = entry.data;
+    const crc = await crc32Async(data, signal);
+    const { time, date } = dosDateTime(entry.modified ?? new Date());
+    const { localHeader, centralHeader } = buildZipHeaders(nameBytes, data.length, crc, time, date, offset);
+
+    localParts.push(localHeader, data);
+    centralParts.push(centralHeader);
+    offset += localHeader.length + data.length;
+    await yieldMainThread();
+  }
+
+  return finalizeZip(localParts, centralParts, entries.length, offset);
 }

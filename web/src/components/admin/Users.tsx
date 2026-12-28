@@ -15,6 +15,8 @@ export function UsersTab() {
   const [error, setError] = useState('');
   const [bindId, setBindId] = useState('');
   const [binding, setBinding] = useState(false);
+  const [bindBusy, setBindBusy] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
   const [editingUser, setEditingUser] = useState<UserRecord | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const { confirm, sheet } = useConfirm();
@@ -30,7 +32,8 @@ export function UsersTab() {
 
   const bind = async () => {
     const id = bindId.trim();
-    if (!id) return;
+    if (!id || bindBusy) return;
+    setBindBusy(true);
     setNote(null);
     try {
       const r = await api<{ alreadyAdmin?: boolean }>('/api/auth/claim-admin', {
@@ -46,10 +49,13 @@ export function UsersTab() {
       load();
     } catch (e) {
       setNote({ ok: false, text: `沒有設定：${(e as Error).message}` });
+    } finally {
+      setBindBusy(false);
     }
   };
 
   const toggleAdmin = async (u: UserRecord) => {
+    if (actionBusy) return;
     const make = !u.is_admin;
     const who = u.display_name || '這位成員';
     if (
@@ -62,6 +68,7 @@ export function UsersTab() {
     ) {
       return;
     }
+    setActionBusy(true);
     try {
       await api(`/api/users/${encodeURIComponent(u.user_id)}/admin`, {
         method: 'POST',
@@ -70,10 +77,13 @@ export function UsersTab() {
       load();
     } catch (e) {
       setNote({ ok: false, text: `沒有變更：${(e as Error).message}` });
+    } finally {
+      setActionBusy(false);
     }
   };
 
   const remove = async (u: UserRecord) => {
+    if (actionBusy) return;
     const who = u.display_name || '這位成員';
     if (
       !(await confirm(
@@ -85,11 +95,14 @@ export function UsersTab() {
     ) {
       return;
     }
+    setActionBusy(true);
     try {
       await api(`/api/users/${encodeURIComponent(u.user_id)}`, { method: 'DELETE' });
       load();
     } catch (e) {
       setNote({ ok: false, text: `沒有刪除：${(e as Error).message}` });
+    } finally {
+      setActionBusy(false);
     }
   };
 
@@ -144,8 +157,8 @@ export function UsersTab() {
               aria-label="LINE User ID"
               autoFocus
             />
-            <button type="submit" className="key is-main is-big" disabled={!bindId.trim()}>
-              {'設為管理員'}
+            <button type="submit" className="key is-main is-big" disabled={!bindId.trim() || bindBusy}>
+              {bindBusy ? '設定中…' : '設為管理員'}
             </button>
             <Note note={note} />
           </form>

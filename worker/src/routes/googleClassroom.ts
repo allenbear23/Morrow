@@ -13,6 +13,7 @@ import { createRateLimiter, requireAdmin, type AppEnv } from '../security.ts';
 import { recordAuditLog } from '../services/auditLog.ts';
 import {
   buildGoogleClassroomAuthUrl,
+  consumeGoogleOAuthNonce,
   disconnectGoogleClassroom,
   exchangeGoogleClassroomCode,
   getGoogleClassroomAddedRecords,
@@ -93,26 +94,38 @@ export function createGoogleClassroomRoutes(): Hono<AppEnv> {
     return c.json({ success: true, data: { authUrl } });
   });
 
-  // Google OAuth redirect callback (verified via HMAC-signed state, no bearer header on browser redirect)
+  // Google OAuth redirect callback: requires active admin session matching signed state userId
+  // and atomically consumes a single-use state nonce stored in D1 settings.
   router.get('/api/admin/google-classroom/callback', oauthCallbackLimiter, async (c) => {
     c.header('Cache-Control', 'no-store');
     const errorParam = c.req.query('error');
     if (errorParam) {
-      return c.redirect(
-        `/admin/?tab=classroom&gc_error=${encodeURIComponent(errorParam)}`,
-        302
-      );
+      return c.redirect('/admin/?tab=classroom&gc_error=oauth_denied', 302);
     }
 
     const code = (c.req.query('code') ?? '').trim();
     const state = (c.req.query('state') ?? '').trim();
     if (!code || !state) {
-      return c.redirect('/admin/?tab=classroom&gc_error=missing_params', 302);
+      return c.redirect('/admin/?tab=classroom&gc_error=invalid_state', 302);
     }
 
     const verified = await verifyGoogleOAuthState(c.env, state);
     if (!verified) {
       return c.redirect('/admin/?tab=classroom&gc_error=invalid_state', 302);
+    }
+
+    const sessionUser = c.get('user');
+    if (!sessionUser?.isAdmin || sessionUser.userId !== verified.userId) {
+      return c.redirect('/admin/?tab=classroom&gc_error=session_mismatch', 302);
+    }
+
+    const nonceConsumed = await consumeGoogleOAuthNonce(c.env, verified.nonce);
+    if (!nonceConsumed) {
+      return c.redirect('/admin/?tab=classroom&gc_error=invalid_state', 302);
+    }
+
+    if (!isGoogleClassroomOAuthConfigured(c.env)) {
+      return c.redirect('/admin/?tab=classroom&gc_error=oauth_not_configured', 302);
     }
 
     try {
@@ -123,15 +136,15 @@ export function createGoogleClassroomRoutes(): Hono<AppEnv> {
         action: 'google_classroom_connect',
         target: accountEmail,
       });
-      // Kick off an initial read-only sync of courses & items (without flooding todos until ready, or with todos)
-      await syncGoogleClassroom(c.env, { addTodos: true }).catch(() => undefined);
+      // Initial sync imports course list & cached items only (addTodos: false) so the
+      // admin can disable unwanted courses before AI adds items to the class timetable.
+      await syncGoogleClassroom(c.env, { addTodos: false }).catch((err) => {
+        console.error('[google-classroom] initial callback sync failed', err);
+      });
       return c.redirect('/admin/?tab=classroom&gc_connected=1', 302);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'oauth_failed';
-      return c.redirect(
-        `/admin/?tab=classroom&gc_error=${encodeURIComponent(msg.slice(0, 120))}`,
-        302
-      );
+      console.error('[google-classroom] OAuth callback failed', err);
+      return c.redirect('/admin/?tab=classroom&gc_error=token_exchange_failed', 302);
     }
   });
 

@@ -282,7 +282,7 @@ describe('secondaryBot adaptive rate limiter and message variant gating', () => 
 
     const dryRunIdx = sendBody.indexOf('if (options.dryRun)');
     const waitIdx = sendBody.indexOf('await rateLimiter.waitForSlot(3000);');
-    const sendIdx = sendBody.indexOf('client.base.talk.sendMessage(');
+    const sendIdx = sendBody.indexOf('opClient.base.talk.sendMessage(');
     assert.ok(dryRunIdx !== -1 && waitIdx !== -1 && sendIdx !== -1,
       'dryRun / waitForSlot / sendMessage markers not found');
     assert.ok(dryRunIdx < waitIdx && waitIdx < sendIdx,

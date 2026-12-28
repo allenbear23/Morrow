@@ -14,24 +14,32 @@ export function Leaderboard({ me }: { me?: string }) {
   const [error, setError] = useState('');
   const [expanded, setExpanded] = useState(false);
   const seqRef = useRef(0);
+  const boardsRef = useRef<Partial<Record<'week' | 'all', LeaderboardResponse>>>({});
+  const inFlightRef = useRef<Set<'week' | 'all'>>(new Set());
 
   const load = useCallback((period: 'week' | 'all') => {
+    if (inFlightRef.current.has(period)) return;
+    inFlightRef.current.add(period);
     const seq = ++seqRef.current;
     setError('');
     api<LeaderboardResponse>(`/api/leaderboard?period=${period}`)
       .then((r) => {
-        setBoards((prev) => ({ ...prev, [period]: r }));
+        boardsRef.current = { ...boardsRef.current, [period]: r };
+        setBoards(boardsRef.current);
       })
       .catch((e: Error) => {
         if (seq === seqRef.current) setError(e.message);
+      })
+      .finally(() => {
+        inFlightRef.current.delete(period);
       });
   }, []);
 
   useEffect(() => {
     seqRef.current += 1;
     setError('');
-    if (!boards[range]) load(range);
-  }, [range, boards, load]);
+    if (!boardsRef.current[range]) load(range);
+  }, [range, load]);
 
   const current = boards[range];
   const list = current?.data ?? [];

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useApp } from '../lib/store';
+import { useAuth } from '../lib/store';
 import { Icon, type AnyIconName } from './Icon';
 import { Mo } from './Scene';
 import { isTabCurrent } from './TabBar';
@@ -17,7 +17,7 @@ const NAV_ITEMS: { href: string; label: string; icon: AnyIconName }[] = [
 
 export function Sidebar() {
   const pathname = usePathname();
-  const app = useApp();
+  const app = useAuth();
 
   return (
     <aside className="sidebar glass" aria-label="側邊導覽">
@@ -55,7 +55,7 @@ export function Sidebar() {
               aria-current={isTabCurrent(pathname, '/admin/') ? 'page' : undefined}
             >
               <Icon name="settings" filled={isTabCurrent(pathname, '/admin/')} />
-              <span>{'管理後台'}</span>
+              <span>{'管理'}</span>
             </Link>
           </>
         )}
@@ -79,7 +79,7 @@ export function Sidebar() {
             </span>
           </Link>
         ) : (
-          <button type="button" className="key is-main" onClick={app.login}>
+          <button type="button" className="key is-line" onClick={app.login}>
             {'用 LINE 登入'}
           </button>
         )}

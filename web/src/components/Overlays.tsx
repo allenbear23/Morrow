@@ -1,10 +1,11 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useEffect, useRef, useState } from 'react';
-import { useApp, useOverlays } from '../lib/store';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
+import { useApp, useAuth, useOverlays } from '../lib/store';
 import { Icon } from './Icon';
-import { Sheet, useSheetClose } from './Sheet';
+import { getTopSheet, Sheet, subscribeTopSheet, useSheetClose } from './Sheet';
 
 const SlotSheet = dynamic(() => import('./SlotSheet').then((m) => m.SlotSheet), { ssr: false });
 
@@ -20,7 +21,7 @@ function SheetDismissButton({ children }: { children: string }) {
 
 /** The one sheet that can be open at a time, chosen by the app state. */
 export function Sheets() {
-  const { login } = useApp();
+  const { login } = useAuth();
   const { sheet, openSheet } = useOverlays();
   if (!sheet) return null;
 
@@ -50,6 +51,7 @@ const UNDO_EXIT_MS = 200;
 /** "Deleted, undo" bar; auto-dismisses after a pause unless the user is on it. */
 export function UndoBar() {
   const { undo, setUndo } = useOverlays();
+  const topSheet = useSyncExternalStore(subscribeTopSheet, getTopSheet, () => null);
   const [busy, setBusy] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [restoreError, setRestoreError] = useState('');
@@ -65,8 +67,9 @@ export function UndoBar() {
   const shown = undo !== null;
 
   // A manual popover puts the undo bar in the top layer, above an open slot
-  // sheet (z-index cannot cross a modal dialog's top layer). Without popover
-  // support the class/z-index fallback keeps the old behaviour.
+  // sheet (z-index cannot cross a modal dialog's top layer). Portalling into
+  // the open modal dialog keeps it out of the browser's inert subtree so
+  // clicks and focus work immediately while the sheet is open.
   useEffect(() => {
     const bar = barRef.current;
     if (!shown || !bar || typeof bar.showPopover !== 'function') return;
@@ -75,7 +78,7 @@ export function UndoBar() {
     } catch {
       /* already showing or unsupported */
     }
-  }, [shown, undo]);
+  }, [shown, undo, topSheet]);
 
   const clearDismissTimer = () => {
     if (dismissTimer.current !== null) {
@@ -170,7 +173,7 @@ export function UndoBar() {
       setBusy(false);
     }
   };
-  return (
+  const bar = (
     <div
       ref={barRef}
       className={`toast${leaving ? ' is-leaving' : ''}`}
@@ -204,6 +207,7 @@ export function UndoBar() {
       </button>
     </div>
   );
+  return topSheet ? createPortal(bar, topSheet) : bar;
 }
 
 /** One line under the title when offline or items failed to load. */

@@ -32,7 +32,7 @@
 | `worker/src/testSite.ts` | 測試站專用 Worker 進入點（提供 `/test-login` 測試帳號登入，不會打包進正式站） |
 | `web/` | Next.js 靜態匯出前端（輸出至 `web/out`，由 Workers Static Assets `ASSETS` 託管） |
 | `shared/` | 前後端共用的單一資料來源：課表／假日／段考（`school.ts`）、Taipei 時區日期工具（`dates.ts`）、天空情境文案（`scene.ts`）、簡報檔案常數（`slideFiles.ts`）、API Zod 合約（`contracts.ts`）、官方與 bridge 群組合併／目標對應（`adminGroups.ts`） |
-| `migrations/` | Cloudflare D1 資料庫結構遷移檔（`0001_initial.sql`、`0002_line_group_members.sql`、`0003_audit_logs.sql`、`0004_webhook_events.sql`、`0005_bridge_settings.sql`、`0006_presentations.sql`、`0007_classroom_desk_and_quick_slides.sql`、`0008_music_requests.sql`、`0009_performance_indexes.sql` 僅新增索引之效能遷移） |
+| `migrations/` | Cloudflare D1 資料庫結構遷移檔（`0001_initial.sql`、`0002_line_group_members.sql`、`0003_audit_logs.sql`、`0004_webhook_events.sql`、`0005_bridge_settings.sql`、`0006_presentations.sql`、`0007_classroom_desk_and_quick_slides.sql`、`0008_music_requests.sql`、`0009_performance_indexes.sql` 僅新增索引之效能遷移、`0010_google_classroom.sql`、`0011_google_classroom_records.sql`） |
 | `scripts/` | 供應鏈白名單檢查（`check-deps.mjs`）、Worker 打包體積檢查（`check-bundle.mjs`）、靜態頁 CSP hash 產生器（`generate-static-csp-hashes.mjs`）、Apple HIG 彈簧動態 Token 生成器（`motion-tokens.mjs`）、Supabase 匯入轉換工具（`migrate-from-supabase.mjs`） |
 | `tests/` | Node 22 內建 `node:test` 自動化測試（零第三方測試套件依賴） |
 | `design.md` | 全站視覺與動態設計規範（天空／地平線／Mo、字體、色彩、觸控與無障礙準則，與版面改動同步維護） |
@@ -108,6 +108,8 @@ npx wrangler secret put CLOUDFLARE_TURNSTILE_SECRET_KEY
 # 選用功能機敏金鑰
 npx wrangler secret put SECONDARY_BOT_TOKEN   # 若啟用副帳號外部橋接，須與橋接端 SECONDARY_BOT_BRIDGE_TOKEN 相同
 npx wrangler secret put YT_API_KEY            # 若啟用點歌系統 YouTube 關鍵字搜尋
+npx wrangler secret put GOOGLE_OAUTH_CLIENT_ID      # 若啟用 Google Classroom 同步（OAuth 用戶端 ID）
+npx wrangler secret put GOOGLE_OAUTH_CLIENT_SECRET  # 若啟用 Google Classroom 同步（OAuth 用戶端密鑰）
 
 # 公開或設定型變數（可用 secret put 或於 wrangler.toml 的 [vars] 設定）
 npx wrangler secret put LINE_CHANNEL_ID
@@ -189,14 +191,14 @@ npm run check:bundle             # 驗證 Worker 打包體積 <= 1.5 MiB gzip
 
 ## 供應鏈安全與程式防護政策
 
-1. **禁止安裝期執行腳本**：根目錄與 `web/` 皆設有 `.npmrc`，強制開啟 `ignore-scripts=true` 與 `save-exact=true`。
+1. **禁止安裝期執行腳本**：根目錄、`web/` 與 `server/` 皆設有 `.npmrc`，強制開啟 `ignore-scripts=true` 與 `save-exact=true`。
 2. **嚴格依賴白名單（CI 強制檢查）**：`scripts/check-deps.mjs` 與 `.github/workflows/ci.yml` 會拒絕任何未核准套件或 `^` / `~` 浮動版號：
    - Worker 正式環境僅允許 `hono`、`zod`（兩者皆為零連帶依賴）。
    - 前端正式環境僅允許 `next`、`react`、`react-dom`（無任何第三方 UI／CSS／圖示庫或外部字體 CDN）。
    - 測試全面使用 Node.js 22 內建 `node:test`。
 3. **確定性安裝與漏洞掃描**：CI 一律執行 `npm ci --ignore-scripts` 與 `npm audit --audit-level=high`。
 4. **GitHub Actions 最小權限與雜湊鎖定**：CI 工作流程外部 Action 皆鎖定 40 碼完整 Commit SHA，並限制 `permissions: contents: read`。
-5. **機敏金鑰嚴格隔離**：`LINE_CHANNEL_ACCESS_TOKEN`、`LINE_CHANNEL_SECRET`、`LINE_LIFF_ID`、`GEMINI_API_KEY`、`YT_API_KEY`、`ADMIN_KEY`、`SESSION_SECRET`、`CLOUDFLARE_TURNSTILE_SECRET_KEY`、`SECONDARY_BOT_TOKEN` 與 `secondary_bot_storage` 僅能由環境變數／Secrets 或專屬隔離通道管理，D1 `settings` 資料表與 `/api/settings` 明確拒絕讀取與寫入這些鍵值；管理員登入改用 `Authorization: Bearer` 標頭與 `HttpOnly` Cookie，移除舊版會外洩憑證的 `?admin_token=` 網址參數。
+5. **機敏金鑰嚴格隔離**：`LINE_CHANNEL_ACCESS_TOKEN`、`LINE_CHANNEL_SECRET`、`LINE_LIFF_ID`、`GEMINI_API_KEY`、`YT_API_KEY`、`ADMIN_KEY`、`SESSION_SECRET`、`CLOUDFLARE_TURNSTILE_SECRET_KEY`、`SECONDARY_BOT_TOKEN`、`secondary_bot_storage`、`GOOGLE_OAUTH_CLIENT_ID` 與 `GOOGLE_OAUTH_CLIENT_SECRET` 僅能由環境變數／Secrets 或專屬隔離通道管理，D1 `settings` 資料表與 `/api/settings` 明確拒絕讀取與寫入這些鍵值；管理員登入改用 `Authorization: Bearer` 標頭與 `HttpOnly` Cookie，移除舊版會外洩憑證的 `?admin_token=` 網址參數。
 6. **同源部署**：前端靜態檔與 Worker API 必須同源提供（同一 Worker 或同源反向代理）；會話 Cookie 為 `HttpOnly; Secure; SameSite=Lax`，且 Worker 阻擋跨來源的 Cookie 寫入請求，`NEXT_PUBLIC_API_BASE` 僅能用於同源路徑前綴，不可指向另一個來源。
 
 ---
@@ -234,5 +236,5 @@ npm run check:bundle             # 驗證 Worker 打包體積 <= 1.5 MiB gzip
 
 1. **立即輪替高權限密鑰與橋接權杖**：透過 `npx wrangler secret put` 重新產生並覆寫 `SESSION_SECRET`（使所有既有登入 Session 與點歌 QR 簽章立即失效）、`ADMIN_KEY`、`LINE_CHANNEL_SECRET` 與 `SECONDARY_BOT_TOKEN`（若使用副帳號橋接，需同步更新 Render／橋接端的 `SECONDARY_BOT_BRIDGE_TOKEN` 與 `BRIDGE_REMOTE_SETTINGS_TOKEN`）。
 2. **撤銷教室講台通行碼**：若懷疑教室講台通行碼外洩，請於 `/slides/admin/` 撤銷所有作用中的 `classroom_access_keys`（或於 D1 標記 `revoked_at`），使舊通行碼立即無法存取講台與點歌播放控制。
-3. **更新第三方服務憑證**：於 LINE Developers Console 重新發行 `LINE_CHANNEL_ACCESS_TOKEN`，於 Google AI Studio 重新發行 `GEMINI_API_KEY`，於 Google Cloud Console 重新發行 `YT_API_KEY`（若有使用），並於 Cloudflare Turnstile 更新 `CLOUDFLARE_TURNSTILE_SECRET_KEY`，各自執行 `npx wrangler secret put <KEY>`。
+3. **更新第三方服務憑證**：於 LINE Developers Console 重新發行 `LINE_CHANNEL_ACCESS_TOKEN`，於 Google AI Studio 重新發行 `GEMINI_API_KEY`，於 Google Cloud Console 重新發行 `YT_API_KEY`、`GOOGLE_OAUTH_CLIENT_ID`／`GOOGLE_OAUTH_CLIENT_SECRET`（若有使用），並於 Cloudflare Turnstile 更新 `CLOUDFLARE_TURNSTILE_SECRET_KEY`，各自執行 `npx wrangler secret put <KEY>`。
 4. **驗證服務**：確認 LINE Webhook 驗簽正常、管理員重新登入成功、Mo AI 助理可正常驗證與解析、點歌搜尋與副帳號橋接（若有啟用）皆正常運作。

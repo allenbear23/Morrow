@@ -32,7 +32,7 @@ import { ReportEditor } from '../../../components/slides/ReportEditor';
 import { api } from '../../../lib/api';
 import { formatBytes, formatDateTimeTaipei } from '../../../lib/slides';
 import { useApp } from '../../../lib/store';
-import { buildZipBlob, type ZipEntryInput } from '../../../lib/zip';
+import { buildZipBlobAsync, type ZipEntryInput } from '../../../lib/zip';
 
 type Sort = 'first' | 'last' | 'group';
 
@@ -404,17 +404,54 @@ function EntryList({ entries, missing, isGroup, title, onMore, onMark, onRemove,
     setBusyId(null);
   };
 
+  const zipAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    return () => {
+      zipAbortRef.current?.abort();
+      zipAbortRef.current = null;
+    };
+  }, []);
+
   const downloadAll = async () => {
     if (files.length === 0 || zipping) return;
-    const packed: ZipEntryInput[] = [];
+    const controller = new AbortController();
+    zipAbortRef.current = controller;
+    const packed: Array<ZipEntryInput | undefined> = new Array(files.length);
+    const CONCURRENCY = 3;
+    let nextIdx = 0;
+    let completed = 0;
+
+    setZipping(`0 / ${files.length}`);
     try {
-      for (const [i, entry] of files.entries()) {
-        setZipping(`${i + 1} / ${files.length}`);
-        const res = await fetch(entry.download, { credentials: 'same-origin', cache: 'no-store' });
-        if (!res.ok) throw new Error(`「${entry.item.fileName}」下載不下來（${res.status}）。`);
-        packed.push({ name: entry.zipName, data: new Uint8Array(await res.arrayBuffer()), modified: new Date(entry.item.createdAt) });
-      }
-      const url = URL.createObjectURL(buildZipBlob(packed));
+      const worker = async () => {
+        while (true) {
+          if (controller.signal.aborted) return;
+          const idx = nextIdx++;
+          if (idx >= files.length) return;
+          const entry = files[idx]!;
+          const res = await fetch(entry.download, {
+            credentials: 'same-origin',
+            cache: 'no-store',
+            signal: controller.signal,
+          });
+          if (!res.ok) throw new Error(`「${entry.item.fileName}」下載不下來（${res.status}）。`);
+          packed[idx] = {
+            name: entry.zipName,
+            data: new Uint8Array(await res.arrayBuffer()),
+            modified: new Date(entry.item.createdAt),
+          };
+          completed += 1;
+          if (!controller.signal.aborted) setZipping(`${completed} / ${files.length}`);
+        }
+      };
+
+      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, files.length) }, () => worker()));
+      if (controller.signal.aborted) return;
+      setZipping('打包中…');
+      const entriesToZip = packed.filter((item): item is ZipEntryInput => item !== undefined);
+      const blob = await buildZipBlobAsync(entriesToZip, controller.signal);
+      if (controller.signal.aborted) return;
+      const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
       a.download = `${title.replace(/[\\/:*?"<>|]+/g, '_').slice(0, 60)}_全部簡報.zip`;
@@ -423,9 +460,11 @@ function EntryList({ entries, missing, isGroup, title, onMore, onMark, onRemove,
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     } catch (e) {
+      if (controller.signal.aborted) return;
       onError((e as Error).message);
     } finally {
-      setZipping('');
+      if (zipAbortRef.current === controller) zipAbortRef.current = null;
+      if (!controller.signal.aborted) setZipping('');
     }
   };
 

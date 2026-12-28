@@ -2,6 +2,7 @@
 // hourly write-throttling on users.last_seen to stay well under D1 free-tier ceilings.
 
 import {
+  ENV_FALLBACK_SETTING_MAP,
   ENV_ONLY_SETTING_KEYS,
   ENV_SETTING_MAP,
   getEnvAdminUserIds,
@@ -9,6 +10,7 @@ import {
   type WorkerEnv,
 } from '../env.ts';
 import { getCached, invalidateCachePrefix, setCached } from './cache.ts';
+import { invalidateLeaderboardCache } from '../services/edgeCache.ts';
 import { pointsForCategory } from '../../../shared/school.ts';
 import { getTaipeiNowParts, weekOf } from '../../../shared/dates.ts';
 import type {
@@ -73,6 +75,15 @@ export async function getSettings(env: WorkerEnv): Promise<SettingsMap> {
 
 function applyEnvOverrides(env: WorkerEnv, dbMap: Record<string, string>): SettingsMap {
   const merged: Record<string, string> = { ...dbMap };
+  for (const [settingKey, envKey] of Object.entries(ENV_FALLBACK_SETTING_MAP)) {
+    const existing = merged[settingKey];
+    if (existing === undefined || existing === '') {
+      const envVal = readEnvString(env, envKey);
+      if (envVal) {
+        merged[settingKey] = envVal;
+      }
+    }
+  }
   for (const [settingKey, envKey] of Object.entries(ENV_SETTING_MAP)) {
     const envVal = readEnvString(env, envKey);
     if (envVal) {
@@ -116,6 +127,80 @@ export async function setSetting(env: WorkerEnv, key: string, value: string): Pr
     .bind(key, value)
     .run();
   invalidateSettingsCache();
+}
+
+/**
+ * Atomically claims a once-per-value setting (e.g. daily reminder idempotency key)
+ * directly against D1 so cross-isolate stale caches or duplicate cron deliveries
+ * cannot both proceed. Returns true iff this caller won the claim.
+ */
+export async function claimSettingOnce(
+  env: WorkerEnv,
+  key: string,
+  value: string
+): Promise<boolean> {
+  if (ENV_ONLY_SETTING_KEYS.has(key)) {
+    throw new Error(`Setting "${key}" is env-only and cannot be stored in database`);
+  }
+  const results = await env.DB.batch([
+    env.DB.prepare(
+      `INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, '', CURRENT_TIMESTAMP)`
+    ).bind(key),
+    env.DB.prepare(
+      `UPDATE settings SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = ? AND value <> ?`
+    ).bind(value, key, value),
+  ]);
+  const claimed = Number(results[1]?.meta?.changes ?? 0) > 0;
+  if (claimed) invalidateSettingsCache();
+  return claimed;
+}
+
+/**
+ * Atomically consumes a single-use setting value (e.g. OAuth state nonce) by clearing
+ * it only when the stored value equals `expectedValue`. Returns true iff consumed.
+ */
+export async function consumeSettingIfEquals(
+  env: WorkerEnv,
+  key: string,
+  expectedValue: string
+): Promise<boolean> {
+  if (!expectedValue) return false;
+  const res = await env.DB.prepare(
+    `UPDATE settings SET value = '', updated_at = CURRENT_TIMESTAMP WHERE key = ? AND value = ?`
+  )
+    .bind(key, expectedValue)
+    .run();
+  const consumed = Number(res.meta?.changes ?? 0) === 1;
+  if (consumed) invalidateSettingsCache();
+  return consumed;
+}
+
+/**
+ * Atomically acquires a time-bounded lease stored as epoch-ms expiry in D1 settings.
+ * Returns true iff the lease was free or expired and has now been claimed.
+ */
+export async function acquireSettingLease(
+  env: WorkerEnv,
+  key: string,
+  nowMs: number,
+  ttlMs: number
+): Promise<boolean> {
+  const leaseUntil = String(nowMs + ttlMs);
+  const results = await env.DB.batch([
+    env.DB.prepare(
+      `INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, '0', CURRENT_TIMESTAMP)`
+    ).bind(key),
+    env.DB.prepare(
+      `UPDATE settings SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = ? AND (value = '' OR CAST(value AS INTEGER) < ?)`
+    ).bind(leaseUntil, key, nowMs),
+  ]);
+  const acquired = Number(results[1]?.meta?.changes ?? 0) > 0;
+  if (acquired) invalidateSettingsCache();
+  return acquired;
+}
+
+export async function releaseSettingLease(env: WorkerEnv, key: string): Promise<void> {
+  await setSetting(env, key, '0').catch(() => undefined);
 }
 
 export async function setSettingsBatch(
@@ -364,10 +449,11 @@ export async function saveAllTodos(env: WorkerEnv, todos: TodoStore): Promise<st
 export async function saveAllTodosIfUnchanged(
   env: WorkerEnv,
   todos: TodoStore,
-  expectedRawData: string | null
+  expectedRawData: string | null,
+  serializedData?: string
 ): Promise<{ saved: boolean; updatedAt: string }> {
   const nowIso = new Date().toISOString();
-  const str = JSON.stringify(todos);
+  const str = serializedData ?? JSON.stringify(todos);
   if (expectedRawData === null) {
     const res = await env.DB.prepare(
       `INSERT OR IGNORE INTO todos (key, data, updated_at) VALUES ('all', ?, CURRENT_TIMESTAMP)`
@@ -382,6 +468,33 @@ export async function saveAllTodosIfUnchanged(
     .bind(str, expectedRawData)
     .run();
   return { saved: (res.meta.changes ?? 0) > 0, updatedAt: nowIso };
+}
+
+/**
+ * Shared CAS retry helper for atomic read-modify-write updates on the JSON todos blob.
+ * Eliminates lost updates when concurrent web edits, AI parses, or Classroom syncs overlap.
+ */
+export async function mutateTodosWithCas<T>(
+  env: WorkerEnv,
+  mutateFn: (currentTodos: TodoStore) => {
+    readonly nextTodos: TodoStore;
+    readonly changed: boolean;
+    readonly result: T;
+  },
+  maxAttempts = 5
+): Promise<{ saved: boolean; updatedAt: string | null; result: T }> {
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const snapshot = await getAllTodosWithMeta(env);
+    const { nextTodos, changed, result } = mutateFn(snapshot.todos);
+    if (!changed) {
+      return { saved: false, updatedAt: snapshot.updatedAt, result };
+    }
+    const saveRes = await saveAllTodosIfUnchanged(env, nextTodos, snapshot.rawData);
+    if (saveRes.saved) {
+      return { saved: true, updatedAt: saveRes.updatedAt, result };
+    }
+  }
+  throw new Error('課表同時更新衝突，請稍後再試');
 }
 
 // ---------------------------------------------------------------------------
@@ -920,6 +1033,10 @@ export async function recordContributions(
     }
   }
 
+  if (inserted > 0) {
+    await invalidateLeaderboardCache().catch(() => undefined);
+  }
+
   return { inserted, total: withUid.length };
 }
 
@@ -947,6 +1064,10 @@ export async function revokeContributions(
       .bind(...chunk)
       .run();
     removed += res.meta.changes ?? 0;
+  }
+
+  if (removed > 0) {
+    await invalidateLeaderboardCache().catch(() => undefined);
   }
 
   return { removed, total: keys.length };
@@ -1194,7 +1315,7 @@ export async function getMonthlyPushCount(env: WorkerEnv, now = new Date()): Pro
     .slice(0, 19)
     .replace('T', ' ');
   const row = await env.DB.prepare(
-    "SELECT COUNT(*) AS cnt FROM line_push_logs WHERE status = 'success' AND created_at >= ?"
+    "SELECT COUNT(*) AS cnt FROM line_push_logs WHERE status = 'success' AND message_type = 'push' AND created_at >= ?"
   )
     .bind(monthStartSql)
     .first<{ cnt: number }>();
@@ -1237,12 +1358,13 @@ export async function cleanupExpiredClassroomKeys(
   nowMs = Date.now()
 ): Promise<number> {
   const cutoffMs = nowMs - retentionDays * 86_400_000;
-  const res = await env.DB.prepare(
-    'DELETE FROM classroom_access_keys WHERE (revoked_at IS NOT NULL AND revoked_at < ?) OR expires_at < ?'
-  )
-    .bind(cutoffMs, cutoffMs)
-    .run();
-  return res.meta.changes ?? 0;
+  const results = await env.DB.batch([
+    env.DB.prepare(
+      'DELETE FROM classroom_access_keys WHERE revoked_at IS NOT NULL AND revoked_at < ?'
+    ).bind(cutoffMs),
+    env.DB.prepare('DELETE FROM classroom_access_keys WHERE expires_at < ?').bind(cutoffMs),
+  ]);
+  return Number(results[0]?.meta?.changes ?? 0) + Number(results[1]?.meta?.changes ?? 0);
 }
 
 // ---------------------------------------------------------------------------

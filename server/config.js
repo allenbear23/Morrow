@@ -20,7 +20,15 @@ const FALLBACK_PATH = process.env.SECONDARY_BOT_SETTINGS_PATH || path.join(__dir
 const REMOTE_TIMEOUT_MS = 4000;
 const REMOTE_WARN_INTERVAL_MS = 60 * 1000;
 const REMOTE_SETTINGS_PATH = '/api/internal/bridge-settings/';
+const REMOTE_READ_CACHE_TTL_MS = 5_000;
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+// Security-, restriction-, and credential-critical keys must always be read fresh from remote.
+const UNCACHEABLE_REMOTE_KEYS = new Set([
+  'secondary_bot_enabled',
+  'secondary_bot_qr_restricted_until',
+  'secondary_bot_token',
+  'secondary_bot_storage',
+]);
 
 let sqliteDb = null;
 let sqliteUnavailable = false;
@@ -28,6 +36,8 @@ let remoteDisabledWarned = false;
 let remoteIncompleteWarned = false;
 let remoteEnabledLogged = false;
 const lastRemoteWarnAt = { read: 0, write: 0, local: 0 };
+// Short-TTL cache for non-security-critical remote GET reads (invalidated on write/flush).
+const remoteReadCache = new Map();
 // Keys whose remote PUT failed: the local value is the only fresh copy until a
 // later remote write succeeds, so reads must not be overwritten by a stale
 // remote GET in the same process.
@@ -122,6 +132,9 @@ function getSqliteDb() {
     const { DatabaseSync } = require('node:sqlite');
     const db = new DatabaseSync(DB_PATH);
     db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = NORMAL;
+      PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS settings (
         key TEXT PRIMARY KEY,
         value TEXT
@@ -133,6 +146,7 @@ function getSqliteDb() {
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
       );
+      CREATE INDEX IF NOT EXISTS idx_line_groups_updated_at ON line_groups (updated_at DESC);
     `);
     sqliteDb = db;
     try {
@@ -151,6 +165,17 @@ function getSqliteDb() {
   }
 }
 
+function closeSqliteDb() {
+  if (!sqliteDb) return;
+  const db = sqliteDb;
+  sqliteDb = null;
+  try {
+    if (typeof db.close === 'function') db.close();
+  } catch {
+    /* ignore close errors on shutdown */
+  }
+}
+
 function readFallback() {
   try {
     const parsed = JSON.parse(fs.readFileSync(FALLBACK_PATH, 'utf8'));
@@ -161,10 +186,26 @@ function readFallback() {
 }
 
 function writeFallback(data) {
-  fs.writeFileSync(FALLBACK_PATH, JSON.stringify(data, null, 2), { mode: 0o600 });
+  const payload = JSON.stringify(data, null, 2);
+  const tmpPath = `${FALLBACK_PATH}.tmp.${process.pid}.${Date.now()}`;
   try {
-    // The `mode` option only applies when the file is created; tighten an
-    // existing file's permissions as well.
+    fs.writeFileSync(tmpPath, payload, { mode: 0o600 });
+    try {
+      fs.chmodSync(tmpPath, 0o600);
+    } catch {
+      /* best-effort: keep going if chmod is unsupported */
+    }
+    fs.renameSync(tmpPath, FALLBACK_PATH);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      /* ignore cleanup errors */
+    }
+    throw err;
+  }
+  try {
+    // Tighten permissions on the destination path as well.
     fs.chmodSync(FALLBACK_PATH, 0o600);
   } catch {
     /* best-effort: keep going if chmod is unsupported */
@@ -288,8 +329,22 @@ async function getSetting(key) {
       // let a stale remote GET overwrite it in this process.
       return pendingLocalWrites.get(normalizedKey);
     }
+    const cacheable = !UNCACHEABLE_REMOTE_KEYS.has(normalizedKey);
+    if (cacheable) {
+      const cached = remoteReadCache.get(normalizedKey);
+      if (cached && Date.now() < cached.expiresAt) {
+        return cached.value;
+      }
+    }
     try {
-      return await getRemoteSetting(key);
+      const value = await getRemoteSetting(key);
+      if (cacheable) {
+        remoteReadCache.set(normalizedKey, {
+          value,
+          expiresAt: Date.now() + REMOTE_READ_CACHE_TTL_MS,
+        });
+      }
+      return value;
     } catch (err) {
       const detail = remoteErrorMessage(err);
       if (normalizedKey === 'secondary_bot_enabled') {
@@ -323,6 +378,7 @@ async function getSetting(key) {
 async function setSetting(key, value) {
   const normalizedKey = String(key);
   const normalizedValue = value == null ? '' : String(value);
+  remoteReadCache.delete(normalizedKey);
   if (!remoteSettings) {
     setLocalSetting(key, value);
     return;
@@ -337,6 +393,12 @@ async function setSetting(key, value) {
       // and owns the fresher value.
       if (seq !== settingWriteSeq.get(normalizedKey)) return;
       pendingLocalWrites.delete(normalizedKey);
+      if (!UNCACHEABLE_REMOTE_KEYS.has(normalizedKey)) {
+        remoteReadCache.set(normalizedKey, {
+          value: normalizedValue,
+          expiresAt: Date.now() + REMOTE_READ_CACHE_TTL_MS,
+        });
+      }
     } catch (err) {
       if (seq !== settingWriteSeq.get(normalizedKey)) {
         // Keep the newer pending/local value and just log the older failure.
@@ -390,6 +452,7 @@ async function flushPendingSetting(key) {
         return false;
       }
       pendingLocalWrites.delete(normalizedKey);
+      remoteReadCache.delete(normalizedKey);
       try {
         // The pending value is now persisted remotely too; sync the local cache
         // so a later local-only/fallback read cannot see a stale copy.
@@ -412,4 +475,24 @@ async function flushPendingSetting(key) {
   });
 }
 
-module.exports = { getSetting, setSetting, getSqliteDb, flushPendingSetting, hasPendingSettingWrite };
+async function flushAllPendingSettings() {
+  // Drain any in-flight per-key write queues first, then retry pending remote writes.
+  const activeQueues = Array.from(settingWriteQueues.values());
+  if (activeQueues.length > 0) {
+    await Promise.allSettled(activeQueues);
+  }
+  const pendingKeys = Array.from(pendingLocalWrites.keys());
+  if (pendingKeys.length > 0) {
+    await Promise.allSettled(pendingKeys.map((k) => flushPendingSetting(k)));
+  }
+}
+
+module.exports = {
+  getSetting,
+  setSetting,
+  getSqliteDb,
+  closeSqliteDb,
+  flushPendingSetting,
+  flushAllPendingSettings,
+  hasPendingSettingWrite,
+};
