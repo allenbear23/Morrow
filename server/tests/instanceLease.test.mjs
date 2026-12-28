@@ -224,6 +224,28 @@ describe('server/instanceLease.js cross-instance lease', () => {
     assert.equal(await config.getSetting(lease.LEASE_KEY), winnerLease);
   });
 
+  it('release skips clearing while its lease write is still pending remotely', async () => {
+    const now = Date.now();
+    assert.equal(await lease.acquireInstanceLease({ now, verifyDelayMs: 0 }), true);
+    const selfLease = await config.getSetting(lease.LEASE_KEY);
+
+    const originalHasPending = config.hasPendingSettingWrite;
+    const originalFlush = config.flushPendingSetting;
+    config.hasPendingSettingWrite = (key) => key === lease.LEASE_KEY;
+    config.flushPendingSetting = async () => false;
+    try {
+      assert.equal(await lease.releaseInstanceLease(), false);
+      assert.equal(
+        await config.getSetting(lease.LEASE_KEY),
+        selfLease,
+        'an unconfirmed local lease write must not be used to clear the remote key'
+      );
+    } finally {
+      config.hasPendingSettingWrite = originalHasPending;
+      config.flushPendingSetting = originalFlush;
+    }
+  });
+
   it('releases ownership by clearing the key and can acquire again immediately', async () => {
     const now = Date.now();
     let lostCalls = 0;

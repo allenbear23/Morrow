@@ -308,13 +308,42 @@ async function releaseInstanceLease() {
   // would wipe the new owner's lease and let two instances run concurrently.
   const shouldTryClear = !leaseState.lost && (leaseState.acquired || maybeOwner);
   if (shouldTryClear) {
+    let canReadRemote = true;
     try {
       const config = getConfig();
-      const observed = parseLease(await config.getSetting(LEASE_KEY));
-      if (observed && observed.owner !== owner) {
-        maybeOwner = false;
-      } else {
-        await config.setSetting(LEASE_KEY, '');
+      // A pending local write means getSetting() would return our own unconfirmed
+      // value, not the authoritative remote lease. Try to flush it; if it still
+      // cannot be persisted, skip clearing rather than risk wiping a lease that
+      // another instance acquired remotely.
+      if (
+        typeof config.hasPendingSettingWrite === 'function' &&
+        config.hasPendingSettingWrite(LEASE_KEY)
+      ) {
+        let flushed = false;
+        if (typeof config.flushPendingSetting === 'function') {
+          try {
+            flushed = await config.flushPendingSetting(LEASE_KEY);
+          } catch {
+            flushed = false;
+          }
+        }
+        const stillPending =
+          typeof config.hasPendingSettingWrite === 'function' &&
+          config.hasPendingSettingWrite(LEASE_KEY);
+        if (!flushed || stillPending) {
+          ok = false;
+          canReadRemote = false;
+          logFailure('租約尚未持久化，跳過釋放以免覆蓋其他 instance 的租約');
+        }
+      }
+
+      if (canReadRemote) {
+        const observed = parseLease(await config.getSetting(LEASE_KEY));
+        if (observed && observed.owner !== owner) {
+          maybeOwner = false;
+        } else {
+          await config.setSetting(LEASE_KEY, '');
+        }
       }
     } catch (err) {
       ok = false;
