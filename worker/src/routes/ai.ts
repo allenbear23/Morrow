@@ -6,7 +6,14 @@ import {
   ConfirmPendingTaskResponseSchema,
   GetPendingTaskResponseSchema,
 } from '../../../shared/contracts.ts';
-import { deletePendingTask, getAllTodos, getPendingTask } from '../db/repositories.ts';
+import {
+  deletePendingTask,
+  formatLineGroupHistoryForAi,
+  getAllTodos,
+  getPendingTask,
+  getSettings,
+  listRecentLineGroupMessages,
+} from '../db/repositories.ts';
 import {
   createRateLimiter,
   getClientIp,
@@ -116,15 +123,22 @@ export function createAiRoutes(): Hono<AppEnv> {
     }
 
     try {
-      const [allTodos, classroomContext] = await Promise.all([
+      const [allTodos, classroomContext, groupHistoryContext] = await Promise.all([
         getAllTodos(c.env),
         buildClassroomContextForAi(c.env).catch(() => ''),
+        getSettings(c.env)
+          .then((s) => {
+            const gid = (s.line_group_id ?? '').trim();
+            return gid ? listRecentLineGroupMessages(c.env, gid) : [];
+          })
+          .then((msgs) => formatLineGroupHistoryForAi(msgs))
+          .catch(() => ''),
       ]);
       const result = await parseTasksWithGemini(
         c.env,
         parsed.data.text,
         parsed.data.attachments,
-        { allTodos, classroomContext }
+        { allTodos, classroomContext, groupHistoryContext }
       );
       return c.json(result);
     } catch (err) {

@@ -6,13 +6,16 @@ import { readEnvString, type WorkerEnv } from '../env.ts';
 import { getCached, invalidateCachePrefix, setCached } from '../db/cache.ts';
 import {
   deletePendingTask,
+  formatLineGroupHistoryForAi,
   getAllTodos,
   getPendingTask,
   getSettings,
   getUser,
   isActiveGroupMember,
   isUserAdmin,
+  listRecentLineGroupMessages,
   markLineGroupMemberLeft,
+  recordLineGroupMessage,
   recordLinePushLog,
   revokeStudentSessionsForUser,
   setSetting,
@@ -433,38 +436,83 @@ async function processWebhookEvents(
 
         const cleanText = text.replace(BOT_MENTION_ALL, '').trim();
 
+        const resolveSenderName = async (): Promise<string> => {
+          if (!source.userId) return '同學';
+          const cachedUser = await getUser(env, source.userId).catch(() => null);
+          return cachedUser?.displayName || '同學';
+        };
+
         if (!hasMention) {
-          if (!mightBeScheduleRelated(cleanText) || cleanText.length > MAX_QA_INPUT_CHARS) {
-            continue;
-          }
           if (isPromptInjectionAttempt(cleanText)) {
-            await sendLineReplyMessage(
-              lineCred,
-              evt.replyToken,
-              createPromptInjectionWarningCard(siteUrl)
-            ).catch(() => undefined);
+            if (mightBeScheduleRelated(cleanText) && cleanText.length <= MAX_QA_INPUT_CHARS) {
+              await sendLineReplyMessage(
+                lineCred,
+                evt.replyToken,
+                createPromptInjectionWarningCard(siteUrl)
+              ).catch(() => undefined);
+            }
             continue;
           }
+
+          if (!mightBeScheduleRelated(cleanText) || cleanText.length > MAX_QA_INPUT_CHARS) {
+            const senderName = await resolveSenderName();
+            await recordLineGroupMessage(env, {
+              groupId,
+              senderName,
+              role: 'user',
+              content: cleanText,
+            }).catch(() => undefined);
+            continue;
+          }
+
           const now = Date.now();
           const cooldownKey = `query_${groupId}`;
-          if (now - (groupCooldowns.get(cooldownKey) ?? 0) < 3000) continue;
+          const inCooldown = now - (groupCooldowns.get(cooldownKey) ?? 0) < 3000;
+          if (inCooldown) {
+            const senderName = await resolveSenderName();
+            await recordLineGroupMessage(env, {
+              groupId,
+              senderName,
+              role: 'user',
+              content: cleanText,
+            }).catch(() => undefined);
+            continue;
+          }
           groupCooldowns.set(cooldownKey, now);
 
           try {
-            const [allTodos, dutiesContext, classroomContext] = await Promise.all([
-              getAllTodos(env),
-              buildDutiesContextForAi(env),
-              buildClassroomContextForAi(env).catch(() => ''),
-            ]);
+            const [allTodos, dutiesContext, classroomContext, recentMsgs, senderName] =
+              await Promise.all([
+                getAllTodos(env),
+                buildDutiesContextForAi(env),
+                buildClassroomContextForAi(env).catch(() => ''),
+                listRecentLineGroupMessages(env, groupId).catch(() => []),
+                resolveSenderName(),
+              ]);
+            const groupHistoryContext = formatLineGroupHistoryForAi(recentMsgs);
+            await recordLineGroupMessage(env, {
+              groupId,
+              senderName,
+              role: 'user',
+              content: cleanText,
+            }).catch(() => undefined);
+
             const parsedResult = await parseTasksWithGemini(env, cleanText, [], {
               allTodos,
               dutiesContext,
               classroomContext,
+              groupHistoryContext,
             });
             if (parsedResult.action === 'answer' && parsedResult.answer) {
               await sendLineReplyMessage(lineCred, evt.replyToken, {
                 type: 'text',
                 text: parsedResult.answer,
+              }).catch(() => undefined);
+              await recordLineGroupMessage(env, {
+                groupId,
+                senderName: 'Mo',
+                role: 'assistant',
+                content: parsedResult.answer,
               }).catch(() => undefined);
             }
           } catch {
@@ -508,15 +556,27 @@ async function processWebhookEvents(
         groupCooldowns.set(cooldownKey, now);
 
         try {
-          const [allTodos, dutiesContext, classroomContext] = await Promise.all([
-            getAllTodos(env),
-            buildDutiesContextForAi(env),
-            buildClassroomContextForAi(env).catch(() => ''),
-          ]);
+          const [allTodos, dutiesContext, classroomContext, recentMsgs, senderName] =
+            await Promise.all([
+              getAllTodos(env),
+              buildDutiesContextForAi(env),
+              buildClassroomContextForAi(env).catch(() => ''),
+              listRecentLineGroupMessages(env, groupId).catch(() => []),
+              resolveSenderName(),
+            ]);
+          const groupHistoryContext = formatLineGroupHistoryForAi(recentMsgs);
+          await recordLineGroupMessage(env, {
+            groupId,
+            senderName,
+            role: 'user',
+            content: cleanText,
+          }).catch(() => undefined);
+
           const parsedResult = await parseTasksWithGemini(env, cleanText, [], {
             allTodos,
             dutiesContext,
             classroomContext,
+            groupHistoryContext,
           });
 
           if (parsedResult.action === 'injection_blocked') {
@@ -529,6 +589,12 @@ async function processWebhookEvents(
             await sendLineReplyMessage(lineCred, evt.replyToken, {
               type: 'text',
               text: parsedResult.answer,
+            }).catch(() => undefined);
+            await recordLineGroupMessage(env, {
+              groupId,
+              senderName: 'Mo',
+              role: 'assistant',
+              content: parsedResult.answer,
             }).catch(() => undefined);
           } else if (parsedResult.action === 'delete') {
             const requesterUserId = (source.userId ?? '').trim();

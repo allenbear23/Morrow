@@ -1266,6 +1266,94 @@ export async function isActiveGroupMember(
   return Boolean(row);
 }
 
+export const MAX_LINE_GROUP_MESSAGES = 30;
+const MAX_LINE_GROUP_MESSAGE_CHARS = 300;
+
+export interface LineGroupMessageRow {
+  id: number;
+  group_id: string;
+  sender_name: string;
+  role: 'user' | 'assistant';
+  content: string;
+  created_at: number;
+}
+
+export async function recordLineGroupMessage(
+  env: WorkerEnv,
+  params: {
+    groupId: string;
+    senderName?: string;
+    role?: 'user' | 'assistant';
+    content: string;
+    createdAt?: number;
+  }
+): Promise<void> {
+  const gid = params.groupId.trim();
+  const content = params.content.replace(/\s+/g, ' ').trim().slice(0, MAX_LINE_GROUP_MESSAGE_CHARS);
+  if (!gid || !content) return;
+  const role: 'user' | 'assistant' = params.role === 'assistant' ? 'assistant' : 'user';
+  const senderName = (params.senderName ?? (role === 'assistant' ? 'Mo' : '同學'))
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 40) || (role === 'assistant' ? 'Mo' : '同學');
+  const createdAt = typeof params.createdAt === 'number' && Number.isFinite(params.createdAt)
+    ? Math.trunc(params.createdAt)
+    : Date.now();
+
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO line_group_messages (group_id, sender_name, role, content, created_at)
+       VALUES (?, ?, ?, ?, ?)`
+    ).bind(gid, senderName, role, content, createdAt),
+    env.DB.prepare(
+      `DELETE FROM line_group_messages
+       WHERE group_id = ?
+         AND id NOT IN (
+           SELECT id FROM line_group_messages
+           WHERE group_id = ?
+           ORDER BY id DESC
+           LIMIT ?
+         )`
+    ).bind(gid, gid, MAX_LINE_GROUP_MESSAGES),
+  ]);
+}
+
+export async function listRecentLineGroupMessages(
+  env: WorkerEnv,
+  groupId: string,
+  limit = MAX_LINE_GROUP_MESSAGES
+): Promise<LineGroupMessageRow[]> {
+  const gid = groupId.trim();
+  if (!gid) return [];
+  const cap = Math.max(1, Math.min(MAX_LINE_GROUP_MESSAGES, Math.trunc(limit)));
+  const res = await env.DB.prepare(
+    `SELECT id, group_id, sender_name, role, content, created_at
+     FROM line_group_messages
+     WHERE group_id = ?
+     ORDER BY id DESC
+     LIMIT ?`
+  )
+    .bind(gid, cap)
+    .all<LineGroupMessageRow>();
+  return (res.results ?? []).reverse();
+}
+
+export function formatLineGroupHistoryForAi(messages: readonly LineGroupMessageRow[]): string {
+  if (messages.length === 0) return '';
+  return messages
+    .map((m) => {
+      const t = new Date(m.created_at + 8 * 3600_000);
+      const mm = String(t.getUTCMonth() + 1).padStart(2, '0');
+      const dd = String(t.getUTCDate()).padStart(2, '0');
+      const hh = String(t.getUTCHours()).padStart(2, '0');
+      const mi = String(t.getUTCMinutes()).padStart(2, '0');
+      const speaker = m.role === 'assistant' ? 'Mo' : m.sender_name || '同學';
+      const safeContent = m.content.replace(/<\/?group_chat_history>/gi, '').trim();
+      return `[${mm}/${dd} ${hh}:${mi}] ${speaker}：${safeContent}`;
+    })
+    .join('\n');
+}
+
 /**
  * Revokes every session belonging to a LINE user who left the class group or
  * was verified as no longer a member. Environment-managed admins
