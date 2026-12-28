@@ -794,6 +794,31 @@ async function shutdownBridgeServer(server, bot, options = {}) {
     }
   }
 
+  // Stop startup warm-up retries and release the cross-instance lease early so
+  // a replacement instance can take over LINE session work during a Render
+  // zero-downtime deploy. Best-effort: failures must never block shutdown.
+  if (server && typeof server.stopWarmupRetry === 'function') {
+    try {
+      server.stopWarmupRetry();
+    } catch {
+      /* ignore */
+    }
+  }
+  if (bot && typeof bot.stopInstanceLeaseRenewal === 'function') {
+    try {
+      bot.stopInstanceLeaseRenewal();
+    } catch {
+      /* ignore */
+    }
+  }
+  if (bot && typeof bot.releaseInstanceLease === 'function') {
+    try {
+      await bot.releaseInstanceLease();
+    } catch {
+      /* ignore */
+    }
+  }
+
   const closePromise = server
     ? new Promise((resolve) => {
         try {
@@ -884,6 +909,8 @@ function installFetchDispatcherCompat(target = globalThis) {
  *
  * - `secondary_bot_enabled === '0'` → 跳過。
  * - 讀取設定失敗 → 跳過（不可讓啟動失敗；正式請求仍走 fail-closed）。
+ * - `bot.acquireInstanceLease()` 回傳 false（舊部署仍持有跨實例租約）→ 跳過暖機；
+ *   若取得租約時丟錯則 fail-open 繼續暖機（設定/租約暫時失敗不可永久阻塞啟動）。
  * - bot 沒有 `checkSecondaryBotStatus`（測試用 stub）→ 跳過。
  * - `checkSecondaryBotStatus()` 失敗時向外拋出，由呼叫端遮蔽權杖後記錄。
  */
@@ -895,28 +922,108 @@ async function warmSecondaryBotOnStartup(bot, token, logger = console, deps = {}
           const config = require('./config');
           return config.getSetting(key);
         };
+  const warn = (line) => {
+    try {
+      if (logger && typeof logger.warn === 'function') logger.warn(line);
+    } catch {
+      /* ignore logging failures */
+    }
+  };
 
   let enabled;
   try {
     enabled = await readSetting('secondary_bot_enabled');
   } catch (err) {
-    try {
-      if (logger && typeof logger.warn === 'function') {
-        logger.warn(
-          `[secondary-bridge] 啟動暖機略過：無法讀取 secondary_bot_enabled (${sanitizeMessage(err, token)})`
-        );
-      }
-    } catch {
-      /* ignore logging failures */
-    }
+    warn(
+      `[secondary-bridge] 啟動暖機略過：無法讀取 secondary_bot_enabled (${sanitizeMessage(err, token)})`
+    );
     return false;
   }
 
   if (enabled !== null && enabled !== undefined && String(enabled) === '0') return false;
+
+  // Render zero-downtime deploys overlap old and new instances; only the holder
+  // of the cross-instance lease may perform LINE session work.
+  if (bot && typeof bot.acquireInstanceLease === 'function') {
+    let acquired = false;
+    try {
+      acquired = await bot.acquireInstanceLease();
+    } catch (err) {
+      // Fail open: a local/remote settings failure must not permanently block
+      // startup (requests still go through the normal auth/fail-closed paths).
+      warn(
+        `[secondary-bridge] 取得 instance lease 失敗，繼續啟動暖機 (${sanitizeMessage(err, token)})`
+      );
+      acquired = true;
+    }
+    if (!acquired) {
+      warn('[secondary-bridge] 其他實例持有 instance lease，略過本次啟動暖機');
+      return false;
+    }
+  }
+
   if (!bot || typeof bot.checkSecondaryBotStatus !== 'function') return false;
 
   await bot.checkSecondaryBotStatus();
   return true;
+}
+
+const WARMUP_RETRY_INTERVAL_MS = 5_000;
+const WARMUP_RETRY_WINDOW_MS = 2 * 60 * 1000;
+
+/**
+ * Runs the startup warm-up once and, if it did not succeed (e.g. the previous
+ * deploy still holds the instance lease), retries every 5s for up to 2 minutes.
+ * Never delays server.listen() and returns a stop() function for shutdown.
+ */
+function scheduleWarmupWithRetry(bot, token, logger = console) {
+  let stopped = false;
+  let retryTimer = null;
+  const deadline = Date.now() + WARMUP_RETRY_WINDOW_MS;
+
+  const stop = () => {
+    stopped = true;
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  };
+
+  const run = () =>
+    warmSecondaryBotOnStartup(bot, token, logger).then(
+      (warmed) => {
+        if (warmed) stop();
+        return warmed;
+      },
+      (err) => {
+        try {
+          if (logger && typeof logger.warn === 'function') {
+            logger.warn(`[secondary-bridge] 副帳號啟動暖機失敗: ${sanitizeMessage(err, token)}`);
+          }
+        } catch {
+          /* ignore logging failures */
+        }
+        return false;
+      }
+    );
+
+  const scheduleNext = () => {
+    if (stopped || Date.now() >= deadline) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (stopped) return;
+      void run().then((warmed) => {
+        if (!warmed) scheduleNext();
+      });
+    }, WARMUP_RETRY_INTERVAL_MS);
+    if (typeof retryTimer.unref === 'function') retryTimer.unref();
+  };
+
+  void run().then((warmed) => {
+    if (!warmed) scheduleNext();
+  });
+
+  return stop;
 }
 
 function startBridgeServer(env = process.env) {
@@ -929,10 +1036,11 @@ function startBridgeServer(env = process.env) {
     server.listen(config.port, config.host, () => {
       console.log(`[secondary-bridge] 已啟動，監聽 http://${config.host}:${config.port}`);
       // Non-blocking warm-up: never delay the listen promise, and never leak the
-      // bridge token through an error message.
-      void warmSecondaryBotOnStartup(bot, config.token).catch((err) => {
-        console.warn(`[secondary-bridge] 副帳號啟動暖機失敗: ${sanitizeMessage(err, config.token)}`);
-      });
+      // bridge token through an error message. Retries cover the window where
+      // the old deploy still holds the instance lease.
+      const stopWarmupRetry = scheduleWarmupWithRetry(bot, config.token);
+      server.stopWarmupRetry = stopWarmupRetry;
+      server.once('close', () => stopWarmupRetry());
       resolve({ server, config, bot });
     });
   });

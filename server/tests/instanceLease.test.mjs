@@ -1,0 +1,298 @@
+import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const testDir = path.dirname(fileURLToPath(import.meta.url));
+const CONFIG_PATH = path.join(testDir, '..', 'config.js');
+const LEASE_PATH = path.join(testDir, '..', 'instanceLease.js');
+
+const ENV_KEYS = [
+  'SECONDARY_BOT_SETTINGS_PATH',
+  'SECONDARY_BOT_DB_PATH',
+  'BRIDGE_REMOTE_SETTINGS_URL',
+  'BRIDGE_REMOTE_SETTINGS_TOKEN',
+];
+const originalEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
+
+let tmpDir;
+let config;
+let lease;
+
+describe('server/instanceLease.js cross-instance lease', () => {
+  before(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'morrow-instance-lease-'));
+    process.env.SECONDARY_BOT_SETTINGS_PATH = path.join(tmpDir, 'settings.json');
+    process.env.SECONDARY_BOT_DB_PATH = path.join(tmpDir, 'database.sqlite');
+    // Keep this suite strictly local: never touch remote settings or LINE APIs.
+    delete process.env.BRIDGE_REMOTE_SETTINGS_URL;
+    delete process.env.BRIDGE_REMOTE_SETTINGS_TOKEN;
+    for (const modPath of [CONFIG_PATH, LEASE_PATH]) {
+      delete require.cache[require.resolve(modPath)];
+    }
+    config = require(CONFIG_PATH);
+    lease = require(LEASE_PATH);
+  });
+
+  beforeEach(async () => {
+    lease.setInstanceLeaseLostHandler(null);
+    lease.stopInstanceLeaseRenewal();
+    await lease.releaseInstanceLease();
+    await config.setSetting(lease.LEASE_KEY, '');
+  });
+
+  afterEach(async () => {
+    lease.setInstanceLeaseLostHandler(null);
+    await lease.releaseInstanceLease();
+    lease.stopInstanceLeaseRenewal();
+  });
+
+  after(() => {
+    try {
+      lease?.stopInstanceLeaseRenewal?.();
+      lease?.setInstanceLeaseLostHandler?.(null);
+      config?.closeSqliteDb?.();
+    } catch {
+      /* ignore cleanup errors */
+    }
+    for (const key of ENV_KEYS) {
+      if (originalEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = originalEnv[key];
+    }
+    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('exports the lease constants, acquires, and reports ownership', async () => {
+    assert.equal(lease.LEASE_KEY, 'secondary_bot_instance_lease');
+    assert.equal(lease.LEASE_TTL_MS, 60_000);
+    assert.equal(lease.LEASE_RENEW_MS, 20_000);
+
+    const id = lease.getInstanceId();
+    assert.equal(typeof id, 'string');
+    assert.ok(id.length > 0);
+    assert.equal(lease.getInstanceId(), id, 'instance id is stable per process');
+
+    const now = Date.now();
+    assert.equal(await lease.acquireInstanceLease({ now, verifyDelayMs: 0 }), true);
+
+    const state = lease.getInstanceLeaseState();
+    assert.equal(state.owner, id);
+    assert.equal(state.acquired, true);
+    assert.equal(state.lost, false);
+    assert.equal(state.expiresAt, now + lease.LEASE_TTL_MS);
+    assert.equal(lease.isInstanceLeaseOwner(now + 1), true);
+    assert.equal(lease.isInstanceLeaseOwner(now + lease.LEASE_TTL_MS), false);
+
+    const raw = await config.getSetting(lease.LEASE_KEY);
+    assert.deepEqual(JSON.parse(raw), {
+      owner: id,
+      expiresAt: now + lease.LEASE_TTL_MS,
+    });
+  });
+
+  it('shares one in-flight acquisition between concurrent callers', async () => {
+    const originalSetSetting = config.setSetting;
+    let writes = 0;
+    config.setSetting = async (...args) => {
+      writes += 1;
+      return originalSetSetting.apply(config, args);
+    };
+    try {
+      const results = await Promise.all([
+        lease.acquireInstanceLease({ verifyDelayMs: 0 }),
+        lease.acquireInstanceLease({ verifyDelayMs: 0 }),
+        lease.acquireInstanceLease({ verifyDelayMs: 0 }),
+      ]);
+      assert.deepEqual(results, [true, true, true]);
+      assert.equal(writes, 1, 'concurrent acquire callers must share one write');
+    } finally {
+      config.setSetting = originalSetSetting;
+      await lease.releaseInstanceLease();
+    }
+  });
+
+  it('refuses to acquire while another instance holds an unexpired lease, without writing', async () => {
+    const now = Date.now();
+    const otherLease = JSON.stringify({ owner: 'other-instance', expiresAt: now + 30_000 });
+    await config.setSetting(lease.LEASE_KEY, otherLease);
+
+    const originalSetSetting = config.setSetting;
+    let writes = 0;
+    config.setSetting = async (...args) => {
+      writes += 1;
+      return originalSetSetting.apply(config, args);
+    };
+    try {
+      assert.equal(await lease.acquireInstanceLease({ now, verifyDelayMs: 0 }), false);
+      assert.equal(writes, 0, 'a denied acquire must not write the lease');
+    } finally {
+      config.setSetting = originalSetSetting;
+    }
+    assert.equal(await config.getSetting(lease.LEASE_KEY), otherLease);
+    assert.equal(lease.isInstanceLeaseOwner(now), false);
+    assert.equal(lease.getInstanceLeaseState().acquired, false);
+  });
+
+  it('renews the lease with a fresh expiry', async () => {
+    const now = Date.now();
+    assert.equal(await lease.acquireInstanceLease({ now, verifyDelayMs: 0 }), true);
+
+    const renewNow = now + 20_000;
+    assert.equal(await lease.renewInstanceLease({ now: renewNow }), true);
+    const state = lease.getInstanceLeaseState();
+    assert.equal(state.expiresAt, renewNow + lease.LEASE_TTL_MS);
+    assert.equal(lease.isInstanceLeaseOwner(renewNow + 1), true);
+    assert.deepEqual(JSON.parse(await config.getSetting(lease.LEASE_KEY)), {
+      owner: lease.getInstanceId(),
+      expiresAt: renewNow + lease.LEASE_TTL_MS,
+    });
+  });
+
+  it('detects takeover on renew, calls the lost handler once, and release leaves the new owner intact', async () => {
+    const now = Date.now();
+    assert.equal(await lease.acquireInstanceLease({ now, verifyDelayMs: 0 }), true);
+
+    let lostCalls = 0;
+    lease.setInstanceLeaseLostHandler(() => {
+      lostCalls += 1;
+    });
+
+    const takeoverLease = JSON.stringify({
+      owner: 'other-instance',
+      expiresAt: now + 90_000,
+    });
+    await config.setSetting(lease.LEASE_KEY, takeoverLease);
+
+    assert.equal(await lease.renewInstanceLease({ now: now + 1 }), false);
+    assert.equal(lostCalls, 1);
+    const state = lease.getInstanceLeaseState();
+    assert.equal(state.owner, 'other-instance');
+    assert.equal(state.acquired, false);
+    assert.equal(state.lost, true);
+    assert.equal(lease.isInstanceLeaseOwner(now + 1), false);
+
+    // Renewing again after loss stays false and does not re-notify.
+    assert.equal(await lease.renewInstanceLease({ now: now + 2 }), false);
+    assert.equal(lostCalls, 1);
+
+    // Release after a loss must not overwrite the new owner's lease or call the handler.
+    await lease.releaseInstanceLease();
+    assert.equal(await config.getSetting(lease.LEASE_KEY), takeoverLease);
+    assert.equal(lostCalls, 1);
+    assert.deepEqual(lease.getInstanceLeaseState(), {
+      owner: null,
+      expiresAt: 0,
+      acquired: false,
+      lost: false,
+    });
+
+    // Once the key is cleared, acquisition succeeds again.
+    await config.setSetting(lease.LEASE_KEY, '');
+    assert.equal(await lease.acquireInstanceLease({ now: now + 3, verifyDelayMs: 0 }), true);
+  });
+
+  it('releases ownership by clearing the key and can acquire again immediately', async () => {
+    const now = Date.now();
+    let lostCalls = 0;
+    lease.setInstanceLeaseLostHandler(() => {
+      lostCalls += 1;
+    });
+
+    assert.equal(await lease.acquireInstanceLease({ now, verifyDelayMs: 0 }), true);
+    assert.equal(await lease.releaseInstanceLease(), true);
+    assert.equal(await config.getSetting(lease.LEASE_KEY), '');
+    assert.equal(lostCalls, 0, 'release must not invoke the lost handler');
+    assert.equal(lease.isInstanceLeaseOwner(now + 1), false);
+    assert.deepEqual(lease.getInstanceLeaseState(), {
+      owner: null,
+      expiresAt: 0,
+      acquired: false,
+      lost: false,
+    });
+
+    assert.equal(await lease.acquireInstanceLease({ now: now + 10, verifyDelayMs: 0 }), true);
+  });
+
+  it('treats an expired lease from another owner as free', async () => {
+    const now = Date.now();
+    await config.setSetting(
+      lease.LEASE_KEY,
+      JSON.stringify({ owner: 'old-instance', expiresAt: now - 1 })
+    );
+
+    assert.equal(await lease.acquireInstanceLease({ now, verifyDelayMs: 0 }), true);
+    assert.deepEqual(JSON.parse(await config.getSetting(lease.LEASE_KEY)), {
+      owner: lease.getInstanceId(),
+      expiresAt: now + lease.LEASE_TTL_MS,
+    });
+  });
+
+  it('treats empty and malformed lease values as free', async () => {
+    const malformedValues = [
+      '',
+      'not-json',
+      '{}',
+      '[]',
+      'null',
+      '{"owner":"","expiresAt":123}',
+      '{"owner":"x","expiresAt":"soon"}',
+    ];
+    for (const raw of malformedValues) {
+      await lease.releaseInstanceLease();
+      await config.setSetting(lease.LEASE_KEY, raw);
+      const now = Date.now();
+      assert.equal(
+        await lease.acquireInstanceLease({ now, verifyDelayMs: 0 }),
+        true,
+        `malformed lease ${JSON.stringify(raw)} must be treated as free`
+      );
+      assert.equal(JSON.parse(await config.getSetting(lease.LEASE_KEY)).owner, lease.getInstanceId());
+    }
+  });
+
+  it('returns false from renew when not owner and keeps local state through settings failures', async () => {
+    assert.equal(await lease.renewInstanceLease(), false);
+
+    const now = Date.now();
+    assert.equal(await lease.acquireInstanceLease({ now, verifyDelayMs: 0 }), true);
+
+    let lostCalls = 0;
+    lease.setInstanceLeaseLostHandler(() => {
+      lostCalls += 1;
+    });
+
+    // Read failure: keep local state until expiresAt, no crash, no lost handler.
+    const originalGetSetting = config.getSetting;
+    config.getSetting = async () => {
+      throw new Error('settings store unavailable');
+    };
+    try {
+      assert.equal(await lease.renewInstanceLease({ now: now + 1_000 }), false);
+    } finally {
+      config.getSetting = originalGetSetting;
+    }
+    assert.equal(lease.isInstanceLeaseOwner(now + 1_001), true);
+    assert.equal(lease.isInstanceLeaseOwner(now + lease.LEASE_TTL_MS + 1), false);
+    assert.equal(lostCalls, 0);
+    assert.equal(lease.getInstanceLeaseState().acquired, true);
+    assert.equal(lease.getInstanceLeaseState().lost, false);
+
+    // Write failure: same, local state is not extended or marked lost.
+    const originalSetSetting = config.setSetting;
+    config.setSetting = async () => {
+      throw new Error('settings store unavailable');
+    };
+    try {
+      assert.equal(await lease.renewInstanceLease({ now: now + 2_000 }), false);
+    } finally {
+      config.setSetting = originalSetSetting;
+    }
+    assert.equal(lease.isInstanceLeaseOwner(now + 2_001), true);
+    assert.equal(lease.getInstanceLeaseState().lost, false);
+    assert.equal(lostCalls, 0);
+  });
+});
