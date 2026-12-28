@@ -195,6 +195,35 @@ describe('server/instanceLease.js cross-instance lease', () => {
     assert.equal(await lease.acquireInstanceLease({ now: now + 3, verifyDelayMs: 0 }), true);
   });
 
+  it('release never clears a lease another instance acquired after an unverified write', async () => {
+    const now = Date.now();
+    // Simulate our lease write landing but the verification read failing.
+    const originalGetSetting = config.getSetting;
+    let reads = 0;
+    config.getSetting = async (...args) => {
+      reads += 1;
+      if (reads === 2) throw new Error('verify read failed');
+      return originalGetSetting.apply(config, args);
+    };
+    try {
+      assert.equal(await lease.acquireInstanceLease({ now, verifyDelayMs: 0 }), false);
+    } finally {
+      config.getSetting = originalGetSetting;
+    }
+    assert.equal(lease.isInstanceLeaseOwner(now + 1), false);
+
+    // Another instance wins the race and writes its own lease.
+    const winnerLease = JSON.stringify({
+      owner: 'winner-instance',
+      expiresAt: now + 30_000,
+    });
+    await config.setSetting(lease.LEASE_KEY, winnerLease);
+
+    // Our shutdown release must re-read and leave the winner's lease intact.
+    await lease.releaseInstanceLease();
+    assert.equal(await config.getSetting(lease.LEASE_KEY), winnerLease);
+  });
+
   it('releases ownership by clearing the key and can acquire again immediately', async () => {
     const now = Date.now();
     let lostCalls = 0;

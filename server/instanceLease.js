@@ -14,7 +14,9 @@
  * - acquire: single-flight; write then re-read after a short delay to confirm.
  * - renewal: unref()ed timer every LEASE_RENEW_MS; detects takeover and calls
  *   the lost handler once. Settings failures keep local state until expiresAt.
- * - release: clears the key so a replacement instance can take over at once.
+ * - release: re-reads the shared key and clears it only when we are still the
+ *   owner (never wipes a lease that a replacement instance acquired), so a
+ *   replacement instance can take over immediately.
  *
  * Never require this module from ./config (no circular dependency).
  */
@@ -242,6 +244,7 @@ async function performAcquire(options = {}) {
   }
   if (existing && existing.owner !== owner && currentNow < existing.expiresAt) {
     // Unexpired lease held by another instance: do not touch it.
+    maybeOwner = false;
     return false;
   }
 
@@ -297,14 +300,22 @@ function acquireInstanceLease(options = {}) {
 
 async function releaseInstanceLease() {
   stopInstanceLeaseRenewal();
-  // Clear the shared key only when we are (or may be) the owner. After a
-  // detected takeover we must never wipe the new owner's lease.
-  const shouldClear = !leaseState.lost && (leaseState.acquired || maybeOwner);
+  const owner = getInstanceId();
   let ok = true;
-  if (shouldClear) {
+  // Clear the shared key only when we are (or may be) the owner AND a fresh
+  // read confirms the key still belongs to us. An unverified/raced acquire can
+  // leave maybeOwner=true after another instance won; blindly writing '' here
+  // would wipe the new owner's lease and let two instances run concurrently.
+  const shouldTryClear = !leaseState.lost && (leaseState.acquired || maybeOwner);
+  if (shouldTryClear) {
     try {
       const config = getConfig();
-      await config.setSetting(LEASE_KEY, '');
+      const observed = parseLease(await config.getSetting(LEASE_KEY));
+      if (observed && observed.owner !== owner) {
+        maybeOwner = false;
+      } else {
+        await config.setSetting(LEASE_KEY, '');
+      }
     } catch (err) {
       ok = false;
       logFailure('釋放租約失敗', err);

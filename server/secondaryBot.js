@@ -19,6 +19,7 @@
  */
 const { getSetting, setSetting, flushPendingSetting, hasPendingSettingWrite } = require('./config');
 const db = require('./db');
+const instanceLease = require('./instanceLease');
 const QRCode = require('qrcode');
 
 // ============================================
@@ -1030,6 +1031,11 @@ function startKeepAliveTimer() {
       const kaClient = client;
       try {
         if (!keepAliveActive) return;
+        if (!instanceLease.isInstanceLeaseOwner()) {
+          console.warn('[SecondaryBot] instance lease 已不再由本實例持有，停止背景保活');
+          stopKeepAliveTimer();
+          return;
+        }
         if (await isSecondaryBotDisabledFlag()) {
           stopKeepAliveTimer();
           return;
@@ -1082,6 +1088,36 @@ function stopKeepAliveTimer() {
   }
 }
 
+// 跨實例租約被其他 instance 接手（例如部署切換、或本實例網路分區導致租約過期）：
+// 立即停止本實例的自動化與本地 session，但不清理 D1 憑證——新持有者需要用同一組
+// 憑證無縫還原，若在這裡呼叫 clearSecondaryBotSession 會把對方的登入狀態清掉。
+async function handleInstanceLeaseLost() {
+  console.warn('[SecondaryBot] 跨實例租約已由其他 instance 接手，停止本實例的自動操作（保留 D1 憑證）');
+  if (sessionClearing) return;
+  sessionEpoch += 1;
+  stopKeepAliveTimer();
+  clearPendingUnsendTimers();
+  const activeBase = client ? (client.base || client) : null;
+  client = null;
+  currentProfile = null;
+  joinedChatsCache = { data: null, expiresAt: 0 };
+  groupContactsCache.clear();
+  isLoggingIn = false;
+  qrStatus = {
+    status: 'idle',
+    url: null,
+    qrDataUrl: null,
+    pin: null,
+    error: '副帳號連線已由另一個橋接實例接手（部署或喚醒切換），本實例已停止自動操作。',
+    updatedAt: new Date().toISOString(),
+  };
+  try {
+    await discardAuthTokenSync(activeBase);
+  } catch {
+    /* ignore */
+  }
+}
+
 let initPromise = null;
 
 async function initSecondaryBot(options = {}) {
@@ -1106,6 +1142,23 @@ async function initSecondaryBot(options = {}) {
         return;
       }
       if (sessionClearing || startEpoch !== sessionEpoch) return;
+
+      // 跨實例租約：Render 零停機部署時舊 instance 仍可能存活；只有租約持有者可
+      // 讀取/還原 LINE 憑證，避免兩個 instance 同時輪替同一組 refresh token。
+      let hasLease = instanceLease.isInstanceLeaseOwner();
+      if (!hasLease) {
+        try {
+          hasLease = await instanceLease.acquireInstanceLease();
+        } catch (leaseErr) {
+          console.warn('[SecondaryBot] 取得 instance lease 失敗，略過自動還原:', leaseErr?.message || String(leaseErr));
+          return;
+        }
+      }
+      if (sessionClearing || startEpoch !== sessionEpoch) return;
+      if (!hasLease) {
+        console.log('[SecondaryBot] 其他橋接實例持有 instance lease，略過自動還原');
+        return;
+      }
 
       // 僅從持久化設定讀取 LINE 憑證，不再退回 process.env.SECONDARY_BOT_TOKEN：
       // 避免登出／強制登出後復活舊憑證，也避免 Worker 橋接權杖環境變數誤設於 server 時外洩給 LINE。
@@ -1538,6 +1591,31 @@ async function startSecondaryBotQrLoginInner(force = false) {
   if (requestEpoch !== sessionEpoch) return staleRequestResponse();
   const loadedCooldown = checkQrRestrictionCooldown();
   if (loadedCooldown) return loadedCooldown;
+
+  // 跨實例租約：QR 登入同樣只能由租約持有者發起，避免部署重疊時舊 instance
+  // 一邊續期、新 instance 一邊換發新 token。
+  let hasQrLease = instanceLease.isInstanceLeaseOwner();
+  if (!hasQrLease) {
+    try {
+      hasQrLease = await instanceLease.acquireInstanceLease();
+    } catch (leaseErr) {
+      console.warn('[SecondaryBot] 取得 instance lease 失敗，暫停 QR 登入:', leaseErr?.message || String(leaseErr));
+      hasQrLease = false;
+    }
+  }
+  if (requestEpoch !== sessionEpoch) return staleRequestResponse();
+  if (!hasQrLease) {
+    const leaseError = '副帳號橋接服務正在切換（另一個實例持有連線），請稍後再試。';
+    if (qrStatus.status !== 'logged_in') {
+      qrStatus.status = 'error';
+      qrStatus.error = leaseError;
+      qrStatus.url = null;
+      qrStatus.qrDataUrl = null;
+      qrStatus.pin = null;
+      qrStatus.updatedAt = new Date().toISOString();
+    }
+    return { status: 'error', error: leaseError };
+  }
 
   const now = Date.now();
   const lastUpdate = qrStatus.updatedAt ? new Date(qrStatus.updatedAt).getTime() : 0;
@@ -2032,7 +2110,23 @@ async function ensureSecondaryBotClient() {
       throw new Error('副帳號正在登出中，請稍後再試');
     }
     if (!client || qrStatus.status !== 'logged_in') {
+      if (!instanceLease.isInstanceLeaseOwner()) {
+        throw new Error('副帳號橋接服務正在切換（另一個實例持有連線），請稍後再試。');
+      }
       throw new Error('副帳號登入態已過期，請於管理後台重新掃碼登入');
+    }
+  }
+  // 已有 client 但租約已過期/被接手時也不可再送請求：嘗試重新取得租約，
+  // 失敗即 fail-closed，避免舊 instance 與新 instance 同時使用同一組 refresh token。
+  if (!instanceLease.isInstanceLeaseOwner()) {
+    let reacquired = false;
+    try {
+      reacquired = await instanceLease.acquireInstanceLease();
+    } catch {
+      /* treat as not owner */
+    }
+    if (!reacquired) {
+      throw new Error('副帳號橋接服務正在切換（另一個實例持有連線），請稍後再試。');
     }
   }
   return client;
@@ -2621,6 +2715,9 @@ async function shutdownSecondaryBot() {
   await waitForCredentialPersistQueue().catch(() => {});
 }
 
+// 租約遺失時停止本實例的自動化（保留 D1 憑證給新持有者）。
+instanceLease.setInstanceLeaseLostHandler(() => handleInstanceLeaseLost());
+
 module.exports = {
   initSecondaryBot,
   checkSecondaryBotStatus,
@@ -2629,6 +2726,11 @@ module.exports = {
   logoutSecondaryBot,
   clearSecondaryBotSession,
   shutdownSecondaryBot,
+  acquireInstanceLease: instanceLease.acquireInstanceLease,
+  releaseInstanceLease: instanceLease.releaseInstanceLease,
+  stopInstanceLeaseRenewal: instanceLease.stopInstanceLeaseRenewal,
+  isInstanceLeaseOwner: instanceLease.isInstanceLeaseOwner,
+  handleInstanceLeaseLost,
   sendViaSecondaryBot,
   triggerScheduleViaSecondaryBot,
   getSecondaryBotJoinedGroups,

@@ -776,7 +776,10 @@ function createBridgeServer(options = {}) {
   return server;
 }
 
-const DEFAULT_SHUTDOWN_GRACE_MS = 8_000;
+// Render allows up to ~60s of shutdown time. Keep the lease while requests are
+// draining; the grace window must exceed server.requestTimeout (15s) so a slow
+// in-flight request cannot rotate the refresh token after the lease is released.
+const DEFAULT_SHUTDOWN_GRACE_MS = 20_000;
 
 async function shutdownBridgeServer(server, bot, options = {}) {
   const graceMs =
@@ -794,9 +797,10 @@ async function shutdownBridgeServer(server, bot, options = {}) {
     }
   }
 
-  // Stop startup warm-up retries and release the cross-instance lease early so
-  // a replacement instance can take over LINE session work during a Render
-  // zero-downtime deploy. Best-effort: failures must never block shutdown.
+  // Stop startup warm-up retries and lease renewal early, but keep lease
+  // ownership until in-flight requests and pending credential writes are
+  // drained: releasing earlier would let the replacement instance restore the
+  // same LINE session while this instance could still rotate its refresh token.
   if (server && typeof server.stopWarmupRetry === 'function') {
     try {
       server.stopWarmupRetry();
@@ -807,13 +811,6 @@ async function shutdownBridgeServer(server, bot, options = {}) {
   if (bot && typeof bot.stopInstanceLeaseRenewal === 'function') {
     try {
       bot.stopInstanceLeaseRenewal();
-    } catch {
-      /* ignore */
-    }
-  }
-  if (bot && typeof bot.releaseInstanceLease === 'function') {
-    try {
-      await bot.releaseInstanceLease();
     } catch {
       /* ignore */
     }
@@ -857,6 +854,17 @@ async function shutdownBridgeServer(server, bot, options = {}) {
       if (typeof t.unref === 'function') t.unref();
     }),
   ]);
+
+  // In-flight requests are drained and pending credential writes flushed, so it
+  // is now safe to hand the lease to the replacement instance. Best-effort:
+  // release failures must never block shutdown.
+  if (bot && typeof bot.releaseInstanceLease === 'function') {
+    try {
+      await bot.releaseInstanceLease();
+    } catch {
+      /* ignore */
+    }
+  }
 
   if (configMod && typeof configMod.closeSqliteDb === 'function') {
     configMod.closeSqliteDb();

@@ -850,7 +850,7 @@ describe('server/bridge-server.js', () => {
     assert.equal(disabledLeaseCalls, 0);
   });
 
-  it('releases the instance lease early on shutdown without breaking the drain', async () => {
+  it('releases the instance lease only after draining session work on shutdown', async () => {
     const { createBridgeServer, shutdownBridgeServer } = bridgeServerModule;
     const order = [];
     const bot = {
@@ -894,12 +894,16 @@ describe('server/bridge-server.js', () => {
 
     assert.equal(order.includes('releaseInstanceLease'), true);
     assert.ok(
-      order.indexOf('releaseInstanceLease') < order.indexOf('shutdownSecondaryBot'),
-      'lease must be released before bot shutdown'
+      order.indexOf('stopInstanceLeaseRenewal') < order.indexOf('releaseInstanceLease'),
+      'lease renewal must stop before releasing'
     );
     assert.ok(
-      order.indexOf('releaseInstanceLease') < order.indexOf('flushAllPendingSettings'),
-      'lease must be released before flushing settings'
+      order.indexOf('releaseInstanceLease') > order.indexOf('shutdownSecondaryBot'),
+      'lease must stay owned until the bot session work is drained'
+    );
+    assert.ok(
+      order.indexOf('releaseInstanceLease') > order.indexOf('flushAllPendingSettings'),
+      'pending credential writes must flush before the lease is released'
     );
     assert.ok(
       order.indexOf('releaseInstanceLease') < order.indexOf('closeSqliteDb'),
