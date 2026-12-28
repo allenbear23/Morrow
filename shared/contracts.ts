@@ -1363,6 +1363,34 @@ export const MusicSearchResultSchema = z.object({
 });
 export type MusicSearchResult = z.infer<typeof MusicSearchResultSchema>;
 
+export const MUSIC_RECOMMEND_PRESETS = [
+  'similar',
+  'energetic',
+  'chill',
+  'mandopop',
+  'jpop_kpop',
+  'western',
+] as const;
+export type MusicRecommendPreset = (typeof MUSIC_RECOMMEND_PRESETS)[number];
+
+export const MusicRecommendRequestSchema = z.object({
+  preset: z.enum(MUSIC_RECOMMEND_PRESETS).optional(),
+  prompt: z.string().trim().max(120, '條件最多 120 字').optional(),
+  count: z.number().int().min(1).max(8).optional(),
+  refresh: z.boolean().optional(),
+});
+export type MusicRecommendRequest = z.infer<typeof MusicRecommendRequestSchema>;
+
+export const MusicRecommendationSchema = z.object({
+  videoId: z.string().min(6).max(20),
+  title: z.string(),
+  channel: z.string(),
+  thumbnail: z.string(),
+  reason: z.string(),
+  source: z.enum(['youtube', 'history']),
+});
+export type MusicRecommendation = z.infer<typeof MusicRecommendationSchema>;
+
 export const MusicUserLeaderSchema = z.object({
   userId: z.string(),
   displayName: z.string(),

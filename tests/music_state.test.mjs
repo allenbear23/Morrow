@@ -1540,4 +1540,88 @@ describe('Music DB concurrency, performance & LIKE escaping', () => {
       ['vid_slash_01']
     );
   });
+
+  it('guards POST /api/music/recommend and resolves Gemini picks while filtering queued and banned songs', async () => {
+    const app = createApp();
+    db.sqlite
+      .prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('line_group_id', 'C_CLASS_GROUP')")
+      .run();
+    const recEnv = { ...env, GEMINI_API_KEY: 'test-gemini-key' };
+    const member = await createMemberSession(recEnv, db, 'U_REC_MEMBER');
+
+    // 1. Unauthenticated request is rejected with 401.
+    const unauth = await app.fetch(
+      new Request('https://morrow.test/api/music/recommend', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ preset: 'energetic', count: 3 }),
+      }),
+      recEnv
+    );
+    assert.equal(unauth.status, 401);
+    assert.equal((await unauth.json()).code, 'QR_TOKEN_REQUIRED_OR_EXPIRED');
+
+    // Seed local music_songs, one already queued song, and one banned word.
+    const insertSong = db.sqlite.prepare(
+      'INSERT INTO music_songs (video_id, title, channel, thumbnail, request_count) VALUES (?, ?, ?, ?, 1)'
+    );
+    insertSong.run('queuedVid01', '稻香 - 周杰倫', '杰威爾音樂', 'https://i.ytimg.com/vi/queuedVid01/mqdefault.jpg');
+    insertSong.run('bannedVid01', '禁忌之歌', 'BadBand', 'https://i.ytimg.com/vi/bannedVid01/mqdefault.jpg');
+    insertSong.run('pickVid0001', '晴天 - 周杰倫', '杰威爾音樂', 'https://i.ytimg.com/vi/pickVid0001/mqdefault.jpg');
+    db.sqlite
+      .prepare("INSERT INTO music_queue (video_id, title, sort_order) VALUES ('queuedVid01', '稻香 - 周杰倫', 1)")
+      .run();
+    db.sqlite.prepare("INSERT INTO music_banned_words (word) VALUES ('禁忌')").run();
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (url.includes('generativelanguage.googleapis.com')) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify([
+                        { title: '稻香', artist: '周杰倫', reason: '已在佇列中' },
+                        { title: '禁忌之歌', artist: 'BadBand', reason: '含禁用字' },
+                        { title: '晴天', artist: '周杰倫', reason: '經典青春回憶' },
+                      ]),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    };
+
+    try {
+      const res = await app.fetch(
+        new Request('https://morrow.test/api/music/recommend', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${member.token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ preset: 'mandopop', prompt: '青春', count: 3, refresh: true }),
+        }),
+        recEnv
+      );
+      assert.equal(res.status, 200);
+      const json = await res.json();
+      assert.equal(json.success, true);
+      assert.equal(json.data.length, 1);
+      assert.equal(json.data[0].videoId, 'pickVid0001');
+      assert.equal(json.data[0].reason, '經典青春回憶');
+      assert.equal(json.data[0].source, 'history');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });

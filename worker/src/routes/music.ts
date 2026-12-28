@@ -11,10 +11,13 @@ import { Hono, type Context } from 'hono';
 import {
   MusicBannedWordRequestSchema,
   MusicBanUserRequestSchema,
+  MusicRecommendRequestSchema,
   MusicReorderRequestSchema,
   MusicRequestCreateSchema,
   MusicSettingsUpdateSchema,
   type MusicHistoryItem,
+  type MusicRecommendation,
+  type MusicRecommendPreset,
   type MusicSearchResult,
 } from '../../../shared/contracts.ts';
 import {
@@ -45,6 +48,7 @@ import {
   getClassroomAccessKeyById,
 } from '../db/presentations.ts';
 import { recordAuditLog } from '../services/auditLog.ts';
+import { GEMINI_MODELS } from '../services/geminiModels.ts';
 import { getSyncedLyrics } from '../services/lyrics.ts';
 import { readEnvString, type WorkerEnv } from '../env.ts';
 import {
@@ -71,6 +75,212 @@ function parsePositiveIntParam(raw: string): number | null {
 const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
 const searchCache = new Map<string, { at: number; results: MusicSearchResult[] }>();
+
+const RECOMMEND_CACHE_TTL_MS = 5 * 60 * 1000;
+const recommendCache = new Map<string, { at: number; results: MusicRecommendation[] }>();
+
+const RECOMMEND_PRESET_PROMPTS: Record<MusicRecommendPreset, string> = {
+  similar: '跟目前播放或最近聽過的歌曲風格、情緒相近的延伸推薦',
+  energetic: '適合下課提神、輕快有節奏感、氣氛熱鬧的歌曲',
+  chill: '放鬆抒情、舒服耐聽、不會太吵的歌曲',
+  mandopop: '台灣與華語圈受歡迎的流行歌曲',
+  jpop_kpop: '熱門日語流行、動漫主題曲或韓語流行歌曲',
+  western: '膾炙人口的歐美英語流行金曲',
+};
+
+type GeminiSongPick = {
+  title: string;
+  artist: string;
+  reason: string;
+};
+
+function parseGeminiSongPicks(rawText: string): GeminiSongPick[] {
+  const cleaned = rawText
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  const tryParse = (text: string): unknown => {
+    try {
+      return JSON.parse(text);
+    } catch {
+      return null;
+    }
+  };
+  let parsed = tryParse(cleaned);
+  if (!parsed) {
+    const start = cleaned.indexOf('[');
+    const end = cleaned.lastIndexOf(']');
+    if (start >= 0 && end > start) {
+      parsed = tryParse(cleaned.slice(start, end + 1));
+    }
+  }
+  const items: unknown[] = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === 'object' && Array.isArray((parsed as { songs?: unknown[] }).songs)
+      ? (parsed as { songs: unknown[] }).songs
+      : [];
+  const out: GeminiSongPick[] = [];
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const title = typeof rec.title === 'string' ? rec.title.trim().slice(0, 80) : '';
+    const artist = typeof rec.artist === 'string' ? rec.artist.trim().slice(0, 60) : '';
+    const reason = typeof rec.reason === 'string' ? rec.reason.trim().slice(0, 28) : '';
+    if (!title) continue;
+    out.push({ title, artist, reason });
+  }
+  return out;
+}
+
+async function callGeminiRecommendSongs(
+  apiKey: string,
+  options: {
+    preset: MusicRecommendPreset | undefined;
+    prompt: string;
+    targetCount: number;
+    currentTitle: string;
+    recentTitles: string[];
+    avoidTitles: string[];
+    bannedWords: string[];
+  }
+): Promise<GeminiSongPick[]> {
+  const lines: string[] = [
+    '你是台灣高中班級點歌系統的音樂推薦助理。',
+    `請推薦 ${options.targetCount} 首在 YouTube 上容易找到官方音源或 MV、適合班級播放的真實歌曲。`,
+  ];
+  if (options.preset) {
+    lines.push(`指定方向：${RECOMMEND_PRESET_PROMPTS[options.preset]}`);
+  }
+  if (options.prompt) {
+    lines.push(`點歌者的額外條件：${options.prompt}`);
+  }
+  if (!options.preset && !options.prompt) {
+    lines.push('方向：大眾接受度高、適合高中生下課聽的好聽歌曲（華語、日韓、歐美皆可）。');
+  }
+  if (options.currentTitle) {
+    lines.push(`目前正在播放：${options.currentTitle}`);
+  }
+  if (options.recentTitles.length > 0) {
+    lines.push(`最近播過（參考口味，不要重複推薦）：${options.recentTitles.slice(0, 8).join('、')}`);
+  }
+  if (options.avoidTitles.length > 0) {
+    lines.push(`已在排隊中（不可重複）：${options.avoidTitles.slice(0, 12).join('、')}`);
+  }
+  if (options.bannedWords.length > 0) {
+    lines.push(`禁用關鍵字（歌名與歌手不可包含）：${options.bannedWords.slice(0, 20).join('、')}`);
+  }
+  lines.push(
+    '請只回傳 JSON 陣列，不要任何說明文字，格式為：',
+    '[{"title":"歌名","artist":"歌手","reason":"簡短推薦理由（12字以內繁體中文）"}]',
+    '每首都必須是真實存在且不重複的歌曲，同一位歌手最多 2 首。'
+  );
+  const fullPrompt = lines.join('\n');
+
+  for (const model of GEMINI_MODELS) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: fullPrompt }] }],
+          generationConfig: {
+            temperature: 0.75,
+            maxOutputTokens: 1024,
+            responseMimeType: 'application/json',
+          },
+        }),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) continue;
+      const data = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      const text =
+        data.candidates?.[0]?.content?.parts
+          ?.map((p) => p.text ?? '')
+          .join('')
+          .trim() ?? '';
+      if (!text) continue;
+      const picks = parseGeminiSongPicks(text);
+      if (picks.length > 0) return picks;
+    } catch {
+      clearTimeout(timer);
+    }
+  }
+  return [];
+}
+
+async function resolveRecommendedSong(
+  env: WorkerEnv,
+  pick: GeminiSongPick,
+  ytKey: string | null
+): Promise<MusicRecommendation | null> {
+  // 1. Check local played history first to save YouTube Data API quota.
+  const localMatches = await searchLocalMusicSongs(env, pick.title, 4);
+  const artistLower = pick.artist.toLowerCase();
+  const titleLower = pick.title.toLowerCase();
+  const localHit = localMatches.find((m) => {
+    const hay = `${m.title} ${m.channel}`.toLowerCase();
+    if (!hay.includes(titleLower)) return false;
+    return !artistLower || hay.includes(artistLower);
+  });
+  if (localHit) {
+    return {
+      videoId: localHit.videoId,
+      title: localHit.title,
+      channel: localHit.channel,
+      thumbnail: localHit.thumbnail,
+      reason: pick.reason || (pick.artist ? `${pick.artist}` : 'AI 推薦'),
+      source: 'history',
+    };
+  }
+
+  // 2. Resolve via YouTube Data API v3 when configured.
+  if (ytKey) {
+    const query = pick.artist ? `${pick.artist} ${pick.title}` : pick.title;
+    try {
+      const searchUrl =
+        `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=1` +
+        `&q=${encodeURIComponent(query)}&key=${encodeURIComponent(ytKey)}`;
+      const res = await fetch(searchUrl);
+      if (res.ok) {
+        const json = (await res.json()) as {
+          items?: Array<{
+            id?: { videoId?: string };
+            snippet?: {
+              title?: string;
+              channelTitle?: string;
+              thumbnails?: { medium?: { url?: string }; default?: { url?: string } };
+            };
+          }>;
+        };
+        const it = json.items?.[0];
+        const videoId = it?.id?.videoId ?? '';
+        if (VIDEO_ID_RE.test(videoId)) {
+          return {
+            videoId,
+            title: it?.snippet?.title?.trim() || `${pick.title}${pick.artist ? ` - ${pick.artist}` : ''}`,
+            channel: it?.snippet?.channelTitle?.trim() || pick.artist,
+            thumbnail:
+              it?.snippet?.thumbnails?.medium?.url ||
+              it?.snippet?.thumbnails?.default?.url ||
+              `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`,
+            reason: pick.reason || (pick.artist ? `${pick.artist}` : 'AI 推薦'),
+            source: 'youtube',
+          };
+        }
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  return null;
+}
 
 export function extractYouTubeVideoId(input: string): string | null {
   const trimmed = input.trim();
@@ -600,6 +810,12 @@ export function createMusicRoutes(): Hono<AppEnv> {
     message: '搜尋過於頻繁，請稍候再試',
     keyStrategy: 'user-or-ip',
   });
+  const recommendLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 8,
+    message: 'AI 推薦過於頻繁，請稍候再試',
+    keyStrategy: 'user-or-ip',
+  });
   const lyricsLimiter = createRateLimiter({
     windowMs: 60_000,
     maxRequests: 30,
@@ -952,6 +1168,125 @@ export function createMusicRoutes(): Hono<AppEnv> {
     searchCache.set(cacheKey, { at: Date.now(), results });
 
     return c.json({ success: true, searchConfigured: Boolean(ytKey), data: results });
+  });
+
+  // AI song recommendations (signed-in LINE user OR valid rotating classroom QR / guest badge)
+  router.post('/api/music/recommend', recommendLimiter, async (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (isCrossSiteCookieMutation(c)) {
+      return c.json(
+        { success: false, error: '跨站請求已被拒絕', code: 'CSRF_ORIGIN_MISMATCH' },
+        403
+      );
+    }
+
+    const displayAccess = await hasMusicDisplayAccess(c);
+    if (!displayAccess.ok) {
+      const qrToken = (c.req.header('X-Music-Qr-Token') ?? c.req.query('k') ?? '').trim();
+      const validQr = qrToken ? await verifyMusicQrToken(c.env, qrToken) : false;
+      let validGuest = false;
+      if (!validQr) {
+        const guestToken = (
+          c.req.header('X-Music-Guest-Token') ??
+          extractMusicGuestCookie(c) ??
+          ''
+        ).trim();
+        validGuest = guestToken
+          ? Boolean(await verifyMusicGuestToken(c.env, guestToken))
+          : false;
+      }
+      if (!validQr && !validGuest) {
+        return c.json(
+          {
+            success: false,
+            error: '請先登入或掃描大螢幕上的最新 QR Code 再使用 AI 推薦',
+            code: 'QR_TOKEN_REQUIRED_OR_EXPIRED',
+          },
+          401
+        );
+      }
+    }
+
+    const parsed = await parseJsonBody(c, MusicRecommendRequestSchema);
+    if (!parsed.ok) return parsed.response;
+
+    const apiKey = readEnvString(c.env, 'GEMINI_API_KEY');
+    if (!apiKey) {
+      return c.json(
+        { success: false, error: '目前尚未設定 Gemini API，暫時無法使用 AI 推薦', code: 'AI_UNAVAILABLE' },
+        503
+      );
+    }
+
+    const preset = parsed.data.preset;
+    const prompt = (parsed.data.prompt ?? '').trim();
+    const count = parsed.data.count ?? 5;
+    const refresh = Boolean(parsed.data.refresh);
+
+    const [queue, history, bannedWords] = await Promise.all([
+      getRawMusicQueue(c.env),
+      listMusicHistory(c.env, 12),
+      listMusicBannedWords(c.env),
+    ]);
+
+    const currentItem = queue[0] ?? null;
+    const cacheKey = `${preset ?? 'any'}|${prompt.toLowerCase()}|${count}|${currentItem?.video_id ?? ''}`;
+    if (!refresh) {
+      const cached = recommendCache.get(cacheKey);
+      if (cached && Date.now() - cached.at < RECOMMEND_CACHE_TTL_MS) {
+        const queuedNow = new Set(queue.map((q) => q.video_id));
+        const filtered = cached.results.filter((r) => !queuedNow.has(r.videoId));
+        if (filtered.length > 0) {
+          return c.json({ success: true, data: filtered.slice(0, count) });
+        }
+      }
+    }
+
+    const targetCount = Math.min(10, count + 2);
+    const picks = await callGeminiRecommendSongs(apiKey, {
+      preset,
+      prompt,
+      targetCount,
+      currentTitle: currentItem?.title ?? '',
+      recentTitles: history.map((h) => h.title),
+      avoidTitles: queue.map((q) => q.title),
+      bannedWords,
+    });
+
+    if (picks.length === 0) {
+      return c.json(
+        { success: false, error: 'Gemini 暫時沒有回應，請稍後再試', code: 'AI_FAILED' },
+        502
+      );
+    }
+
+    const ytKey = getYouTubeApiKey(c.env);
+    const resolvedList = await Promise.all(picks.map((pick) => resolveRecommendedSong(c.env, pick, ytKey)));
+
+    const queuedIds = new Set(queue.map((q) => q.video_id));
+    const seenIds = new Set<string>();
+    const lowerBanned = bannedWords.map((w) => w.toLowerCase()).filter(Boolean);
+    const results: MusicRecommendation[] = [];
+
+    for (const item of resolvedList) {
+      if (!item) continue;
+      if (queuedIds.has(item.videoId) || seenIds.has(item.videoId)) continue;
+      const hay = `${item.title} ${item.channel}`.toLowerCase();
+      if (lowerBanned.some((w) => hay.includes(w))) continue;
+      seenIds.add(item.videoId);
+      results.push(item);
+      if (results.length >= count) break;
+    }
+
+    if (results.length > 0) {
+      if (recommendCache.size > 40) {
+        const oldest = recommendCache.keys().next().value;
+        if (oldest) recommendCache.delete(oldest);
+      }
+      recommendCache.set(cacheKey, { at: Date.now(), results });
+    }
+
+    return c.json({ success: true, data: results });
   });
 
   // Student song request (signed-in LINE user OR valid rotating classroom QR token)

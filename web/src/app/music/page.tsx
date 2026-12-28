@@ -7,12 +7,15 @@ import { InlineError } from '../../components/Controls';
 import { Group } from '../../components/Group';
 import { Icon } from '../../components/Icon';
 import { Scene } from '../../components/Scene';
+import { Sheet } from '../../components/Sheet';
 import { BlankKey, BlankSay, ListSkeleton, useLikelySignedIn, useRowMemory } from '../../components/Skeleton';
 import { api, ApiError } from '../../lib/api';
 import { useApp } from '../../lib/store';
 import type {
   MusicHistoryItem,
   MusicQueueItem,
+  MusicRecommendation,
+  MusicRecommendPreset,
   MusicSearchResult,
   MusicSettings,
   MusicSongLeader,
@@ -20,6 +23,16 @@ import type {
 } from '../../../../shared/contracts';
 
 type Tab = 'queue' | 'history' | 'leaderboard';
+
+const REC_PRESETS: ReadonlyArray<{ id: MusicRecommendPreset; label: string }> = [
+  { id: 'similar', label: '跟剛才同風格' },
+  { id: 'energetic', label: '下課提神' },
+  { id: 'chill', label: '放鬆抒情' },
+  { id: 'mandopop', label: '華語熱門' },
+  { id: 'jpop_kpop', label: '日韓動漫' },
+  { id: 'western', label: '歐美流行' },
+];
+const REC_COUNTS = [3, 5, 8] as const;
 
 const PENDING_MUSIC_KEY = 'morrow_pending_music';
 const QR_TOKEN_KEY = 'morrow_music_qr_key';
@@ -553,11 +566,130 @@ export default function MusicPage() {
     }
   };
 
+  const [recOpen, setRecOpen] = useState(false);
+  const [recPreset, setRecPreset] = useState<MusicRecommendPreset | null>('similar');
+  const [recPrompt, setRecPrompt] = useState('');
+  const [recCount, setRecCount] = useState<(typeof REC_COUNTS)[number]>(5);
+  const [recLoading, setRecLoading] = useState(false);
+  const [recError, setRecError] = useState('');
+  const [recResults, setRecResults] = useState<MusicRecommendation[] | null>(null);
+  const [recSelected, setRecSelected] = useState<Set<string>>(() => new Set());
+  const [recSubmitting, setRecSubmitting] = useState(false);
+
   const current = queue[0] ?? null;
   const waiting = queue.slice(1);
   useRowMemory('queue', loading || loadError ? null : waiting.length);
   const canAsk = Boolean(app.user || qrToken || guestToken);
   const myId = app.user?.userId ?? guestId;
+
+  const openRecommendSheet = () => {
+    if (!canAsk) {
+      showNote('請先登入或掃描大螢幕上的 QR Code', false);
+      return;
+    }
+    setRecError('');
+    setRecOpen(true);
+  };
+
+  const closeRecommendSheet = () => {
+    if (recSubmitting) return;
+    setRecOpen(false);
+  };
+
+  const runRecommend = async (refresh: boolean) => {
+    if (recLoading) return;
+    setRecLoading(true);
+    setRecError('');
+    try {
+      const payload: {
+        preset?: MusicRecommendPreset;
+        prompt?: string;
+        count: number;
+        refresh?: boolean;
+      } = { count: recCount };
+      if (recPreset) payload.preset = recPreset;
+      if (recPrompt.trim()) payload.prompt = recPrompt.trim();
+      if (refresh) payload.refresh = true;
+      const res = await withGuestRetry(() =>
+        api<{ success: true; data: MusicRecommendation[] }>('/api/music/recommend', {
+          method: 'POST',
+          auth: false,
+          headers: buildMusicHeaders(),
+          body: payload,
+        })
+      );
+      const list = res.data ?? [];
+      setRecResults(list);
+      setRecSelected(new Set());
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'QR_TOKEN_REQUIRED_OR_EXPIRED') {
+        clearExpiredQr();
+        setRecOpen(false);
+        showNote(err.message, false);
+        return;
+      }
+      setRecError(err instanceof ApiError ? err.message : '無法取得推薦歌曲，請稍後再試');
+    } finally {
+      setRecLoading(false);
+    }
+  };
+
+  const toggleRecPick = (videoId: string) => {
+    setRecSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(videoId)) next.delete(videoId);
+      else next.add(videoId);
+      return next;
+    });
+  };
+
+  const submitRecommendedSongs = async () => {
+    if (recSubmitting || !recResults || recSelected.size === 0) return;
+    const picked = recResults.filter((song) => recSelected.has(song.videoId));
+    if (picked.length === 0) return;
+    setRecSubmitting(true);
+    setRecError('');
+    let okCount = 0;
+    let lastError = '';
+    const trimmedName = !app.user ? nickname.trim() : '';
+    try {
+      for (const song of picked) {
+        try {
+          await withGuestRetry(() =>
+            api<{ success: true; message: string }>('/api/music/request', {
+              method: 'POST',
+              auth: false,
+              headers: buildMusicHeaders(),
+              body: trimmedName ? { url: song.videoId, requesterName: trimmedName } : { url: song.videoId },
+            })
+          );
+          okCount += 1;
+        } catch (err) {
+          if (err instanceof ApiError && err.code === 'QR_TOKEN_REQUIRED_OR_EXPIRED') {
+            clearExpiredQr();
+            setRecOpen(false);
+            showNote(err.message, false);
+            return;
+          }
+          lastError = err instanceof ApiError ? err.message : '點歌失敗';
+        }
+      }
+      if (okCount > 0) {
+        await fetchState(true);
+        setRecOpen(false);
+        setRecResults(null);
+        setRecSelected(new Set());
+        showNote(
+          lastError ? `已點 ${okCount} 首（部分失敗：${lastError}）` : `已點 ${okCount} 首推薦歌曲`,
+          true
+        );
+      } else {
+        setRecError(lastError || '點歌失敗，請稍後再試');
+      }
+    } finally {
+      setRecSubmitting(false);
+    }
+  };
 
   const rename = (name: string) => {
     setNickname(name);
@@ -620,7 +752,7 @@ export default function MusicPage() {
         {loadError && <InlineError message={loadError} onRetry={retryLoad} />}
 
         <div className="song-ask">
-          <form className="add-line" onSubmit={handleFormSubmit}>
+          <form className="add-line is-three" onSubmit={handleFormSubmit}>
             <input
               type="text"
               className="input"
@@ -633,6 +765,15 @@ export default function MusicPage() {
               aria-label="歌名或 YouTube 連結"
               maxLength={300}
             />
+            <button
+              type="button"
+              className="key is-square add-key song-ai-key"
+              aria-label="Gemini 推薦歌曲"
+              title="Gemini 推薦歌曲"
+              onClick={openRecommendSheet}
+            >
+              <Icon name="glow" />
+            </button>
             <button
               type="submit"
               className="key is-main add-key"
@@ -782,6 +923,158 @@ export default function MusicPage() {
           </section>
         )}
       </div>
+      {recOpen && (
+        <Sheet
+          title="Gemini 推薦歌曲"
+          onClose={closeRecommendSheet}
+          actions={
+            recResults === null ? (
+              <button
+                type="button"
+                className="key is-main"
+                disabled={recLoading}
+                onClick={() => void runRecommend(false)}
+              >
+                {recLoading ? '推薦中…' : '開始推薦'}
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="key"
+                  disabled={recLoading || recSubmitting}
+                  onClick={() => void runRecommend(true)}
+                >
+                  {recLoading ? '推薦中…' : '換一批'}
+                </button>
+                <button
+                  type="button"
+                  className="key is-main"
+                  disabled={recSubmitting || recLoading || recSelected.size === 0}
+                  onClick={() => void submitRecommendedSongs()}
+                >
+                  {recSubmitting ? '送出中…' : `送出 ${recSelected.size} 首`}
+                </button>
+              </>
+            )
+          }
+        >
+          <div className="rec-body">
+            {recError && <Note note={{ ok: false, text: recError }} />}
+
+            {recResults === null ? (
+              <>
+                <div className="rec-field">
+                  <span className="rec-label">{'想推薦什麼（可不選）'}</span>
+                  <div className="rec-chips" role="group" aria-label="推薦方向">
+                    {REC_PRESETS.map((item) => {
+                      const active = recPreset === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          className={`rec-chip${active ? ' is-on' : ''}`}
+                          aria-pressed={active}
+                          disabled={recLoading}
+                          onClick={() => setRecPreset(active ? null : item.id)}
+                        >
+                          {item.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="rec-field">
+                  <label className="rec-label" htmlFor="music-rec-prompt">
+                    {'想聽什麼感覺（可不填）'}
+                  </label>
+                  <input
+                    id="music-rec-prompt"
+                    type="text"
+                    className="input"
+                    value={recPrompt}
+                    maxLength={120}
+                    disabled={recLoading}
+                    placeholder="例：周杰倫、下雨天、輕快吉他"
+                    onChange={(e) => setRecPrompt(e.target.value)}
+                  />
+                </div>
+
+                <div className="rec-field">
+                  <span className="rec-label">{'推薦幾首'}</span>
+                  <div className="segmented" role="radiogroup" aria-label="推薦首數">
+                    {REC_COUNTS.map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        role="radio"
+                        aria-checked={recCount === n}
+                        aria-selected={recCount === n}
+                        disabled={recLoading}
+                        onClick={() => setRecCount(n)}
+                      >
+                        {`${n} 首`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="rec-bar">
+                  <span>{recResults.length > 0 ? `已選 ${recSelected.size} / ${recResults.length} 首` : '沒有找到可播放的歌曲'}</span>
+                  <button
+                    type="button"
+                    className="rec-link"
+                    disabled={recLoading || recSubmitting}
+                    onClick={() => {
+                      setRecResults(null);
+                      setRecSelected(new Set());
+                      setRecError('');
+                    }}
+                  >
+                    {'調整條件'}
+                  </button>
+                </div>
+
+                {recResults.length > 0 && (
+                  <ul className="list rec-list">
+                    {recResults.map((song) => {
+                      const checked = recSelected.has(song.videoId);
+                      return (
+                        <li key={song.videoId}>
+                          <label className="rec-row">
+                            <span className="check">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                disabled={recSubmitting}
+                                onChange={() => toggleRecPick(song.videoId)}
+                              />
+                            </span>
+                            <img
+                              src={song.thumbnail}
+                              alt=""
+                              className="song-picture"
+                              loading="lazy"
+                              decoding="async"
+                            />
+                            <span className="rec-info">
+                              <span className="song-name">{song.title}</span>
+                              {song.reason && <span className="rec-reason">{song.reason}</span>}
+                            </span>
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </>
+            )}
+          </div>
+        </Sheet>
+      )}
       {confirmSheet}
     </main>
   );
