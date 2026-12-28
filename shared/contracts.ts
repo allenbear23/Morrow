@@ -427,6 +427,7 @@ export const AiParseResponseSchema = z.object({
   success: z.literal(true),
   action: z.enum(['add', 'delete', 'answer', 'ignore', 'injection_blocked']),
   summary: z.string(),
+  transcript: z.string().optional(),
   answer: z.string().optional(),
   detected_subject: z.string().optional(),
   tasks: z.array(AiParsedTaskSchema).default([]),

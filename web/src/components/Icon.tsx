@@ -27,7 +27,9 @@ export type ExtraIconName =
   | 'more'
   | 'clipboard'
   | 'glow'
-  | 'lyrics';
+  | 'lyrics'
+  | 'mic'
+  | 'stop';
 export type AnyIconName = IconName | ExtraIconName;
 
 const EXTRA_ICONS: Record<ExtraIconName, string[]> = {
@@ -143,6 +145,13 @@ const EXTRA_ICONS: Record<ExtraIconName, string[]> = {
   lyrics: [
     'M4.5 4.2h11a1.5 1.5 0 0 1 1.5 1.5v7.6a1.5 1.5 0 0 1-1.5 1.5H9.2l-3.2 2.4v-2.4H4.5A1.5 1.5 0 0 1 3 13.3V5.7a1.5 1.5 0 0 1 1.5-1.5Z',
     'M6.6 8.2h6.8M6.6 11.2h4.4',
+  ],
+  mic: [
+    'M10 3.2a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-5 0v-4A2.5 2.5 0 0 1 10 3.2Z',
+    'M5.5 9.6a4.5 4.5 0 0 0 9 0M10 14.1v2.7M7.6 16.8h4.8',
+  ],
+  stop: [
+    'M6 6h8a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z',
   ],
 };
 

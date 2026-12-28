@@ -343,4 +343,11 @@ export const ALLOWED_ATTACHMENT_MIMES = [
   'image/heif',
   'image/gif',
   'application/pdf',
+  'audio/webm',
+  'audio/mp4',
+  'audio/mpeg',
+  'audio/ogg',
+  'audio/wav',
+  'audio/aac',
+  'audio/x-m4a',
 ] as const;

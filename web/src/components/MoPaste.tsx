@@ -34,26 +34,61 @@ const MO_FILE_STEPS = [
   '正在整理回覆與待辦事項…',
   '快好了，正在確認日期與節次…',
 ] as const;
+const MO_VOICE_STEPS = [
+  '正在聆聽並辨識你的語音…',
+  '正在比對課表與 Google Classroom 資料…',
+  '正在整理回覆與待辦事項…',
+  '快好了，正在確認日期與節次…',
+] as const;
+const MAX_RECORD_SEC = 60;
 
 type AttachmentItem = AiAttachment & { name: string; size: number };
 
 const ALLOWED_SET = new Set<string>(ALLOWED_ATTACHMENT_MIMES);
 
-function readFileAsAttachment(file: File): Promise<AttachmentItem> {
+function normalizeMime(raw: string): string {
+  return raw.split(';')[0]!.trim().toLowerCase();
+}
+
+function pickRecorderMimeType(): string {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+    return '';
+  }
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4',
+    'audio/ogg;codecs=opus',
+  ];
+  return candidates.find((m) => MediaRecorder.isTypeSupported(m)) ?? '';
+}
+
+function formatRecordTime(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = String(sec % 60).padStart(2, '0');
+  return `${m}:${s}`;
+}
+
+function readBlobAsAttachment(blob: Blob, name: string, fallbackMime = 'audio/webm'): Promise<AttachmentItem> {
   return new Promise<AttachmentItem>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
       const url = String(reader.result);
+      const cleanMime = normalizeMime(blob.type || fallbackMime) || fallbackMime;
       resolve({
-        name: file.name || '貼上的檔案',
-        mimeType: (file.type || 'image/png') as AiAttachment['mimeType'],
+        name,
+        mimeType: (ALLOWED_SET.has(cleanMime) ? cleanMime : fallbackMime) as AiAttachment['mimeType'],
         data: url.slice(url.indexOf(',') + 1),
-        size: file.size,
+        size: blob.size,
       });
     };
     reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
+    reader.readAsDataURL(blob);
   });
+}
+
+function readFileAsAttachment(file: File): Promise<AttachmentItem> {
+  return readBlobAsAttachment(file, file.name || '貼上的檔案', 'image/png');
 }
 
 function explain(e: unknown): string {
@@ -110,12 +145,45 @@ export function MoPaste({
   const [rows, setRows] = useState<ReviewRow[] | null>(null);
   const [saveError, setSaveError] = useState('');
   const [added, setAdded] = useState(0);
+  const [recording, setRecording] = useState(false);
+  const [recordSec, setRecordSec] = useState(0);
+  const [voiceError, setVoiceError] = useState('');
   const widget = useRef<HTMLDivElement>(null);
   const widgetId = useRef<string | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
+  const recordStartRef = useRef<number>(0);
+  const cancelRecordRef = useRef<boolean>(false);
 
-  const words = busy ? '我想一下…' : rows ? `找到 ${rows.length} 件` : added > 0 ? `加好 ${added} 件了` : '老師說了什麼？';
+  const words = recording
+    ? '我在聽…'
+    : busy
+      ? '我想一下…'
+      : rows
+        ? `找到 ${rows.length} 件`
+        : added > 0
+          ? `加好 ${added} 件了`
+          : '老師說了什麼？';
   useEffect(() => onSay?.(words), [onSay, words]);
-  useEffect(() => onThinking?.(busy), [onThinking, busy]);
+  useEffect(() => onThinking?.(busy || recording), [onThinking, busy, recording]);
+
+  useEffect(() => {
+    return () => {
+      if (recordTimerRef.current !== null) window.clearInterval(recordTimerRef.current);
+      cancelRecordRef.current = true;
+      try {
+        if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+          recorderRef.current.stop();
+        }
+      } catch {
+        // ignore
+      }
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    };
+  }, []);
 
   const userId = app.user?.userId ?? '';
   const widgetVisible = Boolean(userId && siteKey && !rows && added === 0);
@@ -240,12 +308,119 @@ export function MoPaste({
   const needTurnstile = Boolean(userId && siteKey && !token);
   const verificationBlocked = configPending || widgetFailed || needTurnstile;
 
+  function releaseRecorderResources() {
+    if (recordTimerRef.current !== null) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    recorderRef.current = null;
+    setRecording(false);
+    setRecordSec(0);
+  }
+
+  function finishRecording(cancel = false) {
+    cancelRecordRef.current = cancel;
+    const rec = recorderRef.current;
+    if (rec && rec.state !== 'inactive') {
+      try {
+        rec.stop();
+        return;
+      } catch {
+        // fall through to cleanup
+      }
+    }
+    releaseRecorderResources();
+  }
+
+  async function startRecording() {
+    if (app.needLogin('使用 Mo 語音輸入要先用 LINE 登入。', propSlot)) return;
+    setVoiceError('');
+    setFailure('');
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setVoiceError('這個瀏覽器不支援錄音，請直接打字或貼上公告。');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      chunksRef.current = [];
+      cancelRecordRef.current = false;
+
+      const preferredMime = pickRecorderMimeType();
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+      recorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+
+      recorder.onstop = () => {
+        const wasCancelled = cancelRecordRef.current;
+        const elapsedSec = Math.max(1, Math.round((Date.now() - recordStartRef.current) / 1000));
+        const recMime = recorder.mimeType || preferredMime || 'audio/webm';
+        const blobs = chunksRef.current;
+        chunksRef.current = [];
+        releaseRecorderResources();
+
+        if (wasCancelled || blobs.length === 0) return;
+        const blob = new Blob(blobs, { type: recMime });
+        if (blob.size < 400) {
+          setVoiceError('錄音太短了，請按住麥克風再講一次。');
+          return;
+        }
+        if (blob.size > MAX_FILE_BYTES) {
+          setVoiceError('錄音檔案超過 5 MB 上限，請縮短錄音時間。');
+          return;
+        }
+        const fallbackMime = /mp4|aac|m4a/i.test(recMime) ? 'audio/mp4' : 'audio/webm';
+        void readBlobAsAttachment(blob, `語音輸入 (${formatRecordTime(elapsedSec)})`, fallbackMime)
+          .then((att) => {
+            const withoutOldVoice = files.filter((f) => !f.mimeType.startsWith('audio/'));
+            const nextFiles = [...withoutOldVoice.slice(0, MAX_FILES - 1), att];
+            setFiles(nextFiles);
+            // Auto-submit immediately if Turnstile is already ready so voice feels 1-tap.
+            if (app.online && !configPending && !(siteKey && !token)) {
+              void parse(nextFiles);
+            }
+          })
+          .catch(() => setVoiceError('語音處理失敗，請再試一次。'));
+      };
+
+      recordStartRef.current = Date.now();
+      setRecordSec(0);
+      setRecording(true);
+      recorder.start(250);
+
+      recordTimerRef.current = window.setInterval(() => {
+        const sec = Math.floor((Date.now() - recordStartRef.current) / 1000);
+        setRecordSec(sec);
+        if (sec >= MAX_RECORD_SEC) {
+          finishRecording(false);
+        }
+      }, 500);
+    } catch (err) {
+      releaseRecorderResources();
+      const name = err instanceof Error ? err.name : '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        setVoiceError('沒有麥克風權限，請在瀏覽器設定中允許使用麥克風。');
+      } else if (name === 'NotFoundError') {
+        setVoiceError('找不到麥克風裝置。');
+      } else {
+        setVoiceError('無法啟動錄音，請稍後再試。');
+      }
+    }
+  }
+
   async function addFiles(list: Iterable<File> | null) {
     setFileError('');
     if (!list) return;
-    const picked = Array.from(list).filter((f) => ALLOWED_SET.has(f.type));
+    const picked = Array.from(list).filter((f) => ALLOWED_SET.has(normalizeMime(f.type)));
     if (picked.length === 0) {
-      setFileError('僅支援圖片（JPG、PNG、WEBP、HEIC、GIF）或 PDF 檔案。');
+      setFileError('僅支援圖片（JPG、PNG、WEBP、HEIC、GIF）、PDF 或語音檔案。');
       return;
     }
     const next = [...files];
@@ -267,7 +442,7 @@ export function MoPaste({
     setFiles(next);
   }
 
-  async function parse() {
+  async function parse(overrideFiles?: AttachmentItem[]) {
     if (app.needLogin('使用 Mo 助理整理公告要先用 LINE 登入。', propSlot)) return;
     if (configPending) {
       setFailure('人機驗證還在載入，請稍等一下再試。');
@@ -277,8 +452,11 @@ export function MoPaste({
       setFailure('請先完成上方的人機驗證。');
       return;
     }
+    const sendFiles = overrideFiles ?? files;
+    const hadAudio = sendFiles.some((f) => f.mimeType.startsWith('audio/'));
     setBusy(true);
     setFailure('');
+    setVoiceError('');
     setAnswer(null);
     try {
       const reply = await api<AiParseResponse>('/api/ai/parse', {
@@ -286,9 +464,16 @@ export function MoPaste({
         body: {
           text: text.trim(),
           turnstileToken: token || undefined,
-          attachments: files.map((f) => ({ mimeType: f.mimeType, data: f.data })),
+          attachments: sendFiles.map((f) => ({ mimeType: f.mimeType, data: f.data })),
         },
       });
+
+      if (reply.transcript && !text.trim()) {
+        setText(reply.transcript);
+      }
+      if (hadAudio) {
+        setFiles((prev) => prev.filter((f) => !f.mimeType.startsWith('audio/')));
+      }
 
       if (reply.action === 'injection_blocked') {
         setFailure('Mo 沒辦法處理這段文字，請確認內容只有課堂公告或問題。');
@@ -444,14 +629,27 @@ export function MoPaste({
             void addFiles(pastedFiles);
           }
         }}
-        placeholder="貼上公告，或問我課表"
+        placeholder="貼上公告、問課表，或點右邊麥克風直接說"
       />
       {tooLong && <p className="inline-error">{`太長了，請刪掉 ${text.length - MAX_CHARS} 個字。`}</p>}
+      {recording && (
+        <div className="mo-recording" role="status" aria-live="polite">
+          <span className="mo-rec-dot" aria-hidden="true" />
+          <span className="mo-rec-time">{`正在錄音 ${formatRecordTime(recordSec)}`}</span>
+          <button type="button" className="link-button" onClick={() => finishRecording(true)}>
+            {'取消'}
+          </button>
+          <button type="button" className="link-button" onClick={() => finishRecording(false)}>
+            {'完成'}
+          </button>
+        </div>
+      )}
+      {voiceError && <p className="inline-error" role="alert">{voiceError}</p>}
       {files.length > 0 && (
         <ul className="list">
           {files.map((f, i) => (
             <li key={i}>
-              <Icon name={f.mimeType === 'application/pdf' ? 'file' : 'image'} />
+              <Icon name={f.mimeType.startsWith('audio/') ? 'mic' : f.mimeType === 'application/pdf' ? 'file' : 'image'} />
               <span className="board-name">{f.name}</span>
               <button
                 type="button"
@@ -488,11 +686,11 @@ export function MoPaste({
         </div>
       )}
 
-      <div className="add-line">
+      <div className="add-line is-three">
         <button
           type="submit"
           className="key is-main is-big"
-          disabled={busy || tooLong || (!text.trim() && files.length === 0) || !app.online || verificationBlocked}
+          disabled={recording || busy || tooLong || (!text.trim() && files.length === 0) || !app.online || verificationBlocked}
         >
           {busy ? (
             <>
@@ -505,6 +703,19 @@ export function MoPaste({
             '交給 Mo'
           )}
         </button>
+        <button
+          type="button"
+          className={`key add-key${recording ? ' is-recording' : ''}`}
+          disabled={busy || !app.online}
+          aria-pressed={recording}
+          aria-label={recording ? '停止錄音' : '語音輸入'}
+          onClick={() => {
+            if (recording) finishRecording(false);
+            else void startRecording();
+          }}
+        >
+          <Icon name={recording ? 'stop' : 'mic'} />
+        </button>
         <label className={`key add-key${files.length >= MAX_FILES ? ' is-over' : ''}`}>
           <Icon name="image" />
           <span className="visually-hidden">{'加照片或 PDF'}</span>
@@ -513,7 +724,7 @@ export function MoPaste({
             accept="image/*,application/pdf"
             multiple
             className="visually-hidden"
-            disabled={busy || files.length >= MAX_FILES}
+            disabled={recording || busy || files.length >= MAX_FILES}
             onChange={(e) => {
               void addFiles(e.target.files);
               e.target.value = '';
@@ -522,7 +733,17 @@ export function MoPaste({
         </label>
       </div>
 
-      {busy && <MoThinking steps={files.length > 0 ? MO_FILE_STEPS : MO_TEXT_STEPS} />}
+      {busy && (
+        <MoThinking
+          steps={
+            files.some((f) => f.mimeType.startsWith('audio/'))
+              ? MO_VOICE_STEPS
+              : files.length > 0
+                ? MO_FILE_STEPS
+                : MO_TEXT_STEPS
+          }
+        />
+      )}
 
       {answer && !busy && (
         <div className="answer" role="status">
