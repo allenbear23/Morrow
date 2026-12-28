@@ -378,12 +378,14 @@ export function createPresentationRoutes(): Hono<AppEnv> {
     windowMs: 60_000,
     maxRequests: 40,
     message: '簡報操作過於頻繁，請稍後再試',
+    keyStrategy: 'user-or-ip',
   });
 
   const uploadLimiter = createRateLimiter({
     windowMs: 60_000,
     maxRequests: 15,
     message: '上傳簡報過於頻繁，請稍後再試',
+    keyStrategy: 'user-or-ip',
   });
 
   // -------------------------------------------------------------------------

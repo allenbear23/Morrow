@@ -29,6 +29,20 @@ export function createGoogleClassroomRoutes(): Hono<AppEnv> {
     windowMs: 60_000,
     maxRequests: 6,
     message: 'Google Classroom 同步過於頻繁，請稍後再試',
+    keyStrategy: 'user-or-ip',
+  });
+
+  const writeLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 20,
+    message: 'Google Classroom 設定更新過於頻繁，請稍後再試',
+    keyStrategy: 'user-or-ip',
+  });
+
+  const oauthCallbackLimiter = createRateLimiter({
+    windowMs: 5 * 60_000,
+    maxRequests: 15,
+    message: 'OAuth 授權回呼次數過多，請稍後再試',
   });
 
   router.get('/api/admin/google-classroom/status', requireAdmin, async (c) => {
@@ -62,7 +76,7 @@ export function createGoogleClassroomRoutes(): Hono<AppEnv> {
     });
   });
 
-  router.get('/api/admin/google-classroom/connect', requireAdmin, async (c) => {
+  router.get('/api/admin/google-classroom/connect', requireAdmin, writeLimiter, async (c) => {
     c.header('Cache-Control', 'no-store');
     if (!isGoogleClassroomOAuthConfigured(c.env)) {
       return c.json(
@@ -80,7 +94,7 @@ export function createGoogleClassroomRoutes(): Hono<AppEnv> {
   });
 
   // Google OAuth redirect callback (verified via HMAC-signed state, no bearer header on browser redirect)
-  router.get('/api/admin/google-classroom/callback', async (c) => {
+  router.get('/api/admin/google-classroom/callback', oauthCallbackLimiter, async (c) => {
     c.header('Cache-Control', 'no-store');
     const errorParam = c.req.query('error');
     if (errorParam) {
@@ -121,7 +135,7 @@ export function createGoogleClassroomRoutes(): Hono<AppEnv> {
     }
   });
 
-  router.post('/api/admin/google-classroom/disconnect', requireAdmin, async (c) => {
+  router.post('/api/admin/google-classroom/disconnect', requireAdmin, writeLimiter, async (c) => {
     c.header('Cache-Control', 'no-store');
     await disconnectGoogleClassroom(c.env);
     await recordAuditLog(c.env, {
@@ -132,7 +146,7 @@ export function createGoogleClassroomRoutes(): Hono<AppEnv> {
     return c.json({ success: true });
   });
 
-  router.patch('/api/admin/google-classroom/settings', requireAdmin, async (c) => {
+  router.patch('/api/admin/google-classroom/settings', requireAdmin, writeLimiter, async (c) => {
     c.header('Cache-Control', 'no-store');
     let body: { autoSyncEnabled?: unknown } = {};
     try {
@@ -147,7 +161,7 @@ export function createGoogleClassroomRoutes(): Hono<AppEnv> {
     return c.json({ success: true, data: { autoSyncEnabled: body.autoSyncEnabled } });
   });
 
-  router.patch('/api/admin/google-classroom/courses/:courseId', requireAdmin, async (c) => {
+  router.patch('/api/admin/google-classroom/courses/:courseId', requireAdmin, writeLimiter, async (c) => {
     c.header('Cache-Control', 'no-store');
     const courseId = c.req.param('courseId').trim();
     if (!courseId) {

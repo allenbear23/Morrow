@@ -57,6 +57,7 @@ export function createTodoRoutes(): Hono<AppEnv> {
     windowMs: 60_000,
     maxRequests: 60,
     message: '資料變更操作過於頻繁，請稍後再試',
+    keyStrategy: 'user-or-ip',
   });
 
   router.get('/api/duties/today', requireAuth, async (c) => {

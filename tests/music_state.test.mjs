@@ -287,7 +287,7 @@ describe('Music auth hardening & moderation', () => {
     const admin = await createAdminSession(env, db);
     const deskKeyRecord = await createDeskKey(env, 'K7M9P2');
 
-    // Member can fetch QR & advance finished video
+    // Member can fetch QR, but cannot bypass skip voting via /finish (requires admin or desk key)
     seedQueueSong('aaaaaaaaaaa', 'Song A', 1);
     const memberQr = await app.fetch(
       new Request('https://morrow.test/api/music/qr', {
@@ -310,7 +310,21 @@ describe('Music auth hardening & moderation', () => {
       }),
       env
     );
-    assert.equal(memberFinish.status, 200);
+    assert.equal(memberFinish.status, 403);
+    assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM music_queue').get().n, 1);
+
+    const adminFinish = await app.fetch(
+      new Request('https://morrow.test/api/music/finish', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${admin.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ videoId: 'aaaaaaaaaaa' }),
+      }),
+      env
+    );
+    assert.equal(adminFinish.status, 200);
     assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM music_queue').get().n, 0);
 
     // X-Desk-Key header can fetch QR & advance finished video
@@ -810,18 +824,18 @@ describe('Music auth hardening & moderation', () => {
     assert.equal(adminMemberRow.pictureUrl, 'https://example.test/member.png');
     assert.ok(adminBoard.data.users.some((u) => u.userId === badge.guestId));
 
-    // /finish: a non-admin member never receives the requesterId; an admin does.
-    seedQueueSong('ccccccccccc', 'Member finishing', 1, 'U_OTHER_SECRET');
-    const memberFinish = await app.fetch(
+    // /finish: a non-admin desk key never receives the requesterId; an admin does.
+    seedQueueSong('ccccccccccc', 'Desk finishing', 1, 'U_OTHER_SECRET');
+    const deskFinish = await app.fetch(
       new Request('https://morrow.test/api/music/finish', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${member.token}`, 'Content-Type': 'application/json' },
+        headers: { 'X-Desk-Key': 'H7K2M9', 'Content-Type': 'application/json' },
         body: JSON.stringify({ videoId: 'ccccccccccc' }),
       }),
       env
     );
-    assert.equal(memberFinish.status, 200);
-    assert.equal((await memberFinish.json()).data.requesterId, '');
+    assert.equal(deskFinish.status, 200);
+    assert.equal((await deskFinish.json()).data.requesterId, '');
 
     seedQueueSong('ddddddddddd', 'Admin finishing', 1, 'U_OTHER_SECRET_2');
     const adminFinish = await app.fetch(
@@ -1292,7 +1306,27 @@ describe('Music auth hardening & moderation', () => {
       }),
       env
     );
-    assert.equal(memberSkip.status, 401);
+    assert.equal(memberSkip.status, 403);
+
+    // Unauthenticated callers cannot query lyrics for arbitrary unqueued videos
+    const unqueuedLyrics = await app.fetch(
+      new Request('https://morrow.test/api/music/lyrics?videoId=zzzzzzzzzzz&title=Test'),
+      env
+    );
+    assert.equal(unqueuedLyrics.status, 403);
+
+    // Repeated invalid X-Desk-Key guesses are rate-limited (429)
+    let bruteRes;
+    for (let i = 0; i < 11; i++) {
+      bruteRes = await app.fetch(
+        new Request('https://morrow.test/api/music/skip', {
+          method: 'POST',
+          headers: { 'X-Desk-Key': `BAD-KEY-${i}`, 'cf-connecting-ip': '203.0.113.77' },
+        }),
+        env
+      );
+    }
+    assert.equal(bruteRes.status, 429);
 
     // Desk key can reorder, jump, update settings, and skip
     const reorderRes = await app.fetch(

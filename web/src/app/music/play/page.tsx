@@ -984,10 +984,12 @@ export default function MusicPlayPage() {
         });
         await fetchState(true);
       } catch (err) {
-        if (err instanceof ApiError && err.status === 401) {
-          qrAuthRequiredRef.current = true;
-          setQrAuthRequired(true);
-          showNotice('請輸入金鑰或登入，才能自動播下一首');
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+          if (err.status === 401) {
+            qrAuthRequiredRef.current = true;
+            setQrAuthRequired(true);
+          }
+          showNotice('請輸入班級金鑰或管理員登入，才能自動播下一首');
         } else if (err instanceof ApiError) {
           showNotice(err.message || '無法自動切換至下一首');
         }

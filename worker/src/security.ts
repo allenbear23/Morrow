@@ -670,13 +670,14 @@ export function createRateLimiter(options: {
   windowMs: number;
   maxRequests: number;
   message: string;
+  keyStrategy?: 'ip' | 'user-or-ip';
 }): MiddlewareHandler<AppEnv> {
   const hits = new Map<string, RateRecord>();
-  const { windowMs, maxRequests, message } = options;
+  const { windowMs, maxRequests, message, keyStrategy = 'ip' } = options;
 
   return async (c, next) => {
-    const ip = getClientIp(c);
-    const key = `${ip}`;
+    const userId = keyStrategy === 'user-or-ip' ? c.get('user')?.userId : undefined;
+    const key = userId ? `u:${userId}` : `ip:${getClientIp(c)}`;
     const now = Date.now();
 
     // Opportunistic prune to keep isolate memory bounded without setInterval

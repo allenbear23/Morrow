@@ -30,12 +30,14 @@ export function createAiRoutes(): Hono<AppEnv> {
     windowMs: 60_000,
     maxRequests: 10,
     message: 'AI 任務解析請求過於頻繁，每分鐘上限 10 次，請稍後再試',
+    keyStrategy: 'user-or-ip',
   });
 
   const pendingTaskLimiter = createRateLimiter({
     windowMs: 60_000,
     maxRequests: 30,
     message: '任務確認操作過於頻繁，請稍後再試',
+    keyStrategy: 'user-or-ip',
   });
 
   async function handleAiParse(c: Context<AppEnv>): Promise<Response> {

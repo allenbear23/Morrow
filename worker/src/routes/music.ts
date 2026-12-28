@@ -51,6 +51,7 @@ import {
   buildClassroomDeskCookieHeader,
   createRateLimiter,
   extractClassroomDeskCookie,
+  getClientIp,
   hashClassroomKeyCode,
   isCrossSiteCookieMutation,
   normalizeClassroomKeyCode,
@@ -176,12 +177,46 @@ async function fetchVideoMetadata(
   return { error: '暫時無法讀取 YouTube 影片資訊，請稍後再試' };
 }
 
+const DESK_KEY_FAIL_WINDOW_MS = 5 * 60_000;
+const DESK_KEY_MAX_FAILS = 10;
+const deskKeyFailHits = new Map<string, { count: number; startTime: number }>();
+
+function checkDeskKeyRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const rec = deskKeyFailHits.get(ip);
+  if (!rec) return false;
+  if (now - rec.startTime > DESK_KEY_FAIL_WINDOW_MS) {
+    deskKeyFailHits.delete(ip);
+    return false;
+  }
+  return rec.count >= DESK_KEY_MAX_FAILS;
+}
+
+function recordDeskKeyFailure(ip: string): void {
+  const now = Date.now();
+  if (deskKeyFailHits.size > 500) {
+    for (const [k, rec] of deskKeyFailHits.entries()) {
+      if (now - rec.startTime > DESK_KEY_FAIL_WINDOW_MS) deskKeyFailHits.delete(k);
+    }
+  }
+  const existing = deskKeyFailHits.get(ip);
+  if (!existing || now - existing.startTime > DESK_KEY_FAIL_WINDOW_MS) {
+    deskKeyFailHits.set(ip, { count: 1, startTime: now });
+  } else {
+    existing.count += 1;
+  }
+}
+
 async function hasValidClassroomDeskAccess(
   c: Context<AppEnv>
-): Promise<{ ok: boolean; csrfFailed?: boolean }> {
-  // Support explicit X-Desk-Key header (classroom projector/API callers)
+): Promise<{ ok: boolean; csrfFailed?: boolean; rateLimited?: boolean }> {
+  // Support explicit X-Desk-Key header (classroom projector/API callers), rate-limited against brute-force
   const rawDeskKey = (c.req.header('X-Desk-Key') ?? '').trim();
   if (rawDeskKey) {
+    const ip = getClientIp(c);
+    if (checkDeskKeyRateLimit(ip)) {
+      return { ok: false, rateLimited: true };
+    }
     const normalized = normalizeClassroomKeyCode(rawDeskKey);
     if (normalized.length >= 4) {
       const keyHash = await hashClassroomKeyCode(c.env, normalized);
@@ -190,6 +225,7 @@ async function hasValidClassroomDeskAccess(
         return { ok: true };
       }
     }
+    recordDeskKeyFailure(ip);
   }
 
   // Support HttpOnly classroom desk cookie unlocked via /api/classroom-desk/unlock
@@ -210,22 +246,24 @@ async function hasValidClassroomDeskAccess(
 
 async function hasMusicControlAccess(
   c: Context<AppEnv>
-): Promise<{ ok: boolean; isAdmin: boolean; csrfFailed?: boolean }> {
+): Promise<{ ok: boolean; isAdmin: boolean; csrfFailed?: boolean; rateLimited?: boolean }> {
   const user = c.get('user');
   if (user?.isAdmin) return { ok: true, isAdmin: true };
 
   const desk = await hasValidClassroomDeskAccess(c);
+  if (desk.rateLimited) return { ok: false, isAdmin: false, rateLimited: true };
   if (desk.csrfFailed) return { ok: false, isAdmin: false, csrfFailed: true };
   return { ok: desk.ok, isAdmin: false };
 }
 
 async function hasMusicDisplayAccess(
   c: Context<AppEnv>
-): Promise<{ ok: boolean; isAdmin: boolean; csrfFailed?: boolean }> {
+): Promise<{ ok: boolean; isAdmin: boolean; csrfFailed?: boolean; rateLimited?: boolean }> {
   const user = c.get('user');
   if (user) return { ok: true, isAdmin: Boolean(user.isAdmin) };
 
   const desk = await hasValidClassroomDeskAccess(c);
+  if (desk.rateLimited) return { ok: false, isAdmin: false, rateLimited: true };
   if (desk.csrfFailed) return { ok: false, isAdmin: false, csrfFailed: true };
   return { ok: desk.ok, isAdmin: false };
 }
@@ -508,11 +546,25 @@ export function createMusicRoutes(): Hono<AppEnv> {
     windowMs: 60_000,
     maxRequests: 15,
     message: '點歌操作過於頻繁，請稍候再試',
+    keyStrategy: 'user-or-ip',
   });
   const searchLimiter = createRateLimiter({
     windowMs: 60_000,
     maxRequests: 25,
     message: '搜尋過於頻繁，請稍候再試',
+    keyStrategy: 'user-or-ip',
+  });
+  const lyricsLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 30,
+    message: '歌詞載入過於頻繁，請稍候再試',
+    keyStrategy: 'user-or-ip',
+  });
+  const controlLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 40,
+    message: '播放控制操作過於頻繁，請稍候再試',
+    keyStrategy: 'user-or-ip',
   });
 
   const qrLimiter = createRateLimiter({
@@ -682,16 +734,26 @@ export function createMusicRoutes(): Hono<AppEnv> {
     });
   });
 
-  router.get('/api/music/lyrics', searchLimiter, async (c) => {
+  router.get('/api/music/lyrics', lyricsLimiter, async (c) => {
     const videoId = (c.req.query('videoId') ?? '').trim();
     const title = (c.req.query('title') ?? '').trim().slice(0, 200);
     const durRaw = Number(c.req.query('duration') ?? '');
     const durationSec = Number.isFinite(durRaw) && durRaw > 0 && durRaw < 7200 ? durRaw : undefined;
-    if (!VIDEO_ID_RE.test(videoId) && !title) {
-      return c.json({ success: false, error: '缺少 videoId 或 title' }, 400);
+    if (!VIDEO_ID_RE.test(videoId)) {
+      return c.json({ success: false, error: '缺少有效的 videoId', code: 'VALIDATION_ERROR' }, 400);
+    }
+    const queued = await isVideoQueued(c.env, videoId);
+    if (!queued) {
+      const displayAccess = await hasMusicDisplayAccess(c);
+      if (!displayAccess.ok) {
+        return c.json(
+          { success: false, error: '僅能查詢目前播放佇列中的歌曲歌詞', code: 'FORBIDDEN' },
+          403
+        );
+      }
     }
     const result = await getSyncedLyrics({
-      videoId: VIDEO_ID_RE.test(videoId) ? videoId : '',
+      videoId,
       title,
       durationSec,
     });
@@ -949,6 +1011,15 @@ export function createMusicRoutes(): Hono<AppEnv> {
   // Player / Queue controls (Admin OR Classroom Desk Passkey)
   const ensureControl = async (c: Context<AppEnv>) => {
     const access = await hasMusicControlAccess(c);
+    if (access.rateLimited) {
+      return {
+        ok: false as const,
+        resp: c.json(
+          { success: false, error: '金鑰嘗試次數過多，請 5 分鐘後再試', code: 'RATE_LIMITED' },
+          429
+        ),
+      };
+    }
     if (access.csrfFailed) {
       return {
         ok: false as const,
@@ -959,11 +1030,16 @@ export function createMusicRoutes(): Hono<AppEnv> {
       };
     }
     if (!access.ok) {
+      const loggedIn = Boolean(c.get('user'));
       return {
         ok: false as const,
         resp: c.json(
-          { success: false, error: '需要管理員登入或有效的班級講台限時金鑰', code: 'UNAUTHORIZED' },
-          401
+          {
+            success: false,
+            error: '需要管理員登入或有效的班級講台限時金鑰',
+            code: loggedIn ? 'FORBIDDEN' : 'UNAUTHORIZED',
+          },
+          loggedIn ? 403 : 401
         ),
       };
     }
@@ -980,26 +1056,12 @@ export function createMusicRoutes(): Hono<AppEnv> {
     windowMs: 60_000,
     maxRequests: 15,
     message: '自動切歌請求過於頻繁，請稍後再試',
+    keyStrategy: 'user-or-ip',
   });
 
   router.post('/api/music/finish', autoAdvanceLimiter, async (c) => {
-    const access = await hasMusicDisplayAccess(c);
-    if (access.csrfFailed) {
-      return c.json(
-        { success: false, error: '跨站請求已被拒絕', code: 'CSRF_ORIGIN_MISMATCH' },
-        403
-      );
-    }
-    if (!access.ok) {
-      return c.json(
-        {
-          success: false,
-          error: '需要班級成員登入或有效的班級電腦限時金鑰',
-          code: 'UNAUTHORIZED',
-        },
-        401
-      );
-    }
+    const auth = await ensureControl(c);
+    if (!auth.ok) return auth.resp;
 
     let rawVideoId: unknown = undefined;
     try {
@@ -1024,21 +1086,21 @@ export function createMusicRoutes(): Hono<AppEnv> {
       if (result.status !== 'popped') {
         return c.json({ success: true, data: null, alreadyAdvanced: true });
       }
-      return c.json({ success: true, data: presentHistoryItem(result.item, access.isAdmin) });
+      return c.json({ success: true, data: presentHistoryItem(result.item, auth.isAdmin) });
     }
 
     const popped = await popFirstQueueItemToHistory(c.env);
-    return c.json({ success: true, data: presentHistoryItem(popped, access.isAdmin) });
+    return c.json({ success: true, data: presentHistoryItem(popped, auth.isAdmin) });
   });
 
-  router.post('/api/music/skip', async (c) => {
+  router.post('/api/music/skip', controlLimiter, async (c) => {
     const auth = await ensureControl(c);
     if (!auth.ok) return auth.resp;
     const popped = await popFirstQueueItemToHistory(c.env);
     return c.json({ success: true, data: presentHistoryItem(popped, auth.isAdmin) });
   });
 
-  router.post('/api/music/jump/:id', async (c) => {
+  router.post('/api/music/jump/:id', controlLimiter, async (c) => {
     const auth = await ensureControl(c);
     if (!auth.ok) return auth.resp;
     const id = parsePositiveIntParam(c.req.param('id'));
@@ -1052,7 +1114,7 @@ export function createMusicRoutes(): Hono<AppEnv> {
     return c.json({ success: true });
   });
 
-  router.post('/api/music/reorder', async (c) => {
+  router.post('/api/music/reorder', controlLimiter, async (c) => {
     const auth = await ensureControl(c);
     if (!auth.ok) return auth.resp;
     const parsed = await parseJsonBody(c, MusicReorderRequestSchema);
@@ -1061,7 +1123,7 @@ export function createMusicRoutes(): Hono<AppEnv> {
     return c.json({ success: true });
   });
 
-  router.delete('/api/music/admin/queue/:id', async (c) => {
+  router.delete('/api/music/admin/queue/:id', controlLimiter, async (c) => {
     const auth = await ensureControl(c);
     if (!auth.ok) return auth.resp;
     const id = parsePositiveIntParam(c.req.param('id'));
@@ -1075,7 +1137,7 @@ export function createMusicRoutes(): Hono<AppEnv> {
     return c.json({ success: true, deleted: true });
   });
 
-  router.patch('/api/music/settings', async (c) => {
+  router.patch('/api/music/settings', controlLimiter, async (c) => {
     const auth = await ensureControl(c);
     if (!auth.ok) return auth.resp;
     const parsed = await parseJsonBody(c, MusicSettingsUpdateSchema);
@@ -1090,14 +1152,14 @@ export function createMusicRoutes(): Hono<AppEnv> {
     return c.json({ success: true, data: await listMusicBannedWords(c.env) });
   });
 
-  router.post('/api/music/admin/banned-words', requireAdmin, async (c) => {
+  router.post('/api/music/admin/banned-words', controlLimiter, requireAdmin, async (c) => {
     const parsed = await parseJsonBody(c, MusicBannedWordRequestSchema);
     if (!parsed.ok) return parsed.response;
     await addMusicBannedWord(c.env, parsed.data.word);
     return c.json({ success: true, data: await listMusicBannedWords(c.env) });
   });
 
-  router.delete('/api/music/admin/banned-words', requireAdmin, async (c) => {
+  router.delete('/api/music/admin/banned-words', controlLimiter, requireAdmin, async (c) => {
     const parsed = await parseJsonBody(c, MusicBannedWordRequestSchema);
     if (!parsed.ok) return parsed.response;
     await removeMusicBannedWord(c.env, parsed.data.word);
@@ -1109,7 +1171,7 @@ export function createMusicRoutes(): Hono<AppEnv> {
     return c.json({ success: true, data: await listMusicBannedUsers(c.env) });
   });
 
-  router.post('/api/music/admin/ban', requireAdmin, async (c) => {
+  router.post('/api/music/admin/ban', controlLimiter, requireAdmin, async (c) => {
     const parsed = await parseJsonBody(c, MusicBanUserRequestSchema);
     if (!parsed.ok) return parsed.response;
     const bannedUntil = Date.now() + parsed.data.minutes * 60_000;
@@ -1123,7 +1185,7 @@ export function createMusicRoutes(): Hono<AppEnv> {
     return c.json({ success: true, data: await listMusicBannedUsers(c.env) });
   });
 
-  router.post('/api/music/admin/unban', requireAdmin, async (c) => {
+  router.post('/api/music/admin/unban', controlLimiter, requireAdmin, async (c) => {
     const parsed = await parseJsonBody(c, MusicBanUserRequestSchema.pick({ userId: true }));
     if (!parsed.ok) return parsed.response;
     await setMusicUserBan(c.env, parsed.data.userId, '', null);
