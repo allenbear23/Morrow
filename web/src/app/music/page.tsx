@@ -27,6 +27,7 @@ type Tab = 'queue' | 'history' | 'leaderboard';
 
 const REC_PRESETS: ReadonlyArray<{ id: MusicRecommendPreset; label: string }> = [
   { id: 'similar', label: '跟剛才同風格' },
+  { id: 'discover', label: '換點不一樣的' },
   { id: 'energetic', label: '下課提神' },
   { id: 'chill', label: '放鬆抒情' },
   { id: 'mandopop', label: '華語熱門' },
@@ -582,6 +583,7 @@ export default function MusicPage() {
   const [recResults, setRecResults] = useState<MusicRecommendation[] | null>(null);
   const [recSelected, setRecSelected] = useState<Set<string>>(() => new Set());
   const [recSubmitting, setRecSubmitting] = useState(false);
+  const recSeenTitlesRef = useRef<string[]>([]);
 
   const current = queue[0] ?? null;
   const waiting = queue.slice(1);
@@ -613,10 +615,14 @@ export default function MusicPage() {
         prompt?: string;
         count: number;
         refresh?: boolean;
+        excludeTitles?: string[];
       } = { count: recCount };
       if (recPreset) payload.preset = recPreset;
       if (recPrompt.trim()) payload.prompt = recPrompt.trim();
       if (refresh) payload.refresh = true;
+      if (recSeenTitlesRef.current.length > 0) {
+        payload.excludeTitles = recSeenTitlesRef.current.slice(-30);
+      }
       const res = await withGuestRetry(() =>
         api<{ success: true; data: MusicRecommendation[] }>('/api/music/recommend', {
           method: 'POST',
@@ -626,6 +632,11 @@ export default function MusicPage() {
         })
       );
       const list = res.data ?? [];
+      if (list.length > 0) {
+        const seen = new Set(recSeenTitlesRef.current);
+        for (const item of list) seen.add(item.title.slice(0, 80));
+        recSeenTitlesRef.current = Array.from(seen).slice(-40);
+      }
       setRecResults(list);
       setRecSelected(new Set());
     } catch (err) {

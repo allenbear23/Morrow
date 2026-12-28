@@ -81,12 +81,21 @@ const recommendCache = new Map<string, { at: number; results: MusicRecommendatio
 
 const RECOMMEND_PRESET_PROMPTS: Record<MusicRecommendPreset, string> = {
   similar: '跟目前播放或最近聽過的歌曲風格、情緒相近的延伸推薦',
+  discover: '跳脫平常聽的曲風，探索不同類型的冷門寶藏歌（如獨立樂團、City Pop、R&B、爵士、另類搖滾、民謠、電子等，避開過度主流的口水歌）',
   energetic: '適合下課提神、輕快有節奏感、氣氛熱鬧的歌曲',
   chill: '放鬆抒情、舒服耐聽、不會太吵的歌曲',
-  mandopop: '台灣與華語圈受歡迎的流行歌曲',
-  jpop_kpop: '熱門日語流行、動漫主題曲或韓語流行歌曲',
-  western: '膾炙人口的歐美英語流行金曲',
+  mandopop: '台灣與華語圈的優質歌曲（流行、獨立樂團、R&B、創作歌手皆可，不要只挑最老套的幾首）',
+  jpop_kpop: '日語流行、City Pop、動漫主題曲或韓語流行／獨立音樂',
+  western: '歐美英語歌曲（流行、Indie Pop、R&B、搖滾、電子皆可）',
 };
+
+const RECOMMEND_DIVERSITY_LENSES = [
+  '請刻意混搭不同曲風（例如流行、獨立樂團、R&B、輕搖滾、City Pop），讓這批歌聽起來有新鮮感。',
+  '請橫跨不同年代（2000年代經典、2010年代人氣曲、近年新作），不要全部擠在同一時期。',
+  '除了大家熟悉的歌手外，請至少穿插 2 首口碑很好但較少被點到的寶藏歌曲或獨立樂團作品。',
+  '請避免重複點歌榜上最常出現的幾首固定金曲，改挑旋律抓耳、氣氛不同、有驚喜感的曲目。',
+  '請混合不同語言或不同節奏層次（中板律動、輕快、微醺抒情），讓整批歌單有起承轉合。',
+] as const;
 
 type GeminiSongPick = {
   title: string;
@@ -137,7 +146,7 @@ function parseGeminiSongPicks(rawText: string): GeminiSongPick[] {
     const rawArtist = rec.artist ?? rec.singer ?? rec.channel;
     const rawReason = rec.reason ?? rec.note ?? rec.desc;
     const title = typeof rawTitle === 'string' ? rawTitle.trim().slice(0, 80) : '';
-    const artist = typeof rawArtist === 'string' ? rawArtist.trim().slice(0, 60) : '';
+    const artist = typeof rawArtist === 'string' ? rec.artist ? String(rec.artist).trim().slice(0, 60) : (typeof rawArtist === 'string' ? rawArtist.trim().slice(0, 60) : '') : '';
     const reason = typeof rawReason === 'string' ? rawReason.trim().slice(0, 28) : '';
     if (!title) continue;
     out.push({ title, artist, reason });
@@ -166,10 +175,14 @@ async function callGeminiRecommendSongs(
     '你是台灣高中班級點歌系統的音樂推薦助理。',
     '請一律只回傳合法 JSON 物件，不要加任何 markdown 或說明文字，格式為：',
     '{"songs":[{"title":"歌名","artist":"歌手","reason":"簡短推薦理由（12字以內繁體中文）"}]}',
-    '每首都必須是在 YouTube 容易找到官方音源或 MV 的真實歌曲，不可重複，同一位歌手最多 2 首。',
+    '每首都必須是在 YouTube 容易找到官方音源或 MV 的真實歌曲，不可重複，每位歌手限 1 首。',
   ].join('\n');
 
-  const lines: string[] = [`請推薦 ${options.targetCount} 首適合班級播放的歌曲。`];
+  const lens =
+    RECOMMEND_DIVERSITY_LENSES[Math.floor(Math.random() * RECOMMEND_DIVERSITY_LENSES.length)] ??
+    RECOMMEND_DIVERSITY_LENSES[0];
+
+  const lines: string[] = [`請推薦 ${options.targetCount} 首適合班級播放的歌曲。`, `多樣性要求：${lens}`];
   if (options.preset) {
     lines.push(`指定方向：${RECOMMEND_PRESET_PROMPTS[options.preset]}`);
   }
@@ -177,16 +190,21 @@ async function callGeminiRecommendSongs(
     lines.push(`點歌者的額外條件：${options.prompt}`);
   }
   if (!options.preset && !options.prompt) {
-    lines.push('方向：大眾接受度高、適合高中生下課聽的好聽歌曲（華語、日韓、歐美皆可）。');
+    lines.push('方向：跨曲風、大眾接受度高又有新鮮感的好聽歌曲（華語、獨立樂團、日韓、歐美皆可）。');
   }
-  if (options.currentTitle) {
-    lines.push(`目前正在播放：${options.currentTitle}`);
-  }
-  if (options.recentTitles.length > 0) {
-    lines.push(`最近播過（參考口味，不要重複推薦）：${options.recentTitles.slice(0, 8).join('、')}`);
+  // Only anchor taste on currently playing / recent songs when user asked for "similar".
+  if (options.preset === 'similar') {
+    if (options.currentTitle) {
+      lines.push(`目前正在播放（參考風格）：${options.currentTitle}`);
+    }
+    if (options.recentTitles.length > 0) {
+      lines.push(`最近播過（參考口味，不要重複推薦）：${options.recentTitles.slice(0, 8).join('、')}`);
+    }
+  } else if (options.recentTitles.length > 0) {
+    lines.push(`最近剛播過（請避開這些歌，換點不一樣的）：${options.recentTitles.slice(0, 8).join('、')}`);
   }
   if (options.avoidTitles.length > 0) {
-    lines.push(`已在排隊中（不可重複）：${options.avoidTitles.slice(0, 12).join('、')}`);
+    lines.push(`已在排隊中或剛剛推薦過（絕對不可重複）：${options.avoidTitles.slice(0, 30).join('、')}`);
   }
   if (options.bannedWords.length > 0) {
     lines.push(`禁用關鍵字（歌名與歌手不可包含）：${options.bannedWords.slice(0, 20).join('、')}`);
@@ -196,7 +214,7 @@ async function callGeminiRecommendSongs(
   let lastErrorReason = 'empty';
   for (const model of GEMINI_MODELS) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15_000);
+    const timer = setTimeout(() => controller.abort(), 20_000);
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
       const res = await fetch(url, {
@@ -206,8 +224,11 @@ async function callGeminiRecommendSongs(
           system_instruction: { parts: [{ text: systemPrompt }] },
           contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
           generationConfig: {
-            temperature: 0.7,
+            temperature: 1.0,
             responseMimeType: 'application/json',
+            thinkingConfig: {
+              thinkingLevel: model.includes('lite') ? 'minimal' : 'low',
+            },
           },
         }),
         signal: controller.signal,
@@ -1256,7 +1277,8 @@ export function createMusicRoutes(): Hono<AppEnv> {
     const preset = parsed.data.preset;
     const prompt = (parsed.data.prompt ?? '').trim();
     const count = parsed.data.count ?? 5;
-    const refresh = Boolean(parsed.data.refresh);
+    const excludeTitles = (parsed.data.excludeTitles ?? []).filter(Boolean);
+    const refresh = Boolean(parsed.data.refresh) || excludeTitles.length > 0;
 
     const [queue, history, bannedWords] = await Promise.all([
       getRawMusicQueue(c.env),
@@ -1284,7 +1306,7 @@ export function createMusicRoutes(): Hono<AppEnv> {
       targetCount,
       currentTitle: currentItem?.title ?? '',
       recentTitles: history.map((h) => h.title),
-      avoidTitles: queue.map((q) => q.title),
+      avoidTitles: [...queue.map((q) => q.title), ...excludeTitles],
       bannedWords,
     });
 

@@ -1366,6 +1366,7 @@ export type MusicSearchResult = z.infer<typeof MusicSearchResultSchema>;
 
 export const MUSIC_RECOMMEND_PRESETS = [
   'similar',
+  'discover',
   'energetic',
   'chill',
   'mandopop',
@@ -1379,6 +1380,7 @@ export const MusicRecommendRequestSchema = z.object({
   prompt: z.string().trim().max(120, '條件最多 120 字').optional(),
   count: z.number().int().min(1).max(8).optional(),
   refresh: z.boolean().optional(),
+  excludeTitles: z.array(z.string().trim().max(100)).max(40).optional(),
 });
 export type MusicRecommendRequest = z.infer<typeof MusicRecommendRequestSchema>;
 
