@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Mo } from './Scene';
 
 export interface MoThinkingProps {
+  /** Heading shown next to the animated dots. */
+  title?: string;
   /** Progressive status phrases rotated while waiting for Gemini. */
   steps?: readonly string[];
   /** Live streamed thought summary from Gemini when available. */
@@ -23,7 +25,7 @@ const DEFAULT_STEPS = [
  * live streaming thought summary (or shimmer lines before thoughts arrive),
  * and a live elapsed timer.
  */
-export function MoThinking({ steps = DEFAULT_STEPS, thoughts = '' }: MoThinkingProps) {
+export function MoThinking({ title = 'Mo 正在思考', steps = DEFAULT_STEPS, thoughts = '' }: MoThinkingProps) {
   const [stepIndex, setStepIndex] = useState(0);
   const [elapsedMs, setElapsedMs] = useState(0);
   const streamRef = useRef<HTMLDivElement>(null);
@@ -58,7 +60,7 @@ export function MoThinking({ steps = DEFAULT_STEPS, thoughts = '' }: MoThinkingP
         </span>
         <div className="mo-thinking-copy">
           <div className="mo-thinking-title">
-            <span>{'Mo 正在思考'}</span>
+            <span>{title}</span>
             <span className="mo-dots" aria-hidden="true">
               <i />
               <i />

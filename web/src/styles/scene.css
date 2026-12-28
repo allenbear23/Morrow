@@ -223,6 +223,7 @@ label.key.is-main:has(> input:focus-visible) { outline: 3px solid #ffffff; outli
 .facts dd { margin: 0; min-width: 0; font-weight: 700; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 
 .song-ask { display: grid; gap: 14px; }
+.song-ask .add-line { gap: 8px; }
 .song-ask .input { min-height: 56px; padding: 0 18px; font-size: 17px; }
 .song-ai-key { background: var(--face); color: var(--main); border: 1.5px solid var(--edge); }
 .song-ai-key:hover:not(:disabled) { border-color: var(--main); }

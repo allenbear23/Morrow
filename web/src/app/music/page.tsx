@@ -6,6 +6,7 @@ import { Note, useConfirm } from '../../components/Confirm';
 import { InlineError } from '../../components/Controls';
 import { Group } from '../../components/Group';
 import { Icon } from '../../components/Icon';
+import { MoThinking } from '../../components/MoThinking';
 import { Scene } from '../../components/Scene';
 import { Sheet } from '../../components/Sheet';
 import { BlankKey, BlankSay, ListSkeleton, useLikelySignedIn, useRowMemory } from '../../components/Skeleton';
@@ -33,6 +34,12 @@ const REC_PRESETS: ReadonlyArray<{ id: MusicRecommendPreset; label: string }> = 
   { id: 'western', label: '歐美流行' },
 ];
 const REC_COUNTS = [3, 5, 8] as const;
+const REC_THINKING_STEPS = [
+  '正在分析你的條件與班級最近播過的歌…',
+  '正在從曲庫與 YouTube 挑選適合的歌曲…',
+  '正在確認可播放的影片與縮圖…',
+  '快好了，正在整理推薦清單…',
+] as const;
 
 const PENDING_MUSIC_KEY = 'morrow_pending_music';
 const QR_TOKEN_KEY = 'morrow_music_qr_key';
@@ -767,7 +774,7 @@ export default function MusicPage() {
             />
             <button
               type="button"
-              className="key is-square add-key song-ai-key"
+              className="key add-key song-ai-key"
               aria-label="Gemini 推薦歌曲"
               title="Gemini 推薦歌曲"
               onClick={openRecommendSheet}
@@ -928,29 +935,28 @@ export default function MusicPage() {
           title="Gemini 推薦歌曲"
           onClose={closeRecommendSheet}
           actions={
-            recResults === null ? (
+            recLoading ? undefined : recResults === null ? (
               <button
                 type="button"
                 className="key is-main"
-                disabled={recLoading}
                 onClick={() => void runRecommend(false)}
               >
-                {recLoading ? '推薦中…' : '開始推薦'}
+                {'開始推薦'}
               </button>
             ) : (
               <>
                 <button
                   type="button"
                   className="key"
-                  disabled={recLoading || recSubmitting}
+                  disabled={recSubmitting}
                   onClick={() => void runRecommend(true)}
                 >
-                  {recLoading ? '推薦中…' : '換一批'}
+                  {'換一批'}
                 </button>
                 <button
                   type="button"
                   className="key is-main"
-                  disabled={recSubmitting || recLoading || recSelected.size === 0}
+                  disabled={recSubmitting || recSelected.size === 0}
                   onClick={() => void submitRecommendedSongs()}
                 >
                   {recSubmitting ? '送出中…' : `送出 ${recSelected.size} 首`}
@@ -962,7 +968,9 @@ export default function MusicPage() {
           <div className="rec-body">
             {recError && <Note note={{ ok: false, text: recError }} />}
 
-            {recResults === null ? (
+            {recLoading ? (
+              <MoThinking title="Gemini 正在挑歌" steps={REC_THINKING_STEPS} />
+            ) : recResults === null ? (
               <>
                 <div className="rec-field">
                   <span className="rec-label">{'想推薦什麼（可不選）'}</span>
