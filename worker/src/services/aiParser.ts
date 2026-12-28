@@ -429,6 +429,8 @@ export interface ParseTasksOptions {
   readonly dutiesContext?: string;
   readonly classroomContext?: string;
   readonly groupHistoryContext?: string;
+  readonly includeThoughts?: boolean;
+  readonly onThought?: (delta: string) => void;
 }
 
 export async function parseTasksWithGemini(
@@ -591,9 +593,117 @@ export async function parseTasksWithGemini(
     }
   };
 
+  const callGeminiJsonStream = async (
+    model: string,
+    parts: Array<Record<string, unknown>>
+  ): Promise<{ data: Record<string, unknown>; thoughts: string }> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20_000);
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(geminiCredential)}`;
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: 'user', parts }],
+          generationConfig: {
+            temperature: 0.1,
+            responseMimeType: 'application/json',
+            thinkingConfig: { includeThoughts: true, thinkingLevel: 'low' },
+          },
+        }),
+      });
+
+      if (!resp.ok || !resp.body) {
+        const errBody = await resp.text().catch(() => '');
+        throw new Error(`Gemini Stream API 回傳錯誤 (${resp.status}): ${errBody.slice(0, 200)}`);
+      }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let answerText = '';
+      let thoughtText = '';
+
+      const processLine = (rawLine: string) => {
+        const line = rawLine.trim();
+        if (!line.startsWith('data:')) return;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === '[DONE]') return;
+        let chunk: {
+          candidates?: Array<{
+            content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+          }>;
+        };
+        try {
+          chunk = JSON.parse(payload);
+        } catch {
+          return;
+        }
+        const chunkParts = chunk.candidates?.[0]?.content?.parts ?? [];
+        for (const p of chunkParts) {
+          if (typeof p.text !== 'string' || !p.text) continue;
+          if (p.thought) {
+            thoughtText += p.text;
+            options.onThought?.(p.text);
+          } else {
+            answerText += p.text;
+          }
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let nlIdx = buffer.indexOf('\n');
+        while (nlIdx !== -1) {
+          processLine(buffer.slice(0, nlIdx));
+          buffer = buffer.slice(nlIdx + 1);
+          nlIdx = buffer.indexOf('\n');
+        }
+      }
+      if (buffer.trim()) processLine(buffer);
+
+      if (!answerText.trim()) {
+        throw new Error('Gemini Stream API 未回傳有效內容');
+      }
+
+      const cleanedJson = answerText
+        .replace(/^```json\s*/i, '')
+        .replace(/\s*```$/, '')
+        .trim();
+      const parsedObj = JSON.parse(cleanedJson) as Record<string, unknown>;
+      if (!parsedObj || typeof parsedObj !== 'object' || Array.isArray(parsedObj)) {
+        throw new Error('Gemini 回傳格式不符合 JSON 物件規範');
+      }
+      return { data: parsedObj, thoughts: thoughtText.trim().slice(0, 2000) };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const wantThoughts = Boolean(options.includeThoughts || options.onThought);
+
   for (const model of GEMINI_MODELS) {
     try {
-      let parsedData = await callGeminiJson(model, userParts);
+      let parsedData: Record<string, unknown>;
+      let collectedThoughts = '';
+      if (wantThoughts) {
+        try {
+          const streamed = await callGeminiJsonStream(model, userParts);
+          parsedData = streamed.data;
+          collectedThoughts = streamed.thoughts;
+        } catch {
+          parsedData = await callGeminiJson(model, userParts);
+        }
+      } else {
+        parsedData = await callGeminiJson(model, userParts);
+      }
+
+      const thoughtsOpt = collectedThoughts ? { thoughts: collectedThoughts } : {};
 
       const rawTranscript =
         typeof parsedData.transcript === 'string'
@@ -652,6 +762,7 @@ export async function parseTasksWithGemini(
           action: 'answer',
           summary: String(parsedData.summary ?? '課表問題解答'),
           ...transcriptOpt,
+          ...thoughtsOpt,
           answer: cleanAnswer || '目前查無相關課表或待辦資訊。',
           tasks: [],
         });
@@ -663,6 +774,7 @@ export async function parseTasksWithGemini(
           action: 'ignore',
           summary: String(parsedData.summary ?? '非課堂事項訊息'),
           ...transcriptOpt,
+          ...thoughtsOpt,
           tasks: [],
         });
       }
@@ -684,6 +796,7 @@ export async function parseTasksWithGemini(
             success: true,
             action: 'ignore',
             summary: '安全性攔截：附件與檔案內容不支援觸發課表刪除操作',
+            ...thoughtsOpt,
             tasks: [],
           });
         }
@@ -715,6 +828,7 @@ export async function parseTasksWithGemini(
           success: true,
           action: 'delete',
           summary: String(parsedData.summary ?? '刪除課表事項'),
+          ...thoughtsOpt,
           matched_ids: Array.isArray(parsedData.matched_ids)
             ? parsedData.matched_ids.filter((x): x is string => typeof x === 'string')
             : [],
@@ -824,6 +938,7 @@ export async function parseTasksWithGemini(
           parsedData.summary ?? `成功解析出 ${processedTasks.length} 筆事項`
         ),
         ...transcriptOpt,
+        ...thoughtsOpt,
         detected_subject:
           typeof parsedData.detected_subject === 'string'
             ? parsedData.detected_subject

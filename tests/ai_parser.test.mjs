@@ -190,4 +190,43 @@ describe('Mo AI intent classification, calendar table, period snapping & self-he
       globalThis.fetch = origFetch;
     }
   });
+
+  it('streams thought summaries via SSE when includeThoughts/onThought is enabled', async () => {
+    const origFetch = globalThis.fetch;
+    const encoder = new TextEncoder();
+    const ssePayload = [
+      `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ thought: true, text: '先比對明天的課表與待辦事項。' }] } }] })}\n\n`,
+      `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ thought: true, text: '發現明天第三節有數學小考。' }] } }] })}\n\n`,
+      `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ action: 'answer', summary: '查詢數學考試', answer: '明天第三節有數學小考。', tasks: [] }) }] } }] })}\n\n`,
+    ].join('');
+
+    globalThis.fetch = async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      assert.ok(url.includes(':streamGenerateContent?alt=sse'));
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode(ssePayload));
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    };
+
+    const deltas = [];
+    try {
+      const result = await parseTasksWithGemini({ GEMINI_API_KEY: 'test-key' }, '明天要考數學嗎？', [], {
+        includeThoughts: true,
+        onThought: (d) => deltas.push(d),
+      });
+      assert.equal(result.action, 'answer');
+      assert.equal(result.answer, '明天第三節有數學小考。');
+      assert.deepEqual(deltas, ['先比對明天的課表與待辦事項。', '發現明天第三節有數學小考。']);
+      assert.equal(result.thoughts, '先比對明天的課表與待辦事項。發現明天第三節有數學小考。');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });

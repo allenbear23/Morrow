@@ -1005,6 +1005,51 @@ body:has(.sheet[open]) .toast { top: calc(12px + env(safe-area-inset-top)); bott
   display: grid;
   gap: 8px;
 }
+.mo-thinking-stream {
+  max-height: 132px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--paper) 62%, transparent);
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-overflow-scrolling: touch;
+}
+.mo-thoughts {
+  border-radius: 16px;
+  background: var(--face);
+  box-shadow: inset 0 0 0 1px var(--rim);
+  overflow: hidden;
+}
+.mo-thoughts > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-soft);
+  cursor: pointer;
+  user-select: none;
+}
+.mo-thoughts > summary::-webkit-details-marker { display: none; }
+.mo-thoughts > summary .icon { width: 16px; height: 16px; color: var(--main); flex: none; }
+.mo-thoughts-chevron { margin-left: auto; transition: transform 160ms ease; }
+.mo-thoughts[open] .mo-thoughts-chevron { transform: rotate(90deg); }
+.mo-thoughts-body {
+  padding: 0 14px 13px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-soft);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-top: 1px solid color-mix(in srgb, var(--rim) 65%, transparent);
+  padding-top: 10px;
+}
 .mo-shimmer-line {
   display: block;
   height: 10px;

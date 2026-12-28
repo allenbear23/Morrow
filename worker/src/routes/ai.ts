@@ -5,6 +5,7 @@ import {
   ConfirmPendingTaskRequestSchema,
   ConfirmPendingTaskResponseSchema,
   GetPendingTaskResponseSchema,
+  type AiAttachment,
 } from '../../../shared/contracts.ts';
 import {
   deletePendingTask,
@@ -47,15 +48,23 @@ export function createAiRoutes(): Hono<AppEnv> {
     keyStrategy: 'user-or-ip',
   });
 
-  async function handleAiParse(c: Context<AppEnv>): Promise<Response> {
+  async function validateAiParseInput(
+    c: Context<AppEnv>
+  ): Promise<
+    | { ok: true; text: string; attachments: AiAttachment[] }
+    | { ok: false; response: Response }
+  > {
     let rawBody: unknown;
     try {
       rawBody = await c.req.json();
     } catch {
-      return c.json(
-        { success: false, error: '請求內容必須為有效的 JSON 格式', code: 'INVALID_JSON' },
-        400
-      );
+      return {
+        ok: false,
+        response: c.json(
+          { success: false, error: '請求內容必須為有效的 JSON 格式', code: 'INVALID_JSON' },
+          400
+        ),
+      };
     }
 
     // Normalize legacy field aliases (message -> text, cf-turnstile-response -> turnstileToken)
@@ -82,14 +91,17 @@ export function createAiRoutes(): Hono<AppEnv> {
     const parsed = AiParseRequestSchema.safeParse(normalizedInput);
     if (!parsed.success) {
       const first = parsed.error.issues[0];
-      return c.json(
-        {
-          success: false,
-          error: first?.message ?? '請提供欲解析的文字或附件',
-          code: 'VALIDATION_ERROR',
-        },
-        400
-      );
+      return {
+        ok: false,
+        response: c.json(
+          {
+            success: false,
+            error: first?.message ?? '請提供欲解析的文字或附件',
+            code: 'VALIDATION_ERROR',
+          },
+          400
+        ),
+      };
     }
 
     const turnstileRes = await verifyTurnstileToken(
@@ -98,48 +110,61 @@ export function createAiRoutes(): Hono<AppEnv> {
       getClientIp(c)
     );
     if (!turnstileRes.success) {
-      return c.json(
-        {
-          success: false,
-          error: turnstileRes.error ?? '人機驗證未通過，請重新驗證',
-          code: 'TURNSTILE_FAILED',
-        },
-        403
-      );
+      return {
+        ok: false,
+        response: c.json(
+          {
+            success: false,
+            error: turnstileRes.error ?? '人機驗證未通過，請重新驗證',
+            code: 'TURNSTILE_FAILED',
+          },
+          403
+        ),
+      };
     }
 
     try {
       normalizeAttachments(parsed.data.attachments);
     } catch (err) {
       console.error('[ai-attachments]', err);
-      return c.json(
-        {
-          success: false,
-          error: '附件格式或大小不符，請確認後重新上傳',
-          code: 'INVALID_ATTACHMENT',
-        },
-        400
-      );
+      return {
+        ok: false,
+        response: c.json(
+          {
+            success: false,
+            error: '附件格式或大小不符，請確認後重新上傳',
+            code: 'INVALID_ATTACHMENT',
+          },
+          400
+        ),
+      };
     }
 
+    return { ok: true, text: parsed.data.text, attachments: parsed.data.attachments };
+  }
+
+  async function loadAiParseContext(env: AppEnv['Bindings']) {
+    const [allTodos, classroomContext, groupHistoryContext] = await Promise.all([
+      getAllTodos(env),
+      buildClassroomContextForAi(env).catch(() => ''),
+      getSettings(env)
+        .then((s) => {
+          const gid = (s.line_group_id ?? '').trim();
+          return gid ? listRecentLineGroupMessages(env, gid) : [];
+        })
+        .then((msgs) => formatLineGroupHistoryForAi(msgs))
+        .catch(() => ''),
+    ]);
+    return { allTodos, classroomContext, groupHistoryContext };
+  }
+
+  async function handleAiParse(c: Context<AppEnv>): Promise<Response> {
+    const validated = await validateAiParseInput(c);
+    if (!validated.ok) return validated.response;
+
     try {
-      const [allTodos, classroomContext, groupHistoryContext] = await Promise.all([
-        getAllTodos(c.env),
-        buildClassroomContextForAi(c.env).catch(() => ''),
-        getSettings(c.env)
-          .then((s) => {
-            const gid = (s.line_group_id ?? '').trim();
-            return gid ? listRecentLineGroupMessages(c.env, gid) : [];
-          })
-          .then((msgs) => formatLineGroupHistoryForAi(msgs))
-          .catch(() => ''),
-      ]);
-      const result = await parseTasksWithGemini(
-        c.env,
-        parsed.data.text,
-        parsed.data.attachments,
-        { allTodos, classroomContext, groupHistoryContext }
-      );
+      const ctx = await loadAiParseContext(c.env);
+      const result = await parseTasksWithGemini(c.env, validated.text, validated.attachments, ctx);
       return c.json(result);
     } catch (err) {
       console.error('[ai-parse]', err);
@@ -156,7 +181,71 @@ export function createAiRoutes(): Hono<AppEnv> {
     }
   }
 
+  async function handleAiParseStream(c: Context<AppEnv>): Promise<Response> {
+    const validated = await validateAiParseInput(c);
+    if (!validated.ok) return validated.response;
+
+    const encoder = new TextEncoder();
+    const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+    const writer = writable.getWriter();
+
+    const writeEvent = async (event: string, data: unknown) => {
+      try {
+        await writer.write(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+      } catch {
+        // Client disconnected
+      }
+    };
+
+    const run = (async () => {
+      try {
+        const ctx = await loadAiParseContext(c.env);
+        let writeChain = Promise.resolve();
+        const result = await parseTasksWithGemini(c.env, validated.text, validated.attachments, {
+          ...ctx,
+          includeThoughts: true,
+          onThought: (delta) => {
+            writeChain = writeChain.then(() => writeEvent('thought', { text: delta }));
+          },
+        });
+        await writeChain;
+        await writeEvent('result', result);
+      } catch (err) {
+        console.error('[ai-parse-stream]', err);
+        const msg = err instanceof Error ? err.message : '';
+        const missingKeyErr = msg.includes('GEMINI_API_' + 'KEY');
+        await writeEvent('error', {
+          success: false,
+          error: 'AI 解析服務暫時無法使用，請稍後再試',
+          code: missingKeyErr ? 'MISSING_GEMINI_CONFIG' : 'AI_PARSE_FAILED',
+        });
+      } finally {
+        try {
+          await writer.close();
+        } catch {
+          // ignore
+        }
+      }
+    })();
+
+    try {
+      c.executionCtx.waitUntil(run);
+    } catch {
+      // Unit tests without Cloudflare ExecutionContext
+    }
+
+    return new Response(readable, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-store, no-transform',
+        Connection: 'keep-alive',
+      },
+    });
+  }
+
   router.post('/api/ai/parse', aiTaskLimiter, requireAuth, handleAiParse);
+  router.post('/api/ai/parse/stream', aiTaskLimiter, requireAuth, handleAiParseStream);
   router.post('/api/ai/parse-tasks', aiTaskLimiter, requireAuth, handleAiParse);
   router.post('/api/parse-task', aiTaskLimiter, requireAuth, handleAiParse);
 

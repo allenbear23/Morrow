@@ -4,7 +4,7 @@ import type { AiAttachment, AiParseResponse } from '@shared/contracts';
 import { ALLOWED_ATTACHMENT_MIMES } from '@shared/school';
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { api, ApiError } from '../lib/api';
+import { API_BASE, api, ApiError } from '../lib/api';
 import { publicConfig } from '../lib/auth';
 import { celebrateContribution } from '../lib/celebration';
 import { loadTurnstileSdk, turnstileSdkFailureMessage } from '../lib/turnstile';
@@ -102,6 +102,94 @@ function explain(e: unknown): string {
   return `Mo 整理不了：${err.message}`;
 }
 
+async function parseAiStream(
+  body: Record<string, unknown>,
+  onThought: (delta: string) => void
+): Promise<AiParseResponse> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/api/ai/parse/stream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      credentials: API_BASE ? 'include' : 'same-origin',
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError('連不上伺服器', 0);
+  }
+
+  const contentType = res.headers.get('content-type') ?? '';
+  if (!res.ok) {
+    let errMsg = 'AI 解析服務暫時無法使用';
+    let errCode: string | undefined;
+    try {
+      const errJson = (await res.json()) as { error?: string; code?: string };
+      if (typeof errJson.error === 'string' && errJson.error) errMsg = errJson.error;
+      if (typeof errJson.code === 'string' && errJson.code) errCode = errJson.code;
+    } catch {
+      // ignore non-JSON error body
+    }
+    throw new ApiError(errMsg, res.status, errCode);
+  }
+
+  if (!contentType.includes('text/event-stream') || !res.body) {
+    return (await res.json()) as AiParseResponse;
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let currentEvent = 'message';
+  let finalResult: AiParseResponse | null = null;
+  let streamError: ApiError | null = null;
+
+  const handleLine = (rawLine: string) => {
+    const line = rawLine.replace(/\r$/, '');
+    if (!line) {
+      currentEvent = 'message';
+      return;
+    }
+    if (line.startsWith('event:')) {
+      currentEvent = line.slice(6).trim();
+      return;
+    }
+    if (!line.startsWith('data:')) return;
+    const rawData = line.slice(5).trim();
+    if (!rawData) return;
+    try {
+      const parsed = JSON.parse(rawData) as Record<string, unknown>;
+      if (currentEvent === 'thought' && typeof parsed.text === 'string') {
+        onThought(parsed.text);
+      } else if (currentEvent === 'result') {
+        finalResult = parsed as unknown as AiParseResponse;
+      } else if (currentEvent === 'error') {
+        const msg = typeof parsed.error === 'string' ? parsed.error : 'AI 解析服務暫時無法使用';
+        const code = typeof parsed.code === 'string' ? parsed.code : undefined;
+        streamError = new ApiError(msg, 400, code);
+      }
+    } catch {
+      // ignore malformed SSE chunk
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let nlIdx = buffer.indexOf('\n');
+    while (nlIdx !== -1) {
+      handleLine(buffer.slice(0, nlIdx));
+      buffer = buffer.slice(nlIdx + 1);
+      nlIdx = buffer.indexOf('\n');
+    }
+  }
+  if (buffer.trim()) handleLine(buffer);
+
+  if (streamError) throw streamError;
+  if (!finalResult) throw new ApiError('AI 回應不完整，請再試一次', 502);
+  return finalResult;
+}
+
 export function MoPaste({
   slot: propSlot,
   onFallback,
@@ -155,6 +243,8 @@ export function MoPaste({
   const [recordSec, setRecordSec] = useState(0);
   const [voiceError, setVoiceError] = useState('');
   const [transcript, setTranscript] = useState('');
+  const [liveThoughts, setLiveThoughts] = useState('');
+  const [thoughts, setThoughts] = useState('');
   const widget = useRef<HTMLDivElement>(null);
   const widgetId = useRef<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -647,16 +737,25 @@ export function MoPaste({
     setFailure('');
     setVoiceError('');
     setAnswer(null);
+    setLiveThoughts('');
+    setThoughts('');
     if (!hadAudio) setTranscript('');
+    let streamedThoughts = '';
     try {
-      const reply = await api<AiParseResponse>('/api/ai/parse', {
-        method: 'POST',
-        body: {
+      const reply = await parseAiStream(
+        {
           text: activeText,
           turnstileToken: token || undefined,
           attachments: sendFiles.map((f) => ({ mimeType: f.mimeType, data: f.data })),
         },
-      });
+        (delta) => {
+          streamedThoughts += delta;
+          setLiveThoughts(streamedThoughts);
+        }
+      );
+
+      const finalThoughts = (reply.thoughts || streamedThoughts).trim();
+      setThoughts(finalThoughts);
 
       const heard = reply.transcript?.trim() || '';
       if (heard) {
@@ -777,17 +876,31 @@ export function MoPaste({
 
   if (rows) {
     return (
-      <TaskReview
-        initialRows={rows}
-        fallbackSlot={fallbackSlot}
-        transcript={transcript}
-        backLabel="重新貼"
-        onBack={() => setRows(null)}
-        onSubmit={addSelected}
-        busy={saving}
-        disabled={!app.online}
-        error={saveError}
-      />
+      <div className="mo-form">
+        {thoughts && (
+          <details className="mo-thoughts">
+            <summary>
+              <Icon name="glow" />
+              <span>{'查看思考過程'}</span>
+              <span className="mo-thoughts-chevron" aria-hidden="true">
+                <Icon name="chevronRight" />
+              </span>
+            </summary>
+            <div className="mo-thoughts-body">{thoughts}</div>
+          </details>
+        )}
+        <TaskReview
+          initialRows={rows}
+          fallbackSlot={fallbackSlot}
+          transcript={transcript}
+          backLabel="重新貼"
+          onBack={() => setRows(null)}
+          onSubmit={addSelected}
+          busy={saving}
+          disabled={!app.online}
+          error={saveError}
+        />
+      </div>
     );
   }
 
@@ -891,6 +1004,7 @@ export function MoPaste({
 
       {busy ? (
         <MoThinking
+          thoughts={liveThoughts}
           steps={
             files.some((f) => f.mimeType.startsWith('audio/'))
               ? MO_VOICE_STEPS
@@ -947,6 +1061,19 @@ export function MoPaste({
             <p>{transcript}</p>
           </div>
         </div>
+      )}
+
+      {thoughts && !busy && (
+        <details className="mo-thoughts">
+          <summary>
+            <Icon name="glow" />
+            <span>{'查看思考過程'}</span>
+            <span className="mo-thoughts-chevron" aria-hidden="true">
+              <Icon name="chevronRight" />
+            </span>
+          </summary>
+          <div className="mo-thoughts-body">{thoughts}</div>
+        </details>
       )}
 
       {answer && !busy && (

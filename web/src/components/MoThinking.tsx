@@ -1,11 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Mo } from './Scene';
 
 export interface MoThinkingProps {
   /** Progressive status phrases rotated while waiting for Gemini. */
   steps?: readonly string[];
+  /** Live streamed thought summary from Gemini when available. */
+  thoughts?: string;
 }
 
 const DEFAULT_STEPS = [
@@ -18,11 +20,13 @@ const DEFAULT_STEPS = [
 /**
  * Animated Apple-HIG thinking indicator for Mo AI requests:
  * breathing Mo sun icon, bouncing dots, progressive status phrases,
- * subtle skeleton shimmer lines, and a live elapsed timer.
+ * live streaming thought summary (or shimmer lines before thoughts arrive),
+ * and a live elapsed timer.
  */
-export function MoThinking({ steps = DEFAULT_STEPS }: MoThinkingProps) {
+export function MoThinking({ steps = DEFAULT_STEPS, thoughts = '' }: MoThinkingProps) {
   const [stepIndex, setStepIndex] = useState(0);
   const [elapsedMs, setElapsedMs] = useState(0);
+  const streamRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const startedAt = Date.now();
@@ -36,6 +40,12 @@ export function MoThinking({ steps = DEFAULT_STEPS }: MoThinkingProps) {
     }, 200);
     return () => window.clearInterval(timer);
   }, [steps]);
+
+  const trimmedThoughts = thoughts.trim();
+  useEffect(() => {
+    const el = streamRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [trimmedThoughts]);
 
   const currentStep = steps[stepIndex] ?? steps[steps.length - 1] ?? 'Mo 正在思考…';
   const showElapsed = elapsedMs >= 1200;
@@ -65,10 +75,16 @@ export function MoThinking({ steps = DEFAULT_STEPS }: MoThinkingProps) {
           </span>
         )}
       </div>
-      <div className="mo-thinking-lines" aria-hidden="true">
-        <span className="mo-shimmer-line is-long" />
-        <span className="mo-shimmer-line is-short" />
-      </div>
+      {trimmedThoughts ? (
+        <div ref={streamRef} className="mo-thinking-stream">
+          {trimmedThoughts}
+        </div>
+      ) : (
+        <div className="mo-thinking-lines" aria-hidden="true">
+          <span className="mo-shimmer-line is-long" />
+          <span className="mo-shimmer-line is-short" />
+        </div>
+      )}
     </div>
   );
 }
