@@ -47,6 +47,24 @@ export default function SlidesPage() {
   const [slides, setSlides] = useState<QuickSlide[]>([]);
   const [error, setError] = useState('');
   const [panel, setPanel] = useState<Panel>(null);
+  const [focusedZoneId, setFocusedZoneId] = useState<number | null>(null);
+  const deepLinkAppliedRef = useRef(false);
+  const [creatingZone, setCreatingZone] = useState(false);
+  const [newZoneTitle, setNewZoneTitle] = useState('');
+  const [newZoneBusy, setNewZoneBusy] = useState(false);
+  const [newZoneError, setNewZoneError] = useState('');
+
+  useEffect(() => {
+    try {
+      const raw = new URLSearchParams(window.location.search).get('p');
+      if (raw && /^\d+$/.test(raw)) {
+        const id = Number(raw);
+        if (Number.isSafeInteger(id) && id > 0) setFocusedZoneId(id);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const load = useCallback(async () => {
     setError('');
@@ -87,10 +105,50 @@ export default function SlidesPage() {
   useRowMemory('reports', reports && open.length);
   const closed = (reports ?? []).filter((p) => p.status === 'closed');
   const missing = open.filter((p) => !p.mySubmission && canStudentSubmit(p).ok).length;
+  const focusedZone = focusedZoneId !== null ? (reports ?? []).find((p) => p.id === focusedZoneId) ?? null : null;
   const report = panel?.show === 'report' ? (reports ?? []).find((p) => p.id === panel.id) : undefined;
 
+  // Auto-open the specific upload zone when arriving from a LINE card (?p=<id>).
+  useEffect(() => {
+    if (deepLinkAppliedRef.current || !focusedZone) return;
+    deepLinkAppliedRef.current = true;
+    if (focusedZone.mySubmission || !canStudentSubmit(focusedZone).ok) {
+      setPanel({ show: 'report', id: focusedZone.id });
+    } else {
+      setPanel({ show: 'send', kind: 'file', file: null, report: focusedZone });
+    }
+  }, [focusedZone]);
+
   const close = () => setPanel(null);
-  const sendFile = (file: File | null) => setPanel({ show: 'send', kind: 'file', file, report: null });
+  const defaultTargetZone = focusedZone && canStudentSubmit(focusedZone).ok ? focusedZone : null;
+  const sendFile = (file: File | null) => setPanel({ show: 'send', kind: 'file', file, report: defaultTargetZone });
+
+  const createZoneNow = async () => {
+    if (newZoneBusy) return;
+    setNewZoneBusy(true);
+    setNewZoneError('');
+    try {
+      const res = await api<{ success: true; data: PresentationSession }>('/api/classroom-desk/presentations', {
+        method: 'POST',
+        body: newZoneTitle.trim() ? { title: newZoneTitle.trim() } : {},
+      });
+      setCreatingZone(false);
+      setNewZoneTitle('');
+      setFocusedZoneId(res.data.id);
+      try {
+        const u = new URL(window.location.href);
+        u.searchParams.set('p', String(res.data.id));
+        window.history.replaceState(null, '', `${u.pathname}${u.search}`);
+      } catch {
+        // ignore
+      }
+      await load();
+    } catch (e) {
+      setNewZoneError((e as Error).message);
+    } finally {
+      setNewZoneBusy(false);
+    }
+  };
 
   const retryKey = (
     <button type="button" className="key is-small is-sky" onClick={() => void load()}>
@@ -107,9 +165,11 @@ export default function SlidesPage() {
         ? '你是誰？'
         : error && !reports
           ? '讀不到簡報'
-          : missing > 0
-            ? `還有 ${missing} 份要交`
-            : '要交什麼？';
+          : focusedZone
+            ? focusedZone.title
+            : missing > 0
+              ? `還有 ${missing} 份要交`
+              : '要交什麼？';
 
   const below = !app.sessionReady
     ? null
@@ -117,10 +177,23 @@ export default function SlidesPage() {
       ? retryKey
       : app.isAdmin
         ? (
-          <Link href="/slides/admin/" className="key is-small is-sky">
-            {'管理'}
-            <Icon name="chevronRight" />
-          </Link>
+          <>
+            <button
+              type="button"
+              className="key is-small is-sky"
+              onClick={() => {
+                setNewZoneError('');
+                setCreatingZone(true);
+              }}
+            >
+              <Icon name="plus" />
+              {'開上傳區'}
+            </button>
+            <Link href="/slides/admin/" className="key is-small is-sky">
+              {'管理'}
+              <Icon name="chevronRight" />
+            </Link>
+          </>
         )
         : null;
 
@@ -130,7 +203,11 @@ export default function SlidesPage() {
         title="簡報"
         say={say}
         right={
-          <Link href="/slides/desk/" className="key is-square is-sky" aria-label="班級電腦">
+          <Link
+            href={focusedZone ? `/slides/desk/?p=${focusedZone.id}` : '/slides/desk/'}
+            className="key is-square is-sky"
+            aria-label="班級電腦"
+          >
             <Icon name="monitor" />
           </Link>
         }
@@ -160,6 +237,25 @@ export default function SlidesPage() {
           </button>
         ) : (
           <>
+            {focusedZone && (
+              <p className="fact">
+                <span>{`指定上傳區：${focusedZone.title}`}</span>
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => {
+                    setFocusedZoneId(null);
+                    try {
+                      window.history.replaceState(null, '', window.location.pathname);
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                >
+                  {'切換全部'}
+                </button>
+              </p>
+            )}
             <div className="key-pair">
               <PickFile className="key is-main is-big" onPick={sendFile}>
                 <Icon name="file" />
@@ -168,7 +264,7 @@ export default function SlidesPage() {
               <button
                 type="button"
                 className="key is-big"
-                onClick={() => setPanel({ show: 'send', kind: 'link', file: null, report: null })}
+                onClick={() => setPanel({ show: 'send', kind: 'link', file: null, report: defaultTargetZone })}
               >
                 <Icon name="link" />
                 {'連結'}
@@ -215,6 +311,39 @@ export default function SlidesPage() {
         )}
       </div>
 
+      {creatingZone && (
+        <Sheet
+          title="開新上傳區"
+          onClose={() => {
+            if (!newZoneBusy) setCreatingZone(false);
+          }}
+          actions={
+            <button
+              type="button"
+              className="key is-main"
+              disabled={newZoneBusy}
+              onClick={() => void createZoneNow()}
+            >
+              {newZoneBusy ? '建立中…' : '立即開啟'}
+            </button>
+          }
+        >
+          <div className="edit">
+            <input
+              type="text"
+              className="input"
+              value={newZoneTitle}
+              maxLength={80}
+              disabled={newZoneBusy}
+              placeholder="上傳區名稱（可留空，預設今天日期）"
+              aria-label="上傳區名稱"
+              onChange={(e) => setNewZoneTitle(e.target.value)}
+            />
+            {newZoneError && <InlineError message={newZoneError} />}
+            <p className="is-centred-text">{'開啟後，在 LINE 群組傳「/簡報」就會回覆這個上傳區的卡片。'}</p>
+          </div>
+        </Sheet>
+      )}
       {panel?.show === 'send' && (
         <SendSheet
           kind={panel.kind}

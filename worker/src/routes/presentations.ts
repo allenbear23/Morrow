@@ -1,4 +1,5 @@
 import { Hono, type Context } from 'hono';
+import { getTaipeiNowParts } from '../../../shared/dates.ts';
 import {
   ALLOWED_SLIDE_EXTENSIONS,
   AdminUpdateSubmissionRequestSchema,
@@ -1302,6 +1303,46 @@ export function createPresentationRoutes(): Hono<AppEnv> {
         },
       })
     );
+  });
+
+  router.post('/api/classroom-desk/presentations', writeLimiter, async (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (isCrossSiteCookieMutation(c)) {
+      return c.json({ success: false, error: '跨站請求已被拒絕', code: 'CSRF_ORIGIN_MISMATCH' }, 403);
+    }
+    const auth = await resolveClassroomDeskAccess(c);
+    if (!auth.ok) return auth.response;
+
+    let rawBody: Record<string, unknown> = {};
+    try {
+      const parsedJson = (await c.req.json()) as unknown;
+      if (parsedJson && typeof parsedJson === 'object' && !Array.isArray(parsedJson)) {
+        rawBody = parsedJson as Record<string, unknown>;
+      }
+    } catch {
+      // Optional body — defaults to today's date upload zone title
+    }
+
+    const todayKey = getTaipeiNowParts().dateKey;
+    const rawTitle = typeof rawBody.title === 'string' ? rawBody.title.trim().slice(0, 80) : '';
+    const rawSubject = typeof rawBody.subject === 'string' ? rawBody.subject.trim().slice(0, 40) : '';
+    const title = rawTitle || `${todayKey.slice(5).replace('-', '/')} 簡報上傳區`;
+
+    const created = await createPresentation(
+      c.env,
+      {
+        title,
+        subject: rawSubject,
+        description: '',
+        mode: 'individual',
+        presentationDate: todayKey,
+        allowLate: true,
+        status: 'open',
+      },
+      auth.access.mode === 'admin' ? (c.get('user')?.userId ?? 'admin') : `desk:${auth.access.label || 'key'}`
+    );
+
+    return c.json({ success: true, data: created }, 201);
   });
 
   router.get('/api/classroom-desk/presentations/:id/submissions', async (c) => {

@@ -1442,3 +1442,123 @@ export function createPromptInjectionWarningCard(siteUrl: string): Record<string
     },
   };
 }
+
+export function createSlideUploadZoneCard(
+  zone: {
+    id: number;
+    title: string;
+    subject?: string;
+    submissionCount?: number;
+    presentationDate?: string | null;
+  } | null,
+  siteUrl: string
+): Record<string, unknown> {
+  const cleanSiteUrl = (siteUrl || 'https://morrow.allenwesu.workers.dev').trim().replace(/\/+$/, '');
+  const uploadUrl = zone ? `${cleanSiteUrl}/slides/?p=${zone.id}` : `${cleanSiteUrl}/slides/`;
+  const deskUrl = zone ? `${cleanSiteUrl}/slides/desk/?p=${zone.id}` : `${cleanSiteUrl}/slides/desk/`;
+  const titleText = zone ? zone.title : '簡報快速上傳區';
+  const metaParts: string[] = [];
+  if (zone?.subject) metaParts.push(zone.subject);
+  if (zone?.presentationDate) metaParts.push(zone.presentationDate.replaceAll('-', '/'));
+  if (zone && typeof zone.submissionCount === 'number') {
+    metaParts.push(`目前已有 ${zone.submissionCount} 份`);
+  }
+  const subtitle =
+    metaParts.length > 0
+      ? metaParts.join(' · ')
+      : zone
+        ? '點擊下方按鈕直接上傳到這個上傳區'
+        : '目前沒有指定場次，點此可直接上傳或請管理員開新上傳區';
+
+  return {
+    type: 'flex',
+    altText: `簡報上傳區：${titleText}`,
+    contents: {
+      type: 'bubble',
+      size: 'kilo',
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: 'lg',
+        backgroundColor: VEGA_CARD.background,
+        contents: [
+          {
+            type: 'box',
+            layout: 'horizontal',
+            alignItems: 'center',
+            contents: [
+              {
+                type: 'box',
+                layout: 'vertical',
+                backgroundColor: '#C44614',
+                cornerRadius: 'sm',
+                paddingTop: 'xs',
+                paddingBottom: 'xs',
+                paddingStart: 'sm',
+                paddingEnd: 'sm',
+                contents: [
+                  {
+                    type: 'text',
+                    text: zone ? '簡報上傳區' : '快速上傳',
+                    size: 'xxs',
+                    color: '#FFFFFF',
+                    weight: 'bold',
+                  },
+                ],
+              },
+              {
+                type: 'text',
+                text: titleText,
+                weight: 'bold',
+                size: 'md',
+                color: VEGA_CARD.ink,
+                margin: 'md',
+                flex: 1,
+                wrap: true,
+              },
+            ],
+          },
+          {
+            type: 'text',
+            text: subtitle,
+            size: 'xs',
+            color: VEGA_CARD.muted,
+            margin: 'md',
+            wrap: true,
+          },
+        ],
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        spacing: 'sm',
+        paddingAll: 'lg',
+        paddingTop: 'none',
+        contents: [
+          {
+            type: 'button',
+            action: {
+              type: 'uri',
+              label: zone ? '上傳到此區' : '立即上傳簡報',
+              uri: uploadUrl,
+            },
+            style: 'primary',
+            height: 'sm',
+            color: '#C44614',
+          },
+          {
+            type: 'button',
+            action: {
+              type: 'uri',
+              label: '班級電腦開啟',
+              uri: deskUrl,
+            },
+            style: 'secondary',
+            height: 'sm',
+            color: VEGA_CARD.line,
+          },
+        ],
+      },
+    },
+  };
+}

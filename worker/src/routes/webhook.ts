@@ -27,6 +27,7 @@ import {
   verifyLineWebhookSignature,
   type AppEnv,
 } from '../security.ts';
+import { createPresentation, listPresentations } from '../db/presentations.ts';
 import {
   checkGroupMembership,
   createAiTaskConfirmationCard,
@@ -35,6 +36,7 @@ import {
   createGroupInfoCard,
   createGroupWelcomeCard,
   createPromptInjectionWarningCard,
+  createSlideUploadZoneCard,
   createUserProfileCard,
   getGroupSummary,
   getLineUserProfile,
@@ -262,12 +264,26 @@ async function processWebhookEvents(
           ? text.replace(BOT_MENTION_ALL, '').trim()
           : '';
         const isScheduleMention = SCHEDULE_COMMANDS.has(mentionCmd);
-        const isSlashCmd = text.startsWith('/') || text.startsWith('／') || isScheduleMention;
+        const SLIDE_CARD_KEYWORDS = new Set(['簡報', '上傳簡報', '交簡報', '簡報上傳', '簡報上傳區']);
+        const isPlainSlideKeyword =
+          text === '上傳簡報' || text === '交簡報' || text === '簡報上傳' || text === '簡報上傳區';
+        const isSlideMention =
+          SLIDE_CARD_KEYWORDS.has(mentionCmd) ||
+          mentionCmd === '開簡報' ||
+          mentionCmd.startsWith('開簡報 ');
+        const isSlashCmd =
+          text.startsWith('/') ||
+          text.startsWith('／') ||
+          isScheduleMention ||
+          isSlideMention ||
+          isPlainSlideKeyword;
 
         if (isSlashCmd) {
-          const cleanCmd = isScheduleMention
+          const cleanCmd = isScheduleMention || isSlideMention
             ? mentionCmd
-            : text.replace(new RegExp('^[/／]'), '').trim();
+            : isPlainSlideKeyword
+              ? text
+              : text.replace(new RegExp('^[/／]'), '').trim();
           const cleanCmdLower = cleanCmd.toLowerCase();
 
           if (SCHEDULE_COMMANDS.has(cleanCmd)) {
@@ -313,6 +329,55 @@ async function processWebhookEvents(
                 status: 'failed',
                 errorMessage: 'reply_failed',
               }).catch(() => undefined);
+            }
+          } else if (
+            SLIDE_CARD_KEYWORDS.has(cleanCmd) ||
+            cleanCmdLower === 'slides' ||
+            cleanCmd === '開簡報' ||
+            cleanCmd.startsWith('開簡報 ')
+          ) {
+            const allowed = await canUseScheduleCommand(env, lineCred, configuredGroupId, source);
+            if (!allowed) {
+              continue;
+            }
+            const isCreateZone = cleanCmd === '開簡報' || cleanCmd.startsWith('開簡報 ');
+            if (isCreateZone) {
+              const adminOk = source.userId
+                ? await isUserAdmin(env, source.userId, true)
+                : false;
+              if (!adminOk) {
+                await sendLineReplyMessage(lineCred, evt.replyToken, {
+                  type: 'text',
+                  text: '權限不足：只有管理員可以使用「/開簡報」建立新的上傳區。',
+                }).catch(() => undefined);
+                continue;
+              }
+              const todayKey = getTaipeiNowParts().dateKey;
+              const customTitle = cleanCmd.slice('開簡報'.length).trim().slice(0, 80);
+              const title = customTitle || `${todayKey.slice(5).replace('-', '/')} 簡報上傳區`;
+              const created = await createPresentation(
+                env,
+                {
+                  title,
+                  subject: '',
+                  description: '',
+                  mode: 'individual',
+                  presentationDate: todayKey,
+                  allowLate: true,
+                  status: 'open',
+                },
+                source.userId ?? 'admin'
+              );
+              const card = createSlideUploadZoneCard(created, siteUrl);
+              await sendLineReplyMessage(lineCred, evt.replyToken, card).catch(() => undefined);
+            } else {
+              const allZones = await listPresentations(env, '');
+              const openZones = allZones
+                .filter((z) => z.status === 'open')
+                .sort((a, b) => b.id - a.id);
+              const latestZone = openZones[0] ?? null;
+              const card = createSlideUploadZoneCard(latestZone, siteUrl);
+              await sendLineReplyMessage(lineCred, evt.replyToken, card).catch(() => undefined);
             }
           } else if (cleanCmdLower === '群組id' || cleanCmdLower === 'groupid') {
             const card = groupId

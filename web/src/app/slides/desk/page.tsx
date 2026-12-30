@@ -14,6 +14,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { InlineError } from '../../../components/Controls';
 import { Icon } from '../../../components/Icon';
 import { Scene } from '../../../components/Scene';
+import { Sheet } from '../../../components/Sheet';
 import { BlankSay, ListSkeleton } from '../../../components/Skeleton';
 import { nameOf } from '../../../components/slides/HandedIn';
 import { findEntries, quickEntry, reportEntry, type Entry, type Filter } from '../../../components/slides/entries';
@@ -131,8 +132,48 @@ export default function ClassroomDeskPage() {
   const [busyId, setBusyId] = useState<number | null>(null);
   const [downloadingId, setDownloadingId] = useState<number | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [creatingZone, setCreatingZone] = useState(false);
+  const [newZoneTitle, setNewZoneTitle] = useState('');
+  const [newZoneBusy, setNewZoneBusy] = useState(false);
+  const [newZoneError, setNewZoneError] = useState('');
+  const [copiedLink, setCopiedLink] = useState(false);
   const list = useRef<HTMLUListElement>(null);
   const reportSeqRef = useRef(0);
+  const initialParamIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = new URLSearchParams(window.location.search).get('p');
+      if (raw && /^\d+$/.test(raw)) {
+        const id = Number(raw);
+        if (Number.isSafeInteger(id) && id > 0) initialParamIdRef.current = id;
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const syncSourceUrl = useCallback((nextSource: 'quick' | number) => {
+    try {
+      const u = new URL(window.location.href);
+      if (nextSource === 'quick') u.searchParams.delete('p');
+      else u.searchParams.set('p', String(nextSource));
+      window.history.replaceState(null, '', `${u.pathname}${u.search}`);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const selectSource = useCallback(
+    (nextSource: 'quick' | number) => {
+      setSource(nextSource);
+      setFilter('all');
+      setQuery('');
+      setCopiedLink(false);
+      syncSourceUrl(nextSource);
+    },
+    [syncSourceUrl]
+  );
 
   const forget = useCallback(() => {
     reportSeqRef.current += 1;
@@ -171,7 +212,13 @@ export default function ClassroomDeskPage() {
       setNeedsUnlock(false);
       setQuick(res.data.quickSlides);
       setReports(res.data.presentations);
-      setSource((now) => (now === 'quick' || res.data.presentations.some((p) => p.id === now) ? now : 'quick'));
+      const paramId = initialParamIdRef.current;
+      if (paramId !== null && res.data.presentations.some((p) => p.id === paramId)) {
+        initialParamIdRef.current = null;
+        setSource(paramId);
+      } else {
+        setSource((now) => (now === 'quick' || res.data.presentations.some((p) => p.id === now) ? now : 'quick'));
+      }
     } catch (e) {
       // Not unlocked yet is the ordinary start, not a mistake to report.
       if (e instanceof ApiError && e.status === 401) forget();
@@ -180,6 +227,46 @@ export default function ClassroomDeskPage() {
       setChecking(false);
     }
   }, [forget]);
+
+  const createZoneNow = async () => {
+    if (newZoneBusy) return;
+    setNewZoneBusy(true);
+    setNewZoneError('');
+    try {
+      const res = await api<{ success: true; data: PresentationSession }>('/api/classroom-desk/presentations', {
+        method: 'POST',
+        body: newZoneTitle.trim() ? { title: newZoneTitle.trim() } : {},
+        auth: false,
+      });
+      setCreatingZone(false);
+      setNewZoneTitle('');
+      setReports((prev) => [res.data, ...prev.filter((p) => p.id !== res.data.id)]);
+      selectSource(res.data.id);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) {
+        setCreatingZone(false);
+        fail(e);
+      } else {
+        setNewZoneError((e as Error).message);
+      }
+    } finally {
+      setNewZoneBusy(false);
+    }
+  };
+
+  const copyUploadLink = async () => {
+    try {
+      const url =
+        source === 'quick'
+          ? `${window.location.origin}/slides/`
+          : `${window.location.origin}/slides/?p=${source}`;
+      await navigator.clipboard.writeText(url);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      // ignore
+    }
+  };
 
   const loadReport = useCallback(
     async (id: number) => {
@@ -337,21 +424,40 @@ export default function ClassroomDeskPage() {
     ? null
     : !app.online || initError
       ? retryKey
-      : next
+      : access
         ? (
           <>
-            {canOpenNext && (
-              <OpenLink
-                entry={next}
-                className="key is-small is-sky"
-                downloading={downloadingId === next.id}
-                onDownload={downloadEntry}
-              >
-                {downloadingId === next.id ? '下載中…' : '打開'}
-              </OpenLink>
+            {next && (
+              <>
+                {canOpenNext && (
+                  <OpenLink
+                    entry={next}
+                    className="key is-small is-sky"
+                    downloading={downloadingId === next.id}
+                    onDownload={downloadEntry}
+                  >
+                    {downloadingId === next.id ? '下載中…' : '打開'}
+                  </OpenLink>
+                )}
+                <button type="button" className="key is-small is-sky" disabled={busyId !== null} onClick={() => void mark(next)}>
+                  {'報完了'}
+                </button>
+              </>
             )}
-            <button type="button" className="key is-small is-sky" disabled={busyId !== null} onClick={() => void mark(next)}>
-              {'報完了'}
+            <button
+              type="button"
+              className="key is-small is-sky"
+              onClick={() => {
+                setNewZoneError('');
+                setCreatingZone(true);
+              }}
+            >
+              <Icon name="plus" />
+              {'開上傳區'}
+            </button>
+            <button type="button" className="key is-small is-sky" onClick={() => void copyUploadLink()}>
+              <Icon name="link" />
+              {copiedLink ? '已複製' : '上傳連結'}
             </button>
           </>
         )
@@ -416,9 +522,7 @@ export default function ClassroomDeskPage() {
                 aria-label="哪一份報告"
                 value={String(source)}
                 onChange={(e) => {
-                  setSource(e.target.value === 'quick' ? 'quick' : Number(e.target.value));
-                  setFilter('all');
-                  setQuery('');
+                  selectSource(e.target.value === 'quick' ? 'quick' : Number(e.target.value));
                 }}
               >
                 <option value="quick">{`直接交的，${quick.length} 份`}</option>
@@ -491,6 +595,39 @@ export default function ClassroomDeskPage() {
           </>
         )}
       </div>
+      {creatingZone && (
+        <Sheet
+          title="開新上傳區"
+          onClose={() => {
+            if (!newZoneBusy) setCreatingZone(false);
+          }}
+          actions={
+            <button
+              type="button"
+              className="key is-main"
+              disabled={newZoneBusy}
+              onClick={() => void createZoneNow()}
+            >
+              {newZoneBusy ? '建立中…' : '立即開啟'}
+            </button>
+          }
+        >
+          <div className="edit">
+            <input
+              type="text"
+              className="input"
+              value={newZoneTitle}
+              maxLength={80}
+              disabled={newZoneBusy}
+              placeholder="上傳區名稱（可留空，預設今天日期）"
+              aria-label="上傳區名稱"
+              onChange={(e) => setNewZoneTitle(e.target.value)}
+            />
+            {newZoneError && <InlineError message={newZoneError} />}
+            <p className="is-centred-text">{'開啟後，在 LINE 群組傳「/簡報」或「上傳簡報」就會回覆這個上傳區的卡片。'}</p>
+          </div>
+        </Sheet>
+      )}
     </main>
   );
 }
