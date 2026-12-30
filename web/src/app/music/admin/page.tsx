@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { AdminKeyForm } from '../../../components/AdminKeyForm';
 import { Note } from '../../../components/Confirm';
+import { InlineError } from '../../../components/Controls';
 import { Group, SetRow } from '../../../components/Group';
 import { Icon } from '../../../components/Icon';
 import { Scene } from '../../../components/Scene';
@@ -68,6 +69,9 @@ export default function MusicAdminPage() {
   const [queue, setQueue] = useState<MusicQueueItem[]>([]);
   const [bannedWords, setBannedWords] = useState<string[]>([]);
   const [bannedUsers, setBannedUsers] = useState<MusicBannedUser[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [newWord, setNewWord] = useState('');
   const [saving, setSaving] = useState(false);
   const [addingWord, setAddingWord] = useState(false);
@@ -84,7 +88,14 @@ export default function MusicAdminPage() {
   }, []);
 
   const loadAll = useCallback(async () => {
-    if (!app.isAdmin) return;
+    if (!app.isAdmin) {
+      setLoaded(false);
+      setLoading(false);
+      setLoadError('');
+      return;
+    }
+    setLoading(true);
+    setLoadError('');
     try {
       const [st, words, users] = await Promise.all([
         api<{ success: true; data: { settings: MusicSettings; queue?: MusicQueueItem[] } }>('/api/music/state'),
@@ -96,10 +107,14 @@ export default function MusicAdminPage() {
       setQueue(st.data.queue ?? []);
       setBannedWords(words.data);
       setBannedUsers(users.data);
+      setLoaded(true);
+      setLoadError('');
     } catch (err) {
-      showNote(err instanceof ApiError ? err.message : '載入管理資料失敗', false);
+      setLoadError(err instanceof ApiError ? err.message : '載入管理資料失敗');
+    } finally {
+      setLoading(false);
     }
-  }, [app.isAdmin, showNote]);
+  }, [app.isAdmin]);
 
   useEffect(() => {
     void loadAll();
@@ -110,7 +125,7 @@ export default function MusicAdminPage() {
 
   const handleSaveSettings = async (e: FormEvent) => {
     e.preventDefault();
-    if (saving) return;
+    if (saving || !loaded) return;
     const nextSkip = parseSettingDraft(
       drafts.skipThreshold,
       settings.skipThreshold,
@@ -263,86 +278,116 @@ export default function MusicAdminPage() {
     );
   };
 
+  const skySay = !app.online ? (
+    '沒有網路'
+  ) : !loaded && loadError ? (
+    '讀不到設定'
+  ) : !loaded && loading ? (
+    <BlankSay />
+  ) : (
+    '歌要怎麼放？'
+  );
+
   return (
     <main className="page">
-      <Scene title="點歌管理" say="歌要怎麼放？" left={BACK} right={STAGE} />
-      <div className="ground is-narrow is-stack">
+      <Scene
+        title="點歌管理"
+        say={skySay}
+        left={BACK}
+        right={STAGE}
+        below={
+          !app.online || (!loaded && loadError) ? (
+            <button type="button" className="key is-small is-sky" onClick={() => void loadAll()}>
+              <Icon name="refresh" />
+              {'再試一次'}
+            </button>
+          ) : undefined
+        }
+      />
+      <div className={`ground is-narrow is-stack${!app.online && loaded ? ' is-stale' : ''}`}>
+        {loadError && <InlineError message={loadError} onRetry={() => void loadAll()} />}
         <Note note={note} />
 
-        <Group
-          title="排隊"
-          tool={
-            <button type="button" className="key is-square" onClick={() => void loadAll()} aria-label="重新整理">
-              <Icon name="refresh" />
-            </button>
-          }
-        >
-          <ol className="list">
-            {queue.length === 0 && <li className="board-empty">{'沒有歌'}</li>}
-            {queue.map((item, i) => (
-              <li key={item.id}>
-                <button type="button" className="list-main" onClick={() => setPicked(item)}>
-                  <span className="song-name">{item.title}</span>
+        {!loaded ? (
+          loading ? <ListSkeleton rows={4} /> : null
+        ) : (
+          <>
+            <Group
+              title="排隊"
+              tool={
+                <button type="button" className="key is-square" disabled={loading} onClick={() => void loadAll()} aria-label="重新整理">
+                  <Icon name="refresh" />
                 </button>
-                {i === 0 && <span className="tag cat-bring">{'播放中'}</span>}
-                <Icon name="chevronRight" />
-              </li>
-            ))}
-          </ol>
-        </Group>
+              }
+            >
+              <ol className="list">
+                {queue.length === 0 && <li className="board-empty">{'沒有歌'}</li>}
+                {queue.map((item, i) => (
+                  <li key={item.id}>
+                    <button type="button" className="list-main" onClick={() => setPicked(item)}>
+                      <span className="song-name">{item.title}</span>
+                    </button>
+                    {i === 0 && <span className="tag cat-bring">{'播放中'}</span>}
+                    <Icon name="chevronRight" />
+                  </li>
+                ))}
+              </ol>
+            </Group>
 
-        <Group title="規則">
-          <form onSubmit={handleSaveSettings}>
-            <SetRow name="幾票切歌">{number('skipThreshold', '幾票切歌')}</SetRow>
-            <SetRow name="幾秒內要投完">{number('voteTimeoutSec', '幾秒內要投完')}</SetRow>
-            <SetRow name="一開始的音量">{number('volume', '一開始的音量')}</SetRow>
-            <button type="submit" className="key is-main is-big" disabled={saving}>
-              {saving ? '儲存中…' : '存好'}
-            </button>
-          </form>
-        </Group>
-
-        <Group title="不能點的字">
-          <form className="add-line" onSubmit={handleAddWord}>
-            <input
-              type="text"
-              className="input"
-              value={newWord}
-              onChange={(e) => setNewWord(e.target.value)}
-              placeholder="歌名裡的字"
-              aria-label="不能點的字"
-              maxLength={40}
-            />
-            <button type="submit" className="key add-key" disabled={!newWord.trim() || addingWord} aria-label="加進去">
-              <Icon name="plus" />
-            </button>
-          </form>
-          {bannedWords.length > 0 && (
-            <div className="words">
-              {bannedWords.map((word) => (
-                <button key={word} type="button" className="key" disabled={busyWord === word} onClick={() => void handleRemoveWord(word)} aria-label={`拿掉${word}`}>
-                  <span className="board-name">{word}</span>
-                  <Icon name="close" />
+            <Group title="規則">
+              <form onSubmit={handleSaveSettings}>
+                <SetRow name="幾票切歌">{number('skipThreshold', '幾票切歌')}</SetRow>
+                <SetRow name="幾秒內要投完">{number('voteTimeoutSec', '幾秒內要投完')}</SetRow>
+                <SetRow name="一開始的音量">{number('volume', '一開始的音量')}</SetRow>
+                <button type="submit" className="key is-main is-big" disabled={saving || !loaded}>
+                  {saving ? '儲存中…' : '存好'}
                 </button>
-              ))}
-            </div>
-          )}
-        </Group>
+              </form>
+            </Group>
 
-        {bannedUsers.length > 0 && (
-          <Group title="暫時不能點歌">
-            <ul className="list">
-              {bannedUsers.map((u) => (
-                <li key={u.userId}>
-                  <span className="board-name">{u.displayName}</span>
-                  <span className="tag">{`剩 ${Math.max(1, Math.ceil((u.bannedUntil - Date.now()) / 60_000))} 分`}</span>
-                  <button type="button" className="key is-small" disabled={busyUserId === u.userId} onClick={() => void handleUnban(u.userId)}>
-                    {busyUserId === u.userId ? '放行中…' : '放行'}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </Group>
+            <Group title="不能點的字">
+              <form className="add-line" onSubmit={handleAddWord}>
+                <input
+                  type="text"
+                  className="input"
+                  value={newWord}
+                  onChange={(e) => setNewWord(e.target.value)}
+                  placeholder="歌名裡的字"
+                  aria-label="不能點的字"
+                  maxLength={40}
+                />
+                <button type="submit" className="key add-key" disabled={!newWord.trim() || addingWord} aria-label="加進去">
+                  <Icon name="plus" />
+                </button>
+              </form>
+              {bannedWords.length > 0 && (
+                <div className="words">
+                  {bannedWords.map((word) => (
+                    <button key={word} type="button" className="key" disabled={busyWord === word} onClick={() => void handleRemoveWord(word)} aria-label={`拿掉${word}`}>
+                      <span className="board-name">{word}</span>
+                      <Icon name="close" />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </Group>
+
+            {bannedUsers.length > 0 && (
+              <Group title="暫時不能點歌">
+                <ul className="list">
+                  {bannedUsers.map((u) => (
+                    <li key={u.userId}>
+                      <span className="board-name">{u.displayName}</span>
+                      <span className="tag">{`剩 ${Math.max(1, Math.ceil((u.bannedUntil - Date.now()) / 60_000))} 分`}</span>
+                      <button type="button" className="key is-small" disabled={busyUserId === u.userId} onClick={() => void handleUnban(u.userId)}>
+                        {busyUserId === u.userId ? '放行中…' : '放行'}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </Group>
+            )}
+          </>
         )}
       </div>
 

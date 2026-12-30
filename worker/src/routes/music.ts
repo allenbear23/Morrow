@@ -34,6 +34,7 @@ import {
   listMusicBannedUsers,
   listMusicBannedWords,
   listMusicHistory,
+  listLocalMusicCatalog,
   popFirstQueueItemToHistory,
   popQueueItemIfVideoMatches,
   readMusicState,
@@ -80,6 +81,31 @@ const searchCache = new Map<string, { at: number; results: MusicSearchResult[] }
 const RECOMMEND_CACHE_TTL_MS = 5 * 60 * 1000;
 const recommendCache = new Map<string, { at: number; results: MusicRecommendation[] }>();
 
+export function clearMusicCaches(): void {
+  searchCache.clear();
+  recommendCache.clear();
+}
+
+export function decodeHtmlEntities(input: string): string {
+  if (!input || !input.includes('&')) return input;
+  return input.replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g, (match, entity: string) => {
+    if (entity === 'amp') return '&';
+    if (entity === 'lt') return '<';
+    if (entity === 'gt') return '>';
+    if (entity === 'quot') return '"';
+    if (entity === 'apos') return "'";
+    if (entity.startsWith('#x') || entity.startsWith('#X')) {
+      const cp = parseInt(entity.slice(2), 16);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+    }
+    if (entity.startsWith('#')) {
+      const cp = parseInt(entity.slice(1), 10);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+    }
+    return match;
+  });
+}
+
 const RECOMMEND_PRESET_PROMPTS: Record<MusicRecommendPreset, string> = {
   similar: '跟目前播放或最近聽過的歌曲風格、情緒相近的延伸推薦',
   discover: '跳脫平常聽的曲風，探索不同類型的冷門寶藏歌（如獨立樂團、City Pop、R&B、爵士、另類搖滾、民謠、電子等，避開過度主流的口水歌）',
@@ -99,6 +125,7 @@ const RECOMMEND_DIVERSITY_LENSES = [
 ] as const;
 
 type GeminiSongPick = {
+  videoId?: string;
   title: string;
   artist: string;
   reason: string;
@@ -143,14 +170,20 @@ function parseGeminiSongPicks(rawText: string): GeminiSongPick[] {
   for (const item of items) {
     if (!item || typeof item !== 'object') continue;
     const rec = item as Record<string, unknown>;
+    const rawVideoId = rec.videoId ?? rec.video_id ?? rec.id;
     const rawTitle = rec.title ?? rec.name ?? rec.song;
     const rawArtist = rec.artist ?? rec.singer ?? rec.channel;
     const rawReason = rec.reason ?? rec.note ?? rec.desc;
+    const videoId =
+      typeof rawVideoId === 'string' && VIDEO_ID_RE.test(rawVideoId.trim())
+        ? rawVideoId.trim()
+        : undefined;
     const title = typeof rawTitle === 'string' ? rawTitle.trim().slice(0, 80) : '';
-    const artist = typeof rawArtist === 'string' ? rec.artist ? String(rec.artist).trim().slice(0, 60) : (typeof rawArtist === 'string' ? rawArtist.trim().slice(0, 60) : '') : '';
+    const artist =
+      typeof rawArtist === 'string' ? rawArtist.trim().slice(0, 60) : '';
     const reason = typeof rawReason === 'string' ? rawReason.trim().slice(0, 28) : '';
-    if (!title) continue;
-    out.push({ title, artist, reason });
+    if (!title && !videoId) continue;
+    out.push({ ...(videoId ? { videoId } : {}), title, artist, reason });
   }
   return out;
 }
@@ -170,20 +203,37 @@ async function callGeminiRecommendSongs(
     recentTitles: string[];
     avoidTitles: string[];
     bannedWords: string[];
+    localCatalog?: MusicSearchResult[];
   }
 ): Promise<GeminiRecommendResult> {
-  const systemPrompt = [
-    '你是台灣高中班級點歌系統的音樂推薦助理。',
-    '請一律只回傳合法 JSON 物件，不要加任何 markdown 或說明文字，格式為：',
-    '{"songs":[{"title":"歌名","artist":"歌手","reason":"簡短推薦理由（12字以內繁體中文）"}]}',
-    '每首都必須是在 YouTube 容易找到官方音源或 MV 的真實歌曲，不可重複，每位歌手限 1 首。',
-  ].join('\n');
+  const catalogMode = Array.isArray(options.localCatalog) && options.localCatalog.length > 0;
+  const systemPrompt = catalogMode
+    ? [
+        '你是台灣高中班級點歌系統的音樂推薦助理。',
+        '目前僅能從班級既有曲庫中挑選歌曲，你必須嚴格只從下方提供的「可選曲庫清單」挑選，絕不可自行發明清單以外的歌名或 videoId。',
+        '請一律只回傳合法 JSON 物件，不要加任何 markdown 或說明文字，格式為：',
+        '{"songs":[{"videoId":"清單內的11碼ID","title":"清單內的歌名","artist":"歌手","reason":"簡短推薦理由（12字以內繁體中文）"}]}',
+        '不可重複挑選同一首歌。',
+      ].join('\n')
+    : [
+        '你是台灣高中班級點歌系統的音樂推薦助理。',
+        '請一律只回傳合法 JSON 物件，不要加任何 markdown 或說明文字，格式為：',
+        '{"songs":[{"title":"歌名","artist":"歌手","reason":"簡短推薦理由（12字以內繁體中文）"}]}',
+        '每首都必須是在 YouTube 容易找到官方音源或 MV 的真實歌曲，不可重複，每位歌手限 1 首。',
+      ].join('\n');
 
   const lens =
     RECOMMEND_DIVERSITY_LENSES[Math.floor(Math.random() * RECOMMEND_DIVERSITY_LENSES.length)] ??
     RECOMMEND_DIVERSITY_LENSES[0];
 
-  const lines: string[] = [`請推薦 ${options.targetCount} 首適合班級播放的歌曲。`, `多樣性要求：${lens}`];
+  const lines: string[] = [
+    catalogMode
+      ? `請從下方可選曲庫中挑選最多 ${Math.min(options.targetCount, options.localCatalog!.length)} 首最適合的歌曲。`
+      : `請推薦 ${options.targetCount} 首適合班級播放的歌曲。`,
+  ];
+  if (!catalogMode) {
+    lines.push(`多樣性要求：${lens}`);
+  }
   if (options.preset) {
     lines.push(`指定方向：${RECOMMEND_PRESET_PROMPTS[options.preset]}`);
   }
@@ -201,7 +251,7 @@ async function callGeminiRecommendSongs(
     if (options.recentTitles.length > 0) {
       lines.push(`最近播過（參考口味，不要重複推薦）：${options.recentTitles.slice(0, 8).join('、')}`);
     }
-  } else if (options.recentTitles.length > 0) {
+  } else if (!catalogMode && options.recentTitles.length > 0) {
     lines.push(`最近剛播過（請避開這些歌，換點不一樣的）：${options.recentTitles.slice(0, 8).join('、')}`);
   }
   if (options.avoidTitles.length > 0) {
@@ -209,6 +259,12 @@ async function callGeminiRecommendSongs(
   }
   if (options.bannedWords.length > 0) {
     lines.push(`禁用關鍵字（歌名與歌手不可包含）：${options.bannedWords.slice(0, 20).join('、')}`);
+  }
+  if (catalogMode) {
+    const catalogLines = options.localCatalog!
+      .slice(0, 50)
+      .map((s) => `- [${s.videoId}] ${s.title}${s.channel ? ` (${s.channel})` : ''}`);
+    lines.push('可選曲庫清單：', ...catalogLines);
   }
   const userPrompt = lines.join('\n');
 
@@ -225,7 +281,7 @@ async function callGeminiRecommendSongs(
           system_instruction: { parts: [{ text: systemPrompt }] },
           contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
           generationConfig: {
-            temperature: 1.0,
+            temperature: catalogMode ? 0.6 : 1.0,
             responseMimeType: 'application/json',
             thinkingConfig: {
               thinkingLevel: model.includes('lite') ? 'minimal' : 'low',
@@ -274,34 +330,52 @@ async function callGeminiRecommendSongs(
 async function resolveRecommendedSong(
   env: WorkerEnv,
   pick: GeminiSongPick,
-  ytKey: string | null
+  ytKey: string | null,
+  localCatalogById?: Map<string, MusicSearchResult>
 ): Promise<MusicRecommendation | null> {
+  // 0. Direct ID match when picking from the local catalog without YT_API_KEY.
+  if (pick.videoId && localCatalogById) {
+    const direct = localCatalogById.get(pick.videoId);
+    if (direct) {
+      return {
+        videoId: direct.videoId,
+        title: direct.title,
+        channel: direct.channel,
+        thumbnail: direct.thumbnail,
+        reason: pick.reason || (pick.artist ? `${pick.artist}` : 'AI 推薦'),
+        source: 'history',
+      };
+    }
+  }
+
   // 1. Check local played history first to save YouTube Data API quota.
-  const localMatches = await searchLocalMusicSongs(env, pick.title, 4);
-  const artistLower = pick.artist.toLowerCase();
-  const titleLower = pick.title.toLowerCase();
-  const localHit = localMatches.find((m) => {
-    const hay = `${m.title} ${m.channel}`.toLowerCase();
-    if (!hay.includes(titleLower)) return false;
-    return !artistLower || hay.includes(artistLower);
-  });
-  if (localHit) {
-    return {
-      videoId: localHit.videoId,
-      title: localHit.title,
-      channel: localHit.channel,
-      thumbnail: localHit.thumbnail,
-      reason: pick.reason || (pick.artist ? `${pick.artist}` : 'AI 推薦'),
-      source: 'history',
-    };
+  if (pick.title) {
+    const localMatches = await searchLocalMusicSongs(env, pick.title, 4);
+    const artistLower = pick.artist.toLowerCase();
+    const titleLower = pick.title.toLowerCase();
+    const localHit = localMatches.find((m) => {
+      const hay = `${m.title} ${m.channel}`.toLowerCase();
+      if (!hay.includes(titleLower)) return false;
+      return !artistLower || hay.includes(artistLower);
+    });
+    if (localHit) {
+      return {
+        videoId: localHit.videoId,
+        title: localHit.title,
+        channel: localHit.channel,
+        thumbnail: localHit.thumbnail,
+        reason: pick.reason || (pick.artist ? `${pick.artist}` : 'AI 推薦'),
+        source: 'history',
+      };
+    }
   }
 
   // 2. Resolve via YouTube Data API v3 when configured.
-  if (ytKey) {
+  if (ytKey && pick.title) {
     const query = pick.artist ? `${pick.artist} ${pick.title}` : pick.title;
     try {
       const searchUrl =
-        `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=1` +
+        `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&maxResults=1` +
         `&q=${encodeURIComponent(query)}&key=${encodeURIComponent(ytKey)}`;
       const res = await fetch(searchUrl);
       if (res.ok) {
@@ -318,10 +392,12 @@ async function resolveRecommendedSong(
         const it = json.items?.[0];
         const videoId = it?.id?.videoId ?? '';
         if (VIDEO_ID_RE.test(videoId)) {
+          const decodedTitle = decodeHtmlEntities(it?.snippet?.title?.trim() ?? '');
+          const decodedChannel = decodeHtmlEntities(it?.snippet?.channelTitle?.trim() ?? '');
           return {
             videoId,
-            title: it?.snippet?.title?.trim() || `${pick.title}${pick.artist ? ` - ${pick.artist}` : ''}`,
-            channel: it?.snippet?.channelTitle?.trim() || pick.artist,
+            title: decodedTitle || `${pick.title}${pick.artist ? ` - ${pick.artist}` : ''}`,
+            channel: decodedChannel || pick.artist,
             thumbnail:
               it?.snippet?.thumbnails?.medium?.url ||
               it?.snippet?.thumbnails?.default?.url ||
@@ -349,30 +425,50 @@ export function parseIsoDurationSec(iso: string): number | undefined {
   return Number.isFinite(total) && total > 0 ? total : undefined;
 }
 
-async function fetchYouTubeDurations(
+interface YouTubeVideoDetail {
+  durationSec?: number;
+  embeddable: boolean;
+  ageRestricted: boolean;
+}
+
+async function fetchYouTubeVideoDetails(
   ytKey: string | null,
   videoIds: readonly string[]
-): Promise<Map<string, number>> {
-  const map = new Map<string, number>();
+): Promise<Map<string, YouTubeVideoDetail>> {
+  const map = new Map<string, YouTubeVideoDetail>();
   if (!ytKey) return map;
   const unique = Array.from(new Set(videoIds.filter((id) => VIDEO_ID_RE.test(id)))).slice(0, 50);
   if (unique.length === 0) return map;
   try {
     const url =
-      `https://www.googleapis.com/youtube/v3/videos?part=contentDetails` +
+      `https://www.googleapis.com/youtube/v3/videos?part=contentDetails,status` +
       `&id=${encodeURIComponent(unique.join(','))}&key=${encodeURIComponent(ytKey)}`;
     const res = await fetch(url);
     if (!res.ok) return map;
     const json = (await res.json()) as {
-      items?: Array<{ id?: string; contentDetails?: { duration?: string } }>;
+      items?: Array<{
+        id?: string;
+        contentDetails?: { duration?: string; contentRating?: { ytRating?: string } };
+        status?: { embeddable?: boolean; privacyStatus?: string };
+      }>;
     };
     for (const item of json.items ?? []) {
       const id = item.id ?? '';
-      const dur = item.contentDetails?.duration ? parseIsoDurationSec(item.contentDetails.duration) : undefined;
-      if (id && dur !== undefined) map.set(id, dur);
+      if (!id) continue;
+      const durationSec = item.contentDetails?.duration
+        ? parseIsoDurationSec(item.contentDetails.duration)
+        : undefined;
+      const embeddable =
+        item.status?.embeddable !== false && item.status?.privacyStatus !== 'private';
+      const ageRestricted = item.contentDetails?.contentRating?.ytRating === 'ytAgeRestricted';
+      map.set(id, {
+        ...(durationSec !== undefined ? { durationSec } : {}),
+        embeddable,
+        ageRestricted,
+      });
     }
   } catch {
-    // Duration enrichment is best-effort
+    // Metadata enrichment is best-effort
   }
   return map;
 }
@@ -424,7 +520,7 @@ async function fetchVideoMetadata(
   if (ytKey) {
     try {
       const res = await fetch(
-        `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails&id=${encodeURIComponent(videoId)}&key=${encodeURIComponent(ytKey)}`
+        `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,status&id=${encodeURIComponent(videoId)}&key=${encodeURIComponent(ytKey)}`
       );
       if (res.ok) {
         const data = (await res.json()) as {
@@ -435,16 +531,23 @@ async function fetchVideoMetadata(
               thumbnails?: { medium?: { url?: string }; default?: { url?: string } };
             };
             contentDetails?: { contentRating?: { ytRating?: string } };
+            status?: { embeddable?: boolean; privacyStatus?: string };
           }>;
         };
         const item = data.items?.[0];
         if (!item) return { error: '找不到這支 YouTube 影片，請確認連結是否正確' };
+        if (item.status?.privacyStatus === 'private') {
+          return { error: '此影片為私人影片，無法在班級播放器內播放' };
+        }
+        if (item.status?.embeddable === false) {
+          return { error: '此影片禁止嵌入播放，無法在班級播放器內播放' };
+        }
         if (item.contentDetails?.contentRating?.ytRating === 'ytAgeRestricted') {
           return { error: '此影片設有年齡限制，無法在班級播放器內播放' };
         }
         return {
-          title: item.snippet?.title?.trim() || `YouTube (${videoId})`,
-          channel: item.snippet?.channelTitle?.trim() || '',
+          title: decodeHtmlEntities(item.snippet?.title?.trim() ?? '') || `YouTube (${videoId})`,
+          channel: decodeHtmlEntities(item.snippet?.channelTitle?.trim() ?? ''),
           thumbnail:
             item.snippet?.thumbnails?.medium?.url ||
             item.snippet?.thumbnails?.default?.url ||
@@ -801,17 +904,22 @@ async function resolveMusicActor(
 
   // QR guests are identified ONLY by a server-signed guest badge (HttpOnly cookie or
   // explicit X-Music-Guest-Token header/body). Self-reported IDs never establish identity.
-  const headerGuestToken = c.req.header('X-Music-Guest-Token') ?? '';
-  const bodyGuestToken = typeof opts?.bodyGuestToken === 'string' ? opts.bodyGuestToken : '';
-  const cookieGuestToken = extractMusicGuestCookie(c) ?? '';
-  const guestToken = (headerGuestToken || bodyGuestToken || cookieGuestToken).trim();
-  const fromCookieOnly = !headerGuestToken && !bodyGuestToken && Boolean(cookieGuestToken);
+  const headerGuestToken = (c.req.header('X-Music-Guest-Token') ?? '').trim();
+  const bodyGuestToken = typeof opts?.bodyGuestToken === 'string' ? opts.bodyGuestToken.trim() : '';
+  const cookieGuestToken = (extractMusicGuestCookie(c) ?? '').trim();
+  const guestToken = headerGuestToken || bodyGuestToken || cookieGuestToken;
   if (guestToken) {
     if (isCrossSiteCookieMutation(c)) return rejectCrossSite();
     const guest = await verifyMusicGuestToken(c.env, guestToken);
     if (!guest) {
-      if (fromCookieOnly) {
-        c.header('Set-Cookie', buildMusicGuestCookieHeader(null));
+      if (cookieGuestToken) {
+        const cookieValid =
+          cookieGuestToken === guestToken
+            ? false
+            : Boolean(await verifyMusicGuestToken(c.env, cookieGuestToken));
+        if (!cookieValid) {
+          c.header('Set-Cookie', buildMusicGuestCookieHeader(null));
+        }
       }
       return { ok: false, resp: guestBadgeRequired(c) };
     }
@@ -893,6 +1001,25 @@ export function createMusicRoutes(): Hono<AppEnv> {
     return next();
   });
 
+  // F14: Identify verified QR guests before rate limiters run so students behind
+  // a shared school NAT IP receive individual rate-limit buckets (`g:<guestId>`).
+  router.use('/api/music/*', async (c, next) => {
+    if (!c.get('user')) {
+      const guestToken = (
+        c.req.header('X-Music-Guest-Token') ??
+        extractMusicGuestCookie(c) ??
+        ''
+      ).trim();
+      if (guestToken) {
+        const guest = await verifyMusicGuestToken(c.env, guestToken);
+        if (guest) {
+          c.set('musicGuestId', guest.guestId);
+        }
+      }
+    }
+    return next();
+  });
+
   const requestLimiter = createRateLimiter({
     windowMs: 60_000,
     maxRequests: 15,
@@ -961,14 +1088,17 @@ export function createMusicRoutes(): Hono<AppEnv> {
         loggedIn ? 403 : 401
       );
     }
-    const nowBucket = Math.floor(Date.now() / (MUSIC_QR_ROTATE_SEC * 1000));
+    const nowMs = Date.now();
+    const nowBucket = Math.floor(nowMs / (MUSIC_QR_ROTATE_SEC * 1000));
     const token = await signMusicQrBucket(c.env, nowBucket);
     const expiresAt = (nowBucket + 1) * MUSIC_QR_ROTATE_SEC * 1000;
+    const expiresInMs = Math.max(0, expiresAt - nowMs);
     return c.json({
       success: true,
       data: {
         token,
         expiresAt,
+        expiresInMs,
         rotateSec: MUSIC_QR_ROTATE_SEC,
       },
     });
@@ -1169,36 +1299,112 @@ export function createMusicRoutes(): Hono<AppEnv> {
     return c.json({ success: true, data: result });
   });
 
+  const ensureMusicSearchOrRecommendAccess = async (
+    c: Context<AppEnv>,
+    unauthMessage: string
+  ): Promise<{ ok: true } | { ok: false; resp: Response }> => {
+    const signedInUser = c.get('user');
+    if (signedInUser) {
+      const bannedUntil = await getMusicUserBanUntil(c.env, signedInUser.userId);
+      if (bannedUntil) {
+        const mins = Math.max(1, Math.ceil((bannedUntil - Date.now()) / 60_000));
+        return {
+          ok: false,
+          resp: c.json(
+            {
+              success: false,
+              error: `你目前已被暫停點歌，請於約 ${mins} 分鐘後再試`,
+              code: 'USER_BANNED',
+            },
+            403
+          ),
+        };
+      }
+      return { ok: true };
+    }
+
+    const desk = await hasValidClassroomDeskAccess(c);
+    if (desk.rateLimited) {
+      return {
+        ok: false,
+        resp: c.json(
+          { success: false, error: '金鑰嘗試次數過多，請 5 分鐘後再試', code: 'RATE_LIMITED' },
+          429
+        ),
+      };
+    }
+    if (desk.csrfFailed) {
+      return {
+        ok: false,
+        resp: c.json(
+          { success: false, error: '跨站請求已被拒絕', code: 'CSRF_ORIGIN_MISMATCH' },
+          403
+        ),
+      };
+    }
+    if (desk.ok) {
+      return { ok: true };
+    }
+
+    const headerGuestToken = (c.req.header('X-Music-Guest-Token') ?? '').trim();
+    const cookieGuestToken = (extractMusicGuestCookie(c) ?? '').trim();
+    const verifiedHeaderGuest = headerGuestToken
+      ? await verifyMusicGuestToken(c.env, headerGuestToken)
+      : null;
+    const verifiedCookieGuest =
+      cookieGuestToken && cookieGuestToken === headerGuestToken
+        ? verifiedHeaderGuest
+        : cookieGuestToken
+          ? await verifyMusicGuestToken(c.env, cookieGuestToken)
+          : null;
+    if (cookieGuestToken && !verifiedCookieGuest) {
+      c.header('Set-Cookie', buildMusicGuestCookieHeader(null));
+    }
+    const verifiedGuest = verifiedHeaderGuest ?? verifiedCookieGuest;
+    if (verifiedGuest) {
+      const bannedUntil = await getMusicUserBanUntil(c.env, verifiedGuest.guestId);
+      if (bannedUntil) {
+        const mins = Math.max(1, Math.ceil((bannedUntil - Date.now()) / 60_000));
+        return {
+          ok: false,
+          resp: c.json(
+            {
+              success: false,
+              error: `你目前已被暫停點歌，請於約 ${mins} 分鐘後再試`,
+              code: 'USER_BANNED',
+            },
+            403
+          ),
+        };
+      }
+      return { ok: true };
+    }
+
+    const qrToken = (c.req.header('X-Music-Qr-Token') ?? c.req.query('k') ?? '').trim();
+    if (qrToken && (await verifyMusicQrToken(c.env, qrToken))) {
+      return { ok: true };
+    }
+
+    return {
+      ok: false,
+      resp: c.json(
+        {
+          success: false,
+          error: unauthMessage,
+          code: 'QR_TOKEN_REQUIRED_OR_EXPIRED',
+        },
+        401
+      ),
+    };
+  };
+
   router.get('/api/music/search', searchLimiter, async (c) => {
     c.header('Cache-Control', 'no-store');
-    const displayAccess = await hasMusicDisplayAccess(c);
-    if (!displayAccess.ok) {
-      const qrToken = (c.req.header('X-Music-Qr-Token') ?? c.req.query('k') ?? '').trim();
-      const validQr = qrToken ? await verifyMusicQrToken(c.env, qrToken) : false;
-      // A server-issued guest badge outlives the short rotating QR token, so guests
-      // keep search access for the badge's lifetime without rescanning.
-      let validGuest = false;
-      if (!validQr) {
-        const guestToken = (
-          c.req.header('X-Music-Guest-Token') ??
-          extractMusicGuestCookie(c) ??
-          ''
-        ).trim();
-        validGuest = guestToken
-          ? Boolean(await verifyMusicGuestToken(c.env, guestToken))
-          : false;
-      }
-      if (!validQr && !validGuest) {
-        return c.json(
-          {
-            success: false,
-            error: '請先登入或掃描大螢幕上的最新 QR Code 再搜尋歌曲',
-            code: 'QR_TOKEN_REQUIRED_OR_EXPIRED',
-          },
-          401
-        );
-      }
-    }
+    const access = await ensureMusicSearchOrRecommendAccess(
+      c,
+      '請先登入或掃描大螢幕上的最新 QR Code 再搜尋歌曲'
+    );
+    if (!access.ok) return access.resp;
 
     const q = (c.req.query('q') ?? '').trim().slice(0, 80);
     const ytKey = getYouTubeApiKey(c.env);
@@ -1213,10 +1419,11 @@ export function createMusicRoutes(): Hono<AppEnv> {
     }
 
     let results: MusicSearchResult[] = [];
+    let ytFailed = false;
     if (ytKey) {
       try {
         const searchUrl =
-          `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=8` +
+          `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&maxResults=8` +
           `&q=${encodeURIComponent(q)}&key=${encodeURIComponent(ytKey)}`;
         const res = await fetch(searchUrl);
         if (res.ok) {
@@ -1236,8 +1443,8 @@ export function createMusicRoutes(): Hono<AppEnv> {
               if (!VIDEO_ID_RE.test(videoId)) return null;
               return {
                 videoId,
-                title: it.snippet?.title?.trim() || videoId,
-                channel: it.snippet?.channelTitle?.trim() || '',
+                title: decodeHtmlEntities(it.snippet?.title?.trim() ?? '') || videoId,
+                channel: decodeHtmlEntities(it.snippet?.channelTitle?.trim() ?? ''),
                 thumbnail:
                   it.snippet?.thumbnails?.medium?.url ||
                   it.snippet?.thumbnails?.default?.url ||
@@ -1246,8 +1453,11 @@ export function createMusicRoutes(): Hono<AppEnv> {
               };
             })
             .filter((x): x is NonNullable<typeof x> => x !== null);
+        } else {
+          ytFailed = true;
         }
       } catch {
+        ytFailed = true;
         // fall back to local history search
       }
     }
@@ -1256,22 +1466,30 @@ export function createMusicRoutes(): Hono<AppEnv> {
       results = await searchLocalMusicSongs(c.env, q, 8);
     }
 
-    if (results.length > 0 && ytKey) {
-      const durations = await fetchYouTubeDurations(
+    if (results.length > 0 && ytKey && !ytFailed) {
+      const details = await fetchYouTubeVideoDetails(
         ytKey,
         results.map((r) => r.videoId)
       );
-      results = results.map((r) => {
-        const d = durations.get(r.videoId);
-        return d !== undefined ? { ...r, durationSec: d } : r;
-      });
+      results = results
+        .filter((r) => {
+          const info = details.get(r.videoId);
+          return !info || (info.embeddable && !info.ageRestricted);
+        })
+        .map((r) => {
+          const d = details.get(r.videoId)?.durationSec;
+          return d !== undefined ? { ...r, durationSec: d } : r;
+        });
     }
 
-    if (searchCache.size > 120) {
-      const oldest = searchCache.keys().next().value;
-      if (oldest) searchCache.delete(oldest);
+    // Never cache transient YouTube API failures (which would pin empty/fallback results for 5 minutes).
+    if (!ytFailed) {
+      if (searchCache.size > 120) {
+        const oldest = searchCache.keys().next().value;
+        if (oldest) searchCache.delete(oldest);
+      }
+      searchCache.set(cacheKey, { at: Date.now(), results });
     }
-    searchCache.set(cacheKey, { at: Date.now(), results });
 
     return c.json({ success: true, searchConfigured: Boolean(ytKey), data: results });
   });
@@ -1286,32 +1504,11 @@ export function createMusicRoutes(): Hono<AppEnv> {
       );
     }
 
-    const displayAccess = await hasMusicDisplayAccess(c);
-    if (!displayAccess.ok) {
-      const qrToken = (c.req.header('X-Music-Qr-Token') ?? c.req.query('k') ?? '').trim();
-      const validQr = qrToken ? await verifyMusicQrToken(c.env, qrToken) : false;
-      let validGuest = false;
-      if (!validQr) {
-        const guestToken = (
-          c.req.header('X-Music-Guest-Token') ??
-          extractMusicGuestCookie(c) ??
-          ''
-        ).trim();
-        validGuest = guestToken
-          ? Boolean(await verifyMusicGuestToken(c.env, guestToken))
-          : false;
-      }
-      if (!validQr && !validGuest) {
-        return c.json(
-          {
-            success: false,
-            error: '請先登入或掃描大螢幕上的最新 QR Code 再使用 AI 推薦',
-            code: 'QR_TOKEN_REQUIRED_OR_EXPIRED',
-          },
-          401
-        );
-      }
-    }
+    const access = await ensureMusicSearchOrRecommendAccess(
+      c,
+      '請先登入或掃描大螢幕上的最新 QR Code 再使用 AI 推薦'
+    );
+    if (!access.ok) return access.resp;
 
     const parsed = await parseJsonBody(c, MusicRecommendRequestSchema);
     if (!parsed.ok) return parsed.response;
@@ -1345,15 +1542,17 @@ export function createMusicRoutes(): Hono<AppEnv> {
     const count = parsed.data.count ?? 5;
     const excludeTitles = (parsed.data.excludeTitles ?? []).filter(Boolean);
     const refresh = Boolean(parsed.data.refresh) || excludeTitles.length > 0;
+    const ytKey = getYouTubeApiKey(c.env);
 
-    const [queue, history, bannedWords] = await Promise.all([
+    const [queue, history, bannedWords, rawLocalCatalog] = await Promise.all([
       getRawMusicQueue(c.env),
       listMusicHistory(c.env, 12),
       listMusicBannedWords(c.env),
+      ytKey ? Promise.resolve<MusicSearchResult[]>([]) : listLocalMusicCatalog(c.env, 60),
     ]);
 
     const currentItem = queue[0] ?? null;
-    const cacheKey = `${preset ?? 'any'}|${prompt.toLowerCase()}|${count}|${currentItem?.video_id ?? ''}`;
+    const cacheKey = `${ytKey ? 'yt' : 'local'}|${preset ?? 'any'}|${prompt.toLowerCase()}|${count}|${currentItem?.video_id ?? ''}`;
     if (!refresh) {
       const cached = recommendCache.get(cacheKey);
       if (cached && Date.now() - cached.at < RECOMMEND_CACHE_TTL_MS) {
@@ -1365,6 +1564,26 @@ export function createMusicRoutes(): Hono<AppEnv> {
       }
     }
 
+    const queuedIds = new Set(queue.map((q) => q.video_id));
+    const lowerBanned = bannedWords.map((w) => w.toLowerCase()).filter(Boolean);
+    const lowerExcludes = excludeTitles.map((t) => t.toLowerCase()).filter(Boolean);
+
+    let eligibleLocalCatalog: MusicSearchResult[] | undefined;
+    let localCatalogById: Map<string, MusicSearchResult> | undefined;
+    if (!ytKey) {
+      eligibleLocalCatalog = rawLocalCatalog.filter((song) => {
+        if (queuedIds.has(song.videoId)) return false;
+        const hay = `${song.title} ${song.channel}`.toLowerCase();
+        if (lowerBanned.some((w) => hay.includes(w))) return false;
+        if (lowerExcludes.some((ex) => hay.includes(ex))) return false;
+        return true;
+      });
+      if (eligibleLocalCatalog.length === 0) {
+        return c.json({ success: true, data: [] });
+      }
+      localCatalogById = new Map(eligibleLocalCatalog.map((song) => [song.videoId, song]));
+    }
+
     const targetCount = Math.min(10, count + 2);
     const { picks, errorReason } = await callGeminiRecommendSongs(apiKey, {
       preset,
@@ -1374,6 +1593,7 @@ export function createMusicRoutes(): Hono<AppEnv> {
       recentTitles: history.map((h) => h.title),
       avoidTitles: [...queue.map((q) => q.title), ...excludeTitles],
       bannedWords,
+      ...(eligibleLocalCatalog ? { localCatalog: eligibleLocalCatalog } : {}),
     });
 
     if (picks.length === 0) {
@@ -1386,13 +1606,12 @@ export function createMusicRoutes(): Hono<AppEnv> {
       return c.json({ success: false, error: msg, code: 'AI_FAILED' }, 502);
     }
 
-    const ytKey = getYouTubeApiKey(c.env);
-    const resolvedList = await Promise.all(picks.map((pick) => resolveRecommendedSong(c.env, pick, ytKey)));
+    const resolvedList = await Promise.all(
+      picks.map((pick) => resolveRecommendedSong(c.env, pick, ytKey, localCatalogById))
+    );
 
-    const queuedIds = new Set(queue.map((q) => q.video_id));
     const seenIds = new Set<string>();
-    const lowerBanned = bannedWords.map((w) => w.toLowerCase()).filter(Boolean);
-    const results: MusicRecommendation[] = [];
+    let candidates: MusicRecommendation[] = [];
 
     for (const item of resolvedList) {
       if (!item) continue;
@@ -1400,21 +1619,26 @@ export function createMusicRoutes(): Hono<AppEnv> {
       const hay = `${item.title} ${item.channel}`.toLowerCase();
       if (lowerBanned.some((w) => hay.includes(w))) continue;
       seenIds.add(item.videoId);
-      results.push(item);
-      if (results.length >= count) break;
+      candidates.push(item);
     }
 
-    if (results.length > 0 && ytKey) {
-      const durations = await fetchYouTubeDurations(
+    if (candidates.length > 0 && ytKey) {
+      const details = await fetchYouTubeVideoDetails(
         ytKey,
-        results.map((r) => r.videoId)
+        candidates.map((r) => r.videoId)
       );
-      for (let i = 0; i < results.length; i += 1) {
-        const item = results[i]!;
-        const d = durations.get(item.videoId);
-        if (d !== undefined) results[i] = { ...item, durationSec: d };
-      }
+      candidates = candidates
+        .filter((r) => {
+          const info = details.get(r.videoId);
+          return !info || (info.embeddable && !info.ageRestricted);
+        })
+        .map((r) => {
+          const d = details.get(r.videoId)?.durationSec;
+          return d !== undefined ? { ...r, durationSec: d } : r;
+        });
     }
+
+    const results = candidates.slice(0, count);
 
     if (results.length > 0) {
       if (recommendCache.size > 40) {

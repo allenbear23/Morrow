@@ -346,13 +346,23 @@ function setCachedLyrics(key: string, result: LyricsResult): void {
   });
 }
 
+export function clearLyricsCache(): void {
+  lyricsCache.clear();
+}
+
 export async function getSyncedLyrics(params: {
   videoId: string;
   title: string;
   durationSec?: number | undefined;
 }): Promise<LyricsResult> {
   const safeVideoId = VIDEO_ID_RE.test(params.videoId) ? params.videoId : '';
-  const key = `${safeVideoId}:${params.title.trim().toLowerCase()}`;
+  const durBucket =
+    typeof params.durationSec === 'number' &&
+    Number.isFinite(params.durationSec) &&
+    params.durationSec > 10
+      ? Math.round(params.durationSec / 5) * 5
+      : 0;
+  const key = `${safeVideoId}:${params.title.trim().toLowerCase()}:${durBucket}`;
   const cached = lyricsCache.get(key);
   if (cached && Date.now() - cached.at < cached.ttl) {
     return cached.result;

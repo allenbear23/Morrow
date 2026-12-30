@@ -17,7 +17,7 @@ import { Icon } from '../../../components/Icon';
 import { QrCode } from '../../../components/QrCode';
 import { Mo } from '../../../components/Scene';
 import { Sheet } from '../../../components/Sheet';
-import { BlankSay, ListSkeleton } from '../../../components/Skeleton';
+import { BlankSay, flow, ListSkeleton } from '../../../components/Skeleton';
 import { api, ApiError } from '../../../lib/api';
 import { useApp } from '../../../lib/store';
 import type { MusicHistoryItem, MusicQueueItem, MusicSettings } from '../../../../../shared/contracts';
@@ -565,12 +565,16 @@ const CinemaLyrics = memo(function CinemaLyrics({
   title,
   enabled,
   isPlaying,
+  readyForVideo,
+  durationSec,
   playerRef,
 }: {
   videoId: string | null;
   title: string;
   enabled: boolean;
   isPlaying: boolean;
+  readyForVideo: boolean;
+  durationSec?: number | undefined;
   playerRef: RefObject<YTPlayer | null>;
 }) {
   const [lines, setLines] = useState<LyricLine[]>([]);
@@ -582,7 +586,15 @@ const CinemaLyrics = memo(function CinemaLyrics({
       setLines([]);
       return;
     }
-    const cacheKey = `${videoId}:${title}`;
+    if (!readyForVideo) {
+      setLines([]);
+      return;
+    }
+    const durBucket =
+      typeof durationSec === 'number' && Number.isFinite(durationSec) && durationSec > 10
+        ? Math.round(durationSec / 5) * 5
+        : 0;
+    const cacheKey = `${videoId}:${title}:${durBucket}`;
     const cached = lyricsClientCache.get(cacheKey);
     if (cached) {
       setLines(cached);
@@ -590,10 +602,9 @@ const CinemaLyrics = memo(function CinemaLyrics({
     }
     let alive = true;
     setLines([]);
-    const duration = playerRef.current?.getDuration?.();
     const params = new URLSearchParams({ videoId, title });
-    if (typeof duration === 'number' && Number.isFinite(duration) && duration > 10) {
-      params.set('duration', String(Math.round(duration)));
+    if (typeof durationSec === 'number' && Number.isFinite(durationSec) && durationSec > 10) {
+      params.set('duration', String(Math.round(durationSec)));
     }
     api<{ success: true; data: { lines: LyricLine[]; source: 'lrclib' | 'youtube' | null } }>(
       `/api/music/lyrics?${params.toString()}`,
@@ -615,7 +626,7 @@ const CinemaLyrics = memo(function CinemaLyrics({
     return () => {
       alive = false;
     };
-  }, [enabled, videoId, title, playerRef]);
+  }, [enabled, videoId, title, readyForVideo, durationSec]);
 
   useEffect(() => {
     if (!enabled || lines.length === 0) return;
@@ -719,6 +730,7 @@ export default function MusicPlayPage() {
 
   const [ytReady, setYtReady] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [trackMeta, setTrackMeta] = useState<{ videoId: string; durationSec?: number } | null>(null);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [muted, setMuted] = useState(false);
   const [theater, setTheater] = useState(false);
@@ -763,6 +775,15 @@ export default function MusicPlayPage() {
   const mutedRef = useRef(false);
   const versionRef = useRef(0);
   const finishingRef = useRef(false);
+  const pendingFinishRef = useRef<{
+    videoId: string;
+    reason: 'ended' | 'error';
+    lastAttemptAt: number;
+  } | null>(null);
+  const localAdvanceIdRef = useRef<number | null>(null);
+  const advanceSongRef = useRef<
+    (reason?: 'ended' | 'error', endedVideoId?: string | null) => Promise<void>
+  >(async () => {});
   const canControlRef = useRef(false);
   const busyRef = useRef(false);
   const volumeRef = useRef(100);
@@ -770,6 +791,7 @@ export default function MusicPlayPage() {
   const volSaveTimerRef = useRef<number | null>(null);
   const autoplayTimerRef = useRef<number | null>(null);
   const errorSkipTimerRef = useRef<number | null>(null);
+  const durationProbeTimerRef = useRef<number | null>(null);
   const siteOriginRef = useRef('https://morrow.allenwesu.workers.dev');
   const qrInFlightRef = useRef(false);
   const qrFailCountRef = useRef(0);
@@ -862,18 +884,25 @@ export default function MusicPlayPage() {
     try {
       const res = await api<{
         success: true;
-        data: { token: string; expiresAt: number; rotateSec: number };
+        data: { token: string; expiresAt: number; expiresInMs?: number; rotateSec: number };
       }>('/api/music/qr', { auth: false });
       if (!mountedRef.current || !canControlRef.current) return;
       qrFailCountRef.current = 0;
       qrAuthRequiredRef.current = false;
       setQrAuthRequired(false);
       setQrToken(res.data.token);
-      setQrExpiresAt(res.data.expiresAt);
+      // F50: Anchor QR rotation and countdown to relative server expiresInMs so
+      // classroom PC clock skew cannot trigger 1-second 429 loops or stale QR codes.
+      const ttlMs =
+        typeof res.data.expiresInMs === 'number' && Number.isFinite(res.data.expiresInMs)
+          ? Math.max(1_000, res.data.expiresInMs)
+          : Math.max(1_000, res.data.expiresAt - Date.now());
+      const localExpiresAt = Date.now() + ttlMs;
+      setQrExpiresAt(localExpiresAt);
       if (res.data.rotateSec > 0) setQrRotateSec(res.data.rotateSec);
-      qrExpiresAtRef.current = res.data.expiresAt;
+      qrExpiresAtRef.current = localExpiresAt;
       if (typeof document === 'undefined' || !document.hidden) {
-        const delayMs = Math.max(1_000, res.data.expiresAt - Date.now() + 250);
+        const delayMs = ttlMs + 250;
         qrRefreshTimerRef.current = window.setTimeout(() => {
           void fetchQrToken();
         }, delayMs);
@@ -984,6 +1013,25 @@ export default function MusicPlayPage() {
           }
         }
       }
+
+      // F13: Replay any /api/music/finish that failed during a transient network drop
+      // as soon as state polling or reconnect succeeds and the same song is still stuck at head.
+      const pending = pendingFinishRef.current;
+      if (pending) {
+        const headVideoId =
+          !res.unchanged && res.data.queue
+            ? (res.data.queue[0]?.videoId ?? null)
+            : (currentQueueItemRef.current?.videoId ?? null);
+        if (!res.unchanged && res.data.queue && headVideoId !== pending.videoId) {
+          pendingFinishRef.current = null;
+        } else if (
+          nextCanControl &&
+          !finishingRef.current &&
+          Date.now() - pending.lastAttemptAt >= 3_500
+        ) {
+          void advanceSongRef.current(pending.reason, pending.videoId);
+        }
+      }
     } catch {
       if (mountedRef.current && typeof navigator !== 'undefined' && !navigator.onLine) {
         setOffline(true);
@@ -1012,21 +1060,32 @@ export default function MusicPlayPage() {
       if (!targetVideoId || !canControlRef.current) return;
 
       finishingRef.current = true;
+      pendingFinishRef.current = { videoId: targetVideoId, reason, lastAttemptAt: Date.now() };
+      const activeId = currentQueueItemRef.current?.id ?? null;
+      if (activeId !== null) localAdvanceIdRef.current = activeId;
       try {
         await api('/api/music/finish', {
           method: 'POST',
           auth: false,
           body: { videoId: targetVideoId, reason },
         });
+        pendingFinishRef.current = null;
         await fetchState(true);
       } catch (err) {
+        if (localAdvanceIdRef.current === activeId) {
+          localAdvanceIdRef.current = null;
+        }
         if (!mountedRef.current) return;
         if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+          pendingFinishRef.current = null;
           canControlRef.current = false;
           setCanControl(false);
           qrAuthRequiredRef.current = true;
           setQrAuthRequired(true);
           showNotice('請輸入班級金鑰或管理員登入，才能自動播下一首');
+        } else if (err instanceof ApiError && err.status === 400) {
+          pendingFinishRef.current = null;
+          showNotice(err.message || '無法自動切換至下一首');
         } else if (err instanceof ApiError) {
           showNotice(err.message || '無法自動切換至下一首');
         }
@@ -1038,6 +1097,10 @@ export default function MusicPlayPage() {
     },
     [fetchState, showNotice]
   );
+
+  useEffect(() => {
+    advanceSongRef.current = advanceSong;
+  }, [advanceSong]);
 
   // Lazy-load YouTube IFrame API only on /music/play/ and clean up handler on unmount
   useEffect(() => {
@@ -1082,6 +1145,9 @@ export default function MusicPlayPage() {
     };
     const onOnline = () => {
       setOffline(false);
+      if (pendingFinishRef.current) {
+        pendingFinishRef.current.lastAttemptAt = 0;
+      }
       void fetchState(true);
     };
     const onOffline = () => setOffline(true);
@@ -1119,13 +1185,23 @@ export default function MusicPlayPage() {
     };
   }, []);
 
-  // Pop a visible alert + play a chime whenever someone votes to skip the current song
+  // Pop a visible alert + play a chime whenever someone votes to skip the current song (F41)
   useEffect(() => {
+    const prev = lastVoteRef.current;
     if (currentItemId === null) {
+      if (prev) {
+        if (localAdvanceIdRef.current === prev.id) {
+          localAdvanceIdRef.current = null;
+        } else if (prev.votes > 0) {
+          showNotice('已達切歌門檻，已跳過這首歌', 'skip', 3_600);
+          if (!mutedRef.current) {
+            playSkipChime(volumeRef.current);
+          }
+        }
+      }
       lastVoteRef.current = null;
       return;
     }
-    const prev = lastVoteRef.current;
     if (prev && prev.id === currentItemId && currentVotes > prev.votes) {
       const remaining = Math.max(0, settings.skipThreshold - currentVotes);
       const msg =
@@ -1136,10 +1212,14 @@ export default function MusicPlayPage() {
       if (!mutedRef.current) {
         playSkipChime(volumeRef.current);
       }
-    } else if (prev && prev.id !== currentItemId && prev.votes > 0 && !finishingRef.current) {
-      showNotice('已達切歌門檻，切換下一首', 'skip', 3_600);
-      if (!mutedRef.current) {
-        playSkipChime(volumeRef.current);
+    } else if (prev && prev.id !== currentItemId) {
+      if (localAdvanceIdRef.current === prev.id) {
+        localAdvanceIdRef.current = null;
+      } else if (prev.votes > 0) {
+        showNotice('已達切歌門檻，切換下一首', 'skip', 3_600);
+        if (!mutedRef.current) {
+          playSkipChime(volumeRef.current);
+        }
       }
     }
     lastVoteRef.current = { id: currentItemId, votes: currentVotes };
@@ -1200,6 +1280,13 @@ export default function MusicPlayPage() {
       window.clearTimeout(errorSkipTimerRef.current);
       errorSkipTimerRef.current = null;
     }
+    if (durationProbeTimerRef.current !== null) {
+      window.clearTimeout(durationProbeTimerRef.current);
+      durationProbeTimerRef.current = null;
+    }
+    if (pendingFinishRef.current && pendingFinishRef.current.videoId !== currentVideoId) {
+      pendingFinishRef.current = null;
+    }
     setAutoplayBlocked(false);
 
     if (!currentVideoId || currentItemId === null) {
@@ -1217,6 +1304,7 @@ export default function MusicPlayPage() {
       currentVideoRef.current = null;
       currentItemIdRef.current = null;
       setIsPlaying(false);
+      setTrackMeta(null);
       return;
     }
 
@@ -1231,6 +1319,7 @@ export default function MusicPlayPage() {
 
     currentItemIdRef.current = currentItemId;
     currentVideoRef.current = currentVideoId;
+    setTrackMeta(null);
     const armAutoplayCheck = () => {
       if (autoplayTimerRef.current !== null) window.clearTimeout(autoplayTimerRef.current);
       autoplayTimerRef.current = window.setTimeout(() => {
@@ -1290,10 +1379,47 @@ export default function MusicPlayPage() {
             if (e.data === 1) {
               setIsPlaying(true);
               disableYouTubeCaptions(playerRef.current);
+              // F40: Read duration only once the new video enters PLAYING so LRCLIB
+              // never receives the previous track's duration.
+              const playingVid = currentVideoRef.current;
+              if (playingVid) {
+                const dur = playerRef.current?.getDuration?.();
+                if (typeof dur === 'number' && Number.isFinite(dur) && dur > 10) {
+                  const rounded = Math.round(dur);
+                  setTrackMeta((prev) =>
+                    prev && prev.videoId === playingVid && prev.durationSec === rounded
+                      ? prev
+                      : { videoId: playingVid, durationSec: rounded }
+                  );
+                } else {
+                  if (durationProbeTimerRef.current !== null) {
+                    window.clearTimeout(durationProbeTimerRef.current);
+                  }
+                  durationProbeTimerRef.current = window.setTimeout(() => {
+                    durationProbeTimerRef.current = null;
+                    if (!mountedRef.current || currentVideoRef.current !== playingVid) return;
+                    const probed = playerRef.current?.getDuration?.();
+                    const durationSec =
+                      typeof probed === 'number' && Number.isFinite(probed) && probed > 10
+                        ? Math.round(probed)
+                        : undefined;
+                    setTrackMeta((prev) =>
+                      prev && prev.videoId === playingVid && prev.durationSec === durationSec
+                        ? prev
+                        : { videoId: playingVid, ...(durationSec !== undefined ? { durationSec } : {}) }
+                    );
+                  }, 350);
+                }
+              }
             }
           } else if (e.data === 2 || e.data === -1) {
             setIsPlaying(false);
           } else if (e.data === 0) {
+            if (autoplayTimerRef.current !== null) {
+              window.clearTimeout(autoplayTimerRef.current);
+              autoplayTimerRef.current = null;
+            }
+            setAutoplayBlocked(false);
             setIsPlaying(false);
             const active = currentQueueItemRef.current;
             void advanceSong('ended', active?.videoId ?? null);
@@ -1301,21 +1427,37 @@ export default function MusicPlayPage() {
           syncAmbientToMain(e.data === 1 || e.data === 2);
         },
         onError: (e?: { data?: number }) => {
+          if (autoplayTimerRef.current !== null) {
+            window.clearTimeout(autoplayTimerRef.current);
+            autoplayTimerRef.current = null;
+          }
+          setAutoplayBlocked(false);
           setIsPlaying(false);
           const active = currentQueueItemRef.current;
           const code = e?.data;
-          const reason =
-            code === 101 || code === 150
+          const controllable = canControlRef.current;
+          const reason = controllable
+            ? code === 101 || code === 150
               ? '此影片禁止嵌入，自動換下一首'
               : code === 100
                 ? '影片已移除或設為私人，自動換下一首'
-                : '這首無法播放，自動換下一首';
+                : '這首無法播放，自動換下一首'
+            : code === 101 || code === 150
+              ? '此影片禁止嵌入，請解鎖控制或投票切歌'
+              : code === 100
+                ? '影片已移除或設為私人，請解鎖控制或投票切歌'
+                : '這首無法播放，請解鎖控制或投票切歌';
           showNotice(reason);
-          if (errorSkipTimerRef.current !== null) window.clearTimeout(errorSkipTimerRef.current);
-          errorSkipTimerRef.current = window.setTimeout(() => {
+          if (errorSkipTimerRef.current !== null) {
+            window.clearTimeout(errorSkipTimerRef.current);
             errorSkipTimerRef.current = null;
-            void advanceSong('error', active?.videoId ?? null);
-          }, 1500);
+          }
+          if (controllable) {
+            errorSkipTimerRef.current = window.setTimeout(() => {
+              errorSkipTimerRef.current = null;
+              void advanceSong('error', active?.videoId ?? null);
+            }, 1500);
+          }
         },
       },
     });
@@ -1327,6 +1469,7 @@ export default function MusicPlayPage() {
       if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
       if (autoplayTimerRef.current !== null) window.clearTimeout(autoplayTimerRef.current);
       if (errorSkipTimerRef.current !== null) window.clearTimeout(errorSkipTimerRef.current);
+      if (durationProbeTimerRef.current !== null) window.clearTimeout(durationProbeTimerRef.current);
       if (ambientPlayerRef.current) {
         try {
           ambientPlayerRef.current.destroy();
@@ -1632,11 +1775,17 @@ export default function MusicPlayPage() {
   const handleSkip = useCallback(async () => {
     if (!canControlRef.current) return;
     setBusy(true);
+    const activeId = currentQueueItemRef.current?.id ?? null;
+    if (activeId !== null) localAdvanceIdRef.current = activeId;
     try {
       await api('/api/music/skip', { method: 'POST', auth: false });
+      pendingFinishRef.current = null;
       showNotice('換下一首');
       await fetchState(true);
     } catch (err) {
+      if (localAdvanceIdRef.current === activeId) {
+        localAdvanceIdRef.current = null;
+      }
       showNotice(err instanceof ApiError ? err.message : '無法切歌');
     } finally {
       setBusy(false);
@@ -1743,11 +1892,17 @@ export default function MusicPlayPage() {
 
   const handleJump = async (id: number) => {
     setBusy(true);
+    const activeId = currentQueueItemRef.current?.id ?? null;
+    if (activeId !== null) localAdvanceIdRef.current = activeId;
     try {
       await api(`/api/music/jump/${id}`, { method: 'POST', auth: false });
+      pendingFinishRef.current = null;
       showNotice('換這首');
       await fetchState(true);
     } catch (err) {
+      if (localAdvanceIdRef.current === activeId) {
+        localAdvanceIdRef.current = null;
+      }
       showNotice(err instanceof ApiError ? err.message : '插播失敗');
     } finally {
       setBusy(false);
@@ -1756,10 +1911,16 @@ export default function MusicPlayPage() {
 
   const handleDelete = async (id: number) => {
     setBusy(true);
+    const activeId = currentQueueItemRef.current?.id ?? null;
+    if (activeId !== null && activeId === id) localAdvanceIdRef.current = activeId;
     try {
       await api(`/api/music/admin/queue/${id}`, { method: 'DELETE', auth: false });
+      if (activeId !== null && activeId === id) pendingFinishRef.current = null;
       await fetchState(true);
     } catch (err) {
+      if (localAdvanceIdRef.current === activeId) {
+        localAdvanceIdRef.current = null;
+      }
       showNotice(err instanceof ApiError ? err.message : '刪除失敗');
     } finally {
       setBusy(false);
@@ -2035,15 +2196,27 @@ export default function MusicPlayPage() {
               title={current.title}
               enabled={lyricsEnabled}
               isPlaying={isPlaying}
+              readyForVideo={Boolean(currentVideoId && trackMeta?.videoId === currentVideoId)}
+              durationSec={trackMeta?.videoId === currentVideoId ? trackMeta.durationSec : undefined}
               playerRef={playerRef}
             />
           </div>
         ) : (
           <div className="stage-idle">
             {!initialLoading && !qrAuthRequired && (
-              <div className="stage-code">
-                <QrCode value={requestUrl} label="掃碼點歌" />
-              </div>
+              qrToken ? (
+                <div className="stage-code">
+                  <QrCode value={requestUrl} label="掃碼點歌" />
+                </div>
+              ) : (
+                <div className="stage-code" aria-hidden="true">
+                  <span
+                    ref={flow}
+                    className="skeleton-line"
+                    style={{ display: 'block', width: 'min(34cqw, 48cqh)', aspectRatio: '1', height: 'auto', borderRadius: 12 }}
+                  />
+                </div>
+              )
             )}
             <div className="stage-ask">
               {initialLoading ? (
