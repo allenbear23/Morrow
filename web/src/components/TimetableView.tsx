@@ -5,15 +5,16 @@ import { byImportance, countdownLabel, headline, momentOf, weekHeadline, weekNam
 import { DaySheet, dutyNames, type DayRow } from './DaySheet';
 import { Icon } from './Icon';
 import { Scene } from './Scene';
-import { BlankArrow, BlankKey, BlankSay } from './Skeleton';
+import { BlankArrow, BlankKey, BlankSay, flow, useRemembered } from './Skeleton';
 import { SeatSheet } from './SeatSheet';
 import { Sheet } from './Sheet';
 import { WeekGrid, WeekSkeleton } from './WeekGrid';
+import { KEYS, readLocal, writeLocal } from '../lib/api';
 import { clampWeek, fullKey, getTaipeiNowParts } from '../lib/dates';
 import { categoryOf, type ItemStore } from '../lib/items';
 import { ALL_PERIODS, DAYS, TOTAL_WEEKS, examOn, nextExamCountdown, type Day, type ExamPeriod, type Period } from '../lib/school';
 import { useApp, useOverlays } from '../lib/store';
-import { useDuties } from '../lib/useDuties';
+import { useDutiesState } from '../lib/useDuties';
 import { useNow } from '../lib/useNow';
 
 function openRows(items: ItemStore, week: number, day: Day): DayRow[] {
@@ -38,11 +39,23 @@ export function TimetableView() {
   const [motion, setMotion] = useState<{ direction: -1 | 0 | 1; token: number }>({ direction: 0, token: 0 });
   const [panel, setPanel] = useState<'day' | 'exam' | null>(null);
   const [askSeat, setAskSeat] = useState(true);
+  const [dutyReload, setDutyReload] = useState(0);
 
   const moment = useMemo(() => (now ? momentOf(now) : null), [now]);
   const home = moment ? clampWeek(moment.week) : null;
   const week = chosen ?? home;
-  const duties = useDuties(app.user?.userId ?? null, moment?.dateKey ?? null);
+  const { duties, loading: dutiesLoading } = useDutiesState(
+    app.user?.userId ?? null,
+    moment?.dateKey ?? null,
+    dutyReload
+  );
+  const likelyHasDuties = useRemembered(() => readLocal(KEYS.rows + 'duties') === '1', false);
+
+  useEffect(() => {
+    if (!dutiesLoading && app.user && moment) {
+      writeLocal(KEYS.rows + 'duties', duties.length > 0 ? '1' : '0');
+    }
+  }, [dutiesLoading, duties.length, app.user, moment]);
 
   // The week stays where the reader left it; only a week that was never chosen follows the clock.
   useEffect(() => {
@@ -103,7 +116,9 @@ export function TimetableView() {
   }
 
   const waiting = app.itemsState === 'loading' && Object.keys(app.items).length === 0;
+  const bellText = now && moment && week === home ? countdownLabel(now, moment) : null;
   if (!app.sessionReady || !now || !moment || week === null || home === null || waiting) {
+    const reserveFocus = (week === null || week === home) && (Boolean(bellText) || likelyHasDuties);
     return (
       <main className="page" aria-busy="true">
         <Scene
@@ -116,6 +131,11 @@ export function TimetableView() {
           right={(week === null || week < TOTAL_WEEKS) && <BlankArrow name="chevronRight" />}
         />
         <div className="ground">
+          {reserveFocus && (
+            <div ref={flow} className="today-focus is-blank" aria-hidden="true">
+              <i ref={flow} className="skeleton-line" />
+            </div>
+          )}
           <WeekSkeleton week={week} moment={moment} />
           <BlankKey />
         </div>
@@ -124,7 +144,14 @@ export function TimetableView() {
   }
 
   const retry = (
-    <button type="button" className="key is-small is-sky" onClick={() => void app.reloadItems()}>
+    <button
+      type="button"
+      className="key is-small is-sky"
+      onClick={() => {
+        setDutyReload((n) => n + 1);
+        void app.reloadItems();
+      }}
+    >
       <Icon name="refresh" />
       {'再試一次'}
     </button>
@@ -148,7 +175,7 @@ export function TimetableView() {
   } else if (rows.length + duties.length > 0) {
     below = (
       <button type="button" className="key is-small is-sky" onClick={() => setPanel('day')}>
-        {rows.length > 0 ? `共 ${rows.length} 件` : duties[0].title}
+        {rows.length > 0 ? `共 ${rows.length} 件` : `${moment.when}值日`}
         <Icon name="chevronRight" />
       </button>
     );
@@ -158,7 +185,6 @@ export function TimetableView() {
   const running = examOn(today);
   const countdown = running ? null : nextExamCountdown(today);
   const exam: ExamPeriod | null = running ?? countdown?.exam ?? null;
-  const bellText = week === home ? countdownLabel(now, moment) : null;
   const myDuty =
     week === home && app.user?.seatNumber
       ? duties.find((d) => d.assignedList.some((a) => a.seatNumber === app.user?.seatNumber)) ?? null
@@ -169,6 +195,8 @@ export function TimetableView() {
       : duties.length > 0
         ? `${duties[0]!.title}：${dutyNames(duties[0]!)}${duties.length > 1 ? ` 等 ${duties.length} 項` : ''}`
         : '';
+  const hasDayDetails = rows.length + duties.length > 0;
+  const showFocusSkeleton = week === home && !bellText && !compactDuty && dutiesLoading && likelyHasDuties;
 
   return (
     <main className="page">
@@ -194,19 +222,32 @@ export function TimetableView() {
         }
       />
       <div className={app.online ? 'ground' : 'ground is-stale'}>
-        {week === home && (bellText || compactDuty) && (
-          <button
-            type="button"
-            className={`today-focus${myDuty ? ' is-me' : ''}`}
-            onClick={() => setPanel('day')}
-          >
-            <span className="today-focus-left">{bellText ?? `${moment.when}輪值`}</span>
-            <span className="today-focus-right">
-              <span>{compactDuty || (rows.length > 0 ? `今日 ${rows.length} 件待辦` : '查看今日詳情')}</span>
-              <Icon name="chevronRight" />
-            </span>
-          </button>
-        )}
+        {showFocusSkeleton ? (
+          <div ref={flow} className="today-focus is-blank" aria-hidden="true">
+            <i ref={flow} className="skeleton-line" />
+          </div>
+        ) : week === home && (bellText || compactDuty) ? (
+          hasDayDetails ? (
+            <button
+              type="button"
+              className={`today-focus${myDuty ? ' is-me' : ''}`}
+              onClick={() => setPanel('day')}
+            >
+              <span className="today-focus-left">{bellText ?? `${moment.when}輪值`}</span>
+              <span className="today-focus-right">
+                <span>{compactDuty || `${moment.when} ${rows.length} 件待辦`}</span>
+                <Icon name="chevronRight" />
+              </span>
+            </button>
+          ) : (
+            <div className="today-focus">
+              <span className="today-focus-left">{bellText}</span>
+              <span className="today-focus-right">
+                <span>{dutiesLoading ? '載入值日中…' : '目前無待辦'}</span>
+              </span>
+            </div>
+          )
+        ) : null}
         <WeekGrid
           week={week}
           now={now}
@@ -224,7 +265,7 @@ export function TimetableView() {
         )}
       </div>
 
-      {app.user && !app.user.seatNumber && !app.isAdmin && app.online && askSeat && !seatSkipped && (
+      {app.authChecked && app.user && !app.user.seatNumber && !app.isAdmin && app.online && askSeat && !seatSkipped && (
         <SeatPrompt
           user={app.user}
           onClose={() => {

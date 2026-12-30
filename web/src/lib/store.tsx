@@ -1,6 +1,6 @@
 'use client';
 
-import type { GetTodosResponse } from '@shared/contracts';
+import type { GetTodosResponse, SaveTodosResponse } from '@shared/contracts';
 import type { Period, SchoolDay } from '@shared/school';
 import { usePathname } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -28,6 +28,8 @@ export type LoadState = 'loading' | 'ready' | 'offline' | 'error';
 export type Undo = { label: string; restore: () => Promise<void> } | null;
 export type ChangeItemsResult = { ok: boolean; error?: string };
 
+const MAX_CONFLICT_RETRIES = 2;
+
 function needsTodosForPath(pathname: string): boolean {
   return (
     pathname === '/' ||
@@ -40,10 +42,17 @@ function needsTodosForPath(pathname: string): boolean {
   );
 }
 
+/** Admin auth shells must wait for real session verification instead of flashing cached state (F37). */
+function isAdminShellPath(pathname: string): boolean {
+  return /^\/(?:admin|slides\/admin|music\/admin)(?:\/|$)/.test(pathname);
+}
+
 type AuthCtx = {
   user: User | null;
   isAdmin: boolean;
   sessionReady: boolean;
+  /** True once the initial server session verification has settled. */
+  authChecked: boolean;
   openSheet: (s: SheetState) => void;
   /** Opens sign-in sheet and stores slot if not signed in; returns true when blocked. */
   needLogin: (reason: string, slot?: Slot) => boolean;
@@ -130,6 +139,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const authEpoch = useRef(0);
   /** The newest list the server is known to hold; the screen can be ahead of it while a change is being saved. */
   const known = useRef<ItemStore>({});
+  /** Optimistic-lock version token matching `known.current` (F08). */
+  const knownUpdatedAt = useRef<string | undefined>(undefined);
   const saving = useRef(0);
   const lastSave = useRef<Promise<unknown>>(Promise.resolve());
   const signedOut = useRef(false);
@@ -140,9 +151,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     authEpoch.current += 1;
     knownEpoch.current += 1;
     known.current = {};
+    knownUpdatedAt.current = undefined;
     setItems({});
     setItemsState('ready');
     setItemsError('');
+    // Drop any pending undo bar and close private slot sheet immediately (F27).
+    setUndo(null);
+    setSheet((current) => (current?.kind === 'slot' ? null : current));
     hadData.current = false;
     dataVerified.current = false;
     writeLocal(KEYS.items, null);
@@ -183,6 +198,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (saving.current > 0) return;
       knownEpoch.current += 1;
       known.current = store;
+      knownUpdatedAt.current = reply.updatedAt;
       setItems(store);
       writeLocal(KEYS.items, JSON.stringify(store));
       hadData.current = true;
@@ -199,7 +215,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   /**
    * Shows a change at once and saves it behind the screen. Changes are serialized one after another,
-   * avoiding redundant pre/post GET round-trips while keeping local state in sync with the server.
+   * using optimistic locking (`baseUpdatedAt`) with automatic merge-retry on 409 conflicts and
+   * syncing authoritative server `data` back to local state (F07, F08).
    */
   const changeItems = useCallback(
     (change: (s: ItemStore) => ItemStore): Promise<ChangeItemsResult> => {
@@ -215,24 +232,59 @@ export function AppProvider({ children }: { children: ReactNode }) {
         try {
           if (!isCurrent()) return { ok: false, error: '登入狀態已變更。' };
           let base = known.current;
-          if (!dataVerified.current) {
-            base = sanitizeStore((await api<GetTodosResponse>('/api/todos')).data);
+          let baseVersion = knownUpdatedAt.current;
+          if (!dataVerified.current || !baseVersion) {
+            const latest = await api<GetTodosResponse>('/api/todos');
             if (!isCurrent()) return { ok: false, error: '登入狀態已變更。' };
+            base = sanitizeStore(latest.data);
+            baseVersion = latest.updatedAt;
             knownEpoch.current += 1;
             known.current = base;
+            knownUpdatedAt.current = baseVersion;
             hadData.current = true;
             dataVerified.current = true;
           }
-          const next = change(structuredClone(base));
-          await api('/api/todos', { method: 'POST', body: { todos: next } });
-          if (!isCurrent()) return { ok: false, error: '登入狀態已變更。' };
-          knownEpoch.current += 1;
-          known.current = next;
-          dataVerified.current = true;
-          writeLocal(KEYS.items, JSON.stringify(next));
-          setItemsState('ready');
-          setItemsError('');
-          return { ok: true };
+
+          for (let attempt = 0; attempt <= MAX_CONFLICT_RETRIES; attempt += 1) {
+            const next = change(structuredClone(base));
+            try {
+              const saved = await api<SaveTodosResponse>('/api/todos', {
+                method: 'POST',
+                body: {
+                  todos: next,
+                  ...(baseVersion ? { baseUpdatedAt: baseVersion } : {}),
+                },
+              });
+              if (!isCurrent()) return { ok: false, error: '登入狀態已變更。' };
+              const authoritative = saved.data ? sanitizeStore(saved.data) : next;
+              knownEpoch.current += 1;
+              known.current = authoritative;
+              knownUpdatedAt.current = saved.updatedAt;
+              dataVerified.current = true;
+              writeLocal(KEYS.items, JSON.stringify(authoritative));
+              setItemsState('ready');
+              setItemsError('');
+              return { ok: true };
+            } catch (e) {
+              const status = (e as ApiError).status;
+              if (status === 409 && attempt < MAX_CONFLICT_RETRIES) {
+                // Concurrent update detected: fetch latest server snapshot and re-apply `change`.
+                const fresh = await api<GetTodosResponse>('/api/todos');
+                if (!isCurrent()) return { ok: false, error: '登入狀態已變更。' };
+                base = sanitizeStore(fresh.data);
+                baseVersion = fresh.updatedAt;
+                knownEpoch.current += 1;
+                known.current = base;
+                knownUpdatedAt.current = baseVersion;
+                hadData.current = true;
+                dataVerified.current = true;
+                writeLocal(KEYS.items, JSON.stringify(base));
+                continue;
+              }
+              throw e;
+            }
+          }
+          return { ok: false, error: '同時有其他成員正在更新課表，請再試一次。' };
         } catch (e) {
           failed = true;
           conflict = (e as ApiError).status === 409;
@@ -252,6 +304,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
                   const store = sanitizeStore(reply.data);
                   knownEpoch.current += 1;
                   known.current = store;
+                  knownUpdatedAt.current = reply.updatedAt;
                   setItems(store);
                   writeLocal(KEYS.items, JSON.stringify(store));
                   hadData.current = true;
@@ -330,8 +383,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     const currentPath = window.location.pathname;
     const wantsTodos = needsTodosForPath(currentPath);
-    // Render the last known session and timetable at once; the network check below stays the authority.
-    const cached = cachedUser();
+    const adminShell = isAdminShellPath(currentPath);
+    // Render the last known session and timetable at once on member pages; admin auth shells
+    // wait for server confirmation so an expired admin never flashes into /admin (F37).
+    const cached = adminShell ? null : cachedUser();
     if (cached) {
       setUser(cached, cachedAdmin());
       setSessionReady(true);
@@ -427,29 +482,78 @@ export function AppProvider({ children }: { children: ReactNode }) {
     signedOut.current = authChecked && !user;
   }, [authChecked, user]);
 
-  // LINE comes back in a new tab. The tab that was left behind signs in by itself.
+  // Keep tabs aligned on login, logout, and account switches (F36).
   useEffect(() => {
-    const follow = async () => {
-      if (!signedOut.current || document.visibilityState !== 'visible' || !hasSessionHint()) return;
-      signedOut.current = false;
-      const session = await refreshSession();
-      if (!session) {
-        signedOut.current = true;
+    let inFlight = false;
+    const syncCrossTab = async (fromStorage: boolean, key?: string | null) => {
+      if (
+        fromStorage &&
+        key !== null &&
+        key !== undefined &&
+        key !== KEYS.loggedOut &&
+        key !== KEYS.user &&
+        key !== KEYS.admin
+      ) {
         return;
       }
-      setUser(session.user, session.isAdmin);
-      setSheet((current) => (current?.kind === 'login' ? null : current));
+
+      const currentUser = userRef.current;
+      const loggedOutNow = readLocal(KEYS.loggedOut) === '1';
+      const storedUser = cachedUser();
+
+      // Another tab signed out: clear private data immediately even while this tab is hidden.
+      if (currentUser && (loggedOutNow || !storedUser)) {
+        setUser(null, false);
+        return;
+      }
+
+      // Another tab switched to a different account: drop old private data and re-verify session.
+      if (currentUser && storedUser && storedUser.userId !== currentUser.userId) {
+        if (inFlight) return;
+        inFlight = true;
+        clearPrivateData();
+        try {
+          const session = await refreshSession();
+          if (session) {
+            setUser(session.user, session.isAdmin);
+            setSheet((current) => (current?.kind === 'login' ? null : current));
+          } else {
+            setUser(null, false);
+          }
+        } finally {
+          inFlight = false;
+        }
+        return;
+      }
+
+      // LINE comes back in a new tab. The tab that was left behind signs in by itself.
+      if (!signedOut.current || document.visibilityState !== 'visible' || !hasSessionHint()) return;
+      if (inFlight) return;
+      inFlight = true;
+      signedOut.current = false;
+      try {
+        const session = await refreshSession();
+        if (!session) {
+          signedOut.current = true;
+          return;
+        }
+        setUser(session.user, session.isAdmin);
+        setSheet((current) => (current?.kind === 'login' ? null : current));
+      } finally {
+        inFlight = false;
+      }
     };
-    const run = () => void follow();
-    window.addEventListener('storage', run);
-    document.addEventListener('visibilitychange', run);
-    window.addEventListener('pageshow', run);
+    const onStorage = (event: StorageEvent) => void syncCrossTab(true, event.key);
+    const onFocusCheck = () => void syncCrossTab(false);
+    window.addEventListener('storage', onStorage);
+    document.addEventListener('visibilitychange', onFocusCheck);
+    window.addEventListener('pageshow', onFocusCheck);
     return () => {
-      window.removeEventListener('storage', run);
-      document.removeEventListener('visibilitychange', run);
-      window.removeEventListener('pageshow', run);
+      window.removeEventListener('storage', onStorage);
+      document.removeEventListener('visibilitychange', onFocusCheck);
+      window.removeEventListener('pageshow', onFocusCheck);
     };
-  }, [setUser]);
+  }, [setUser, clearPrivateData]);
 
   const userId = user?.userId ?? null;
 
@@ -518,6 +622,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       user,
       isAdmin,
       sessionReady,
+      authChecked,
       openSheet: setSheet,
       needLogin,
       login,
@@ -525,7 +630,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setUndo,
       online: effectiveOnline,
     }),
-    [user, isAdmin, sessionReady, needLogin, login, setUser, effectiveOnline]
+    [user, isAdmin, sessionReady, authChecked, needLogin, login, setUser, effectiveOnline]
   );
 
   const itemsValue = useMemo<ItemsCtx>(

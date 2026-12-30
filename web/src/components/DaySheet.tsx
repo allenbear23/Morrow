@@ -29,25 +29,30 @@ export function dutyNames(duty: Duty): string {
 
 /** Everything one school day asks for: its open items, then who is on duty. */
 export function DaySheet({ title, week, day, rows, duties, onOpen, onClose }: Props) {
+  const empty = rows.length === 0 && duties.length === 0;
   return (
     <Sheet title={title} onClose={onClose}>
-      <ul className="list">
-        {rows.map(({ period, category, item }, i) => (
-          <li key={`${period}-${item.createdAt ?? i}`}>
-            <button type="button" className="list-main" onClick={() => onOpen(period)}>
-              {period !== OTHER_PERIOD && <b>{subjectFor(week, day, period).full}</b>}
-              {cleanText(item.text) || item.text}
-            </button>
-            <Tag category={category} />
-          </li>
-        ))}
-        {duties.map((duty) => (
-          <li key={duty.reminderId}>
-            <span className="list-main">{duty.title}</span>
-            <strong>{dutyNames(duty)}</strong>
-          </li>
-        ))}
-      </ul>
+      {empty ? (
+        <p className="board-empty">{'目前沒有事項與值日'}</p>
+      ) : (
+        <ul className="list">
+          {rows.map(({ period, category, item }, i) => (
+            <li key={`${period}-${item.createdAt ?? i}`}>
+              <button type="button" className="list-main" onClick={() => onOpen(period)}>
+                {period !== OTHER_PERIOD && <b>{subjectFor(week, day, period).full}</b>}
+                {cleanText(item.text) || item.text}
+              </button>
+              <Tag category={category} />
+            </li>
+          ))}
+          {duties.map((duty) => (
+            <li key={duty.reminderId}>
+              <span className="list-main">{duty.title}</span>
+              <strong>{dutyNames(duty)}</strong>
+            </li>
+          ))}
+        </ul>
+      )}
     </Sheet>
   );
 }

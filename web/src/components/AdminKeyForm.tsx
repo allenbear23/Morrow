@@ -13,8 +13,9 @@ export function AdminKeyForm({ onSuccess }: { onSuccess?: (user: User) => void }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const turnstile = useTurnstile(true);
-  const configLoading = turnstile.siteKey === null;
-  const blocked = configLoading || (Boolean(turnstile.siteKey) && !turnstile.token);
+  const configLoading = turnstile.configStatus === 'loading';
+  const configFailed = turnstile.configStatus === 'error';
+  const blocked = configLoading || configFailed || (Boolean(turnstile.siteKey) && !turnstile.token);
 
   const submit = async () => {
     if (!adminKey.trim() || busy || blocked) return;
@@ -52,7 +53,7 @@ export function AdminKeyForm({ onSuccess }: { onSuccess?: (user: User) => void }
       {turnstile.siteKey && <div ref={turnstile.widgetRef} className="turnstile" />}
       {turnstile.hint && <InlineError message={turnstile.hint} onRetry={turnstile.retry} />}
       <button type="submit" className="key is-main is-big" disabled={!adminKey.trim() || busy || blocked}>
-        {busy ? '登入中…' : configLoading ? '載入驗證…' : '登入'}
+        {busy ? '登入中…' : configFailed ? '驗證失敗' : configLoading ? '載入驗證…' : '登入'}
       </button>
       {error && <InlineError message={error} />}
     </form>

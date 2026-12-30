@@ -703,24 +703,21 @@ describe('worker routes, contributions, caching, assets & cron', () => {
     assert.equal(storedAlice.author.userId, 'U_TODO_ALICE_001');
     assert.equal(storedBob.author.userId, 'U_TODO_BOB_002');
 
-    // Bob alters Alice's item (same createdAt) and tries to re-author it.
-    assert.equal(
-      (
-        await postTodos(bob.token, {
-          [SLOT]: [
-            {
-              text: '被竄改的項目',
-              category: 'exam',
-              done: true,
-              author: { userId: 'U_TODO_BOB_002', displayName: 'BobTodo' },
-              createdAt: aliceItem.createdAt,
-            },
-            bobItem,
-          ],
-        })
-      ).status,
-      200
-    );
+    // Bob alters Alice's item (same createdAt) and tries to re-author it: rejected with 403 (F07).
+    const tamperRes = await postTodos(bob.token, {
+      [SLOT]: [
+        {
+          text: '被竄改的項目',
+          category: 'exam',
+          done: true,
+          author: { userId: 'U_TODO_BOB_002', displayName: 'BobTodo' },
+          createdAt: aliceItem.createdAt,
+        },
+        bobItem,
+      ],
+    });
+    assert.equal(tamperRes.status, 403);
+    assert.equal((await tamperRes.json()).code, 'FORBIDDEN');
     items = Object.values(readStoredTodos()).flat();
     assert.equal(items.length, 2);
     const afterTamperAlice = items.find((i) => i.createdAt === aliceItem.createdAt);

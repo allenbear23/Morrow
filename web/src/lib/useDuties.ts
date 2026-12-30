@@ -8,10 +8,35 @@ export type Duty = DutyEntry;
 
 const EMPTY_DUTIES: Duty[] = [];
 
-/** Who is on duty on one school day. Empty until it is known, and when it cannot be read. */
-export function useDuties(userId: string | null, dateKey: string | null): Duty[] {
-  const [loaded, setLoaded] = useState<{ for: string; duties: Duty[] } | null>(null);
+export type DutiesState = {
+  duties: Duty[];
+  loading: boolean;
+  error: boolean;
+};
+
+/** Who is on duty on one school day, with loading/error status and online/visibility recovery (F26, F30). */
+export function useDutiesState(
+  userId: string | null,
+  dateKey: string | null,
+  reloadToken = 0
+): DutiesState {
+  const [loaded, setLoaded] = useState<{ for: string; duties: Duty[]; failed: boolean } | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
   const wanted = userId && dateKey ? `${userId} ${dateKey}` : null;
+
+  useEffect(() => {
+    if (!wanted) return;
+    const triggerRefresh = () => setRetryTick((n) => n + 1);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') triggerRefresh();
+    };
+    window.addEventListener('online', triggerRefresh);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('online', triggerRefresh);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [wanted]);
 
   useEffect(() => {
     const path = `/api/duties/today?date=${dateKey}`;
@@ -22,15 +47,35 @@ export function useDuties(userId: string | null, dateKey: string | null): Duty[]
     const controller = new AbortController();
     api<TodayDutiesResponse>(path, { signal: controller.signal })
       .then((response) => {
-        if (!controller.signal.aborted) setLoaded({ for: wanted, duties: response.data });
+        if (!controller.signal.aborted) {
+          setLoaded({ for: wanted, duties: response.data, failed: false });
+        }
       })
-      .catch(() => null);
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setLoaded((prev) =>
+            prev && prev.for === wanted && !prev.failed
+              ? prev
+              : { for: wanted, duties: EMPTY_DUTIES, failed: true }
+          );
+        }
+      });
     return () => {
       controller.abort();
     };
-  }, [wanted, dateKey]);
+  }, [wanted, dateKey, reloadToken, retryTick]);
 
-  return loaded && loaded.for === wanted ? loaded.duties : EMPTY_DUTIES;
+  const matched = loaded && loaded.for === wanted ? loaded : null;
+  return {
+    duties: matched ? matched.duties : EMPTY_DUTIES,
+    loading: Boolean(wanted) && !matched,
+    error: Boolean(matched?.failed),
+  };
+}
+
+/** Who is on duty on one school day. Empty until it is known, and when it cannot be read. */
+export function useDuties(userId: string | null, dateKey: string | null, reloadToken = 0): Duty[] {
+  return useDutiesState(userId, dateKey, reloadToken).duties;
 }
 
 /** The day this member is on duty next. Undefined until it is known, and null when there is none to tell. */

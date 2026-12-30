@@ -4,9 +4,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { publicConfig } from './auth';
 import { loadTurnstileSdk, turnstileSdkFailureMessage } from './turnstile';
 
+export type TurnstileConfigStatus = 'loading' | 'ready' | 'error';
+
 /** Renders Cloudflare Turnstile explicitly when a site key is configured; dev builds without one skip it. */
 export function useTurnstile(active: boolean) {
   const [siteKey, setSiteKey] = useState<string | null>(null);
+  const [configStatus, setConfigStatus] = useState<TurnstileConfigStatus>('loading');
   const [token, setToken] = useState('');
   const [hint, setHint] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -17,13 +20,19 @@ export function useTurnstile(active: boolean) {
   useEffect(() => {
     if (!active) return;
     let cancelled = false;
+    setConfigStatus('loading');
     void publicConfig()
       .then((config) => {
-        if (!cancelled) setSiteKey(config.turnstileSiteKey.trim());
+        if (!cancelled) {
+          setSiteKey(config.turnstileSiteKey.trim());
+          setConfigStatus('ready');
+        }
       })
       .catch(() => {
         if (!cancelled) {
-          setSiteKey('');
+          // Fail closed: keep siteKey null and record error status so callers stay blocked until retry succeeds.
+          setSiteKey(null);
+          setConfigStatus('error');
           setHint('無法取得人機驗證設定，請點此重試。');
         }
       });
@@ -46,6 +55,7 @@ export function useTurnstile(active: boolean) {
         const id = sdk.render(container, {
           sitekey: siteKey,
           language: 'zh-tw',
+          size: 'flexible',
           callback: (value) => {
             if (cancelled) return;
             setToken(value);
@@ -119,9 +129,10 @@ export function useTurnstile(active: boolean) {
 
   const retry = useCallback(() => {
     setHint('');
+    setConfigStatus('loading');
     setConfigAttempt((n) => n + 1);
     setAttempt((n) => n + 1);
   }, []);
 
-  return { siteKey, widgetRef, token, hint, reset, retry };
+  return { siteKey, configStatus, widgetRef, token, hint, reset, retry };
 }

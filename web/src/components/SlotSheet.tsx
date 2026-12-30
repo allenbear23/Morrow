@@ -194,6 +194,17 @@ function ItemDetailSheet({
   );
 }
 
+function canEditItem(
+  item: Item,
+  user: ReturnType<typeof useApp>['user'],
+  isAdmin: boolean
+): boolean {
+  if (isAdmin) return true;
+  const uid = user?.userId;
+  if (!uid) return false;
+  return Boolean(item.author?.userId && item.author.userId === uid);
+}
+
 function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
   const app = useApp();
   const [editing, setEditing] = useState<{ item: Item; index: number } | null>(null);
@@ -223,23 +234,27 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
   }
 
   const toggle = (item: Item, targetKey: string) => {
+    if (!canEditItem(item, app.user, app.isAdmin)) return;
     const go = () =>
       run('勾完成', (items) => replaceOne(items, item, (it) => ({ ...it, done: !it.done })), go, targetKey);
     void go();
   };
 
   const remove = (item: Item, targetKey: string) => {
+    if (!canEditItem(item, app.user, app.isAdmin)) return;
     const go = async () => {
       const ok = await run('刪除', (items) => replaceOne(items, item, () => null), go, targetKey);
       if (!ok) return;
       const points = item.author?.userId ? pointsForCategory(categoryOf(item)) : 0;
-      if (item.author?.userId) {
-        void api('/api/contributions/revoke', { method: 'POST', body: { items: [item] } }).catch(() => null);
-      }
+      const revokePromise = item.author?.userId
+        ? api('/api/contributions/revoke', { method: 'POST', body: { items: [item] } }).catch(() => null)
+        : Promise.resolve(null);
       celebrateContribution({ kind: 'remove', points, ...(points > 0 ? { label: CATEGORY_LABEL[categoryOf(item)] } : {}) });
       app.setUndo({
         label: `已刪除「${cleanText(item.text)}」`,
         restore: async () => {
+          // Wait for any in-flight revoke to finish before re-inserting so a late revoke cannot erase restored points (F28).
+          await revokePromise;
           const res = await app.changeItems((store) => {
             store[slotKey] = [...(store[slotKey] ?? []), item];
             return store;
@@ -252,6 +267,7 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
   };
 
   const save = (item: Item, targetKey: string, words: string, category: Category, detail: string) => {
+    if (!canEditItem(item, app.user, app.isAdmin)) return;
     const trimmedDetail = detail.trim();
     const go = async () => {
       const ok = await run(
@@ -281,7 +297,9 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
           const key = itemKey(item, i);
           const itemBusy = busyKey !== null;
           const detailed = hasDetailView(item);
-          if (editing && editing.index === i && sameItem(editing.item, item)) {
+          const canEdit = canEditItem(item, app.user, app.isAdmin);
+          const editable = writable && canEdit;
+          if (editing && canEdit && editing.index === i && sameItem(editing.item, item)) {
             return (
               <li key={key}>
                 <EditItem
@@ -296,40 +314,45 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
           const sub = detailed ? itemSubtitle(item) : '';
           return (
             <li key={key} className={item.done ? 'is-done' : undefined}>
-              <label className="check">
-                <input type="checkbox" checked={!!item.done} disabled={!writable || itemBusy} onChange={() => toggle(item, key)} />
+              <label className="check" title={!canEdit ? '只有建立者或管理員可以勾選' : undefined}>
+                <input type="checkbox" checked={!!item.done} disabled={!editable || itemBusy} onChange={() => toggle(item, key)} />
                 <span className="visually-hidden">{item.done ? '標成未完成' : '標成已完成'}</span>
               </label>
               <button
                 type="button"
                 className={`list-main${detailed ? ' is-two' : ''}`}
-                disabled={!detailed && (!writable || itemBusy)}
+                disabled={!detailed && (!editable || itemBusy)}
                 onClick={() => {
                   if (detailed) {
                     setViewing({ item, index: i });
                     return;
                   }
+                  if (!canEdit) return;
                   if (!app.needLogin('修改要先用 LINE 登入。')) setEditing({ item, index: i });
                 }}
                 aria-label={
                   detailed
                     ? `查看「${cleanText(item.text) || item.text}」詳細內容`
-                    : `修改「${cleanText(item.text) || item.text}」`
+                    : canEdit
+                      ? `修改「${cleanText(item.text) || item.text}」`
+                      : cleanText(item.text) || item.text
                 }
               >
                 <span>{cleanText(item.text) || item.text}</span>
                 {sub && <span className="detail-sub">{sub}</span>}
               </button>
               <Tag category={category} />
-              <button
-                type="button"
-                className="list-tool"
-                disabled={!writable || itemBusy}
-                onClick={() => remove(item, key)}
-                aria-label="刪除"
-              >
-                <Icon name="trash" />
-              </button>
+              {canEdit && (
+                <button
+                  type="button"
+                  className="list-tool"
+                  disabled={!writable || itemBusy}
+                  onClick={() => remove(item, key)}
+                  aria-label="刪除"
+                >
+                  <Icon name="trash" />
+                </button>
+              )}
             </li>
           );
         })}
@@ -338,11 +361,12 @@ function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
       {viewing && (
         <ItemDetailSheet
           item={viewing.item}
-          writable={writable}
+          writable={writable && canEditItem(viewing.item, app.user, app.isAdmin)}
           onClose={() => setViewing(null)}
           onEdit={() => {
             const target = viewing;
             setViewing(null);
+            if (!canEditItem(target.item, app.user, app.isAdmin)) return;
             if (!app.needLogin('修改要先用 LINE 登入。')) {
               setEditing(target);
             }

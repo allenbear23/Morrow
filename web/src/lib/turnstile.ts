@@ -16,6 +16,7 @@ export type Turnstile = {
       'timeout-callback': () => void;
       'unsupported-callback': () => void;
       language?: string;
+      size?: 'normal' | 'compact' | 'flexible';
     }
   ): string;
   reset(id: string): void;

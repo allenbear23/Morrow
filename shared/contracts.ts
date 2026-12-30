@@ -329,6 +329,7 @@ const TodoStoreWriteSchema = z.record(z.string(), z.array(TodoItemWriteSchema));
 export const GetTodosResponseSchema = z.object({
   success: z.literal(true),
   data: TodoStoreSchema,
+  updatedAt: z.string().max(64).optional(),
 });
 export type GetTodosResponse = z.infer<typeof GetTodosResponseSchema>;
 
@@ -341,8 +342,18 @@ export type SaveTodosRequest = z.infer<typeof SaveTodosRequestSchema>;
 export const SaveTodosResponseSchema = z.object({
   success: z.literal(true),
   updatedAt: z.string(),
+  data: TodoStoreSchema.optional(),
 });
 export type SaveTodosResponse = z.infer<typeof SaveTodosResponseSchema>;
+
+export const SaveTodosConflictResponseSchema = z.object({
+  success: z.literal(false),
+  error: z.string(),
+  code: z.literal('CONFLICT'),
+  updatedAt: z.string().max(64).optional(),
+  data: TodoStoreSchema.optional(),
+});
+export type SaveTodosConflictResponse = z.infer<typeof SaveTodosConflictResponseSchema>;
 
 // ---------------------------------------------------------------------------
 // Duties (Today / scheduled seat duties)
@@ -592,6 +603,19 @@ export const SeatReminderAiPlanRequestSchema = z.object({
   instruction: z.string().trim().min(1).max(500),
 });
 export type SeatReminderAiPlanRequest = z.infer<typeof SeatReminderAiPlanRequestSchema>;
+
+export const PlannedSeatReminderItemSchema = SeatReminderInputObjectSchema.extend({
+  next_seat: z.number().int().min(1).max(99).optional(),
+  summary: z.string().max(500).optional(),
+}).refine((v) => v.seat_min <= v.seat_max, 'seat_min must be <= seat_max');
+export type PlannedSeatReminderItem = z.infer<typeof PlannedSeatReminderItemSchema>;
+
+export const SeatReminderAiPlanResponseSchema = z.object({
+  success: z.literal(true),
+  data: z.array(PlannedSeatReminderItemSchema),
+  message: z.string(),
+});
+export type SeatReminderAiPlanResponse = z.infer<typeof SeatReminderAiPlanResponseSchema>;
 
 export const SeatReminderAiApplyRequestSchema = z.object({
   reminders: z.array(CreateSeatReminderRequestSchema).min(1).max(20),
@@ -1464,5 +1488,16 @@ export const MusicStateResponseSchema = z.object({
   }),
 });
 export type MusicStateResponse = z.infer<typeof MusicStateResponseSchema>;
+
+export const MusicQrResponseSchema = z.object({
+  success: z.literal(true),
+  data: z.object({
+    token: z.string().min(1),
+    expiresAt: z.number().int().positive(),
+    expiresInMs: z.number().int().nonnegative(),
+    rotateSec: z.number().int().positive(),
+  }),
+});
+export type MusicQrResponse = z.infer<typeof MusicQrResponseSchema>;
 
 

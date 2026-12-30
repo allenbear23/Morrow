@@ -30,9 +30,9 @@ import {
   type GoogleClassroomSyncedTaskRecord,
 } from '../db/googleClassroom.ts';
 import { timingSafeEqualStrings } from '../security.ts';
-import { appendTasksToTodos, parseTasksWithGemini, type TaskToAppend } from './aiParser.ts';
+import { parseTasksWithGemini, type TaskToAppend } from './aiParser.ts';
 import { invalidateTodosCache } from './edgeCache.ts';
-import { clampWeek, getTaipeiNowParts, weekOf } from '../../../shared/dates.ts';
+import { clampWeek, getTaipeiNowParts, isValidDateKey, weekOf } from '../../../shared/dates.ts';
 import {
   DAY_NAMES,
   PERIOD_NAME,
@@ -44,6 +44,7 @@ import {
 } from '../../../shared/school.ts';
 import {
   isGoogleClassroomUrl,
+  type TodoItem,
   type TodoSource,
   type TodoStore,
 } from '../../../shared/contracts.ts';
@@ -344,6 +345,13 @@ export async function disconnectGoogleClassroom(env: WorkerEnv): Promise<void> {
     }
   }
   await clearGoogleClassroomAuth(env);
+  // Clear cached courses and un-synced items so disconnecting/switching accounts
+  // never leaves stale Classroom coursework or old course IDs behind (F25).
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM google_classroom_courses'),
+    env.DB.prepare('DELETE FROM google_classroom_items WHERE synced_task_count = 0'),
+  ]).catch(() => undefined);
+  await setSetting(env, COURSE_CURSOR_SETTING_KEY, '0').catch(() => undefined);
 }
 
 async function getValidGoogleAccessToken(env: WorkerEnv): Promise<string> {
@@ -929,13 +937,55 @@ export async function syncGoogleClassroom(
         }
 
         if (tasksToCommit.length > 0) {
-          tasksAdded = await appendTasksToTodos(env, tasksToCommit, {
-            userId: 'google_classroom',
-            name: 'Google Classroom',
-            displayName: 'Google Classroom',
-            pictureUrl: '',
-            seatNumber: null,
+          const fallbackDateKey = taipeiNow.dateKey;
+          const baseCreatedMs = Date.now();
+          const prepared: Array<{ readonly slotKey: string; readonly item: TodoItem }> = [];
+          for (let i = 0; i < tasksToCommit.length; i += 1) {
+            const t = tasksToCommit[i]!;
+            const safeDate = isValidDateKey(t.date) ? t.date : fallbackDateKey;
+            const weekNum = t.week ?? clampWeek(weekOf(safeDate));
+            const standardKey = `w${weekNum}_${t.period}-${t.day_of_week}`;
+            const cat: TodoCategory =
+              t.category === 'exam' || t.category === 'homework' || t.category === 'bring'
+                ? t.category
+                : 'other';
+            const cleanContent = t.content.trim();
+            const cleanSubject = t.subject.trim();
+            const textToStore =
+              cleanSubject && cleanSubject !== '其他事項' && !cleanContent.includes(cleanSubject)
+                ? `${cleanSubject}：${cleanContent}`
+                : cleanContent;
+            const detail = typeof t.detail === 'string' ? t.detail.trim().slice(0, 4000) : '';
+            prepared.push({
+              slotKey: standardKey,
+              item: {
+                text: formatStoredTaskText(textToStore, cat),
+                category: cat,
+                done: false,
+                ...(detail ? { detail } : {}),
+                ...(t.source ? { source: t.source } : {}),
+                author: {
+                  userId: 'google_classroom',
+                  name: 'Google Classroom',
+                  displayName: 'Google Classroom',
+                  pictureUrl: '',
+                  seatNumber: null,
+                },
+                createdAt: new Date(baseCreatedMs + i).toISOString(),
+              },
+            });
+          }
+          // Commit Classroom todos without recording synthetic 'google_classroom' in
+          // users or contributions leaderboards (F23).
+          const cas = await mutateTodosWithCas(env, (currentTodos) => {
+            const nextTodos: TodoStore = { ...currentTodos };
+            for (const { slotKey, item } of prepared) {
+              const existingList = Object.hasOwn(nextTodos, slotKey) ? (nextTodos[slotKey] ?? []) : [];
+              nextTodos[slotKey] = [...existingList, item];
+            }
+            return { nextTodos, changed: true, result: prepared.length };
           });
+          tasksAdded = cas.result;
           await invalidateTodosCache();
         }
         await markGoogleClassroomItemsSynced(env, syncedMarks);
@@ -1098,7 +1148,13 @@ export async function getGoogleClassroomAddedRecords(
 }
 
 export async function buildClassroomContextForAi(env: WorkerEnv): Promise<string> {
-  const items = await listRecentGoogleClassroomItems(env, 20);
+  const auth = await getGoogleClassroomAuth(env);
+  if (!auth || !auth.encrypted_refresh_token) return '';
+
+  const todayKey = getTaipeiNowParts().dateKey;
+  const items = (await listRecentGoogleClassroomItems(env, 20)).filter(
+    (item) => !isStaleClassroomItem(item, todayKey)
+  );
   if (items.length === 0) return '';
 
   const lines: string[] = [];

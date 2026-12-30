@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import {
   GetTodosResponseSchema,
   NextDutyResponseSchema,
+  SaveTodosConflictResponseSchema,
   SaveTodosRequestSchema,
   SaveTodosResponseSchema,
   TodayDutiesResponseSchema,
@@ -11,7 +12,6 @@ import {
 } from '../../../shared/contracts.ts';
 import { formatDateKey, getTaipeiNowParts, isValidDateKey } from '../../../shared/dates.ts';
 import {
-  getAllTodos,
   getAllTodosWithMeta,
   getUser,
   makeContributionTaskKey,
@@ -35,6 +35,21 @@ import { parseJsonBody } from './validate.ts';
 
 const MAX_TODOS_JSON_BYTES = 500_000;
 const MAX_TODOS_CAS_ATTEMPTS = 3;
+const GOOGLE_CLASSROOM_AUTHOR_ID = 'google_classroom';
+const textEncoder = new TextEncoder();
+
+async function computeTodosVersion(rawData: string | null): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    textEncoder.encode(rawData ?? '{}')
+  );
+  const bytes = new Uint8Array(digest);
+  let hex = '';
+  for (let i = 0; i < 12; i += 1) {
+    hex += bytes[i]!.toString(16).padStart(2, '0');
+  }
+  return `v1:${hex}`;
+}
 
 // Slot keys that collide with Object.prototype members (or `prototype`) must
 // never be used as store keys: reading `existing[slotKey]` would resolve an
@@ -109,8 +124,11 @@ export function createTodoRoutes(): Hono<AppEnv> {
       key: todosCacheKey(),
       policy: TODOS_EDGE_CACHE_POLICY,
       origin: async () => {
-        const data = await getAllTodos(c.env);
-        return edgeJsonResponse(GetTodosResponseSchema.parse({ success: true, data }));
+        const snapshot = await getAllTodosWithMeta(c.env);
+        const updatedAt = await computeTodosVersion(snapshot.rawData);
+        return edgeJsonResponse(
+          GetTodosResponseSchema.parse({ success: true, data: snapshot.todos, updatedAt })
+        );
       },
     });
   });
@@ -138,12 +156,29 @@ export function createTodoRoutes(): Hono<AppEnv> {
     }
 
     const incoming = parsed.data.todos;
+    const baseUpdatedAt = parsed.data.baseUpdatedAt?.trim() || undefined;
     const user = c.get('user')!;
     const forceClear = c.req.query('forceClear') === '1' && user.isAdmin;
     const [initialSnapshot, dbUser] = await Promise.all([
       getAllTodosWithMeta(c.env),
       getUser(c.env, user.userId),
     ]);
+
+    if (baseUpdatedAt) {
+      const currentVersion = await computeTodosVersion(initialSnapshot.rawData);
+      if (baseUpdatedAt !== currentVersion) {
+        return c.json(
+          SaveTodosConflictResponseSchema.parse({
+            success: false,
+            error: '課表已有其他更新，請同步最新資料後再試',
+            code: 'CONFLICT',
+            updatedAt: currentVersion,
+            data: initialSnapshot.todos,
+          }),
+          409
+        );
+      }
+    }
 
     const authenticatedAuthor: TodoAuthor = {
       userId: user.userId,
@@ -152,6 +187,49 @@ export function createTodoRoutes(): Hono<AppEnv> {
       pictureUrl: dbUser?.pictureUrl || user.pictureUrl || '',
       seatNumber: dbUser ? dbUser.seatNumber : user.seatNumber,
     };
+
+    const googleClassroomAuthor: TodoAuthor = {
+      userId: GOOGLE_CLASSROOM_AUTHOR_ID,
+      name: 'Google Classroom',
+      displayName: 'Google Classroom',
+      pictureUrl: '',
+      seatNumber: null,
+    };
+
+    // For admins restoring deleted items (F28), verify referenced original authors
+    // against D1 users so restored items retain their legitimate original author.
+    const verifiedAdminRestoreAuthors = new Map<string, TodoAuthor>();
+    if (user.isAdmin) {
+      const candidateIds = new Set<string>();
+      for (const arr of Object.values(incoming)) {
+        for (const item of arr) {
+          const uid = item.author?.userId?.trim();
+          if (uid && uid !== user.userId && uid !== GOOGLE_CLASSROOM_AUTHOR_ID) {
+            candidateIds.add(uid);
+          }
+        }
+      }
+      if (candidateIds.size > 0) {
+        const lookups = await Promise.all(
+          Array.from(candidateIds).slice(0, 50).map(async (uid) => ({
+            uid,
+            record: await getUser(c.env, uid).catch(() => null),
+          }))
+        );
+        for (const { uid, record } of lookups) {
+          if (record) {
+            const name = record.displayName || '班級成員';
+            verifiedAdminRestoreAuthors.set(uid, {
+              userId: uid,
+              name,
+              displayName: name,
+              pictureUrl: record.pictureUrl || '',
+              seatNumber: record.seatNumber,
+            });
+          }
+        }
+      }
+    }
 
     const fallbackCreatedAt = new Date().toISOString();
     const buildItem = (
@@ -178,7 +256,7 @@ export function createTodoRoutes(): Hono<AppEnv> {
     const buildSanitized = (
       existing: TodoStore,
       firstAttemptExisting: TodoStore | null
-    ): { sanitized: TodoStore; supersededItems: TodoItem[] } => {
+    ): { sanitized: TodoStore; supersededItems: TodoItem[]; forbiddenReason?: string } => {
       const sanitized: TodoStore = {};
       const supersededItems: TodoItem[] = [];
 
@@ -186,7 +264,9 @@ export function createTodoRoutes(): Hono<AppEnv> {
         // Admins may perform a full-store replace. For an existing item whose
         // fingerprint maps to a stored author, an admin-supplied author
         // intentionally wins; if the admin omits the author the stored author is
-        // kept. Brand-new items are stamped with the authenticated admin.
+        // kept. For restored items whose original author is a verified class
+        // member (or Google Classroom), keep that legitimate original author;
+        // brand-new items are stamped with the authenticated admin.
         const existingAuthorMap = new Map<string, TodoAuthor>();
         for (const arr of Object.values(existing)) {
           for (const item of arr) {
@@ -206,9 +286,19 @@ export function createTodoRoutes(): Hono<AppEnv> {
             const fp = fingerprint(item);
             fpSet.add(fp);
             const existingAuthor = existingAuthorMap.get(fp);
-            const finalAuthor = existingAuthor
-              ? item.author ?? existingAuthor
-              : authenticatedAuthor;
+            let finalAuthor: TodoAuthor;
+            if (existingAuthor) {
+              finalAuthor = item.author ?? existingAuthor;
+            } else {
+              const suppliedUid = item.author?.userId?.trim();
+              if (suppliedUid === GOOGLE_CLASSROOM_AUTHOR_ID) {
+                finalAuthor = googleClassroomAuthor;
+              } else if (suppliedUid && verifiedAdminRestoreAuthors.has(suppliedUid)) {
+                finalAuthor = verifiedAdminRestoreAuthors.get(suppliedUid)!;
+              } else {
+                finalAuthor = authenticatedAuthor;
+              }
+            }
             return buildItem(item, finalAuthor, item.createdAt, item.source);
           });
           sanitizedFpsBySlot.set(slotKey, fpSet);
@@ -262,9 +352,9 @@ export function createTodoRoutes(): Hono<AppEnv> {
           }
         }
       } else {
-        // Non-admins may add items, edit/delete their own items, but must never
-        // modify or remove items authored by others (including legacy items with
-        // no author) and cannot inject client-supplied `source` metadata.
+        // Non-admins may add items and edit/toggle/delete their own items, but must
+        // never modify, toggle, or remove items authored by others (including Classroom
+        // and legacy author-less items) and cannot inject client-supplied `source`.
         const matchesExisting = (
           existingItem: TodoItem,
           incomingItem: TodoItem
@@ -298,7 +388,7 @@ export function createTodoRoutes(): Hono<AppEnv> {
           for (const incomingItem of incomingItems ?? []) {
             // Prefer an unmatched own entry first: several items may share the
             // same createdAt, and an edit of the caller's own item must not be
-            // matched (and silently discarded) against someone else's item.
+            // matched (and rejected) against someone else's item.
             let matchIndex = -1;
             let fallbackIndex = -1;
             let matchesConsumedEntry = false;
@@ -324,7 +414,25 @@ export function createTodoRoutes(): Hono<AppEnv> {
               const entry = entries[matchIndex]!;
               entry.matched = true;
               if (!entry.isOwn) {
-                // Someone else's item: ignore any edit attempt and keep original.
+                // Reject any unauthorized edit/check/re-author attempt on another's item.
+                const incomingDetail = typeof incomingItem.detail === 'string' ? incomingItem.detail.trim() : '';
+                const existingDetail = typeof entry.item.detail === 'string' ? entry.item.detail.trim() : '';
+                const sameAuthor =
+                  !incomingItem.author?.userId ||
+                  incomingItem.author.userId === (entry.item.author?.userId ?? '');
+                const modified =
+                  incomingItem.text !== entry.item.text ||
+                  (incomingItem.category ?? '') !== (entry.item.category ?? '') ||
+                  Boolean(incomingItem.done) !== Boolean(entry.item.done) ||
+                  incomingDetail !== existingDetail ||
+                  !sameAuthor;
+                if (modified) {
+                  return {
+                    sanitized,
+                    supersededItems,
+                    forbiddenReason: '只有建立者或管理員可以修改這筆事項',
+                  };
+                }
                 nextItems.push(entry.item);
                 continue;
               }
@@ -357,12 +465,32 @@ export function createTodoRoutes(): Hono<AppEnv> {
                   .map(fingerprint)
               )
             : null;
+          const prevOtherFps = firstAttemptExisting
+            ? new Set(
+                (Object.hasOwn(firstAttemptExisting, slotKey)
+                  ? (firstAttemptExisting[slotKey] ?? [])
+                  : []
+                )
+                  .filter((it) => it.author?.userId !== user.userId)
+                  .map(fingerprint)
+              )
+            : null;
 
-          // Preserve every existing item owned by someone else, and on CAS retry
-          // also preserve own items added concurrently after our initial snapshot.
+          // Reject unauthorized deletes of others' items when the caller submitted a
+          // versioned snapshot (`baseUpdatedAt`). Partial/unversioned callers still
+          // preserve others' items safely.
           for (const entry of entries) {
             if (entry.matched) continue;
             if (!entry.isOwn) {
+              const existedInInitialSnapshot =
+                !prevOtherFps || prevOtherFps.has(fingerprint(entry.item));
+              if (baseUpdatedAt && existedInInitialSnapshot) {
+                return {
+                  sanitized,
+                  supersededItems,
+                  forbiddenReason: '只有建立者或管理員可以刪除這筆事項',
+                };
+              }
               nextItems.push(entry.item);
             } else if (prevOwnFps && !prevOwnFps.has(fingerprint(entry.item))) {
               nextItems.push(entry.item);
@@ -406,10 +534,21 @@ export function createTodoRoutes(): Hono<AppEnv> {
         }
       }
 
-      const { sanitized, supersededItems } = buildSanitized(
+      const { sanitized, supersededItems, forbiddenReason } = buildSanitized(
         existing,
         attempt === 0 ? null : firstExisting
       );
+
+      if (forbiddenReason) {
+        return c.json(
+          {
+            success: false,
+            error: forbiddenReason,
+            code: 'FORBIDDEN',
+          },
+          403
+        );
+      }
 
       const serialized = JSON.stringify(sanitized);
       if (serialized.length > MAX_TODOS_JSON_BYTES) {
@@ -432,7 +571,8 @@ export function createTodoRoutes(): Hono<AppEnv> {
         if (supersededItems.length > 0) {
           await revokeContributions(c.env, supersededItems).catch(() => undefined);
         }
-        // Record contributions only for items not already present in the prior store snapshot.
+        // Record contributions only for items not already present in the prior store snapshot,
+        // never awarding points to synthetic system authors like Google Classroom.
         const existingTaskKeys = new Set<string>();
         for (const arr of Object.values(existing)) {
           for (const item of arr) {
@@ -444,7 +584,12 @@ export function createTodoRoutes(): Hono<AppEnv> {
         const newlyAddedItems: TodoItem[] = [];
         for (const arr of Object.values(sanitized)) {
           for (const item of arr) {
-            if (item.author?.userId?.trim() && !existingTaskKeys.has(makeContributionTaskKey(item))) {
+            const uid = item.author?.userId?.trim();
+            if (
+              uid &&
+              uid !== GOOGLE_CLASSROOM_AUTHOR_ID &&
+              !existingTaskKeys.has(makeContributionTaskKey(item))
+            ) {
               newlyAddedItems.push(item);
             }
           }
@@ -453,19 +598,29 @@ export function createTodoRoutes(): Hono<AppEnv> {
           await recordContributions(c.env, newlyAddedItems).catch(() => undefined);
         }
 
-        return c.json(SaveTodosResponseSchema.parse({ success: true, updatedAt: saveRes.updatedAt }));
+        const nextVersion = await computeTodosVersion(serialized);
+        return c.json(
+          SaveTodosResponseSchema.parse({
+            success: true,
+            updatedAt: nextVersion,
+            data: sanitized,
+          })
+        );
       }
 
       // Concurrent write detected: re-read latest store and re-merge.
       snapshot = await getAllTodosWithMeta(c.env);
     }
 
+    const latestVersion = await computeTodosVersion(snapshot.rawData);
     return c.json(
-      {
+      SaveTodosConflictResponseSchema.parse({
         success: false,
         error: '同時有其他成員正在更新課表，請稍後再試一次',
         code: 'CONFLICT',
-      },
+        updatedAt: latestVersion,
+        data: snapshot.todos,
+      }),
       409
     );
   });

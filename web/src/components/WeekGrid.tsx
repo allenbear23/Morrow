@@ -169,6 +169,7 @@ function WeekPage({ week, moment, items, active, waiting = false, onOpen }: Week
                   const name = period === OTHER_PERIOD ? '其他事項' : `第 ${period} 節${subject.full}`;
                   const notes = open.map((it) => `，${CATEGORY_LABEL[categoryOf(it)]}：${cleanText(it.text)}`).join('');
                   const label = `星期${DAY_SHORT[c.day]}${name}${notes}`;
+                  const isNow = moment?.mode === 'lessons' && period !== OTHER_PERIOD && period === moment.current;
                   const kind = c.isFocus ? ` key${progressClass(moment, period)}` : '';
                   return (
                     <td key={c.day}>
@@ -179,7 +180,7 @@ function WeekPage({ week, moment, items, active, waiting = false, onOpen }: Week
                         aria-label={label}
                       >
                         {period === OTHER_PERIOD ? '其他' : c.holiday ? '' : subject.short}
-                        {top && (!c.isFocus || open.length > 1) && <span className="week-dot" />}
+                        {top && (!c.isFocus || isNow || open.length > 1) && <span className="week-dot" />}
                       </button>
                     </td>
                   );
