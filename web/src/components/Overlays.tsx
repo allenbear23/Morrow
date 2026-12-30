@@ -3,9 +3,11 @@
 import dynamic from 'next/dynamic';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
+import { isInLine } from '../lib/auth';
 import { useApp, useAuth, useOverlays } from '../lib/store';
 import { prefersReducedMotion } from '../lib/motion';
 import { Icon } from './Icon';
+import { QrLoginCard } from './QrLoginCard';
 import { getTopSheet, Sheet, subscribeTopSheet, useSheetClose } from './Sheet';
 
 const SlotSheet = dynamic(() => import('./SlotSheet').then((m) => m.SlotSheet), { ssr: false });
@@ -22,19 +24,32 @@ function SheetDismissButton({ children }: { children: string }) {
 
 /** The one sheet that can be open at a time, chosen by the app state. */
 export function Sheets() {
-  const { login } = useAuth();
+  const { login, setUser } = useAuth();
   const { sheet, openSheet } = useOverlays();
   if (!sheet) return null;
 
   if (sheet.kind === 'login') {
     return (
       <Sheet title="先登入" onClose={() => openSheet(null)}>
-        <p>{sheet.reason}</p>
-        <div className="button-row">
-          <SheetDismissButton>{'等一下'}</SheetDismissButton>
-          <button type="button" className="key is-line" onClick={login}>
-            {'用 LINE 登入'}
-          </button>
+        <div className="edit">
+          <p>{sheet.reason}</p>
+          <div className="button-row">
+            <SheetDismissButton>{'等一下'}</SheetDismissButton>
+            <button type="button" className="key is-line" onClick={login}>
+              {'用 LINE 登入'}
+            </button>
+          </div>
+          {!isInLine() && (
+            <QrLoginCard
+              target="admin"
+              compact
+              onApproved={({ user }) => {
+                if (user) setUser(user, true);
+                openSheet(null);
+                if (!user) window.location.reload();
+              }}
+            />
+          )}
         </div>
       </Sheet>
     );

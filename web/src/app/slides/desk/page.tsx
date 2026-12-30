@@ -4,7 +4,6 @@ import type {
   ClassroomDeskAccessInfo,
   ClassroomDeskOverviewResponse,
   ClassroomDeskSubmissionsResponse,
-  ClassroomDeskUnlockResponse,
   PresentationSession,
   PresentationSubmission,
   QuickSlide,
@@ -14,6 +13,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { InlineError } from '../../../components/Controls';
 import { Icon } from '../../../components/Icon';
 import { QrCode } from '../../../components/QrCode';
+import { QrLoginCard } from '../../../components/QrLoginCard';
 import { Scene } from '../../../components/Scene';
 import { Sheet } from '../../../components/Sheet';
 import { BlankSay, ListSkeleton } from '../../../components/Skeleton';
@@ -119,9 +119,7 @@ export default function ClassroomDeskPage() {
   const [checking, setChecking] = useState(true);
   const [access, setAccess] = useState<ClassroomDeskAccessInfo | null>(null);
   const [needsUnlock, setNeedsUnlock] = useState(false);
-  const [code, setCode] = useState('');
-  const [unlocking, setUnlocking] = useState(false);
-  const [unlockError, setUnlockError] = useState('');
+  const [unlockNotice, setUnlockNotice] = useState('');
 
   const [quick, setQuick] = useState<QuickSlide[]>([]);
   const [reports, setReports] = useState<PresentationSession[]>([]);
@@ -192,12 +190,12 @@ export default function ClassroomDeskPage() {
     setShowQr(false);
   }, []);
 
-  /** A key that ran out or was stopped sends the computer back to the lock. */
+  /** A session that ran out or was stopped sends the computer back to the lock. */
   const fail = useCallback(
     (e: unknown) => {
       if (e instanceof ApiError && e.status === 401) {
         forget();
-        setUnlockError('金鑰過期了，再輸入一組。');
+        setUnlockNotice('授權已過期，請用手機重新掃碼解鎖。');
       } else {
         setError((e as Error).message);
       }
@@ -207,7 +205,7 @@ export default function ClassroomDeskPage() {
 
   const handleKeyExpired = useCallback(() => {
     forget();
-    setUnlockError('金鑰過期了，再輸入一組。');
+    setUnlockNotice('授權已過期，請用手機重新掃碼解鎖。');
     void api('/api/classroom-desk/lock', { method: 'POST', auth: false }).catch(() => undefined);
   }, [forget]);
 
@@ -330,25 +328,10 @@ export default function ClassroomDeskPage() {
     }
   };
 
-  const unlock = async () => {
-    if (!code.trim() || unlocking) return;
-    setUnlocking(true);
-    setUnlockError('');
-    try {
-      await api<ClassroomDeskUnlockResponse>('/api/classroom-desk/unlock', { method: 'POST', body: { code: code.trim() }, auth: false });
-      setCode('');
-      await loadOverview();
-    } catch (e) {
-      setUnlockError((e as Error).message);
-    } finally {
-      setUnlocking(false);
-    }
-  };
-
   const lock = async () => {
     try {
       await api('/api/classroom-desk/lock', { method: 'POST', auth: false });
-      setUnlockError('');
+      setUnlockNotice('');
       forget();
     } catch (e) {
       // Saying it is locked when the server still lets this computer in would be wrong.
@@ -436,7 +419,7 @@ export default function ClassroomDeskPage() {
       : initError
         ? '讀不到班級電腦'
         : !access
-          ? '輸入金鑰'
+          ? '掃碼解鎖'
           : entries
             ? next
               ? `換 ${next.who}`
@@ -526,31 +509,17 @@ export default function ClassroomDeskPage() {
         ) : initError ? (
           !error && <InlineError message="讀不到班級電腦資料，請再試一次。" onRetry={() => void refresh()} />
         ) : !access ? (
-          <form
-            className="edit"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void unlock();
-            }}
-          >
-            <input
-              className="input seat-input"
-              aria-label="電腦金鑰"
-              value={code}
-              onChange={(e) => setCode(e.target.value.toUpperCase())}
-              placeholder="K7M-9P2"
-              maxLength={16}
-              autoComplete="off"
-              autoCapitalize="characters"
-              spellCheck={false}
-              autoFocus
+          <div className="edit">
+            {unlockNotice && <InlineError message={unlockNotice} />}
+            <QrLoginCard
+              target="desk"
+              onApproved={({ user }) => {
+                setUnlockNotice('');
+                if (user) app.setUser(user, true);
+                void loadOverview();
+              }}
             />
-            <button type="submit" className="key is-main is-big" disabled={!code.trim() || unlocking || !app.online}>
-              {unlocking ? '打開中…' : '打開'}
-            </button>
-            {unlockError && <InlineError message={unlockError} />}
-            <p className="is-centred-text">{'金鑰在管理員的「簡報管理」裡。'}</p>
-          </form>
+          </div>
         ) : (
           <>
             <div className="desk-tools">

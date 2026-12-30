@@ -9,12 +9,12 @@ import {
   useState,
   type CSSProperties,
   type DragEvent,
-  type FormEvent,
   type RefObject,
 } from 'react';
 import { InlineError } from '../../../components/Controls';
 import { Icon } from '../../../components/Icon';
 import { QrCode } from '../../../components/QrCode';
+import { QrLoginCard } from '../../../components/QrLoginCard';
 import { Mo } from '../../../components/Scene';
 import { Sheet } from '../../../components/Sheet';
 import { BlankSay, flow, ListSkeleton } from '../../../components/Skeleton';
@@ -741,9 +741,6 @@ export default function MusicPlayPage() {
   const [dragId, setDragId] = useState<number | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: number; place: 'before' | 'after' } | null>(null);
   const [unlockOpen, setUnlockOpen] = useState(false);
-  const [passkey, setPasskey] = useState('');
-  const [unlocking, setUnlocking] = useState(false);
-  const [unlockError, setUnlockError] = useState('');
 
   const [ytReady, setYtReady] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -1870,31 +1867,16 @@ export default function MusicPlayPage() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [togglePlayPause, toggleFullscreen, toggleAmbient, toggleLyrics, toggleMute, handleSkip, currentVideoId]);
 
-  const handleUnlock = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!passkey.trim()) return;
-    setUnlocking(true);
-    setUnlockError('');
-    try {
-      await api('/api/classroom-desk/unlock', {
-        method: 'POST',
-        body: { code: passkey.trim() },
-        auth: false,
-      });
-      setPasskey('');
-      setUnlockOpen(false);
-      canControlRef.current = true;
-      setCanControl(true);
-      qrAuthRequiredRef.current = false;
-      qrFailCountRef.current = 0;
-      setQrAuthRequired(false);
-      showNotice('可以控制了');
-      await Promise.all([fetchState(true), fetchQrToken()]);
-    } catch (err) {
-      setUnlockError(err instanceof ApiError ? err.message : '金鑰無效或已過期');
-    } finally {
-      setUnlocking(false);
-    }
+  const handleQrUnlockApproved = async (user?: import('../../../lib/auth').User) => {
+    setUnlockOpen(false);
+    if (user) app.setUser(user, true);
+    canControlRef.current = true;
+    setCanControl(true);
+    qrAuthRequiredRef.current = false;
+    qrFailCountRef.current = 0;
+    setQrAuthRequired(false);
+    showNotice('已掃碼解鎖');
+    await Promise.all([fetchState(true), fetchQrToken()]);
   };
 
   const handleLock = async () => {
@@ -2159,7 +2141,6 @@ export default function MusicPlayPage() {
   };
 
   const openUnlockSheet = () => {
-    setUnlockError('');
     setUnlockOpen(true);
   };
 
@@ -2240,10 +2221,10 @@ export default function MusicPlayPage() {
                 <h1><BlankSay /></h1>
               ) : qrAuthRequired && !qrToken ? (
                 <>
-                  <h1>{'輸入金鑰'}</h1>
+                  <h1>{'掃碼解鎖'}</h1>
                   <div className="key-pair">
                     <button type="button" className="key is-main" onClick={openUnlockSheet}>
-                      {'輸入金鑰'}
+                      {'掃碼解鎖'}
                     </button>
                     {!app.user && (
                       <button type="button" className="key is-line" onClick={app.login}>
@@ -2390,7 +2371,7 @@ export default function MusicPlayPage() {
                       <span>{'需解鎖顯示'}</span>
                     </p>
                     <button type="button" className="key is-small" onClick={openUnlockSheet}>
-                      {'輸入金鑰'}
+                      {'掃碼解鎖'}
                     </button>
                   </>
                 ) : (
@@ -2472,13 +2453,10 @@ export default function MusicPlayPage() {
             <button
               type="button"
               className="key is-square"
-              onClick={() => {
-                setUnlockError('');
-                setUnlockOpen(true);
-              }}
-              aria-label="輸入金鑰來控制"
+              onClick={openUnlockSheet}
+              aria-label="掃碼解鎖控制"
             >
-              <Icon name="key" />
+              <Icon name="qr" />
             </button>
           )}
           {canControl && !isAdmin && (
@@ -2535,26 +2513,14 @@ export default function MusicPlayPage() {
       )}
 
       {unlockOpen && (
-        <Sheet title="輸入金鑰" onClose={() => setUnlockOpen(false)}>
-          <form className="edit" onSubmit={handleUnlock}>
-            <input
-              type="text"
-              className="input seat-input"
-              aria-label="電腦金鑰"
-              value={passkey}
-              onChange={(e) => setPasskey(e.target.value.toUpperCase())}
-              placeholder="K7M-9P2"
-              maxLength={16}
-              autoComplete="off"
-              autoCapitalize="characters"
-              spellCheck={false}
-              autoFocus
-            />
-            {unlockError && <InlineError message={unlockError} />}
-            <button type="submit" className="key is-main is-big" disabled={unlocking || !passkey.trim()}>
-              {unlocking ? '打開中…' : '打開'}
-            </button>
-          </form>
+        <Sheet title="掃碼解鎖" onClose={() => setUnlockOpen(false)}>
+          <QrLoginCard
+            target="desk"
+            compact
+            onApproved={({ user }) => {
+              void handleQrUnlockApproved(user);
+            }}
+          />
         </Sheet>
       )}
 

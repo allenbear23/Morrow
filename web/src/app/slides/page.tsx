@@ -15,6 +15,7 @@ import { useConfirm } from '../../components/Confirm';
 import { InlineError } from '../../components/Controls';
 import { Facts, Group } from '../../components/Group';
 import { Icon } from '../../components/Icon';
+import { QrLoginCard } from '../../components/QrLoginCard';
 import { Scene } from '../../components/Scene';
 import { Sheet } from '../../components/Sheet';
 import { BlankSay, GroupSkeleton, useRowMemory } from '../../components/Skeleton';
@@ -274,9 +275,19 @@ export default function SlidesPage() {
         {!app.sessionReady ? (
           <GroupSkeleton name="reports" />
         ) : !app.user ? (
-          <button type="button" className="key is-line is-big" onClick={app.login}>
-            {'用 LINE 登入'}
-          </button>
+          <>
+            <button type="button" className="key is-line is-big" onClick={app.login}>
+              {'用 LINE 登入'}
+            </button>
+            <QrLoginCard
+              target="admin"
+              compact
+              onApproved={({ user }) => {
+                if (user) app.setUser(user, true);
+                else window.location.reload();
+              }}
+            />
+          </>
         ) : (
           <>
             {error && <InlineError message={error} onRetry={() => void load()} />}

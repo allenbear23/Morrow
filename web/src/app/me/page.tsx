@@ -7,6 +7,7 @@ import { AdminKeyForm } from '../../components/AdminKeyForm';
 import { useConfirm } from '../../components/Confirm';
 import { Icon } from '../../components/Icon';
 import { Leaderboard, LeaderboardSkeleton } from '../../components/Leaderboard';
+import { QrLoginCard } from '../../components/QrLoginCard';
 import { Scene } from '../../components/Scene';
 import { SeatSheet } from '../../components/SeatSheet';
 import { Sheet } from '../../components/Sheet';
@@ -70,9 +71,21 @@ export default function MePage() {
       <div className="ground is-narrow is-stack">
         {!user && !app.sessionReady && !waiting && <BlankKey />}
         {!user && app.sessionReady && (
-          <button type="button" className="key is-line is-big" onClick={app.login}>
-            {'用 LINE 登入'}
-          </button>
+          <>
+            <button type="button" className="key is-line is-big" onClick={app.login}>
+              {'用 LINE 登入'}
+            </button>
+            {!inLine && (
+              <QrLoginCard
+                target="admin"
+                compact
+                onApproved={({ user: approvedUser }) => {
+                  if (approvedUser) app.setUser(approvedUser, true);
+                  else window.location.reload();
+                }}
+              />
+            )}
+          </>
         )}
         {(nextDuty || nextDuty === undefined || (waiting && likelySeated)) && (
           <p className="fact">
@@ -106,6 +119,10 @@ export default function MePage() {
           )}
           {app.isAdmin && (
             <>
+              <Link className="key is-big is-row" href="/qr-login/">
+                {'掃碼登入電腦'}
+                <Icon name="qr" />
+              </Link>
               <Link className="key is-big is-row" href="/slides/admin/">
                 {'簡報管理'}
                 <Icon name="chevronRight" />
@@ -123,7 +140,7 @@ export default function MePage() {
           <Link href="/terms/">{'服務條款'}</Link>
           {!app.isAdmin && (
             <button type="button" onClick={() => setPanel('admin-key')}>
-              {'管理員登入'}
+              {'管理員掃碼登入'}
             </button>
           )}
           {version && <span>{version}</span>}
@@ -132,7 +149,7 @@ export default function MePage() {
 
       {panel === 'seat' && user && !isKeyAdmin && <SeatSheet user={user} onClose={close} />}
       {panel === 'admin-key' && (
-        <Sheet title="管理員登入" onClose={close}>
+        <Sheet title="管理員掃碼登入" onClose={close}>
           <AdminKeyForm
             onSuccess={() => {
               close();

@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { byImportance, countdownLabel, headline, momentOf, weekHeadline, weekName } from '@shared/scene';
 import { DaySheet, dutyNames, type DayRow } from './DaySheet';
 import { Icon } from './Icon';
+import { isInLine } from '../lib/auth';
+import { QrLoginCard } from './QrLoginCard';
 import { Scene } from './Scene';
 import { BlankArrow, BlankKey, BlankSay, flow, useRemembered } from './Skeleton';
 import { SeatSheet } from './SeatSheet';
@@ -107,10 +109,20 @@ export function TimetableView() {
     return (
       <main className="page">
         <Scene title="Morrow" say="嗨，我是 Mo" />
-        <div className="ground is-narrow">
+        <div className="ground is-narrow is-stack">
           <button type="button" className="key is-line is-big" onClick={app.login}>
             {'用 LINE 登入'}
           </button>
+          {!isInLine() && (
+            <QrLoginCard
+              target="admin"
+              compact
+              onApproved={({ user }) => {
+                if (user) app.setUser(user, true);
+                else window.location.reload();
+              }}
+            />
+          )}
         </div>
       </main>
     );

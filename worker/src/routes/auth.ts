@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import type { MiddlewareHandler } from 'hono';
+import { z } from 'zod';
 import {
   AdminLoginRequestSchema,
   AdminLoginResponseSchema,
@@ -21,15 +22,28 @@ import {
   claimSeat,
   recordUser,
 } from '../db/repositories.ts';
+import { createClassroomAccessKey } from '../db/presentations.ts';
+import {
+  approveQrLoginChallenge,
+  consumeApprovedQrLoginChallenge,
+  createQrLoginChallenge,
+  getQrLoginChallenge,
+  rejectQrLoginChallenge,
+} from '../db/qrLogin.ts';
 import {
   buildAdminCookieHeader,
+  buildClassroomDeskCookieHeader,
   renewSession,
   createRateLimiter,
   createSession,
+  generateClassroomKeyCode,
   getClientIp,
+  hashClassroomKeyCode,
+  isCrossSiteCookieMutation,
   requireAdmin,
   requireAuth,
   revokeSession,
+  signClassroomDeskToken,
   timingSafeEqualStrings,
   verifyTurnstileToken,
   type AppEnv,
@@ -51,6 +65,34 @@ import {
 } from '../services/edgeCache.ts';
 import { verifyClassAccess } from '../services/classAccess.ts';
 import { parseJsonBody } from './validate.ts';
+
+const QR_LOGIN_TTL_MS = 3 * 60_000;
+const QR_LOGIN_ID_RE = /^[a-f0-9]{32}$/;
+
+const QrLoginInitRequestSchema = z.object({
+  target: z.enum(['admin', 'desk']).optional().default('admin'),
+});
+
+const QrLoginPollRequestSchema = z.object({
+  challengeId: z.string().regex(QR_LOGIN_ID_RE, '無效的登入挑戰 ID'),
+  claimSecret: z.string().min(32).max(128),
+});
+
+const QrLoginApproveRequestSchema = z.object({
+  grantMode: z.enum(['admin', 'desk']).optional(),
+  ttlMinutes: z.number().int().min(15).max(1440).optional().default(120),
+});
+
+function randomHexBytes(byteLength: number): string {
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
 
 export function createAuthRoutes(): Hono<AppEnv> {
   const router = new Hono<AppEnv>();
@@ -413,6 +455,258 @@ export function createAuthRoutes(): Hono<AppEnv> {
       },
     });
     return c.json(payload);
+  });
+
+  // -------------------------------------------------------------------------
+  // Computer QR Code Login (approved by an already-signed-in admin on mobile)
+  // -------------------------------------------------------------------------
+
+  const qrInitLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 20,
+    message: '產生登入 QR Code 過於頻繁，請稍後再試',
+  });
+
+  const qrPollLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 90,
+    message: '輪詢次數過多，請稍後再試',
+  });
+
+  router.post('/api/auth/qr-login/init', qrInitLimiter, async (c) => {
+    if (isCrossSiteCookieMutation(c)) {
+      return c.json(
+        { success: false, error: '跨站請求已被拒絕', code: 'CSRF_ORIGIN_MISMATCH' },
+        403
+      );
+    }
+    let rawBody: unknown = {};
+    try {
+      const text = await c.req.text();
+      if (text.trim()) rawBody = JSON.parse(text);
+    } catch {
+      return c.json({ success: false, error: '請求格式錯誤', code: 'INVALID_JSON' }, 400);
+    }
+    const parsed = QrLoginInitRequestSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json({ success: false, error: '無效的登入目標', code: 'VALIDATION_ERROR' }, 400);
+    }
+
+    const now = Date.now();
+    const challengeId = randomHexBytes(16); // 32 hex chars
+    const claimSecret = randomHexBytes(24); // 48 hex chars (kept only in computer browser memory)
+    const claimSecretHash = await sha256Hex(claimSecret);
+    const expiresAt = now + QR_LOGIN_TTL_MS;
+
+    await createQrLoginChallenge(c.env, {
+      id: challengeId,
+      claimSecretHash,
+      target: parsed.data.target,
+      createdAt: now,
+      expiresAt,
+    });
+
+    return c.json(
+      {
+        success: true,
+        data: {
+          challengeId,
+          claimSecret,
+          target: parsed.data.target,
+          expiresAt,
+        },
+      },
+      201
+    );
+  });
+
+  router.post('/api/auth/qr-login/poll', qrPollLimiter, async (c) => {
+    if (isCrossSiteCookieMutation(c)) {
+      return c.json(
+        { success: false, error: '跨站請求已被拒絕', code: 'CSRF_ORIGIN_MISMATCH' },
+        403
+      );
+    }
+    const parsed = await parseJsonBody(c, QrLoginPollRequestSchema);
+    if (!parsed.ok) return parsed.response;
+
+    const challenge = await getQrLoginChallenge(c.env, parsed.data.challengeId);
+    if (!challenge) {
+      return c.json({ success: true, status: 'expired' as const });
+    }
+
+    const expectedHash = await sha256Hex(parsed.data.claimSecret);
+    if (!timingSafeEqualStrings(expectedHash, challenge.claim_secret_hash)) {
+      return c.json({ success: false, error: '登入驗證權杖無效', code: 'INVALID_CLAIM_SECRET' }, 403);
+    }
+
+    const now = Date.now();
+    if (challenge.expires_at <= now || challenge.status === 'consumed') {
+      return c.json({ success: true, status: 'expired' as const });
+    }
+    if (challenge.status === 'rejected') {
+      return c.json({ success: true, status: 'rejected' as const });
+    }
+    if (challenge.status === 'pending') {
+      return c.json({ success: true, status: 'pending' as const, expiresAt: challenge.expires_at });
+    }
+
+    // status === 'approved' -> atomically consume once so it can never be replayed
+    const consumed = await consumeApprovedQrLoginChallenge(c.env, challenge.id, now);
+    if (!consumed) {
+      return c.json({ success: true, status: 'expired' as const });
+    }
+
+    const grantMode = challenge.grant_mode === 'desk' ? 'desk' : 'admin';
+    if (grantMode === 'desk') {
+      const ttlMinutes = Math.min(1440, Math.max(15, challenge.grant_ttl_minutes || 120));
+      const { raw, hint } = generateClassroomKeyCode();
+      const keyHash = await hashClassroomKeyCode(c.env, raw);
+      const keyExpiresAt = now + ttlMinutes * 60_000;
+      const key = await createClassroomAccessKey(c.env, {
+        keyHash,
+        keyHint: hint,
+        label: `QR 掃碼解鎖（${challenge.approved_by_name || '管理員'}）`,
+        createdByUserId: challenge.approved_by_user_id || 'admin',
+        expiresAt: keyExpiresAt,
+      });
+      const deskToken = await signClassroomDeskToken(c.env, key.id, key.expiresAt);
+      c.header('Set-Cookie', buildClassroomDeskCookieHeader(deskToken, key.expiresAt));
+      return c.json({
+        success: true,
+        status: 'approved' as const,
+        grantMode: 'desk' as const,
+        expiresAt: key.expiresAt,
+      });
+    }
+
+    // Full admin login: verify the approving user is still an admin right now.
+    const approverUid = challenge.approved_by_user_id;
+    const stillAdmin = approverUid
+      ? approverUid.startsWith('admin_') || (await isUserAdmin(c.env, approverUid, true))
+      : false;
+    if (!stillAdmin) {
+      return c.json({ success: false, error: '核准者的管理員權限已失效', code: 'ADMIN_REQUIRED' }, 403);
+    }
+
+    const existingUser = approverUid ? await getUser(c.env, approverUid) : null;
+    const session = await createSession(c.env, {
+      userId: approverUid || `admin_${now.toString(36)}`,
+      displayName: existingUser?.displayName || challenge.approved_by_name || '系統管理員',
+      pictureUrl: existingUser?.pictureUrl || '',
+      seatNumber: existingUser?.seatNumber ?? null,
+      isAdmin: true,
+    });
+    c.header('Set-Cookie', buildAdminCookieHeader(session.token, session.expiresAt));
+    return c.json({
+      success: true,
+      status: 'approved' as const,
+      grantMode: 'admin' as const,
+      expiresAt: session.expiresAt,
+      user: session.user,
+    });
+  });
+
+  router.get('/api/auth/qr-login/:id', requireAdmin, async (c) => {
+    const id = c.req.param('id');
+    if (!QR_LOGIN_ID_RE.test(id)) {
+      return c.json({ success: false, error: '無效的 QR Code 登入連結', code: 'VALIDATION_ERROR' }, 400);
+    }
+    const challenge = await getQrLoginChallenge(c.env, id);
+    if (!challenge) {
+      return c.json({ success: false, error: '找不到此登入請求，可能已過期', code: 'NOT_FOUND' }, 404);
+    }
+    const now = Date.now();
+    const effectiveStatus =
+      challenge.status === 'pending' && challenge.expires_at <= now ? 'expired' : challenge.status;
+    return c.json({
+      success: true,
+      data: {
+        id: challenge.id,
+        target: challenge.target,
+        status: effectiveStatus,
+        expiresAt: challenge.expires_at,
+      },
+    });
+  });
+
+  router.post('/api/auth/qr-login/:id/approve', writeLimiter, requireAdmin, async (c) => {
+    const id = c.req.param('id');
+    if (!QR_LOGIN_ID_RE.test(id)) {
+      return c.json({ success: false, error: '無效的 QR Code 登入連結', code: 'VALIDATION_ERROR' }, 400);
+    }
+    let rawBody: unknown = {};
+    try {
+      const text = await c.req.text();
+      if (text.trim()) rawBody = JSON.parse(text);
+    } catch {
+      return c.json({ success: false, error: '請求格式錯誤', code: 'INVALID_JSON' }, 400);
+    }
+    const parsed = QrLoginApproveRequestSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json({ success: false, error: '授權參數格式錯誤', code: 'VALIDATION_ERROR' }, 400);
+    }
+
+    const challenge = await getQrLoginChallenge(c.env, id);
+    if (!challenge) {
+      return c.json({ success: false, error: '找不到此登入請求，可能已過期', code: 'NOT_FOUND' }, 404);
+    }
+    const now = Date.now();
+    if (challenge.expires_at <= now) {
+      return c.json({ success: false, error: '此 QR Code 已過期，請在電腦端重新產生', code: 'EXPIRED' }, 410);
+    }
+    if (challenge.status !== 'pending') {
+      return c.json({ success: false, error: '此 QR Code 已使用或已取消', code: 'ALREADY_HANDLED' }, 409);
+    }
+
+    const actor = c.get('user')!;
+    const grantMode = parsed.data.grantMode ?? challenge.target;
+    const ttlMinutes = parsed.data.ttlMinutes;
+    const ok = await approveQrLoginChallenge(c.env, {
+      id: challenge.id,
+      approvedByUserId: actor.userId,
+      approvedByName: actor.displayName || '管理員',
+      grantMode,
+      grantTtlMinutes: ttlMinutes,
+      now,
+    });
+    if (!ok) {
+      return c.json({ success: false, error: '此 QR Code 已過期或已處理', code: 'ALREADY_HANDLED' }, 409);
+    }
+
+    await recordAuditLog(c.env, {
+      actorUserId: actor.userId,
+      action: 'qr_login_approve',
+      target: challenge.id,
+      detail: {
+        requestedTarget: challenge.target,
+        grantMode,
+        ttlMinutes: grantMode === 'desk' ? ttlMinutes : undefined,
+      },
+    });
+
+    return c.json({
+      success: true,
+      data: { id: challenge.id, status: 'approved' as const, grantMode },
+    });
+  });
+
+  router.post('/api/auth/qr-login/:id/reject', writeLimiter, requireAdmin, async (c) => {
+    const id = c.req.param('id');
+    if (!QR_LOGIN_ID_RE.test(id)) {
+      return c.json({ success: false, error: '無效的 QR Code 登入連結', code: 'VALIDATION_ERROR' }, 400);
+    }
+    const ok = await rejectQrLoginChallenge(c.env, id, Date.now());
+    if (!ok) {
+      return c.json({ success: false, error: '此 QR Code 已過期或已處理', code: 'ALREADY_HANDLED' }, 409);
+    }
+    const actor = c.get('user')!;
+    await recordAuditLog(c.env, {
+      actorUserId: actor.userId,
+      action: 'qr_login_reject',
+      target: id,
+    });
+    return c.json({ success: true, data: { id, status: 'rejected' as const } });
   });
 
   return router;

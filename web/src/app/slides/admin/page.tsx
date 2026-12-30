@@ -1,8 +1,6 @@
 'use client';
 
 import type {
-  ClassroomAccessKey,
-  ClassroomKeyListResponse,
   ListUsersResponse,
   PresentationListResponse,
   PresentationSession,
@@ -25,7 +23,6 @@ import { Icon } from '../../../components/Icon';
 import { Scene } from '../../../components/Scene';
 import { Sheet } from '../../../components/Sheet';
 import { BlankKey, BlankSay, ListSkeleton, useLikelyAdmin } from '../../../components/Skeleton';
-import { ClassroomKeys } from '../../../components/slides/ClassroomKeys';
 import { HandedIn, nameOf } from '../../../components/slides/HandedIn';
 import { findEntries, quickEntry, reportEntry, type Entry, type Filter } from '../../../components/slides/entries';
 import { ReportEditor } from '../../../components/slides/ReportEditor';
@@ -44,12 +41,11 @@ export default function SlidesAdminPage() {
   const [reports, setReports] = useState<PresentationSession[] | null>(null);
   const [quick, setQuick] = useState<QuickSlide[] | null>(null);
   const [submissions, setSubmissions] = useState<PresentationSubmission[] | null>(null);
-  const [keys, setKeys] = useState<ClassroomAccessKey[]>([]);
   const [storage, setStorage] = useState<PresentationStorageStats | null>(null);
   const [members, setMembers] = useState<UserRecord[] | null>(null);
   /** The list that is open: one report, or what was handed in without one. */
   const [opened, setOpened] = useState<'quick' | number | null>(null);
-  const [sheetOpen, setSheetOpen] = useState<'keys' | 'new' | 'edit' | 'more' | null>(null);
+  const [sheetOpen, setSheetOpen] = useState<'new' | 'edit' | 'more' | null>(null);
   const [error, setError] = useState('');
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [copiedZoneLink, setCopiedZoneLink] = useState(false);
@@ -80,11 +76,10 @@ export default function SlidesAdminPage() {
 
   const loadHome = useCallback(async () => {
     setError('');
-    const [reportRes, storageRes, quickRes, keyRes] = await Promise.allSettled([
+    const [reportRes, storageRes, quickRes] = await Promise.allSettled([
       api<PresentationListResponse>('/api/presentations'),
       api<PresentationStorageResponse>('/api/presentations/storage'),
       api<QuickSlideAdminListResponse>('/api/quick-slides/all'),
-      api<ClassroomKeyListResponse>('/api/presentations/classroom-keys'),
     ]);
     const errors: string[] = [];
     if (reportRes.status === 'fulfilled') {
@@ -103,11 +98,6 @@ export default function SlidesAdminPage() {
     }
     if (storageRes.status === 'rejected' && quickRes.status === 'rejected') {
       errors.push((storageRes.reason as Error).message || '讀不到儲存空間資訊。');
-    }
-    if (keyRes.status === 'fulfilled') {
-      setKeys(keyRes.value.data);
-    } else {
-      errors.push((keyRes.reason as Error).message || '讀不到電腦金鑰清單。');
     }
     if (errors.length > 0) setError(errors[0]!);
   }, []);
@@ -366,9 +356,10 @@ export default function SlidesAdminPage() {
                   <button type="button" className="key is-main is-big" onClick={() => setSheetOpen('new')}>
                     {'開上傳區'}
                   </button>
-                  <button type="button" className="key is-big" onClick={() => setSheetOpen('keys')}>
-                    {'電腦金鑰'}
-                  </button>
+                  <Link href="/qr-login/" className="key is-big">
+                    <Icon name="qr" />
+                    {'掃碼登入電腦'}
+                  </Link>
                 </div>
                 {!reports ? (
                   !error && <ListSkeleton rows={4} />
@@ -415,7 +406,6 @@ export default function SlidesAdminPage() {
         )}
       </div>
 
-      {sheetOpen === 'keys' && <ClassroomKeys keys={keys} onChanged={() => void loadHome()} onClose={() => setSheetOpen(null)} />}
       {(sheetOpen === 'new' || (sheetOpen === 'edit' && report)) && (
         <ReportEditor
           initial={sheetOpen === 'edit' ? report : null}

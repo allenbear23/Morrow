@@ -645,12 +645,12 @@ describe('Shared contracts & frontend audit regressions (F01, F26, F27, F28, F29
     assert.match(gcSrc, /if \(d\.skipped\)/);
     assert.match(gcSrc, /已加 \$\{/);
 
-    // F49 & P06 in turnstile.ts, useTurnstile.ts, AdminKeyForm.tsx
+    // F49 & P06 in turnstile.ts, useTurnstile.ts, AdminKeyForm.tsx (now QR login)
     assert.match(turnstileLibSrc, /size\?: 'normal' \| 'compact' \| 'flexible'/);
     assert.match(useTurnstileSrc, /configStatus/);
     assert.match(useTurnstileSrc, /size: 'flexible'/);
     assert.match(useTurnstileSrc, /setSiteKey\(null\)/);
-    assert.match(adminKeyFormSrc, /turnstile\.configStatus === 'error'/);
+    assert.match(adminKeyFormSrc, /<QrLoginCard/);
 
     // P11 in useNow.ts
     assert.match(nowSrc, /msUntilNextMinute/);
