@@ -522,8 +522,15 @@ export async function popQueueItemIfVideoMatches(
 export async function deleteQueueItemById(
   env: WorkerEnv,
   id: number,
-  options?: { excludeHead?: boolean; ownerUserId?: string }
+  options?: { excludeHead?: boolean; ownerUserId?: string; decrementStats?: boolean }
 ): Promise<boolean> {
+  const target = await env.DB.prepare(
+    'SELECT id, video_id, requester_id FROM music_queue WHERE id = ?'
+  )
+    .bind(id)
+    .first<{ id: number; video_id: string; requester_id: string }>();
+  if (!target) return false;
+
   let delRes: D1Result<unknown>;
   if (options?.excludeHead) {
     if (options.ownerUserId !== undefined) {
@@ -548,9 +555,32 @@ export async function deleteQueueItemById(
     delRes = await env.DB.prepare('DELETE FROM music_queue WHERE id = ?').bind(id).run();
   }
   if (Number(delRes.meta?.changes ?? 0) !== 1) return false;
-  await env.DB.prepare(
-    'UPDATE music_settings SET version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = 1'
-  ).run();
+
+  const postStmts: D1PreparedStatement[] = [
+    env.DB.prepare(
+      'UPDATE music_settings SET version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = 1'
+    ),
+  ];
+  if (options?.decrementStats !== false) {
+    postStmts.push(
+      env.DB.prepare(
+        `UPDATE music_songs
+         SET request_count = CASE WHEN request_count > 0 THEN request_count - 1 ELSE 0 END
+         WHERE video_id = ?`
+      ).bind(target.video_id)
+    );
+    if (target.requester_id) {
+      postStmts.push(
+        env.DB.prepare(
+          `UPDATE music_users
+           SET request_count = CASE WHEN request_count > 0 THEN request_count - 1 ELSE 0 END,
+               updated_at = CURRENT_TIMESTAMP
+           WHERE user_id = ?`
+        ).bind(target.requester_id)
+      );
+    }
+  }
+  await env.DB.batch(postStmts);
   return true;
 }
 
@@ -733,6 +763,27 @@ export async function searchLocalMusicSongs(
      LIMIT ?`
   )
     .bind(pattern, pattern, limit)
+    .all<MusicSongRow>();
+  return (res.results ?? []).map((s) => ({
+    videoId: s.video_id,
+    title: s.title,
+    channel: s.channel ?? '',
+    thumbnail: s.thumbnail ?? '',
+    source: 'history' as const,
+  }));
+}
+
+export async function listLocalMusicCatalog(
+  env: WorkerEnv,
+  limit = 60
+): Promise<MusicSearchResult[]> {
+  const res = await env.DB.prepare(
+    `SELECT video_id, title, channel, thumbnail
+     FROM music_songs
+     ORDER BY request_count DESC, last_requested_at DESC
+     LIMIT ?`
+  )
+    .bind(limit)
     .all<MusicSongRow>();
   return (res.results ?? []).map((s) => ({
     videoId: s.video_id,

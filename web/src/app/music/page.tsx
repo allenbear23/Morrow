@@ -98,10 +98,10 @@ function writeStoredGuestBadge(badge: GuestBadge | null): void {
   }
 }
 
-function extractYouTubeId(input: string): string | null {
+function extractYouTubeUrlId(input: string): string | null {
   const s = input.trim();
   if (!s) return null;
-  if (/^[A-Za-z0-9_-]{11}$/.test(s)) return s;
+  if (!/(?:youtu\.be|youtube\.com)/i.test(s)) return null;
   try {
     const withProto = /^https?:\/\//i.test(s) ? s : `https://${s}`;
     const u = new URL(withProto);
@@ -208,7 +208,7 @@ export default function MusicPage() {
   }, []);
 
   const mintGuestBadge = useCallback(
-    async (qr: string): Promise<GuestBadge | null> => {
+    async (qr: string, announceSuccess = false): Promise<GuestBadge | null> => {
       const clean = qr.trim();
       if (!clean) return null;
       try {
@@ -219,13 +219,22 @@ export default function MusicPage() {
         });
         if (!isUsableGuestBadge(res.data)) return null;
         applyGuestBadge(res.data);
+        if (announceSuccess) {
+          showNote('掃到了，可以點歌了。', true);
+        }
         return res.data;
       } catch (err) {
         if (err instanceof ApiError && err.code === 'QR_TOKEN_REQUIRED_OR_EXPIRED') {
           clearExpiredQr();
+          applyGuestBadge(null);
           showNote('QR Code 已過期，請重新掃描大螢幕上的最新 QR Code。', false);
         } else {
-          showNote('無法取得訪客身分，請重新整理頁面再試。', false);
+          showNote(
+            err instanceof ApiError && err.message
+              ? err.message
+              : '無法取得訪客身分，請重新整理頁面再試。',
+            false
+          );
         }
         return null;
       }
@@ -249,6 +258,7 @@ export default function MusicPage() {
     const params = new URLSearchParams(window.location.search);
     const k = params.get('k')?.trim() ?? '';
     let activeQr = '';
+    const freshlyScanned = Boolean(k);
     if (k) {
       activeQr = k;
       setQrToken(k);
@@ -261,7 +271,6 @@ export default function MusicPage() {
       params.delete('k');
       const nextQs = params.toString();
       window.history.replaceState(null, '', nextQs ? `${window.location.pathname}?${nextQs}` : window.location.pathname);
-      showNote('掃到了，可以點歌了。', true);
     } else {
       try {
         const stored = sessionStorage.getItem(QR_TOKEN_KEY);
@@ -274,10 +283,15 @@ export default function MusicPage() {
         // ignore
       }
     }
-    if (activeQr && !storedBadge) {
-      void mintGuestBadge(activeQr);
+    if (activeQr && (freshlyScanned || !storedBadge)) {
+      void mintGuestBadge(activeQr, freshlyScanned);
     }
-  }, [applyGuestBadge, mintGuestBadge, showNote]);
+  }, [applyGuestBadge, mintGuestBadge]);
+
+  const queueRef = useRef<MusicQueueItem[]>(queue);
+  useEffect(() => {
+    queueRef.current = queue;
+  }, [queue]);
 
   const versionRef = useRef(0);
   const pollTimerRef = useRef<number | null>(null);
@@ -285,10 +299,10 @@ export default function MusicPage() {
   const stateInFlightRef = useRef(false);
   const pendingForceRef = useRef(false);
 
-  const fetchState = useCallback(async (force = false) => {
+  const fetchState = useCallback(async (force = false): Promise<MusicQueueItem[] | null> => {
     if (stateInFlightRef.current) {
       if (force) pendingForceRef.current = true;
-      return;
+      return null;
     }
     stateInFlightRef.current = true;
     try {
@@ -302,13 +316,17 @@ export default function MusicPage() {
       versionRef.current = res.data.version;
       setSettings(res.data.settings);
       if (!res.unchanged && res.data.queue) {
+        queueRef.current = res.data.queue;
         setQueue(res.data.queue);
+        return res.data.queue;
       }
+      return queueRef.current;
     } catch (err) {
       // Surface initial load failures clearly instead of pretending the queue is empty.
       if (!loadedOnceRef.current) {
         setLoadError(err instanceof ApiError ? err.message : '讀不到歌單，請再試一次。');
       }
+      return null;
     } finally {
       stateInFlightRef.current = false;
       setLoading(false);
@@ -439,13 +457,26 @@ export default function MusicPage() {
     };
   }, [fetchState]);
 
-  // Lazy load tab data only when visited
+  // Refresh history & leaderboards on tab visit, queue version changes, and periodically while visible (F51).
   useEffect(() => {
-    if (tab === 'history' && history === null) void loadHistory();
-    if (tab === 'leaderboard' && leaders === null) void loadLeaders();
-  }, [tab, history, leaders, loadHistory, loadLeaders]);
+    if (tab !== 'history' && tab !== 'leaderboard') return;
+    const refresh = () => {
+      if (tab === 'history') void loadHistory();
+      else void loadLeaders();
+    };
+    refresh();
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') refresh();
+    }, 30_000);
+    const onOnline = () => refresh();
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [tab, settings.version, loadHistory, loadLeaders]);
 
-  const parsedVideoId = useMemo(() => extractYouTubeId(query), [query]);
+  const parsedVideoId = useMemo(() => extractYouTubeUrlId(query), [query]);
 
   const savePendingAndLogin = useCallback(
     (payload: { type: 'request'; url: string } | { type: 'vote' }) => {
@@ -467,8 +498,8 @@ export default function MusicPage() {
       }
       setSubmitting(true);
       try {
-        await withGuestRetry(() =>
-          api('/api/music/request', {
+        const res = await withGuestRetry(() =>
+          api<{ success: true; data?: MusicQueueItem }>('/api/music/request', {
             method: 'POST',
             auth: false,
             headers: buildMusicHeaders(),
@@ -480,31 +511,38 @@ export default function MusicPage() {
         );
         setQuery('');
         setSearchResults(null);
-        const ahead = queue.length;
+        const beforeLen = queueRef.current.length;
+        const latestQueue = await fetchState(true);
+        const addedId = res.data?.id;
+        const idx =
+          addedId !== undefined && latestQueue
+            ? latestQueue.findIndex((item) => item.id === addedId)
+            : -1;
+        const ahead = idx >= 0 ? idx : beforeLen;
         showNote(
           ahead === 0
             ? '排進去了，馬上就會播放'
             : `排進去了，前面還有 ${ahead} 首（約 ${ahead * 4} 分鐘後）`,
           true
         );
-        await fetchState(true);
       } catch (err) {
         if (err instanceof ApiError && err.code === 'QR_TOKEN_REQUIRED_OR_EXPIRED') {
           clearExpiredQr();
+          applyGuestBadge(null);
         }
         showNote(err instanceof ApiError ? err.message : '點歌失敗，請稍後再試', false);
       } finally {
         setSubmitting(false);
       }
     },
-    [app.user, buildMusicHeaders, clearExpiredQr, fetchState, nickname, showNote, withGuestRetry]
+    [app.user, applyGuestBadge, buildMusicHeaders, clearExpiredQr, fetchState, nickname, showNote, withGuestRetry]
   );
 
   const handleFormSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const val = query.trim();
     if (!val) return;
-    if (extractYouTubeId(val)) {
+    if (extractYouTubeUrlId(val)) {
       await submitSong(val);
       return;
     }
@@ -558,6 +596,7 @@ export default function MusicPage() {
     } catch (err) {
       if (err instanceof ApiError && err.code === 'QR_TOKEN_REQUIRED_OR_EXPIRED') {
         clearExpiredQr();
+        applyGuestBadge(null);
       }
       showNote(err instanceof ApiError ? err.message : '撤回失敗', false);
     } finally {
@@ -584,6 +623,7 @@ export default function MusicPage() {
     } catch (err) {
       if (err instanceof ApiError && err.code === 'QR_TOKEN_REQUIRED_OR_EXPIRED') {
         clearExpiredQr();
+        applyGuestBadge(null);
       }
       showNote(err instanceof ApiError ? err.message : '投票失敗', false);
     } finally {
@@ -611,6 +651,7 @@ export default function MusicPage() {
   const [recToken, setRecToken] = useState('');
   const recWidgetRef = useRef<HTMLDivElement>(null);
   const recWidgetIdRef = useRef<string | null>(null);
+  const recResetPendingRef = useRef(false);
 
   useEffect(() => {
     if (!recOpen) return;
@@ -650,6 +691,7 @@ export default function MusicPage() {
         const id = sdk.render(recWidgetRef.current, {
           sitekey: recSiteKey,
           language: 'zh-tw',
+          size: 'flexible',
           callback: (t) => {
             if (cancelled) return;
             setRecToken(t);
@@ -703,6 +745,7 @@ export default function MusicPage() {
 
     return () => {
       cancelled = true;
+      recResetPendingRef.current = false;
       const id = recWidgetIdRef.current;
       recWidgetIdRef.current = null;
       setRecToken('');
@@ -718,6 +761,24 @@ export default function MusicPage() {
       container.textContent = '';
     };
   }, [recOpen, recSiteKey, recWidgetAttempt]);
+
+  // P07: Defer Turnstile reset until the container is visible again (display !== none),
+  // avoiding stalled challenges on Safari / LINE in-app WebViews.
+  useEffect(() => {
+    if (!recOpen || recLoading || !recResetPendingRef.current) return;
+    recResetPendingRef.current = false;
+    const id = recWidgetIdRef.current;
+    if (!id || !window.turnstile) return;
+    const raf = window.requestAnimationFrame(() => {
+      if (recWidgetIdRef.current !== id || !window.turnstile) return;
+      try {
+        window.turnstile.reset(id);
+      } catch {
+        // ignore
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [recOpen, recLoading]);
 
   const recConfigPending = recOpen && recConfigStatus !== 'ready';
   const recConfigFailed = recOpen && recConfigStatus === 'error';
@@ -795,22 +856,18 @@ export default function MusicPage() {
     } catch (err) {
       if (err instanceof ApiError && err.code === 'QR_TOKEN_REQUIRED_OR_EXPIRED') {
         clearExpiredQr();
+        applyGuestBadge(null);
         setRecOpen(false);
         showNote(err.message, false);
         return;
       }
       setRecError(err instanceof ApiError ? err.message : '無法取得推薦歌曲，請稍後再試');
     } finally {
-      setRecLoading(false);
       setRecToken('');
-      const id = recWidgetIdRef.current;
-      if (id && window.turnstile) {
-        try {
-          window.turnstile.reset(id);
-        } catch {
-          // ignore
-        }
+      if (recWidgetIdRef.current) {
+        recResetPendingRef.current = true;
       }
+      setRecLoading(false);
     }
   };
 
@@ -847,11 +904,22 @@ export default function MusicPage() {
         } catch (err) {
           if (err instanceof ApiError && err.code === 'QR_TOKEN_REQUIRED_OR_EXPIRED') {
             clearExpiredQr();
+            applyGuestBadge(null);
             setRecOpen(false);
             showNote(err.message, false);
             return;
           }
           lastError = err instanceof ApiError ? err.message : '點歌失敗';
+          // F51: Stop batch submission immediately when banned or rate-limited.
+          if (
+            err instanceof ApiError &&
+            (err.code === 'USER_BANNED' ||
+              err.code === 'RATE_LIMITED' ||
+              err.status === 403 ||
+              err.status === 429)
+          ) {
+            break;
+          }
         }
       }
       if (okCount > 0) {
@@ -887,10 +955,12 @@ export default function MusicPage() {
     void fetchState(true);
   };
 
-  const skySay = loading ? (
+  const skySay = !app.online ? (
+    '沒有網路'
+  ) : loading ? (
     <BlankSay />
   ) : loadError ? (
-    !app.online ? '沒有網路' : '讀不到歌單'
+    '讀不到歌單'
   ) : current ? (
     current.title
   ) : (
@@ -908,27 +978,34 @@ export default function MusicPage() {
           </Link>
         }
         below={
-          <>
-            {current && (
-              <button
-                type="button"
-                className="key is-small is-sky"
-                disabled={busyId === 'vote' || current.votedByMe}
-                onClick={() => void handleVoteSkip()}
-              >
-                {`${current.votedByMe ? '投了' : '切歌'} ${current.votes}/${settings.skipThreshold}`}
-              </button>
-            )}
-            {app.isAdmin && (
-              <Link href="/music/admin/" className="key is-small is-sky">
-                {'管理'}
-                <Icon name="chevronRight" />
-              </Link>
-            )}
-          </>
+          !app.online || loadError ? (
+            <button type="button" className="key is-small is-sky" onClick={retryLoad}>
+              <Icon name="refresh" />
+              {'再試一次'}
+            </button>
+          ) : (
+            <>
+              {current && (
+                <button
+                  type="button"
+                  className="key is-small is-sky"
+                  disabled={busyId === 'vote' || current.votedByMe}
+                  onClick={() => void handleVoteSkip()}
+                >
+                  {`${current.votedByMe ? '投了' : '切歌'} ${current.votes}/${settings.skipThreshold}`}
+                </button>
+              )}
+              {app.isAdmin && (
+                <Link href="/music/admin/" className="key is-small is-sky">
+                  {'管理'}
+                  <Icon name="chevronRight" />
+                </Link>
+              )}
+            </>
+          )
         }
       />
-      <div className="ground is-narrow is-stack">
+      <div className={`ground is-narrow is-stack${!app.online ? ' is-stale' : ''}`}>
         {loadError && <InlineError message={loadError} onRetry={retryLoad} />}
 
         <div className="song-ask">
@@ -1118,42 +1195,46 @@ export default function MusicPage() {
           title="Gemini 推薦歌曲"
           onClose={closeRecommendSheet}
           actions={
-            recLoading ? undefined : recResults === null ? (
-              <button
-                type="button"
-                className="key is-main"
-                disabled={recVerificationBlocked}
-                onClick={() => void runRecommend(false)}
-              >
-                {recConfigFailed
-                  ? '驗證載入失敗'
-                  : recWidgetFailed
-                    ? '驗證沒過'
-                    : recTurnstileLoading || recConfigPending
-                      ? '載入驗證…'
-                      : needRecTurnstile
-                        ? '先完成驗證'
-                        : '開始推薦'}
-              </button>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="key"
-                  disabled={recSubmitting || recVerificationBlocked}
-                  onClick={() => void runRecommend(true)}
-                >
-                  {recVerificationBlocked ? '先完成驗證' : '換一批'}
-                </button>
-                <button
-                  type="button"
-                  className="key is-main"
-                  disabled={recSubmitting || recSelected.size === 0}
-                  onClick={() => void submitRecommendedSongs()}
-                >
-                  {recSubmitting ? '送出中…' : `送出 ${recSelected.size} 首`}
-                </button>
-              </>
+            recLoading ? undefined : (
+              <div className="button-row" style={{ width: '100%' }}>
+                {recResults === null ? (
+                  <button
+                    type="button"
+                    className="key is-main"
+                    disabled={recVerificationBlocked}
+                    onClick={() => void runRecommend(false)}
+                  >
+                    {recConfigFailed
+                      ? '驗證載入失敗'
+                      : recWidgetFailed
+                        ? '驗證沒過'
+                        : recTurnstileLoading || recConfigPending
+                          ? '載入驗證…'
+                          : needRecTurnstile
+                            ? '先完成驗證'
+                            : '開始推薦'}
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="key"
+                      disabled={recSubmitting || recVerificationBlocked}
+                      onClick={() => void runRecommend(true)}
+                    >
+                      {recVerificationBlocked ? '先完成驗證' : '換一批'}
+                    </button>
+                    <button
+                      type="button"
+                      className="key is-main"
+                      disabled={recSubmitting || recSelected.size === 0}
+                      onClick={() => void submitRecommendedSongs()}
+                    >
+                      {recSubmitting ? '送出中…' : `送出 ${recSelected.size} 首`}
+                    </button>
+                  </>
+                )}
+              </div>
             )
           }
         >
