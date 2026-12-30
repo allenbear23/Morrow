@@ -481,6 +481,23 @@ export const AiDeleteCriteriaSchema = z.object({
 });
 export type AiDeleteCriteria = z.infer<typeof AiDeleteCriteriaSchema>;
 
+export const AiAnswerCardItemSchema = z.object({
+  label: z.string().min(1).max(32),
+  value: z.string().min(1).max(80),
+  tag: z.enum(['exam', 'homework', 'bring', 'other']).optional(),
+});
+export type AiAnswerCardItem = z.infer<typeof AiAnswerCardItemSchema>;
+
+export const AiAnswerCardSchema = z.object({
+  template: z.enum(['plain_text', 'qa_answer', 'schedule_brief', 'duty_notice', 'quick_tip']),
+  badge: z.string().max(16).optional(),
+  title: z.string().max(32).optional(),
+  items: z.array(AiAnswerCardItemSchema).max(6).optional(),
+  cta: z.enum(['timetable', 'slides', 'mo', 'none']).optional(),
+  source_note: z.string().max(40).optional(),
+});
+export type AiAnswerCard = z.infer<typeof AiAnswerCardSchema>;
+
 export const AiParseResponseSchema = z.object({
   success: z.literal(true),
   action: z.enum(['add', 'delete', 'answer', 'ignore', 'injection_blocked']),
@@ -489,6 +506,7 @@ export const AiParseResponseSchema = z.object({
   thoughts: z.string().optional(),
   answer: z.string().optional(),
   detected_subject: z.string().optional(),
+  card: AiAnswerCardSchema.optional(),
   tasks: z.array(AiParsedTaskSchema).default([]),
   matched_ids: z.array(z.string()).optional(),
   delete_criteria: AiDeleteCriteriaSchema.optional(),

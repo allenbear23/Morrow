@@ -30,6 +30,7 @@ import {
 import { createPresentation, listPresentations } from '../db/presentations.ts';
 import {
   checkGroupMembership,
+  createAiAnswerCard,
   createAiTaskConfirmationCard,
   createAiTaskDeletionCard,
   createGroupBindCard,
@@ -41,6 +42,7 @@ import {
   getGroupSummary,
   getLineUserProfile,
   sendLineReplyMessage,
+  type AiAnswerCardData,
 } from '../services/line.ts';
 import {
   MAX_AI_INPUT_CHARS,
@@ -583,15 +585,50 @@ async function processWebhookEvents(
               createPromptInjectionWarningCard(siteUrl)
             ).catch(() => undefined);
           } else if (parsedResult.action === 'answer' && parsedResult.answer) {
-            await sendLineReplyMessage(lineCred, evt.replyToken, {
-              type: 'text',
-              text: parsedResult.answer,
-            }).catch(() => undefined);
+            const answerText = parsedResult.answer;
+            const rawCard = parsedResult.card;
+            const shouldUseCard = Boolean(
+              rawCard &&
+                rawCard.template !== 'plain_text' &&
+                ((rawCard.items?.length ?? 0) >= 2 || answerText.length >= 30)
+            );
+            let repliedWithCard = false;
+            if (shouldUseCard && rawCard && rawCard.template !== 'plain_text') {
+              const cardData: AiAnswerCardData = {
+                template: rawCard.template,
+                ...(rawCard.badge ? { badge: rawCard.badge } : {}),
+                ...(rawCard.title ? { title: rawCard.title } : {}),
+                ...(rawCard.items && rawCard.items.length > 0
+                  ? {
+                      items: rawCard.items.map((item) => ({
+                        label: item.label,
+                        value: item.value,
+                        ...(item.tag ? { tag: item.tag } : {}),
+                      })),
+                    }
+                  : {}),
+                ...(rawCard.cta ? { cta: rawCard.cta } : {}),
+                ...(rawCard.source_note ? { source_note: rawCard.source_note } : {}),
+              };
+              try {
+                const cardMessage = createAiAnswerCard(cardData, answerText, siteUrl);
+                await sendLineReplyMessage(lineCred, evt.replyToken, cardMessage);
+                repliedWithCard = true;
+              } catch {
+                // Fall back cleanly to plain text if Flex card build or LINE delivery fails.
+              }
+            }
+            if (!repliedWithCard) {
+              await sendLineReplyMessage(lineCred, evt.replyToken, {
+                type: 'text',
+                text: answerText,
+              }).catch(() => undefined);
+            }
             await recordLineGroupMessage(env, {
               groupId,
               senderName: 'Mo',
               role: 'assistant',
-              content: parsedResult.answer,
+              content: answerText,
             }).catch(() => undefined);
           } else if (parsedResult.action === 'delete') {
             const requesterUserId = (source.userId ?? '').trim();

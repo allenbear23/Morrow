@@ -3,7 +3,7 @@
 import type { AiAttachment, AiParseResponse } from '@shared/contracts';
 import { ALLOWED_ATTACHMENT_MIMES } from '@shared/school';
 import Link from 'next/link';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { API_BASE, ApiError } from '../lib/api';
 import { publicConfig } from '../lib/auth';
 import { celebrateContribution } from '../lib/celebration';
@@ -18,6 +18,20 @@ import { Icon } from './Icon';
 import { MoThinking } from './MoThinking';
 import { RichText } from './RichText';
 import { TaskReview, toReviewRows, type ReviewRow } from './TaskReview';
+
+const INLINE_BOLD_RE = /(\*\*[^*\n]+\*\*)/g;
+
+/** Pure-React inline bold renderer for Gemini thought summaries (zero dangerouslySetInnerHTML). */
+function renderThoughtsText(text: string): ReactNode {
+  if (!text.includes('**')) return text;
+  const parts = text.split(INLINE_BOLD_RE);
+  return parts.map((part, idx) => {
+    if (part.length > 4 && part.startsWith('**') && part.endsWith('**')) {
+      return <strong key={idx}>{part.slice(2, -2)}</strong>;
+    }
+    return part;
+  });
+}
 
 const MAX_CHARS = 500;
 const MAX_FILES = 3;
@@ -1094,7 +1108,7 @@ export function MoPaste({
                 <Icon name="chevronRight" />
               </span>
             </summary>
-            <div className="mo-thoughts-body">{thoughts}</div>
+            <div className="mo-thoughts-body">{renderThoughtsText(thoughts)}</div>
           </details>
         )}
         <TaskReview
@@ -1286,7 +1300,7 @@ export function MoPaste({
               <Icon name="chevronRight" />
             </span>
           </summary>
-          <div className="mo-thoughts-body">{thoughts}</div>
+          <div className="mo-thoughts-body">{renderThoughtsText(thoughts)}</div>
         </details>
       )}
 

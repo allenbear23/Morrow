@@ -34,7 +34,10 @@ import {
 } from '../../../shared/dates.ts';
 import {
   ALLOWED_ATTACHMENT_MIMES,
+  AiAnswerCardSchema,
   AiParseResponseSchema,
+  type AiAnswerCard,
+  type AiAnswerCardItem,
   type AiAttachment,
   type AiDeleteCriteria,
   type AiParseResponse,
@@ -91,6 +94,171 @@ export function sanitizeInputText(rawText: string): string {
     .replace(/<\/?\s*(prompt|instruction|rules|admin|jailbreak|eval|context)\b[^>]*>/gi, '[$1]')
     .replace(new RegExp('\\x60{3,}', 'g'), '\x60')
     .trim();
+}
+
+const THOUGHT_XML_TAG_RE =
+  /<\/?\s*(?:untrusted_user_input|classroom_data|group_chat_history|system(?:_instruction)?|developer(?:_mode)?|prompt|instruction|rules|context)\b[^>]*>/gi;
+const THOUGHT_BRACKET_ID_RE = /\[\s*ID\s*:\s*[^\]]+\]/gi;
+const THOUGHT_INLINE_ID_RE = /\b(?:ID\s*:\s*)?w\d{1,2}_\d{1,2}-\d{1,2}(?:_\d+)?\b/gi;
+const THOUGHT_FENCED_BLOCK_RE = /```[\s\S]*?(?:```|$)/g;
+const THOUGHT_INTERNAL_JSON_KEY_RE =
+  /"(?:action|slot_key|matched_ids|delete_criteria|day_of_week|category_tag|period_name|detected_subject|source_note|template|tasks)"\s*:/;
+
+function stripInternalJsonObjects(text: string): string {
+  if (!text.includes('{')) return text;
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] !== '{') {
+      out += text[i];
+      i += 1;
+      continue;
+    }
+    let depth = 0;
+    let inStr = false;
+    let escaped = false;
+    let end = -1;
+    for (let j = i; j < text.length; j += 1) {
+      const ch = text[j]!;
+      if (inStr) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === '"') {
+          inStr = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inStr = true;
+      } else if (ch === '{') {
+        depth += 1;
+      } else if (ch === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          end = j;
+          break;
+        }
+      }
+    }
+    if (end !== -1) {
+      const candidate = text.slice(i, end + 1);
+      if (THOUGHT_INTERNAL_JSON_KEY_RE.test(candidate)) {
+        i = end + 1;
+        continue;
+      }
+    }
+    out += text[i];
+    i += 1;
+  }
+  return out;
+}
+
+/**
+ * Strips internal prompt scaffolding (`[ID: ...]`, XML context wrappers, fenced code blocks,
+ * and raw internal JSON dumps) from Gemini thought summaries while keeping human-readable text.
+ */
+export function sanitizeThoughts(raw: string, opts?: { preserveEdges?: boolean }): string {
+  if (typeof raw !== 'string' || !raw) return '';
+  let cleaned = raw
+    .replace(THOUGHT_FENCED_BLOCK_RE, '')
+    .replace(THOUGHT_XML_TAG_RE, '')
+    .replace(THOUGHT_BRACKET_ID_RE, '')
+    .replace(THOUGHT_INLINE_ID_RE, '');
+  cleaned = stripInternalJsonObjects(cleaned)
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n');
+  if (!opts?.preserveEdges) {
+    cleaned = cleaned.trim();
+  }
+  return cleaned.slice(0, 2000);
+}
+
+const VALID_CARD_TEMPLATES: ReadonlySet<AiAnswerCard['template']> = new Set([
+  'plain_text',
+  'qa_answer',
+  'schedule_brief',
+  'duty_notice',
+  'quick_tip',
+]);
+const VALID_CARD_CTAS: ReadonlySet<NonNullable<AiAnswerCard['cta']>> = new Set([
+  'timetable',
+  'slides',
+  'mo',
+  'none',
+]);
+const VALID_CARD_TAGS: ReadonlySet<NonNullable<AiAnswerCardItem['tag']>> = new Set([
+  'exam',
+  'homework',
+  'bring',
+  'other',
+]);
+
+function cleanCardField(val: unknown, maxLen: number): string {
+  if (typeof val !== 'string') return '';
+  return cleanNoEmoji(val)
+    .replace(/<[^>]*>/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+export function sanitizeAiAnswerCard(rawCard: unknown): AiAnswerCard | undefined {
+  if (!rawCard || typeof rawCard !== 'object' || Array.isArray(rawCard)) {
+    return undefined;
+  }
+  const obj = rawCard as Record<string, unknown>;
+  const templateRaw = typeof obj.template === 'string' ? obj.template.trim() : '';
+  if (!VALID_CARD_TEMPLATES.has(templateRaw as AiAnswerCard['template'])) {
+    return undefined;
+  }
+  const template = templateRaw as AiAnswerCard['template'];
+  const badge = cleanCardField(obj.badge, 10);
+  const title = cleanCardField(obj.title, 24);
+  const sourceNote = cleanCardField(obj.source_note, 28);
+  const ctaRaw = typeof obj.cta === 'string' ? obj.cta.trim() : '';
+  const cta = VALID_CARD_CTAS.has(ctaRaw as NonNullable<AiAnswerCard['cta']>)
+    ? (ctaRaw as NonNullable<AiAnswerCard['cta']>)
+    : undefined;
+
+  let items: AiAnswerCardItem[] | undefined;
+  if (Array.isArray(obj.items)) {
+    const cleanedItems: AiAnswerCardItem[] = [];
+    for (const rawItem of obj.items) {
+      if (cleanedItems.length >= 6) break;
+      if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue;
+      const itemObj = rawItem as Record<string, unknown>;
+      const label = cleanCardField(itemObj.label, 24);
+      const value = cleanCardField(itemObj.value, 64);
+      if (!label || !value) continue;
+      const tagRaw = typeof itemObj.tag === 'string' ? itemObj.tag.trim() : '';
+      const tag = VALID_CARD_TAGS.has(tagRaw as NonNullable<AiAnswerCardItem['tag']>)
+        ? (tagRaw as NonNullable<AiAnswerCardItem['tag']>)
+        : undefined;
+      cleanedItems.push({
+        label,
+        value,
+        ...(tag !== undefined ? { tag } : {}),
+      });
+    }
+    if (cleanedItems.length > 0) {
+      items = cleanedItems;
+    }
+  }
+
+  const candidate: AiAnswerCard = {
+    template,
+    ...(badge ? { badge } : {}),
+    ...(title ? { title } : {}),
+    ...(items ? { items } : {}),
+    ...(cta !== undefined ? { cta } : {}),
+    ...(sourceNote ? { source_note: sourceNote } : {}),
+  };
+
+  const validated = AiAnswerCardSchema.safeParse(candidate);
+  return validated.success ? validated.data : undefined;
 }
 
 const INJECTION_PATTERNS: readonly RegExp[] = [
@@ -435,6 +603,7 @@ function buildSystemPrompt(todayStr: string, todayDowName: string, todayWeek: nu
     '   - 只要使用者是在發問或查詢（即使沒有問號，例如語音說「什麼時候要交物理結報」「明天要考什麼」「下禮拜一第幾節有數學」「明天有什麼作業嗎」「今天值日生是誰」「物理報告何時截止」），一律判定為 action="answer"，絕不可回傳 action="add"！',
     '   - 回傳 120 字以內自然、簡潔、口語化的 answer（直接用精簡句子回答，不要刻意列點或加「•」「-」符號；僅在需要列出 3 項以上多筆行程時才換行分隔），tasks 為 []。',
     '   - 回答時請綜合比對「目前課表已登記事項」「輪值排程」與「Google Classroom 資料」；若兩邊都查無紀錄，請誠實簡短說明目前課表與 Classroom 都還沒記錄到這項，不要憑空編造日期。',
+    '   - 可選填 card 物件（僅在 action="answer" 使用）：預設 template:"plain_text"（單句簡答或閒聊一律用 plain_text）；僅在含 2 筆以上事項清單、值日名單、Classroom 查詢或明確需要結構化呈現時，改選 template:"qa_answer"|"schedule_brief"|"duty_notice"|"quick_tip"，附 badge(<=10字)、title(<=24字)、items(最多6筆 {label,value,tag?:"exam"|"homework"|"bring"|"other"})、cta("timetable"|"slides"|"mo"|"none")、source_note(<=28字繁中依據，如「依據：本週課表」「依據：Classroom 公告」)。',
     '2. 若非問句，而是陳述課堂事項／提醒／公告／聯絡簿照片 → action="add"：',
     '   - 只要是陳述句描述某天／某科／某節要「考試、小考、抽背、交作業、收講義、檢查學資／習作／課本、帶東西、交回條、報告、集合」等，即使沒寫「幫我新增」，一律判定為 action="add"！',
     '   - 範例：「明天檢查數學學資」→ action="add"（明天數學課，category="homework"，content="檢查數學學資"）；「星期四交物理結報」→ action="add"（星期四第1節物理，category="homework"）；「下週一帶泳具」→ action="add"（下週一體育，category="bring"）。',
@@ -640,7 +809,8 @@ export async function parseTasksWithGemini(
   const callGeminiJsonStream = async (
     model: string,
     parts: Array<Record<string, unknown>>,
-    emitThought: (delta: string) => void
+    emitThought: (delta: string) => void,
+    resetThought: () => void
   ): Promise<{ data: Record<string, unknown>; thoughts: string }> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 20_000);
@@ -683,6 +853,7 @@ export async function parseTasksWithGemini(
       let buffer = '';
       let answerText = '';
       let thoughtText = '';
+      let emittedSanitized = '';
 
       const processLine = (rawLine: string) => {
         const line = rawLine.trim();
@@ -704,7 +875,20 @@ export async function parseTasksWithGemini(
           if (typeof p.text !== 'string' || !p.text) continue;
           if (p.thought) {
             thoughtText += p.text;
-            emitThought(p.text);
+            const cleanSoFar = sanitizeThoughts(thoughtText, { preserveEdges: true });
+            if (cleanSoFar.startsWith(emittedSanitized)) {
+              const delta = cleanSoFar.slice(emittedSanitized.length);
+              if (delta) {
+                emittedSanitized = cleanSoFar;
+                emitThought(delta);
+              }
+            } else {
+              resetThought();
+              emittedSanitized = cleanSoFar;
+              if (cleanSoFar) {
+                emitThought(cleanSoFar);
+              }
+            }
           } else {
             answerText += p.text;
           }
@@ -743,7 +927,7 @@ export async function parseTasksWithGemini(
       if (!parsedObj || typeof parsedObj !== 'object' || Array.isArray(parsedObj)) {
         throw new Error('Gemini 回傳格式不符合 JSON 物件規範');
       }
-      return { data: parsedObj, thoughts: thoughtText.trim().slice(0, 2000) };
+      return { data: parsedObj, thoughts: sanitizeThoughts(thoughtText) };
     } finally {
       clearTimeout(timer);
     }
@@ -757,19 +941,22 @@ export async function parseTasksWithGemini(
       emittedThoughts = true;
       options.onThought?.(delta);
     };
+    const resetThought = () => {
+      if (emittedThoughts) {
+        options.onThoughtReset?.();
+        emittedThoughts = false;
+      }
+    };
     try {
       let parsedData: Record<string, unknown>;
       let collectedThoughts = '';
       if (wantThoughts) {
         try {
-          const streamed = await callGeminiJsonStream(model, userParts, emitThought);
+          const streamed = await callGeminiJsonStream(model, userParts, emitThought, resetThought);
           parsedData = streamed.data;
           collectedThoughts = streamed.thoughts;
         } catch (streamErr) {
-          if (emittedThoughts) {
-            options.onThoughtReset?.();
-            emittedThoughts = false;
-          }
+          resetThought();
           // Only downgrade to non-stream on the same model when Gemini returns HTTP 400
           // (e.g., model rejects thinkingConfig). For 429/5xx/timeout/network errors,
           // advance immediately to the next fallback model.
@@ -784,7 +971,7 @@ export async function parseTasksWithGemini(
         parsedData = await callGeminiJson(model, userParts);
       }
 
-      const thoughtsOpt = collectedThoughts ? { thoughts: collectedThoughts } : {};
+      let thoughtsOpt = collectedThoughts ? { thoughts: collectedThoughts } : {};
 
       const rawTranscript =
         typeof parsedData.transcript === 'string'
@@ -821,6 +1008,10 @@ export async function parseTasksWithGemini(
           const qaData = await callGeminiJson(model, [{ text: qaLines.join('\n\n') }]);
           if (typeof qaData.answer === 'string' && qaData.answer.trim()) {
             parsedData = { ...qaData, action: 'answer', transcript: rawTranscript || qaData.transcript };
+            // Clear stale thoughts from the misclassified first pass.
+            collectedThoughts = '';
+            thoughtsOpt = {};
+            resetThought();
           }
         } catch {
           // If second pass fails, fall back cleanly to original response
@@ -838,12 +1029,14 @@ export async function parseTasksWithGemini(
         if (cleanAnswer.length > MAX_QA_ANSWER_CHARS) {
           cleanAnswer = cleanAnswer.slice(0, MAX_QA_ANSWER_CHARS);
         }
+        const sanitizedCard = sanitizeAiAnswerCard(parsedData.card);
         return AiParseResponseSchema.parse({
           success: true,
           action: 'answer',
           summary: String(parsedData.summary ?? '課表問題解答'),
           ...transcriptOpt,
           ...thoughtsOpt,
+          ...(sanitizedCard ? { card: sanitizedCard } : {}),
           answer: cleanAnswer || '目前查無相關課表或待辦資訊。',
           tasks: [],
         });
