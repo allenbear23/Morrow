@@ -13,6 +13,7 @@ import Link from 'next/link';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { InlineError } from '../../../components/Controls';
 import { Icon } from '../../../components/Icon';
+import { QrCode } from '../../../components/QrCode';
 import { Scene } from '../../../components/Scene';
 import { Sheet } from '../../../components/Sheet';
 import { BlankSay, ListSkeleton } from '../../../components/Skeleton';
@@ -137,16 +138,20 @@ export default function ClassroomDeskPage() {
   const [newZoneBusy, setNewZoneBusy] = useState(false);
   const [newZoneError, setNewZoneError] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
+  const [showQr, setShowQr] = useState(false);
   const list = useRef<HTMLUListElement>(null);
   const reportSeqRef = useRef(0);
-  const initialParamIdRef = useRef<number | null>(null);
+  const initialParamRef = useRef<'quick' | number | null>(null);
+  const initializedSourceRef = useRef(false);
 
   useEffect(() => {
     try {
       const raw = new URLSearchParams(window.location.search).get('p');
-      if (raw && /^\d+$/.test(raw)) {
+      if (raw === 'quick') {
+        initialParamRef.current = 'quick';
+      } else if (raw && /^\d+$/.test(raw)) {
         const id = Number(raw);
-        if (Number.isSafeInteger(id) && id > 0) initialParamIdRef.current = id;
+        if (Number.isSafeInteger(id) && id > 0) initialParamRef.current = id;
       }
     } catch {
       // ignore
@@ -156,7 +161,7 @@ export default function ClassroomDeskPage() {
   const syncSourceUrl = useCallback((nextSource: 'quick' | number) => {
     try {
       const u = new URL(window.location.href);
-      if (nextSource === 'quick') u.searchParams.delete('p');
+      if (nextSource === 'quick') u.searchParams.set('p', 'quick');
       else u.searchParams.set('p', String(nextSource));
       window.history.replaceState(null, '', `${u.pathname}${u.search}`);
     } catch {
@@ -177,12 +182,14 @@ export default function ClassroomDeskPage() {
 
   const forget = useCallback(() => {
     reportSeqRef.current += 1;
+    initializedSourceRef.current = false;
     setAccess(null);
     setNeedsUnlock(true);
     setQuick([]);
     setReports([]);
     setSubmissions(null);
     setSource('quick');
+    setShowQr(false);
   }, []);
 
   /** A key that ran out or was stopped sends the computer back to the lock. */
@@ -212,10 +219,26 @@ export default function ClassroomDeskPage() {
       setNeedsUnlock(false);
       setQuick(res.data.quickSlides);
       setReports(res.data.presentations);
-      const paramId = initialParamIdRef.current;
-      if (paramId !== null && res.data.presentations.some((p) => p.id === paramId)) {
-        initialParamIdRef.current = null;
-        setSource(paramId);
+
+      if (!initializedSourceRef.current) {
+        initializedSourceRef.current = true;
+        const param = initialParamRef.current;
+        initialParamRef.current = null;
+        if (param === 'quick') {
+          setSource('quick');
+        } else if (typeof param === 'number' && res.data.presentations.some((p) => p.id === param)) {
+          setSource(param);
+        } else {
+          const latestOpen = res.data.presentations
+            .filter((p) => p.status === 'open')
+            .sort((a, b) => b.id - a.id)[0];
+          if (latestOpen) {
+            setSource(latestOpen.id);
+            syncSourceUrl(latestOpen.id);
+          } else {
+            setSource('quick');
+          }
+        }
       } else {
         setSource((now) => (now === 'quick' || res.data.presentations.some((p) => p.id === now) ? now : 'quick'));
       }
@@ -226,7 +249,7 @@ export default function ClassroomDeskPage() {
     } finally {
       setChecking(false);
     }
-  }, [forget]);
+  }, [forget, syncSourceUrl]);
 
   const createZoneNow = async () => {
     if (newZoneBusy) return;
@@ -242,6 +265,7 @@ export default function ClassroomDeskPage() {
       setNewZoneTitle('');
       setReports((prev) => [res.data, ...prev.filter((p) => p.id !== res.data.id)]);
       selectSource(res.data.id);
+      setShowQr(true);
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
         setCreatingZone(false);
@@ -254,13 +278,14 @@ export default function ClassroomDeskPage() {
     }
   };
 
+  const getUploadUrl = () => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    return source === 'quick' ? `${origin}/slides/?p=quick` : `${origin}/slides/?p=${source}`;
+  };
+
   const copyUploadLink = async () => {
     try {
-      const url =
-        source === 'quick'
-          ? `${window.location.origin}/slides/`
-          : `${window.location.origin}/slides/?p=${source}`;
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(getUploadUrl());
       setCopiedLink(true);
       window.setTimeout(() => setCopiedLink(false), 2000);
     } catch {
@@ -447,6 +472,14 @@ export default function ClassroomDeskPage() {
             <button
               type="button"
               className="key is-small is-sky"
+              onClick={() => setShowQr(true)}
+            >
+              <Icon name="qr" />
+              {'QR Code'}
+            </button>
+            <button
+              type="button"
+              className="key is-small is-sky"
               onClick={() => {
                 setNewZoneError('');
                 setCreatingZone(true);
@@ -457,19 +490,23 @@ export default function ClassroomDeskPage() {
             </button>
             <button type="button" className="key is-small is-sky" onClick={() => void copyUploadLink()}>
               <Icon name="link" />
-              {copiedLink ? '已複製' : '上傳連結'}
+              {copiedLink ? '已複製' : '複製連結'}
             </button>
           </>
         )
         : null;
 
+  const currentZoneTitle = report ? report.title : '臨時自由上傳';
+  const openReports = reports.filter((p) => p.status === 'open');
+  const closedReports = reports.filter((p) => p.status !== 'open');
+
   return (
     <main className="page">
       <Scene
-        title="班級電腦"
+        title={access ? `班級電腦 · ${currentZoneTitle}` : '班級電腦'}
         say={say}
         left={
-          <Link href="/slides/" className="key is-square is-sky" aria-label="回到簡報">
+          <Link href={report ? `/slides/?p=${report.id}` : '/slides/'} className="key is-square is-sky" aria-label="回到簡報">
             <Icon name="chevronLeft" />
           </Link>
         }
@@ -519,18 +556,23 @@ export default function ClassroomDeskPage() {
             <div className="desk-tools">
               <select
                 className="input"
-                aria-label="哪一份報告"
+                aria-label="選擇上傳區"
                 value={String(source)}
                 onChange={(e) => {
                   selectSource(e.target.value === 'quick' ? 'quick' : Number(e.target.value));
                 }}
               >
-                <option value="quick">{`直接交的，${quick.length} 份`}</option>
-                {reports.map((p) => (
+                {openReports.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {`${p.presentationDate ? `${formatDateKeyShort(p.presentationDate).replace('/', '.')} ` : ''}${p.title}，${p.submissionCount} 份`}
+                    {`${p.presentationDate ? `${formatDateKeyShort(p.presentationDate).replace('/', '.')} ` : ''}${p.title}（${p.submissionCount} 份）`}
                   </option>
                 ))}
+                {closedReports.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {`[已結束] ${p.presentationDate ? `${formatDateKeyShort(p.presentationDate).replace('/', '.')} ` : ''}${p.title}（${p.submissionCount} 份）`}
+                  </option>
+                ))}
+                <option value="quick">{`臨時自由上傳（${quick.length} 份）`}</option>
               </select>
               <input className="input" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="找人或檔名" aria-label="找簡報" />
               <button type="button" className="key add-key" aria-label="重新整理" disabled={refreshing} onClick={() => void refresh()}>
@@ -608,7 +650,7 @@ export default function ClassroomDeskPage() {
               disabled={newZoneBusy}
               onClick={() => void createZoneNow()}
             >
-              {newZoneBusy ? '建立中…' : '立即開啟'}
+              {newZoneBusy ? '建立中…' : '開啟並顯示 QR'}
             </button>
           }
         >
@@ -624,7 +666,34 @@ export default function ClassroomDeskPage() {
               onChange={(e) => setNewZoneTitle(e.target.value)}
             />
             {newZoneError && <InlineError message={newZoneError} />}
-            <p className="is-centred-text">{'開啟後，在 LINE 群組傳「/簡報」或「上傳簡報」就會回覆這個上傳區的卡片。'}</p>
+            <p className="is-centred-text">{'開啟後會立即顯示 QR Code 供全班掃碼上傳；在 LINE 群組傳「/簡報」也會回覆這個上傳區。'}</p>
+          </div>
+        </Sheet>
+      )}
+      {showQr && access && (
+        <Sheet
+          title="掃碼上傳簡報"
+          onClose={() => setShowQr(false)}
+          actions={
+            <button type="button" className="key is-main" onClick={() => void copyUploadLink()}>
+              <Icon name="link" />
+              {copiedLink ? '已複製連結' : '複製連結'}
+            </button>
+          }
+        >
+          <div className="desk-qr-box">
+            <div className="desk-qr-meta">
+              <strong>{currentZoneTitle}</strong>
+              <span>{`掃碼直接進入此上傳區（支援檔案與連結）· 目前 ${entries?.length ?? 0} 份`}</span>
+            </div>
+            <div className="desk-qr-frame">
+              <QrCode value={getUploadUrl()} size={260} label={`掃碼上傳到 ${currentZoneTitle}`} />
+            </div>
+            <div className="desk-qr-url">{getUploadUrl()}</div>
+            <button type="button" className="key is-small" disabled={refreshing} onClick={() => void refresh()}>
+              <Icon name="refresh" />
+              {refreshing ? '更新中…' : '重新整理份數'}
+            </button>
           </div>
         </Sheet>
       )}

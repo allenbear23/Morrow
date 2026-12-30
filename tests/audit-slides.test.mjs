@@ -540,12 +540,15 @@ describe('audit slides frontend lib & UI invariants', () => {
     assert.ok(deskPage.includes('disabled={refreshing}'));
     assert.ok(deskPage.includes('initError'));
 
-    // P01, P02, P10 on /slides
-    assert.ok(slidesPage.includes("換檔案"));
-    assert.ok(slidesPage.includes('beforeClose={beforeClose}'));
+    // P01, P02, P10 on redesigned two-level /slides + desk QR projection
     assert.ok(slidesPage.includes('>= 99'));
-    assert.ok(slidesPage.includes('直接交檔案'));
-    assert.ok(slidesPage.includes('className="song-name">{p.title}'));
+    assert.ok(slidesPage.includes("view.mode === 'lobby'"));
+    assert.ok(slidesPage.includes("view.mode === 'zone'"));
+    assert.ok(slidesPage.includes("view.mode === 'quick'"));
+    assert.ok(slidesPage.includes('ZoneUploadPanel'));
+    assert.ok(slidesPage.includes('InlineUploadForm'));
+    assert.ok(slidesPage.includes('className="zone-card-title">{p.title}'));
     assert.ok(slidesPage.includes('className="song-name">{nameOf(slide)}'));
+    assert.ok(deskPage.includes('<QrCode'));
   });
 });

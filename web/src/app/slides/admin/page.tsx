@@ -52,8 +52,22 @@ export default function SlidesAdminPage() {
   const [sheetOpen, setSheetOpen] = useState<'keys' | 'new' | 'edit' | 'more' | null>(null);
   const [error, setError] = useState('');
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [copiedZoneLink, setCopiedZoneLink] = useState(false);
   const { confirm, sheet } = useConfirm();
   const openedSeqRef = useRef(0);
+
+  useEffect(() => {
+    try {
+      const raw = new URLSearchParams(window.location.search).get('p');
+      if (raw === 'quick') setOpened('quick');
+      else if (raw && /^\d+$/.test(raw)) {
+        const id = Number(raw);
+        if (Number.isSafeInteger(id) && id > 0) setOpened(id);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const loadMembers = useCallback(async () => {
     try {
@@ -238,6 +252,18 @@ export default function SlidesAdminPage() {
     </button>
   );
 
+  const copyZoneUploadLink = async () => {
+    try {
+      const origin = window.location.origin;
+      const url = opened === 'quick' ? `${origin}/slides/?p=quick` : `${origin}/slides/?p=${opened}`;
+      await navigator.clipboard.writeText(url);
+      setCopiedZoneLink(true);
+      window.setTimeout(() => setCopiedZoneLink(false), 2000);
+    } catch {
+      setNote({ ok: false, text: '複製上傳連結失敗。' });
+    }
+  };
+
   const say = !app.sessionReady
     ? <BlankSay />
     : !app.online
@@ -247,17 +273,39 @@ export default function SlidesAdminPage() {
         : error && !reports && opened === null
           ? '讀不到簡報'
           : opened === 'quick'
-            ? '直接交的'
-            : (report?.title ?? '報告都在這裡');
+            ? '臨時自由上傳'
+            : (report?.title ?? '上傳區管理');
 
   const below = !app.sessionReady
     ? null
     : !app.online || (app.isAdmin && Boolean(error) && !reports && opened === null)
       ? retryKey
-      : null;
+      : app.isAdmin && opened !== null
+        ? (
+          <>
+            <button type="button" className="key is-small is-sky" onClick={() => void copyZoneUploadLink()}>
+              <Icon name="link" />
+              {copiedZoneLink ? '已複製連結' : '複製上傳連結'}
+            </button>
+            <Link
+              href={opened === 'quick' ? '/slides/?p=quick' : `/slides/?p=${opened}`}
+              className="key is-small is-sky"
+            >
+              {'前往上傳頁'}
+              <Icon name="chevronRight" />
+            </Link>
+          </>
+        )
+        : null;
 
   const usedShare = storage ? Math.min(1, storage.usedBytes / Math.max(1, storage.limitBytes)) : 0;
   const fileBytes = (entries ?? []).reduce((sum, e) => sum + (e.item.hasFile ? e.item.fileSize : 0), 0);
+  const deskHref =
+    opened === 'quick'
+      ? '/slides/desk/?p=quick'
+      : typeof opened === 'number'
+        ? `/slides/desk/?p=${opened}`
+        : '/slides/desk/';
 
   return (
     <main className="page">
@@ -271,13 +319,26 @@ export default function SlidesAdminPage() {
               <Icon name="chevronLeft" />
             </Link>
           ) : (
-            <button type="button" className="key is-square is-sky" aria-label="回到所有報告" onClick={() => setOpened(null)}>
+            <button
+              type="button"
+              className="key is-square is-sky"
+              aria-label="回到所有上傳區"
+              onClick={() => {
+                setOpened(null);
+                setCopiedZoneLink(false);
+                try {
+                  window.history.replaceState(null, '', window.location.pathname);
+                } catch {
+                  // ignore
+                }
+              }}
+            >
               <Icon name="chevronLeft" />
             </button>
           )
         }
         right={
-          <Link href="/slides/desk/" className="key is-square is-sky" aria-label="班級電腦">
+          <Link href={deskHref} className="key is-square is-sky" aria-label="班級電腦">
             <Icon name="monitor" />
           </Link>
         }
@@ -303,7 +364,7 @@ export default function SlidesAdminPage() {
               <>
                 <div className="key-pair">
                   <button type="button" className="key is-main is-big" onClick={() => setSheetOpen('new')}>
-                    {'新報告'}
+                    {'開上傳區'}
                   </button>
                   <button type="button" className="key is-big" onClick={() => setSheetOpen('keys')}>
                     {'電腦金鑰'}
@@ -313,10 +374,10 @@ export default function SlidesAdminPage() {
                   !error && <ListSkeleton rows={4} />
                 ) : (
                   <ul className="list">
-                    <ListRow name="直接交的" count={quick ? quick.length : null} onOpen={() => openList('quick')} />
                     {reports.map((p) => (
                       <ListRow key={p.id} name={p.title} count={p.submissionCount} isClosed={p.status === 'closed'} onOpen={() => openList(p.id)} />
                     ))}
+                    <ListRow name="臨時自由上傳" count={quick ? quick.length : null} onOpen={() => openList('quick')} />
                   </ul>
                 )}
                 {storage && (
@@ -343,7 +404,7 @@ export default function SlidesAdminPage() {
                 entries={entries}
                 missing={missing}
                 isGroup={report?.mode === 'group'}
-                title={report?.title ?? '直接上傳'}
+                title={report?.title ?? '臨時自由上傳'}
                 onMore={() => setSheetOpen('more')}
                 onMark={markPresented}
                 onRemove={remove}
@@ -378,7 +439,7 @@ export default function SlidesAdminPage() {
         />
       )}
       {sheetOpen === 'more' && (
-        <Sheet title={report?.title ?? '直接交的'} onClose={() => setSheetOpen(null)}>
+        <Sheet title={report?.title ?? '臨時自由上傳'} onClose={() => setSheetOpen(null)}>
           <div className="edit">
             {report?.description && <p>{report.description}</p>}
             <Facts
@@ -395,10 +456,10 @@ export default function SlidesAdminPage() {
               {report && (
                 <>
                   <button type="button" className="key is-main" onClick={() => setSheetOpen('edit')}>
-                    {'改一下'}
+                    {'編輯設定'}
                   </button>
                   <button type="button" className="key" onClick={() => void toggleOpen(report)}>
-                    {report.status === 'open' ? '不收了' : '重新開放'}
+                    {report.status === 'open' ? '停止收件' : '重新開放'}
                   </button>
                 </>
               )}
@@ -407,7 +468,7 @@ export default function SlidesAdminPage() {
               </button>
               {report && (
                 <button type="button" className="key cat-exam" onClick={() => void removeReport(report)}>
-                  {'刪除報告'}
+                  {'刪除上傳區'}
                 </button>
               )}
             </div>

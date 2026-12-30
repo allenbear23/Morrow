@@ -60,7 +60,7 @@ export function ReportEditor({
   };
 
   return (
-    <Sheet title={initial ? '改報告' : '新報告'} onClose={onClose}>
+    <Sheet title={initial ? '編輯上傳區' : '開新上傳區'} onClose={onClose}>
       <form
         className="edit"
         onSubmit={(e) => {
@@ -70,8 +70,8 @@ export function ReportEditor({
       >
         <input
           className="input"
-          aria-label="報告名稱"
-          placeholder="報告名稱"
+          aria-label="上傳區名稱"
+          placeholder="上傳區名稱"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           maxLength={120}

@@ -29,7 +29,8 @@ export type ExtraIconName =
   | 'glow'
   | 'lyrics'
   | 'mic'
-  | 'stop';
+  | 'stop'
+  | 'qr';
 export type AnyIconName = IconName | ExtraIconName;
 
 const EXTRA_ICONS: Record<ExtraIconName, string[]> = {
@@ -152,6 +153,10 @@ const EXTRA_ICONS: Record<ExtraIconName, string[]> = {
   ],
   stop: [
     'M6 6h8a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z',
+  ],
+  qr: [
+    'M3.5 3.5h4.5v4.5H3.5zM12 3.5h4.5v4.5H12zM3.5 12h4.5v4.5H3.5z',
+    'M12 12h1.8v1.8H12zM14.8 12h1.7v1.7M12 15h4.5v1.5',
   ],
 };
 

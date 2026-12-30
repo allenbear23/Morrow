@@ -1456,19 +1456,18 @@ export function createSlideUploadZoneCard(
   const cleanSiteUrl = (siteUrl || 'https://morrow.allenwesu.workers.dev').trim().replace(/\/+$/, '');
   const uploadUrl = zone ? `${cleanSiteUrl}/slides/?p=${zone.id}` : `${cleanSiteUrl}/slides/`;
   const deskUrl = zone ? `${cleanSiteUrl}/slides/desk/?p=${zone.id}` : `${cleanSiteUrl}/slides/desk/`;
-  const titleText = zone ? zone.title : '簡報快速上傳區';
+  const titleText = zone ? zone.title : '簡報上傳區';
   const metaParts: string[] = [];
   if (zone?.subject) metaParts.push(zone.subject);
   if (zone?.presentationDate) metaParts.push(zone.presentationDate.replaceAll('-', '/'));
   if (zone && typeof zone.submissionCount === 'number') {
-    metaParts.push(`目前已有 ${zone.submissionCount} 份`);
+    metaParts.push(`目前 ${zone.submissionCount} 份`);
   }
-  const subtitle =
-    metaParts.length > 0
-      ? metaParts.join(' · ')
-      : zone
-        ? '點擊下方按鈕直接上傳到這個上傳區'
-        : '目前沒有指定場次，點此可直接上傳或請管理員開新上傳區';
+  const subtitle = zone
+    ? metaParts.length > 0
+      ? `${metaParts.join(' · ')}｜支援上傳檔案或貼上雲端連結`
+      : '點擊下方按鈕直接上傳到此區（支援檔案與雲端連結）'
+    : '目前沒有開放中的指定上傳區，點此查看全部或使用臨時上傳';
 
   return {
     type: 'flex',
