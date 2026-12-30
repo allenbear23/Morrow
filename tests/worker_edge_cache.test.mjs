@@ -589,7 +589,11 @@ describe('worker edge cache', () => {
     assert.equal(res.headers.get(EDGE_CACHE_STATUS_HEADER), 'MISS');
     assert.equal(res.headers.get('Cache-Control'), 'no-store');
     assert.equal(res.headers.get(EDGE_CACHE_STORED_AT_HEADER), null);
-    assert.deepEqual(await res.json(), { success: true, data: {} });
+    const missJson = await res.json();
+    assert.equal(missJson.success, true);
+    assert.deepEqual(missJson.data, {});
+    assert.equal(typeof missJson.updatedAt, 'string');
+    assert.ok(missJson.updatedAt.length > 0);
 
     const cached = fakeCache.stored(todosCacheKey());
     assert.ok(cached);
@@ -600,7 +604,10 @@ describe('worker edge cache', () => {
     db.resetCounters();
     res = await app.fetch(new Request(`${url}?ignored=1&utm_source=test`, { headers: authHeaders(token) }), env, exec);
     assert.equal(res.headers.get(EDGE_CACHE_STATUS_HEADER), 'HIT');
-    assert.deepEqual(await res.json(), { success: true, data: {} });
+    const hitJson = await res.json();
+    assert.equal(hitJson.success, true);
+    assert.deepEqual(hitJson.data, {});
+    assert.equal(hitJson.updatedAt, missJson.updatedAt);
     assert.ok(
       !db.readSql.some((sql) => /\bFROM\s+todos\b/i.test(sql)),
       'cache HIT must only perform session auth reads, not load todos'

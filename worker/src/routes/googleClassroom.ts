@@ -138,9 +138,18 @@ export function createGoogleClassroomRoutes(): Hono<AppEnv> {
       });
       // Initial sync imports course list & cached items only (addTodos: false) so the
       // admin can disable unwanted courses before AI adds items to the class timetable.
-      await syncGoogleClassroom(c.env, { addTodos: false }).catch((err) => {
+      const initialSync = await syncGoogleClassroom(c.env, { addTodos: false }).catch((err) => {
         console.error('[google-classroom] initial callback sync failed', err);
+        return {
+          coursesSynced: 0,
+          itemsFetched: 0,
+          tasksAdded: 0,
+          error: err instanceof Error ? err.message : String(err),
+        };
       });
+      if (initialSync.error) {
+        return c.redirect('/admin/?tab=classroom&gc_error=sync_failed', 302);
+      }
       return c.redirect('/admin/?tab=classroom&gc_connected=1', 302);
     } catch (err) {
       console.error('[google-classroom] OAuth callback failed', err);

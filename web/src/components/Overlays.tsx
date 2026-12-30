@@ -157,6 +157,16 @@ export function UndoBar() {
     }
   }, [busy]);
 
+  // Reparenting the portal when a sheet opens or closes removes the node under
+  // the pointer without firing pointerleave/blur; reset hover/focus and re-arm
+  // so the undo bar cannot stay stuck on screen (F28).
+  useEffect(() => {
+    if (!undo) return;
+    hovered.current = false;
+    focusWithin.current = false;
+    armDismiss();
+  }, [topSheet]);
+
   if (!undo) return null;
 
   const restore = async () => {

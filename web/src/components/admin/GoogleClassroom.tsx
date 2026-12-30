@@ -237,13 +237,20 @@ export function GoogleClassroomTab() {
     try {
       const r = await api<{
         success: true;
-        data: { coursesSynced: number; itemsFetched: number; tasksAdded: number };
+        data: { coursesSynced: number; itemsFetched: number; tasksAdded: number; skipped?: boolean };
       }>('/api/admin/google-classroom/sync', { method: 'POST' });
       const d = r.data;
-      setNote({
-        ok: true,
-        text: `已同步 ${d.coursesSynced} 門課程、更新 ${d.itemsFetched} 筆作業／公告，新加入 ${d.tasksAdded} 筆課表事項。`,
-      });
+      if (d.skipped) {
+        setNote({
+          ok: false,
+          text: '已有同步作業進行中，請稍後再試。',
+        });
+      } else {
+        setNote({
+          ok: true,
+          text: `已同步 ${d.coursesSynced} 門課程、更新 ${d.itemsFetched} 筆作業／公告，新加入 ${d.tasksAdded} 筆課表事項。`,
+        });
+      }
       load();
     } catch (e) {
       setNote({ ok: false, text: `同步失敗：${(e as Error).message}` });
@@ -424,7 +431,7 @@ export function GoogleClassroomTab() {
             {(
               [
                 ['all', `全部 ${data.recentItems.length}`],
-                ['added', `已加入 ${data.recentItems.filter((i) => i.syncedTaskCount > 0).length}`],
+                ['added', `已加 ${data.recentItems.filter((i) => i.syncedTaskCount > 0).length}`],
                 ['announcement', `公告 ${data.recentItems.filter((i) => i.itemType === 'announcement').length}`],
                 ['coursework', `作業 ${data.recentItems.filter((i) => i.itemType === 'coursework').length}`],
               ] as const
