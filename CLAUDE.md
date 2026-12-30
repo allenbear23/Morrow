@@ -10,16 +10,21 @@ A class timetable for one class, on Cloudflare Workers with a D1 database, in pr
 
 ## Deploying
 
-Allen's site has real members and data, so a deploy waits for Jonathan's yes for that one deploy. Every `wrangler` command below needs the token in front of it, as in the first one.
+Allen's site has real members and data, so waiting for Jonathan's yes for a deploy means getting confirmation before merging or pushing to `main`.
 
-The API token is in the macOS Keychain of Jonathan's Mac, under the name `Allen-Cloudflare-API-Token`. Read it only inside the command that uses it, so it never reaches a file, a log or a conversation:
+Merging or pushing to `main` triggers `.github/workflows/deploy.yml`, which runs checks, applies pending migrations with `npm run db:migrate:remote`, deploys the Cloudflare Worker and static assets, and runs `npm run verify:deploy`. Changes in `server/` merged to `main` also trigger an automatic Render redeploy (`smartreminder-cwaw.onrender.com`).
+
+When a change adds files in `migrations/`, read them first, tell Allen, and back up D1 from Jonathan's Mac **before** merging to `main`, because `deploy.yml` applies remote migrations automatically on merge.
+
+### Backups, manual deploys, and rollbacks
+
+Every `wrangler` command below needs the token in front of it, as in the first one. The API token is in the macOS Keychain of Jonathan's Mac, under the name `Allen-Cloudflare-API-Token`. Read it only inside the command that uses it, so it never reaches a file, a log or a conversation:
 
 ```sh
 CLOUDFLARE_API_TOKEN="$(security find-generic-password -s Allen-Cloudflare-API-Token -w)" npx wrangler whoami
 ```
 
-1. Start from the newest `main`, with CI green.
-2. Back up the database to a folder outside the repository, because it holds names: `npx wrangler d1 export morrow-db --remote --output <file>`.
-3. When there are new files in `migrations/`, read them first: `npx wrangler d1 migrations list morrow-db --remote`, then `apply`. Tell Allen before changing the database.
-4. `npm run build:web`, then `npm run deploy`.
-5. Open the site, sign in, and check the timetable. To go back: `npx wrangler rollback`.
+1. Back up the database to a folder outside the repository, because it holds names: `npx wrangler d1 export morrow-db --remote --output <file>`.
+2. Check or apply remote migrations manually when needed: `npx wrangler d1 migrations list morrow-db --remote`, then `apply`. Tell Allen before changing the database.
+3. For a manual deploy from the newest green `main`: `npm run build:web`, then `npm run deploy`.
+4. Open the site, sign in, and check the timetable. For an emergency rollback: `npx wrangler rollback`.
