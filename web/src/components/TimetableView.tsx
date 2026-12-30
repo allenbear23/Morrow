@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { byImportance, countdownLabel, headline, momentOf, weekHeadline, weekName } from '@shared/scene';
 import { DaySheet, dutyNames, type DayRow } from './DaySheet';
 import { Icon } from './Icon';
@@ -40,6 +40,7 @@ export function TimetableView() {
   const [panel, setPanel] = useState<'day' | 'exam' | null>(null);
   const [askSeat, setAskSeat] = useState(true);
   const [dutyReload, setDutyReload] = useState(0);
+  const sawSkeletonRef = useRef(false);
 
   const moment = useMemo(() => (now ? momentOf(now) : null), [now]);
   const home = moment ? clampWeek(moment.week) : null;
@@ -118,6 +119,7 @@ export function TimetableView() {
   const waiting = app.itemsState === 'loading' && Object.keys(app.items).length === 0;
   const bellText = now && moment && week === home ? countdownLabel(now, moment) : null;
   if (!app.sessionReady || !now || !moment || week === null || home === null || waiting) {
+    sawSkeletonRef.current = true;
     const reserveFocus = (week === null || week === home) && (Boolean(bellText) || likelyHasDuties);
     return (
       <main className="page" aria-busy="true">
@@ -197,6 +199,7 @@ export function TimetableView() {
         : '';
   const hasDayDetails = rows.length + duties.length > 0;
   const showFocusSkeleton = week === home && !bellText && !compactDuty && dutiesLoading && likelyHasDuties;
+  const fromSkeleton = sawSkeletonRef.current;
 
   return (
     <main className="page">
@@ -221,7 +224,7 @@ export function TimetableView() {
           )
         }
       />
-      <div className={app.online ? 'ground' : 'ground is-stale'}>
+      <div className={`ground${app.online ? '' : ' is-stale'}${fromSkeleton ? ' is-revealed' : ''}`}>
         {showFocusSkeleton ? (
           <div ref={flow} className="today-focus is-blank" aria-hidden="true">
             <i ref={flow} className="skeleton-line" />

@@ -90,8 +90,8 @@ const EXTRA_ICONS: Record<ExtraIconName, string[]> = {
     'M7.5 14.2V5.3l9-1.8v9.1',
   ],
   skip: [
-    'M4.5 5.4 11.7 10l-7.2 4.6V5.4Z',
-    'M14.5 5.2v9.6',
+    'M5 5.4 12.2 10 5 14.6V5.4Z',
+    'M15 5.2v9.6',
   ],
   pause: [
     'M7.2 5.2v9.6',
@@ -160,18 +160,62 @@ const EXTRA_ICONS: Record<ExtraIconName, string[]> = {
   ],
 };
 
+/** Nav icons that share the dock/sidebar alongside hand-drawn icons use slightly fuller strokes and solid active fills. */
+const NAV_WEIGHT_ICONS = new Set<ExtraIconName>(['slides', 'music', 'monitor']);
+
+const EXTRA_FILLED_ICONS: Partial<Record<ExtraIconName, { fills: { d: string; evenOdd?: boolean }[]; strokes?: string[] }>> = {
+  slides: {
+    fills: [
+      {
+        d: 'M3.5 4.4h13v8a1.4 1.4 0 0 1-1.4 1.4H4.9a1.4 1.4 0 0 1-1.4-1.4v-8ZM6.8 7.5a.7.7 0 0 0 0 1.4h6.4a.7.7 0 0 0 0-1.4H6.8Zm0 2.7a.7.7 0 0 0 0 1.4h4a.7.7 0 0 0 0-1.4h-4Z',
+        evenOdd: true,
+      },
+    ],
+    strokes: ['M2.6 4.2h14.8', 'M10 13.8v3', 'M7.2 16.8h5.6'],
+  },
+  music: {
+    fills: [
+      { d: 'M7.6 14.3a2.3 2.3 0 1 1-4.6 0 2.3 2.3 0 0 1 4.6 0Z' },
+      { d: 'M16.7 12.6a2.3 2.3 0 1 1-4.6 0 2.3 2.3 0 0 1 4.6 0Z' },
+      { d: 'M6.8 5.1 16.7 3.1v2.8L6.8 7.9V5.1Z' },
+    ],
+    strokes: ['M7.5 14.2V5.4', 'M16.2 12.6V3.9'],
+  },
+  monitor: {
+    fills: [
+      { d: 'M3.3 4.8A1.5 1.5 0 0 1 4.8 3.3h10.4a1.5 1.5 0 0 1 1.5 1.5v7.4a1.5 1.5 0 0 1-1.5 1.5H4.8a1.5 1.5 0 0 1-1.5-1.5V4.8Z' },
+    ],
+    strokes: ['M7.2 16.5h5.6', 'M10 13.5v3'],
+  },
+};
+
 export function Icon({ name, filled = false }: { name: AnyIconName; filled?: boolean }) {
   if (name in EXTRA_ICONS) {
-    const strokes = EXTRA_ICONS[name as ExtraIconName];
+    const extraName = name as ExtraIconName;
+    const filledSpec = filled ? EXTRA_FILLED_ICONS[extraName] : undefined;
+    if (filledSpec) {
+      return (
+        <svg className="icon" data-icon={name} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          {filledSpec.fills.map((item, i) => (
+            <path key={`f-${i}`} d={item.d} fill="currentColor" fillRule={item.evenOdd ? 'evenodd' : undefined} clipRule={item.evenOdd ? 'evenodd' : undefined} />
+          ))}
+          {filledSpec.strokes?.map((d, i) => (
+            <path key={`s-${i}`} d={d} stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          ))}
+        </svg>
+      );
+    }
+    const strokes = EXTRA_ICONS[extraName];
+    const strokeWidth = NAV_WEIGHT_ICONS.has(extraName) ? '1.75' : '1.5';
     return (
-      <svg className="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <svg className="icon" data-icon={name} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         {strokes.map((d, i) => <path key={i} d={d} />)}
       </svg>
     );
   }
   const paths: { line: string; filled?: string } = ICONS[name as IconName];
   return (
-    <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
+    <svg className="icon" data-icon={name} viewBox="0 0 20 20" aria-hidden="true">
       <path fill="currentColor" d={filled && paths.filled ? paths.filled : paths.line} />
     </svg>
   );

@@ -63,7 +63,7 @@ export function MoThinking({
     <div className="mo-thinking" role="status" aria-live="polite" aria-busy="true">
       <div className="mo-thinking-head">
         <span className="mo-thinking-avatar" aria-hidden="true">
-          <Mo thinking />
+          <Mo mood="thinking" />
         </span>
         <div className="mo-thinking-copy">
           <div className="mo-thinking-title">

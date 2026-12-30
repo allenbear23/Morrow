@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useApp, useAuth, useOverlays } from '../lib/store';
+import { prefersReducedMotion } from '../lib/motion';
 import { Icon } from './Icon';
 import { getTopSheet, Sheet, subscribeTopSheet, useSheetClose } from './Sheet';
 
@@ -47,6 +48,7 @@ export function Sheets() {
 const UNDO_DISMISS_MS = 6000;
 /** Length of the CSS exit; the bar unmounts once it has played. */
 const UNDO_EXIT_MS = 200;
+const UNDO_REDUCED_EXIT_MS = 140;
 
 /** "Deleted, undo" bar; auto-dismisses after a pause unless the user is on it. */
 export function UndoBar() {
@@ -87,6 +89,19 @@ export function UndoBar() {
     }
   };
 
+  /** Play the toast exit animation before unmounting (auto-dismiss or manual ×). */
+  const startExit = () => {
+    clearDismissTimer();
+    if (busyRef.current || leavingRef.current) return;
+    leavingRef.current = true;
+    setLeaving(true);
+    const delay = prefersReducedMotion() ? UNDO_REDUCED_EXIT_MS : UNDO_EXIT_MS;
+    exitTimer.current = setTimeout(() => {
+      exitTimer.current = null;
+      setUndo(null);
+    }, delay);
+  };
+
   /** (Re)arm the auto-dismiss timer unless the bar is hovered, focused or busy. */
   const armDismiss = () => {
     clearDismissTimer();
@@ -95,13 +110,7 @@ export function UndoBar() {
     deadline.current = Date.now() + remaining.current;
     dismissTimer.current = setTimeout(() => {
       dismissTimer.current = null;
-      if (busyRef.current) return;
-      leavingRef.current = true;
-      setLeaving(true);
-      exitTimer.current = setTimeout(() => {
-        exitTimer.current = null;
-        setUndo(null);
-      }, UNDO_EXIT_MS);
+      startExit();
     }, remaining.current);
   };
 
@@ -171,6 +180,7 @@ export function UndoBar() {
 
   const restore = async () => {
     pauseDismiss();
+    cancelExit();
     setBusy(true);
     setRestoreError('');
     try {
@@ -212,7 +222,7 @@ export function UndoBar() {
       <button type="button" className="link-button" onClick={() => void restore()} disabled={busy}>
         {restoreError ? '再試' : '復原'}
       </button>
-      <button type="button" className="icon-button small" onClick={() => setUndo(null)} aria-label="關閉">
+      <button type="button" className="icon-button small" onClick={startExit} disabled={busy} aria-label="關閉">
         <Icon name="close" />
       </button>
     </div>

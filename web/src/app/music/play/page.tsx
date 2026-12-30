@@ -530,6 +530,23 @@ const QrScanCard = memo(function QrScanCard({
   );
 });
 
+/** Hides broken or blocked YouTube thumbnails cleanly so no native broken-image glyph leaks behind rank badges. */
+const StageThumb = memo(function StageThumb({ src }: { src: string }) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  if (!src || failedSrc === src) return null;
+  return (
+    <img
+      src={src}
+      alt=""
+      className="stage-card-img"
+      loading="lazy"
+      decoding="async"
+      draggable={false}
+      onError={() => setFailedSrc(src)}
+    />
+  );
+});
+
 const LYRICS_STORAGE_KEY = 'morrow:music:lyrics:v1';
 
 interface LyricLine {
@@ -2243,7 +2260,7 @@ export default function MusicPlayPage() {
               )}
             </div>
             <div className="stage-mo" aria-hidden="true">
-              <Mo rising />
+              <Mo rising mood="cozy" />
             </div>
           </div>
         )}
@@ -2283,14 +2300,7 @@ export default function MusicPlayPage() {
                       .join(' ');
                     const cardBody = (
                       <>
-                        <img
-                          src={thumb}
-                          alt=""
-                          className="stage-card-img"
-                          loading="lazy"
-                          decoding="async"
-                          draggable={false}
-                        />
+                        <StageThumb src={thumb} />
                         <div className="stage-card-overlay">
                           <div className="stage-card-top">
                             <span className={`stage-card-rank${i === 0 ? ' is-next' : ''}`}>
@@ -2346,7 +2356,7 @@ export default function MusicPlayPage() {
                   const label = cleanSongTitle(song.title);
                   return (
                     <li key={song.id} className="stage-card">
-                      <img src={thumb} alt="" className="stage-card-img" loading="lazy" decoding="async" />
+                      <StageThumb src={thumb} />
                       <div className="stage-card-overlay">
                         <div className="stage-card-top">
                           <span className="stage-card-rank">{'播過'}</span>

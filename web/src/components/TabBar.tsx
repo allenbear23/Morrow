@@ -44,6 +44,7 @@ export function TabBar() {
       after.set(name, place);
       const from = before.get(name);
       if (from && from.x !== place.x && place.width > 0 && !prefersReducedMotion()) {
+        for (const anim of part.getAnimations()) anim.cancel();
         part.animate([{ transform: `translateX(${from.x - place.x}px)` }, { transform: 'none' }], SLIDE);
       }
     }
@@ -53,7 +54,10 @@ export function TabBar() {
   return (
     <nav ref={bar} className="dock" aria-label="主要分頁">
       {TABS.map((tab) => {
-        const current = isTabCurrent(pathname, tab.href);
+        const current =
+          isTabCurrent(pathname, tab.href) ||
+          (tab.href === '/me/' && (pathname === '/admin' || pathname.startsWith('/admin/'))) ||
+          (tab.href === '/slides/' && (pathname === '/slides/admin' || pathname.startsWith('/slides/admin/')));
         return (
           <Link
             key={tab.href}

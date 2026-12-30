@@ -83,7 +83,7 @@ export function ContributionCelebration() {
         <span className="contribution-mo">
           <span className="contribution-halo" />
           <span className="contribution-mo-drift">
-            <Mo />
+            <Mo mood={burst.kind === 'add' ? 'celebrate' : 'calm'} />
           </span>
           <span className="contribution-spark s1" />
           <span className="contribution-spark s2" />

@@ -1,12 +1,17 @@
 'use client';
 
 import type { LeaderboardEntry, LeaderboardResponse } from '@shared/contracts';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { api } from '../lib/api';
-import { InlineError } from './Controls';
+import { InlineError, Segmented } from './Controls';
 import { ListSkeleton, useRowMemory } from './Skeleton';
 
 const COLLAPSED_SHOWN = 3;
+
+const RANGE_OPTIONS: { value: 'week' | 'all'; label: string }[] = [
+  { value: 'week', label: '本週' },
+  { value: 'all', label: '整學期' },
+];
 
 export function Leaderboard({ me }: { me?: string }) {
   const [range, setRange] = useState<'week' | 'all'>('week');
@@ -53,14 +58,7 @@ export function Leaderboard({ me }: { me?: string }) {
 
   return (
     <section className="board" aria-label="班級貢獻排行榜">
-      <div className="segmented" role="tablist" aria-label="排行榜範圍">
-        <button type="button" role="tab" aria-selected={range === 'week'} onClick={() => setRange('week')}>
-          {'本週'}
-        </button>
-        <button type="button" role="tab" aria-selected={range === 'all'} onClick={() => setRange('all')}>
-          {'整學期'}
-        </button>
-      </div>
+      <Segmented value={range} options={RANGE_OPTIONS} onChange={setRange} label="排行榜範圍" />
 
       {error && !current ? (
         <InlineError message={error} onRetry={() => load(range)} />
@@ -94,7 +92,7 @@ function BoardRow({ row, mine, most }: { row: LeaderboardEntry; mine: boolean; m
       <span className="board-rank">{row.rank}</span>
       <span className="board-name">{row.displayName}</span>
       <span className="board-meter" aria-hidden="true">
-        <i style={{ transform: `scaleX(${Math.max(0, row.points) / most})` }} />
+        <i style={{ '--meter': Math.max(0, row.points) / most } as CSSProperties} />
       </span>
       <strong>{row.points}</strong>
     </li>

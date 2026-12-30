@@ -60,6 +60,9 @@
 }
 
 .contribution-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 18px;
   line-height: 1.2;
   font-weight: 700;

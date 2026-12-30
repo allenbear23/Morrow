@@ -26,14 +26,19 @@ import {
   clampOffset,
   commitTargetOffset,
   decideRelease,
+  isNearCommitTarget,
   pointerVelocity,
+  recenterResidualOffset,
   resistOffset,
   resolveEnterStart,
   resolveGestureIntent,
   stepSpring,
   weekSpringConfig,
+  WEEK_JUMP_EASING,
   WEEK_JUMP_MS,
   WEEK_SPRING_MAX_DT_S,
+  WEEK_SPRING_REST_DISTANCE_PX,
+  WEEK_SPRING_REST_VELOCITY_PX_S,
   type PointerSample,
   type SpringConfig,
 } from '../lib/weekPager';
@@ -266,8 +271,9 @@ export const WeekGrid = memo(function WeekGrid({ week, now, items, enterDirectio
   };
 
   // Spring from the current presentation offset/velocity to `target`.
-  // `onDone` runs once if the spring is allowed to settle (not cancelled).
-  const startSpring = (target: number, initialVelocity: number, onDone?: () => void) => {
+  // `onCommit` runs once as soon as the spring visually arrives near `target`
+  // (or settles), so the header and Mo update without waiting for the slow velocity tail.
+  const startSpring = (target: number, initialVelocity: number, onCommit?: () => void) => {
     cancelSpring();
     const width = widthRef.current;
     if (width <= 0) {
@@ -283,7 +289,14 @@ export const WeekGrid = memo(function WeekGrid({ week, now, items, enterDirectio
     const gen = springGenRef.current;
     const viewport = viewportRef.current;
     viewport?.classList.add('is-settling');
+    let committed = false;
     let last = nowMs();
+
+    const fireCommit = () => {
+      if (committed || !onCommit) return;
+      committed = true;
+      onCommit();
+    };
 
     const tick = (frameTime: number) => {
       if (gen !== springGenRef.current) return;
@@ -304,9 +317,13 @@ export const WeekGrid = memo(function WeekGrid({ week, now, items, enterDirectio
         velocityRef.current = 0;
         applyTransform(safeTarget);
         viewport?.classList.remove('is-settling');
-        onDone?.();
+        fireCommit();
         return;
       }
+      if (!committed && onCommit && isNearCommitTarget(next.value, safeTarget)) {
+        fireCommit();
+      }
+      if (gen !== springGenRef.current) return;
       rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
@@ -379,13 +396,25 @@ export const WeekGrid = memo(function WeekGrid({ week, now, items, enterDirectio
 
     const pending = pendingSwipeRef.current;
     if (pending && weekChanged && week === pending.week && week - previousWeek === pending.direction) {
-      // The swipe already slid to the adjacent page; the parent has made it
-      // the centre slot. Recenter to 0 before paint so nothing appears to move.
+      // The swipe has reached the adjacent page; the parent has made it
+      // the centre slot. Translate any remaining sub-threshold offset into
+      // the centred slot before paint so nothing snaps or jumps.
       pendingSwipeRef.current = null;
-      cancelSpring();
-      offsetRef.current = 0;
-      velocityRef.current = 0;
-      applyTransform(0);
+      const residual = recenterResidualOffset(previousOffset, pending.direction, widthRef.current);
+      if (
+        Math.abs(residual) <= WEEK_SPRING_REST_DISTANCE_PX &&
+        Math.abs(previousVelocity) <= WEEK_SPRING_REST_VELOCITY_PX_S
+      ) {
+        cancelSpring();
+        offsetRef.current = 0;
+        velocityRef.current = 0;
+        applyTransform(0);
+      } else {
+        offsetRef.current = residual;
+        velocityRef.current = previousVelocity;
+        applyTransform(residual);
+        startSpring(0, previousVelocity);
+      }
       return;
     }
     pendingSwipeRef.current = null;
@@ -430,7 +459,7 @@ export const WeekGrid = memo(function WeekGrid({ week, now, items, enterDirectio
             { opacity: 0.6, transform: 'translateY(4px)' },
             { opacity: 1, transform: 'translateY(0)' },
           ],
-          { duration: WEEK_JUMP_MS, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' }
+          { duration: WEEK_JUMP_MS, easing: WEEK_JUMP_EASING }
         );
       }
       return;

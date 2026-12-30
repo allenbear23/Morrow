@@ -47,8 +47,10 @@ export function DaySheet({ title, week, day, rows, duties, onOpen, onClose }: Pr
           ))}
           {duties.map((duty) => (
             <li key={duty.reminderId}>
-              <span className="list-main">{duty.title}</span>
-              <strong>{dutyNames(duty)}</strong>
+              <div className="list-main is-two">
+                <span>{duty.title}</span>
+                <span className="duty-assignees">{dutyNames(duty)}</span>
+              </div>
             </li>
           ))}
         </ul>

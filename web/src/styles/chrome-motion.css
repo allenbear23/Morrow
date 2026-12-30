@@ -2,8 +2,8 @@
    Loaded after app.css so its rules win at equal specificity. */
 
 :root {
-  /* Press: quick press-in, calm release. */
-  --chrome-press-in-duration: 100ms;
+  /* Press: quick press-in, calm spring release. */
+  --chrome-press-in-duration: 90ms;
   --chrome-press-out-duration: 240ms;
 
   /* Route: short cross-fade + 3px rise on navigation only. */
@@ -16,7 +16,13 @@
   --chrome-sheet-backdrop-in-duration: 220ms;
   --chrome-sheet-backdrop-out-duration: 180ms;
 
-  --chrome-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  /* Alert: brief confirmation dialog with matching backdrop fade. */
+  --chrome-alert-present-duration: 220ms;
+  --chrome-alert-dismiss-duration: 160ms;
+  --chrome-alert-backdrop-in-duration: 200ms;
+  --chrome-alert-backdrop-out-duration: 160ms;
+
+  --chrome-ease-out: var(--ease-out);
 }
 
 /* ---------- Route transitions ---------- */
@@ -57,14 +63,14 @@
   touch-action: manipulation;
   transition:
     transform var(--chrome-press-out-duration) var(--spring-press),
-    background var(--duration-hover) var(--ease-out-quart),
-    color var(--duration-hover) var(--ease-out-quart);
+    background var(--duration-hover) var(--ease-out),
+    color var(--duration-hover) var(--ease-out);
 }
 
 .icon-button:active:not(:disabled),
 .link-button:active {
   transition-duration: var(--chrome-press-in-duration);
-  transition-timing-function: var(--ease-out-quart);
+  transition-timing-function: var(--ease-out);
 }
 .icon-button:active:not(:disabled) { transform: scale(0.94); }
 .link-button:active { transform: scale(0.97); }
@@ -78,8 +84,8 @@
   /* Keep the closing dialog swallowing taps until it has fully unmounted. */
   pointer-events: auto;
 }
-.sheet[open]::backdrop { animation: sheet-backdrop-in var(--chrome-sheet-backdrop-in-duration) var(--ease-out-quart) both; }
-.sheet.is-closing::backdrop { animation: sheet-backdrop-out var(--chrome-sheet-backdrop-out-duration) var(--ease-out-quart) both; }
+.sheet[open]::backdrop { animation: sheet-backdrop-in var(--chrome-sheet-backdrop-in-duration) var(--ease-out) both; }
+.sheet.is-closing::backdrop { animation: sheet-backdrop-out var(--chrome-sheet-backdrop-out-duration) var(--ease-out) both; }
 
 @keyframes sheet-in-chrome {
   from { opacity: 0; transform: scale(0.96); }
@@ -98,12 +104,41 @@
   to { opacity: 0; }
 }
 
+/* ---------- Alert ---------- */
+
+/* Element-qualified selector ensures chrome-motion owns the alert entrance/exit
+   even though scene.css loads after chrome-motion.css. */
+dialog.alert { overscroll-behavior: contain; }
+dialog.alert[open] {
+  animation: alert-in-chrome var(--chrome-alert-present-duration) var(--chrome-ease-out) both;
+}
+dialog.alert.is-closing,
+dialog.alert[open].is-closing {
+  animation: alert-out-chrome var(--chrome-alert-dismiss-duration) var(--chrome-ease-out) both;
+  pointer-events: auto;
+}
+dialog.alert[open]::backdrop {
+  animation: sheet-backdrop-in var(--chrome-alert-backdrop-in-duration) var(--ease-out) both;
+}
+dialog.alert.is-closing::backdrop {
+  animation: sheet-backdrop-out var(--chrome-alert-backdrop-out-duration) var(--ease-out) both;
+}
+
+@keyframes alert-in-chrome {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes alert-out-chrome {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(0.97); }
+}
+
 /* ---------- Toast ---------- */
 
 /* Uses the independent `translate` property so the toast's translateX(-50%)
    centering transform is untouched. */
 .toast {
-  animation: toast-in-chrome 280ms var(--spring-press) both;
+  animation: toast-in-chrome 320ms var(--spring-smooth) both;
 }
 
 @keyframes toast-in-chrome {
@@ -111,10 +146,10 @@
   to { opacity: 1; translate: 0 0; }
 }
 
-/* Auto-dismiss exit: a short fade with a 6px settle, again on `translate` so
-   the centering transform keeps working. */
+/* Auto-dismiss and manual close exit: a short fade with a 6px settle, again on
+   `translate` so the centering transform keeps working. */
 .toast.is-leaving {
-  animation: toast-out-chrome 200ms var(--ease-out-quart) both;
+  animation: toast-out-chrome 200ms var(--ease-out) both;
 }
 
 @keyframes toast-out-chrome {
@@ -140,7 +175,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  /* Initial load stays still; navigations get a <=150ms opacity-only fade. */
+  /* Initial load stays still; navigations get a <=140ms opacity-only fade. */
   .route-stage { animation: none !important; }
   .route-enter .route-stage {
     animation: route-chrome-fade 140ms linear backwards !important;
@@ -157,6 +192,17 @@
     animation: sheet-backdrop-out 120ms linear both !important;
   }
 
+  /* Alert swaps scales for a brief <=140ms opacity-only fade. */
+  dialog.alert[open],
+  dialog.alert[open]::backdrop {
+    animation: sheet-backdrop-in 120ms linear both !important;
+  }
+  dialog.alert.is-closing,
+  dialog.alert[open].is-closing,
+  dialog.alert.is-closing::backdrop {
+    animation: sheet-backdrop-out 100ms linear both !important;
+  }
+
   /* The toast's small rise becomes a plain fade. */
   .toast {
     animation: toast-chrome-fade 140ms linear both !important;
@@ -167,11 +213,11 @@
 
   /* Subtle non-motion press/selection feedback with transforms removed. */
   .icon-button:active:not(:disabled),
-.link-button:active {
+  .link-button:active {
     transform: none !important;
   }
   .icon-button:active:not(:disabled),
-.link-button:active {
+  .link-button:active {
     filter: brightness(0.96);
   }
 }

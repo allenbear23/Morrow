@@ -148,7 +148,7 @@ describe('ContributionCelebration component', () => {
     assert.match(celebrationComponent, /layer\.showPopover\(\)/);
     assert.match(celebrationComponent, /\}, \[burst\]\);/);
     assert.match(celebrationComponent, /import \{ Mo \} from '\.\/Scene'/);
-    assert.match(celebrationComponent, /<Mo \/>/);
+    assert.match(celebrationComponent, /<Mo\b[^>]*\/>/);
     assert.match(celebrationComponent, /contribution-card glass/);
     assert.match(celebrationComponent, /className="contribution-title">\{copy\.title\}/);
     assert.match(celebrationComponent, /className="contribution-subtitle">\{copy\.subtitle\}/);
@@ -275,6 +275,16 @@ describe('celebration.css', () => {
   });
 
   it('uses the shared spring/easing tokens and distinct add/remove variants', () => {
+    const foundationCss = read('web/src/styles/foundation.css');
+    const snappyMatch = /--spring-snappy:\s*linear\(([^)]+)\);/.exec(foundationCss);
+    const pressMatch = /--spring-press:\s*linear\(([^)]+)\);/.exec(foundationCss);
+    assert.ok(snappyMatch && pressMatch, 'foundation.css defines --spring-snappy and --spring-press');
+    const snappySamples = snappyMatch[1].split(',').map((v) => Number(v.trim()));
+    const pressSamples = pressMatch[1].split(',').map((v) => Number(v.trim()));
+    assert.ok(Math.max(...snappySamples) > 1.001, 'celebration --spring-snappy has genuine subtle overshoot');
+    assert.equal(snappySamples.at(-1), 1);
+    assert.equal(Math.max(...pressSamples), 1);
+
     assert.match(celebrationCss, /data-kind='add'/);
     assert.match(celebrationCss, /data-kind='remove'/);
     assert.match(celebrationCss, /var\(--spring-snappy\)/);

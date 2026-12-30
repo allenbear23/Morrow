@@ -32,6 +32,13 @@ export const WEEK_SPRING_REST_VELOCITY_PX_S = 8;
 export const WEEK_SPRING_MAX_DT_S = 0.064;
 export const WEEK_SPRING_SUBSTEP_S = 1 / 240;
 
+/**
+ * Distance from the commit target (in px) at which the incoming week has
+ * visually landed so the header and Mo can update without waiting for the
+ * final sub-pixel velocity tail.
+ */
+export const WEEK_COMMIT_NEAR_PX = 4;
+
 /** Momentum projection time used on release (WWDC carousel range 0.15–0.25s). */
 export const WEEK_PROJECTION_MS = 200;
 export const WEEK_COMMIT_RATIO = 0.5;
@@ -43,6 +50,7 @@ export const WEEK_FLICK_VELOCITY_PX_MS = 0.5;
  * flash an unrelated week. Fade/rise the new centre page instead.
  */
 export const WEEK_JUMP_MS = 180;
+export const WEEK_JUMP_EASING = 'cubic-bezier(0.32, 0.72, 0, 1)';
 
 /** Horizontal intent lock: ~9px and a 1.2x dominance ratio. */
 export const WEEK_INTENT_DISTANCE_PX = 9;
@@ -277,6 +285,30 @@ export function commitTargetOffset(direction: PageDirection, pageWidth: number):
 export function clampOffset(offset: number, pageWidth: number): number {
   if (!Number.isFinite(offset) || !Number.isFinite(pageWidth) || pageWidth <= 0) return 0;
   return Math.min(pageWidth, Math.max(-pageWidth, offset));
+}
+
+/** True once the settling spring is within `thresholdPx` of its commit target. */
+export function isNearCommitTarget(
+  value: number,
+  target: number,
+  thresholdPx = WEEK_COMMIT_NEAR_PX
+): boolean {
+  if (!Number.isFinite(value) || !Number.isFinite(target)) return false;
+  const threshold = Number.isFinite(thresholdPx) && thresholdPx >= 0 ? thresholdPx : WEEK_COMMIT_NEAR_PX;
+  return Math.abs(value - target) <= threshold;
+}
+
+/**
+ * Translates a pre-commit track offset into the post-commit centred slot so
+ * committing slightly before full velocity rest never causes a visual snap.
+ */
+export function recenterResidualOffset(
+  offset: number,
+  direction: PageDirection,
+  pageWidth: number
+): number {
+  if (!Number.isFinite(offset) || !Number.isFinite(pageWidth) || pageWidth <= 0) return 0;
+  return clampOffset(offset - commitTargetOffset(direction, pageWidth), pageWidth);
 }
 
 /**

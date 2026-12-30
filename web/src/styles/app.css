@@ -14,7 +14,7 @@
   /* Layout & sizing tokens. */
   --app-width: 560px;
   --desktop-width: 1320px;
-  --sidebar-width: 248px;
+  --sidebar-width: 232px;
   --page-margin: 16px;
   --touch-target: 44px;
   --tabbar-height: 64px;
@@ -353,7 +353,7 @@ select.input { appearance: none; padding-right: 32px; }
 
 /* ---------- Reading pages (guide, privacy, terms) ---------- */
 
-.article-body { max-width: 680px; margin: 0 auto; padding: 24px var(--page-side) calc(112px + env(safe-area-inset-bottom)); line-height: 1.75; }
+.article-body { max-width: 680px; margin: 0 auto; padding: 24px max(var(--page-side), env(safe-area-inset-right)) calc(112px + env(safe-area-inset-bottom)) max(var(--page-side), env(safe-area-inset-left)); line-height: 1.75; }
 .article-body > :first-child { margin-top: 0; }
 .article-dates { margin: 0 0 16px; color: var(--text-secondary); font-size: var(--label-size); }
 .article-body h2 { margin: 32px 0 8px; font-size: 20px; }
@@ -370,9 +370,9 @@ select.input { appearance: none; padding-right: 32px; }
 .commands dt { display: flex; justify-content: space-between; gap: 8px; margin: 0; }
 .command-who { color: var(--text-secondary); font-weight: 400; font-size: var(--label-size); }
 
-/* ---------- Desktop HIG Adaptive Shell (>= 900px) ---------- */
+/* ---------- Desktop HIG Adaptive Shell (>= 900px, excludes landscape phones) ---------- */
 
-@media (min-width: 900px) {
+@media (min-width: 900px) and (min-height: 540px) {
   .app-shell {
     max-width: var(--desktop-width);
     display: grid;
@@ -466,10 +466,10 @@ select.input { appearance: none; padding-right: 32px; }
     margin: auto;
     max-width: 480px;
     border-radius: var(--radius-2xl);
-    max-height: 82dvh;
+    max-height: var(--sheet-max-height);
   }
   /* Desktop dialog motion lives in chrome-motion.css. */
-  .sheet-inner { padding: 20px; max-height: 82dvh; }
+  .sheet-inner { padding: 20px; max-height: inherit; }
 
   .toast {
     left: auto;

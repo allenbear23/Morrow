@@ -156,7 +156,7 @@ function ItemDetailSheet({
               target="_blank"
               rel="noopener noreferrer"
             >
-              {'在 Classroom 開啟'}
+              {'開啟 Classroom'}
             </a>
           )}
           {writable && (

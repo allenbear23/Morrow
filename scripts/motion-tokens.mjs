@@ -23,11 +23,16 @@
  *   ζ < 1 (underdamped), ωd = ω0 √(1 - ζ²):
  *     x(t) = 1 - e^(-ζ ω0 t) [cos(ωd t) + ζ/√(1 - ζ²) sin(ωd t)]
  *
- * The response is sampled over [0, duration] and normalized by its value at
- * t = duration so the last keyframe is exactly 1 (no visible snap in linear()).
+ * The response is sampled over [0, settlingDuration] where both position and
+ * velocity have settled within tolerance (|x(t) - 1| <= 1e-4 and |v(t)| <= 1e-3),
+ * matching Apple SwiftUI's Spring settling semantics (~1.8-2.1x perceptual
+ * duration). Sampling through physical settling preserves the subtle overshoot
+ * peak of underdamped springs (bounce > 0) and distinguishes critically damped
+ * presets of different stiffness, with a negligible (< 0.01%) final clamp to 1.
  */
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /** Apple WWDC23 spring presets, tuned for Morrow (all bounce <= 0.15). */
 export const APPLE_SPRINGS = {
@@ -38,6 +43,10 @@ export const APPLE_SPRINGS = {
   // Short critically damped press feedback: duration 0.22, bounce 0.
   press: { duration: 0.22, bounce: 0 },
 };
+
+/** Physical rest tolerances used to derive each spring's settling horizon. */
+export const SPRING_SETTLE_EPSILON = 0.0001;
+export const SPRING_SETTLE_VELOCITY = 0.001;
 
 function resolvePreset(preset) {
   if (typeof preset === 'string') {
@@ -66,25 +75,62 @@ function validateSpring({ duration, bounce }) {
   }
 }
 
-/** Raw (unnormalized) spring step response from rest at time t. */
-function stepResponse({ duration, bounce }, t) {
+/** Raw (unnormalized) spring step position and velocity from rest at time t. */
+function stepState({ duration, bounce }, t) {
   const omega0 = (2 * Math.PI) / duration;
   const zeta = 1 - bounce;
 
   if (zeta === 1) {
     // Critically damped (bounce 0).
     const x = omega0 * t;
-    return 1 - (1 + x) * Math.exp(-x);
+    const exp = Math.exp(-x);
+    return {
+      position: 1 - (1 + x) * exp,
+      velocity: omega0 * x * exp,
+    };
   }
 
   // Underdamped (bounce > 0).
   const sqrtTerm = Math.sqrt(1 - zeta * zeta);
   const omegaD = omega0 * sqrtTerm;
-  return (
-    1 -
-    Math.exp(-zeta * omega0 * t) *
-      (Math.cos(omegaD * t) + (zeta / sqrtTerm) * Math.sin(omegaD * t))
-  );
+  const exp = Math.exp(-zeta * omega0 * t);
+  const cos = Math.cos(omegaD * t);
+  const sin = Math.sin(omegaD * t);
+  return {
+    position: 1 - exp * (cos + (zeta / sqrtTerm) * sin),
+    velocity: (omega0 / sqrtTerm) * exp * sin,
+  };
+}
+
+/**
+ * Physical settling duration (seconds) at which the spring stays within
+ * SPRING_SETTLE_EPSILON of 1 and SPRING_SETTLE_VELOCITY of rest.
+ *
+ * Because velocity scales with ω0 = 2π / duration, stiffer (shorter) critically
+ * damped presets settle over a slightly larger multiple of perceptual duration,
+ * giving each preset its true physical curve instead of a scale-invariant copy.
+ *
+ * @param {string | { duration: number, bounce: number }} preset
+ * @returns {number}
+ */
+export function springSettlingDuration(preset) {
+  const spring = resolvePreset(preset);
+  validateSpring(spring);
+
+  const dt = 0.001;
+  const zeta = 1 - spring.bounce;
+  const maxT = Math.max((spring.duration * 6) / zeta, 3.0);
+  let settled = spring.duration;
+  for (let t = 0; t <= maxT; t += dt) {
+    const { position, velocity } = stepState(spring, t);
+    if (
+      Math.abs(position - 1) > SPRING_SETTLE_EPSILON ||
+      Math.abs(velocity) > SPRING_SETTLE_VELOCITY
+    ) {
+      settled = t + dt;
+    }
+  }
+  return Math.round(settled * 1000) / 1000;
 }
 
 function formatValue(value) {
@@ -107,8 +153,7 @@ export function springLinearEasing(preset, samples = 32) {
     throw new RangeError(`samples must be an integer >= 32, got ${samples}`);
   }
 
-  const { duration } = spring;
-  const endValue = stepResponse(spring, duration);
+  const horizon = springSettlingDuration(spring);
   const values = [];
   for (let i = 0; i < samples; i += 1) {
     if (i === 0) {
@@ -116,8 +161,8 @@ export function springLinearEasing(preset, samples = 32) {
     } else if (i === samples - 1) {
       values.push(1);
     } else {
-      const t = (duration * i) / (samples - 1);
-      values.push(stepResponse(spring, t) / endValue);
+      const t = (horizon * i) / (samples - 1);
+      values.push(stepState(spring, t).position);
     }
   }
 
@@ -135,12 +180,29 @@ export function motionCssTokens() {
   for (const name of ['smooth', 'snappy', 'press']) {
     const preset = APPLE_SPRINGS[name];
     lines.push(`  --spring-${name}: ${springLinearEasing(preset)};`);
-    lines.push(`  --spring-${name}-duration: ${preset.duration}s;`);
+    lines.push(`  --spring-${name}-duration: ${springSettlingDuration(preset)}s;`);
   }
   return lines.join('\n');
 }
 
+/** Sync the generated spring tokens into web/src/styles/foundation.css. */
+export function syncFoundationCss(
+  foundationPath = resolve(dirname(fileURLToPath(import.meta.url)), '../web/src/styles/foundation.css')
+) {
+  const source = readFileSync(foundationPath, 'utf8');
+  const blockPattern = /  --spring-smooth:[\s\S]*?  --spring-press-duration: [^;\n]+;/;
+  if (!blockPattern.test(source)) {
+    throw new Error(`Could not locate spring token block in ${foundationPath}`);
+  }
+  const updated = source.replace(blockPattern, motionCssTokens());
+  writeFileSync(foundationPath, updated, 'utf8');
+  return updated;
+}
+
 const invokedPath = process.argv[1] ? pathToFileURL(resolve(process.argv[1])).href : '';
 if (invokedPath && import.meta.url === invokedPath) {
+  if (process.argv.includes('--write')) {
+    syncFoundationCss();
+  }
   console.log(motionCssTokens());
 }

@@ -6,6 +6,7 @@ import {
   APPLE_SPRINGS,
   motionCssTokens,
   springLinearEasing,
+  springSettlingDuration,
 } from '../scripts/motion-tokens.mjs';
 import {
   SHEET_EXIT_MS,
@@ -14,6 +15,12 @@ import {
   SHEET_REDUCED_FADE_OUT_MS,
   sheetExitDelay,
 } from '../web/src/lib/motion.ts';
+import {
+  WEEK_COMMIT_NEAR_PX,
+  WEEK_JUMP_EASING,
+  isNearCommitTarget,
+  recenterResidualOffset,
+} from '../web/src/lib/weekPager.ts';
 
 const REPO_ROOT = resolve(import.meta.dirname, '..');
 const foundationCss = readFileSync(resolve(REPO_ROOT, 'web/src/styles/foundation.css'), 'utf8');
@@ -60,15 +67,22 @@ describe('Apple spring presets', () => {
     for (const [name, spring] of Object.entries(APPLE_SPRINGS)) {
       assert.ok(spring.duration >= 0.15 && spring.duration <= 0.5, `${name} duration in [0.15, 0.5]`);
       assert.ok(spring.bounce >= 0 && spring.bounce <= 0.15, `${name} bounce in [0, 0.15]`);
+      const settling = springSettlingDuration(name);
+      assert.ok(
+        settling >= spring.duration * 1.8 && settling <= spring.duration * 2.5,
+        `${name} settling duration ${settling}s is ~1.8-2.5x perceptual duration ${spring.duration}s`
+      );
     }
     // No gratuitous bounce: only momentum-driven navigation may have any.
     assert.equal(APPLE_SPRINGS.smooth.bounce, 0);
     assert.equal(APPLE_SPRINGS.press.bounce, 0);
   });
 
-  it('samples deterministic, finite curves that start at 0 and end at 1', () => {
+  it('samples deterministic, finite curves with genuine snappy overshoot and distinct critically damped presets', () => {
+    const curves = {};
     for (const name of Object.keys(APPLE_SPRINGS)) {
       const easing = springLinearEasing(name);
+      curves[name] = easing;
       assert.equal(easing, springLinearEasing(name), `${name} is deterministic`);
       assert.match(easing, /^linear\(/);
       assert.match(easing, /, 1\.00000\)$/);
@@ -85,7 +99,25 @@ describe('Apple spring presets', () => {
         assert.ok(value <= 1.01, `${name} overshoot is bounded`);
         assert.ok(value >= -0.01, `${name} undershoot is bounded`);
       }
+
+      if (APPLE_SPRINGS[name].bounce > 0) {
+        const peak = Math.max(...values);
+        const peakIndex = values.indexOf(peak);
+        assert.ok(peak > 1.001, `${name} genuinely overshoots 1.0 (peak=${peak})`);
+        assert.ok(peakIndex > 0 && peakIndex < values.length - 1, `${name} peaks before settling to 1.0`);
+        assert.ok(values[values.length - 2] < peak, `${name} decays back toward 1.0 after its peak`);
+      } else {
+        for (let i = 1; i < values.length; i += 1) {
+          assert.ok(values[i] >= values[i - 1], `${name} critically damped curve is monotonic`);
+          assert.ok(values[i] <= 1, `${name} critically damped curve never overshoots`);
+        }
+      }
     }
+    assert.notEqual(
+      curves.smooth,
+      curves.press,
+      'smooth and press have distinct settling dynamics rather than identical curves'
+    );
   });
 
   it('rejects unknown presets and invalid sample counts', () => {
@@ -94,13 +126,17 @@ describe('Apple spring presets', () => {
     assert.throws(() => springLinearEasing('smooth', 32.5), RangeError);
   });
 
-  it('prints the six CSS declarations verbatim into foundation.css :root', () => {
+  it('prints the six CSS declarations verbatim into foundation.css :root alongside --ease-out', () => {
     const tokens = motionCssTokens().split('\n');
     assert.equal(tokens.length, 6);
     const rootBody = cssBlock(foundationCss, ':root');
     for (const declaration of tokens) {
       assert.ok(rootBody.includes(declaration), `:root contains ${declaration}`);
     }
+    assert.ok(
+      rootBody.includes('--ease-out: cubic-bezier(0.32, 0.72, 0, 1);'),
+      ':root defines unified Apple --ease-out curve'
+    );
   });
 
   it('removes the previous ad-hoc motion tokens', () => {
@@ -262,7 +298,7 @@ describe('motion CSS audit', () => {
   it('keeps the toast and skeleton calm and transform-safe', () => {
     assert.match(
       cssBlock(chromeCss, '.toast {'),
-      /animation:\s*toast-in-chrome\s+280ms\s+var\(--spring-press\)\s+both/
+      /animation:\s*toast-in-chrome\s+320ms\s+var\(--spring-smooth\)\s+both/
     );
     const toastFrames = cssBlock(chromeCss, '@keyframes toast-in-chrome');
     assert.match(toastFrames, /translate:\s*0 8px/);
@@ -541,12 +577,25 @@ describe('component motion wiring (source regression)', () => {
       'a committed swipe recenters instead of replaying the slide'
     );
     assert.match(effect, /pendingSwipeRef\.current = null;[\s\S]*?offsetRef\.current = 0;/, 'recenter to 0 before paint');
+    assert.match(effect, /recenterResidualOffset\(previousOffset, pending\.direction, widthRef\.current\)/);
     assert.match(effect, /resolveEnterStart\(previousOffset, previousWeek, week, enterDirection, widthRef\.current\)/);
     assert.match(effect, /startSpring\(0, carryVelocity\);/);
     assert.match(effect, /const carryVelocity = Math\.abs\(week - previousWeek\) === 1 \? previousVelocity : 0;/);
     assert.match(effect, /Math\.abs\(week - previousWeek\) !== 1/, 'multi-week jumps never slide an unrelated page');
     assert.match(effect, /centerPage\.animate\(/);
+    assert.match(effect, /easing:\s*WEEK_JUMP_EASING/);
     assert.ok(effect.indexOf('offsetRef.current = 0') < effect.indexOf('startSpring(0, carryVelocity)'));
+    assert.match(weekGridSource, /isNearCommitTarget\(next\.value, safeTarget\)/);
+
+    // Pure early-commit proximity and seamless residual recenter math.
+    assert.equal(WEEK_COMMIT_NEAR_PX, 4);
+    assert.equal(WEEK_JUMP_EASING, 'cubic-bezier(0.32, 0.72, 0, 1)');
+    assert.equal(isNearCommitTarget(-356, -360), true);
+    assert.equal(isNearCommitTarget(-355.9, -360), false);
+    assert.equal(isNearCommitTarget(357, 360), true);
+    assert.equal(recenterResidualOffset(-356.5, 1, 360), 3.5);
+    assert.equal(recenterResidualOffset(356.5, -1, 360), -3.5);
+    assert.equal(recenterResidualOffset(-360, 1, 360), 0);
   });
 
   it('drops translation, drag tracking and springs under reduced motion', () => {

@@ -171,13 +171,56 @@ describe('sheet component wiring', () => {
 
 });
 
+describe('alert CSS and Confirm wiring', () => {
+  const confirmSource = read('web/src/components/Confirm.tsx');
+
+  it('animates alert open/close and backdrop fades with GPU-composited properties only', () => {
+    assert.match(chromeCss, /--chrome-ease-out:\s*var\(--ease-out\);/);
+    assert.doesNotMatch(chromeCss, /cubic-bezier\(/, 'chrome-motion.css uses shared tokens instead of ad-hoc cubic-bezier');
+    assert.match(chromeCss, /dialog\.alert\[open\]\s*\{\s*animation:\s*alert-in-chrome var\(--chrome-alert-present-duration\) var\(--chrome-ease-out\) both;/);
+    assert.match(chromeCss, /dialog\.alert\.is-closing,\s*dialog\.alert\[open\]\.is-closing\s*\{[^}]*animation:\s*alert-out-chrome var\(--chrome-alert-dismiss-duration\) var\(--chrome-ease-out\) both;/);
+    assert.match(chromeCss, /dialog\.alert\[open\]::backdrop\s*\{\s*animation:\s*sheet-backdrop-in var\(--chrome-alert-backdrop-in-duration\) var\(--ease-out\) both;/);
+    assert.match(chromeCss, /dialog\.alert\.is-closing::backdrop\s*\{\s*animation:\s*sheet-backdrop-out var\(--chrome-alert-backdrop-out-duration\) var\(--ease-out\) both;/);
+
+    const enter = cssBlock(chromeCss, '@keyframes alert-in-chrome');
+    const exit = cssBlock(chromeCss, '@keyframes alert-out-chrome');
+    assert.match(enter, /opacity:\s*0/);
+    assert.match(enter, /scale\(0\.95\)/);
+    assert.match(exit, /opacity:\s*0/);
+    assert.match(exit, /scale\(0\.97\)/);
+
+    const reduced = cssBlock(chromeCss, '@media (prefers-reduced-motion: reduce)');
+    assert.match(reduced, /dialog\.alert\[open\],\s*dialog\.alert\[open\]::backdrop\s*\{\s*animation:\s*sheet-backdrop-in (\d+)ms linear both !important;/);
+    assert.match(reduced, /dialog\.alert\.is-closing,\s*dialog\.alert\[open\]\.is-closing,\s*dialog\.alert\.is-closing::backdrop\s*\{\s*animation:\s*sheet-backdrop-out (\d+)ms linear both !important;/);
+    const alertInMs = Number(/dialog\.alert\[open\][\s\S]*?sheet-backdrop-in (\d+)ms/.exec(reduced)[1]);
+    const alertOutMs = Number(/dialog\.alert\.is-closing[\s\S]*?sheet-backdrop-out (\d+)ms/.exec(reduced)[1]);
+    assert.ok(alertInMs <= 140 && alertOutMs <= 140);
+  });
+
+  it('keeps the alert mounted through its exit transition and guards duplicate taps', () => {
+    const dismiss = /--chrome-alert-dismiss-duration:\s*(\d+)ms/.exec(chromeCss);
+    assert.ok(dismiss);
+    const exitMs = /const ALERT_EXIT_MS = (\d+);/.exec(confirmSource);
+    const reducedExitMs = /const ALERT_REDUCED_EXIT_MS = (\d+);/.exec(confirmSource);
+    assert.ok(exitMs && reducedExitMs);
+    assert.equal(Number(exitMs[1]), Number(dismiss[1]) + 20);
+    assert.equal(Number(reducedExitMs[1]), 120);
+    assert.match(confirmSource, /import\s*\{[^}]*\bprefersReducedMotion\b[^}]*\}\s*from\s*'\.\.\/lib\/motion'/);
+    assert.match(confirmSource, /if \(closeRequested\.current\) return;/);
+    assert.match(confirmSource, /setClosing\(true\)/);
+    assert.match(confirmSource, /className=\{`alert\$\{closing \? ' is-closing' : ''\}`\}/);
+    assert.match(confirmSource, /onCancel=\{\(e\) => \{\s*e\.preventDefault\(\);\s*requestAnswer\(false\);\s*\}\}/);
+    assert.match(confirmSource, /clearTimeout\(closeTimer\.current\)/);
+  });
+});
+
 describe('toast and shared CSS guardrails', () => {
   it('refines the toast enter with the independent translate property only', () => {
     const frames = cssBlock(chromeCss, '@keyframes toast-in-chrome');
     assert.match(frames, /translate:\s*0 8px/);
     assert.match(frames, /translate:\s*0 0/);
     assert.doesNotMatch(frames, /transform:/);
-    assert.match(chromeCss, /\.toast\s*\{\s*animation:\s*toast-in-chrome 280ms var\(--spring-press\) both;\s*\}/);
+    assert.match(chromeCss, /\.toast\s*\{\s*animation:\s*toast-in-chrome 320ms var\(--spring-smooth\) both;\s*\}/);
   });
 
   it('fades the undo toast out on opacity and translate only', () => {
@@ -189,7 +232,7 @@ describe('toast and shared CSS guardrails', () => {
     assert.deepEqual([...new Set(props)], ['opacity', 'translate']);
     assert.match(
       chromeCss,
-      /\.toast\.is-leaving\s*\{\s*animation:\s*toast-out-chrome 200ms var\(--ease-out-quart\) both;\s*\}/
+      /\.toast\.is-leaving\s*\{\s*animation:\s*toast-out-chrome 200ms var\(--ease-out\) both;\s*\}/
     );
   });
 
@@ -211,18 +254,18 @@ describe('toast and shared CSS guardrails', () => {
     assert.ok(appAt >= 0 && chromeAt > appAt, 'chrome-motion.css loads after app.css');
   });
 
-  it('replaces every sheet/route transform with an opacity-only fade <=150ms under reduced motion', () => {
+  it('replaces every sheet/route/alert transform with an opacity-only fade <=140ms under reduced motion', () => {
     const reduced = cssBlock(chromeCss, '@media (prefers-reduced-motion: reduce)');
     assert.match(reduced, /\.route-stage\s*\{\s*animation:\s*none !important;/);
     assert.match(reduced, /\.route-enter \.route-stage\s*\{[^}]*route-chrome-fade (\d+)ms linear backwards !important/);
     const routeMs = Number(/route-chrome-fade (\d+)ms/.exec(reduced)[1]);
-    assert.ok(routeMs <= 150);
+    assert.ok(routeMs <= 140);
 
     assert.match(reduced, /\.sheet\[open\],\s*\.sheet\[open\]::backdrop\s*\{\s*animation:\s*sheet-backdrop-in (\d+)ms linear both !important;/);
     assert.match(reduced, /\.sheet\.is-closing,\s*\.sheet\[open\]\.is-closing,\s*\.sheet\.is-closing::backdrop\s*\{\s*animation:\s*sheet-backdrop-out (\d+)ms linear both !important;/);
     const fadeInMs = Number(/sheet-backdrop-in (\d+)ms/.exec(reduced)[1]);
     const fadeOutMs = Number(/sheet-backdrop-out (\d+)ms/.exec(reduced)[1]);
-    assert.ok(fadeInMs <= 150 && fadeOutMs <= 150);
+    assert.ok(fadeInMs <= 140 && fadeOutMs <= 140);
 
     const routeFrames = cssBlock(chromeCss, '@keyframes route-chrome-fade');
     assert.doesNotMatch(routeFrames, /transform|translate/);
@@ -232,17 +275,24 @@ describe('toast and shared CSS guardrails', () => {
   });
 });
 
-describe('undo toast auto-dismiss', () => {
-  it('dismisses after a 6000ms timer, fades out for 200ms, then clears undo', () => {
+describe('undo toast auto-dismiss and manual exit', () => {
+  it('dismisses after a 6000ms timer, plays the 200ms (140ms reduced) exit, then clears undo', () => {
     assert.match(overlaysSource, /const UNDO_DISMISS_MS = 6000;/);
     assert.match(overlaysSource, /const UNDO_EXIT_MS = 200;/);
+    assert.match(overlaysSource, /const UNDO_REDUCED_EXIT_MS = 140;/);
+    const startExit = cssBlock(overlaysSource, 'const startExit = () => {');
+    assert.match(startExit, /clearDismissTimer\(\);/);
+    assert.match(startExit, /if \(busyRef\.current \|\| leavingRef\.current\) return;/);
+    assert.match(startExit, /leavingRef\.current = true;/);
+    assert.match(startExit, /setLeaving\(true\);/);
+    assert.match(startExit, /const delay = prefersReducedMotion\(\) \? UNDO_REDUCED_EXIT_MS : UNDO_EXIT_MS;/);
+    assert.match(startExit, /exitTimer\.current = setTimeout\(\(\) => \{/);
+    assert.match(startExit, /setUndo\(null\);/);
+    assert.match(startExit, /\}, delay\);/);
+
     const arm = cssBlock(overlaysSource, 'const armDismiss = () => {');
     assert.match(arm, /dismissTimer\.current = setTimeout\(\(\) => \{/);
-    assert.match(arm, /leavingRef\.current = true;/);
-    assert.match(arm, /setLeaving\(true\);/);
-    assert.match(arm, /exitTimer\.current = setTimeout\(\(\) => \{/);
-    assert.match(arm, /setUndo\(null\);/);
-    assert.match(arm, /\}, UNDO_EXIT_MS\);/);
+    assert.match(arm, /startExit\(\);/);
     assert.match(arm, /\}, remaining\.current\);/);
   });
 
@@ -274,14 +324,13 @@ describe('undo toast auto-dismiss', () => {
     assert.match(overlaysSource, /remaining\.current = Math\.max\(0, deadline\.current - Date\.now\(\)\);/);
   });
 
-  it('never dismisses while restore is in progress', () => {
+  it('routes the manual close button through startExit and never dismisses while restore is in progress', () => {
     const arm = cssBlock(overlaysSource, 'const armDismiss = () => {');
     assert.match(arm, /if \(!undo \|\| busyRef\.current \|\| leavingRef\.current\) return;/);
-    assert.match(arm, /if \(busyRef\.current\) return;\s*leavingRef\.current = true;/);
     assert.match(overlaysSource, /useEffect\(\(\) => \{\s*busyRef\.current = busy;\s*if \(busy\) \{\s*pauseDismiss\(\);\s*cancelExit\(\);/);
     assert.match(overlaysSource, /onClick=\{\(\) => void restore\(\)\} disabled=\{busy\}/);
     assert.match(overlaysSource, /await undo\.restore\(\);/);
-    assert.match(overlaysSource, /onClick=\{\(\) => setUndo\(null\)\} aria-label="關閉"/);
+    assert.match(overlaysSource, /onClick=\{startExit\} disabled=\{busy\} aria-label="關閉"/);
   });
 
   it('toggles the is-leaving class, keeps the popover status semantics and uses no transition: all', () => {
