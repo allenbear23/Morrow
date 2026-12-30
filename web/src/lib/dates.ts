@@ -47,8 +47,21 @@ export {
   weekRangeLabel,
 };
 
+function safeCalendarDate(key: string): Date {
+  const { year, month, day } = parseDateKey(key);
+  // Choose a time of day that falls on the exact same YYYY-MM-DD in BOTH Asia/Taipei (UTC+8)
+  // and the host's local timezone across all IANA offsets (UTC-12..UTC+14), so both
+  // formatDateKey(d) and local d.getDate() always agree on the calendar date.
+  const probe = new Date(Date.UTC(year, month - 1, day, 4, 0, 0));
+  const localOffsetMin = -probe.getTimezoneOffset();
+  const lo = Math.max(0, localOffsetMin - 480);
+  const hi = Math.min(1440, localOffsetMin + 960);
+  const midMin = Math.floor((lo + hi) / 2);
+  return new Date(year, month - 1, day, Math.floor(midMin / 60), midMin % 60, 0, 0);
+}
+
 export function startOfDay(d: Date): Date {
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  return safeCalendarDate(formatDateKey(d));
 }
 
 export function dateKey(d: Date | string): string {
@@ -56,9 +69,7 @@ export function dateKey(d: Date | string): string {
 }
 
 export function addDays(d: Date, n: number): Date {
-  const key = addDaysToKey(formatDateKey(d), n);
-  const parts = parseDateKey(key);
-  return new Date(parts.year, parts.month - 1, parts.day);
+  return safeCalendarDate(addDaysToKey(formatDateKey(d), n));
 }
 
 export function weekOf(d: Date | string): number {
@@ -66,8 +77,7 @@ export function weekOf(d: Date | string): number {
 }
 
 export function dateOf(week: number, day: SchoolDay): Date {
-  const parts = parseDateKey(dateKeyOf(week, day));
-  return new Date(parts.year, parts.month - 1, parts.day);
+  return safeCalendarDate(dateKeyOf(week, day));
 }
 
 export function schoolDayOf(d: Date | string): SchoolDay | null {
@@ -79,8 +89,7 @@ export function isSchoolDay(d: Date | string): boolean {
 }
 
 export function nextSchoolDay(now: Date): Date {
-  const parts = parseDateKey(nextBusinessDay(now));
-  return new Date(parts.year, parts.month - 1, parts.day);
+  return safeCalendarDate(nextBusinessDay(now));
 }
 
 export function homeWeek(now: Date = new Date()): number {

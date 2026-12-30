@@ -23,13 +23,45 @@ import {
   type AppEnv,
 } from '../security.ts';
 import {
+  GeminiApiError,
   appendTasksToTodos,
   normalizeAttachments,
   parseTasksWithGemini,
 } from '../services/aiParser.ts';
 import { invalidateTodosCache } from '../services/edgeCache.ts';
 import { buildClassroomContextForAi } from '../services/googleClassroom.ts';
+import { buildDutiesContextForAi } from '../services/reminder.ts';
 import { parseJsonBody } from './validate.ts';
+
+function classifyAiParseError(err: unknown): {
+  readonly status: 400 | 429;
+  readonly code: 'MISSING_GEMINI_CONFIG' | 'AI_QUOTA_EXHAUSTED' | 'AI_PARSE_FAILED';
+  readonly error: string;
+} {
+  const msg = err instanceof Error ? err.message : '';
+  if (msg.includes('GEMINI_API_' + 'KEY')) {
+    return {
+      status: 400,
+      code: 'MISSING_GEMINI_CONFIG',
+      error: 'AI 解析服務暫時無法使用，請稍後再試',
+    };
+  }
+  const isQuota =
+    (err instanceof GeminiApiError && (err.isQuotaExceeded || err.status === 429)) ||
+    /RESOURCE_EXHAUSTED|\(429\)/i.test(msg);
+  if (isQuota) {
+    return {
+      status: 429,
+      code: 'AI_QUOTA_EXHAUSTED',
+      error: 'Mo 今天的 AI 額度已達上限，請稍後再試或改為手動輸入',
+    };
+  }
+  return {
+    status: 400,
+    code: 'AI_PARSE_FAILED',
+    error: 'AI 解析服務暫時無法使用，請稍後再試',
+  };
+}
 
 export function createAiRoutes(): Hono<AppEnv> {
   const router = new Hono<AppEnv>();
@@ -144,8 +176,9 @@ export function createAiRoutes(): Hono<AppEnv> {
   }
 
   async function loadAiParseContext(env: AppEnv['Bindings']) {
-    const [allTodos, classroomContext, groupHistoryContext] = await Promise.all([
+    const [allTodos, dutiesContext, classroomContext, groupHistoryContext] = await Promise.all([
       getAllTodos(env),
+      buildDutiesContextForAi(env).catch(() => ''),
       buildClassroomContextForAi(env).catch(() => ''),
       getSettings(env)
         .then((s) => {
@@ -155,7 +188,7 @@ export function createAiRoutes(): Hono<AppEnv> {
         .then((msgs) => formatLineGroupHistoryForAi(msgs))
         .catch(() => ''),
     ]);
-    return { allTodos, classroomContext, groupHistoryContext };
+    return { allTodos, dutiesContext, classroomContext, groupHistoryContext };
   }
 
   async function handleAiParse(c: Context<AppEnv>): Promise<Response> {
@@ -168,15 +201,14 @@ export function createAiRoutes(): Hono<AppEnv> {
       return c.json(result);
     } catch (err) {
       console.error('[ai-parse]', err);
-      const msg = err instanceof Error ? err.message : '';
-      const missingKeyErr = msg.includes('GEMINI_API_' + 'KEY');
+      const classified = classifyAiParseError(err);
       return c.json(
         {
           success: false,
-          error: 'AI 解析服務暫時無法使用，請稍後再試',
-          code: missingKeyErr ? 'MISSING_GEMINI_CONFIG' : 'AI_PARSE_FAILED',
+          error: classified.error,
+          code: classified.code,
         },
-        400
+        classified.status
       );
     }
   }
@@ -207,17 +239,20 @@ export function createAiRoutes(): Hono<AppEnv> {
           onThought: (delta) => {
             writeChain = writeChain.then(() => writeEvent('thought', { text: delta }));
           },
+          onThoughtReset: () => {
+            writeChain = writeChain.then(() => writeEvent('thought_reset', {}));
+          },
         });
         await writeChain;
         await writeEvent('result', result);
       } catch (err) {
         console.error('[ai-parse-stream]', err);
-        const msg = err instanceof Error ? err.message : '';
-        const missingKeyErr = msg.includes('GEMINI_API_' + 'KEY');
+        const classified = classifyAiParseError(err);
         await writeEvent('error', {
           success: false,
-          error: 'AI 解析服務暫時無法使用，請稍後再試',
-          code: missingKeyErr ? 'MISSING_GEMINI_CONFIG' : 'AI_PARSE_FAILED',
+          error: classified.error,
+          code: classified.code,
+          status: classified.status,
         });
       } finally {
         try {

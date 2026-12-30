@@ -10,6 +10,8 @@ export interface MoThinkingProps {
   steps?: readonly string[];
   /** Live streamed thought summary from Gemini when available. */
   thoughts?: string;
+  /** Optional cancel handler to abort an in-flight AI request. */
+  onCancel?: () => void;
 }
 
 const DEFAULT_STEPS = [
@@ -25,7 +27,12 @@ const DEFAULT_STEPS = [
  * live streaming thought summary (or shimmer lines before thoughts arrive),
  * and a live elapsed timer.
  */
-export function MoThinking({ title = 'Mo 正在思考', steps = DEFAULT_STEPS, thoughts = '' }: MoThinkingProps) {
+export function MoThinking({
+  title = 'Mo 正在思考',
+  steps = DEFAULT_STEPS,
+  thoughts = '',
+  onCancel,
+}: MoThinkingProps) {
   const [stepIndex, setStepIndex] = useState(0);
   const [elapsedMs, setElapsedMs] = useState(0);
   const streamRef = useRef<HTMLDivElement>(null);
@@ -75,6 +82,11 @@ export function MoThinking({ title = 'Mo 正在思考', steps = DEFAULT_STEPS, t
           <span className="mo-thinking-time" aria-hidden="true">
             {`${(elapsedMs / 1000).toFixed(1)}s`}
           </span>
+        )}
+        {onCancel && (
+          <button type="button" className="link-button" onClick={onCancel}>
+            {'取消'}
+          </button>
         )}
       </div>
       {trimmedThoughts ? (
