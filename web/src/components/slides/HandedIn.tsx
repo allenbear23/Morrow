@@ -1,7 +1,10 @@
+'use client';
+
 import type { QuickSlide } from '@shared/contracts';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { InlineError } from '../Controls';
 import { Icon } from '../Icon';
-import { detectLinkProvider, formatBytes } from '../../lib/slides';
+import { detectLinkProvider, downloadSlideFile, formatBytes } from '../../lib/slides';
 
 export type HandedInItem = Pick<
   QuickSlide,
@@ -15,6 +18,22 @@ export function nameOf(item: HandedInItem): string {
 /** What was handed in, with the keys that open it. More keys go in as children. */
 export function HandedIn({ item, preview, download, children }: { item: HandedInItem; preview: string; download: string; children?: ReactNode }) {
   const isLink = item.submissionType === 'link';
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState('');
+
+  const handleDownload = async () => {
+    if (downloading) return;
+    setDownloading(true);
+    setDownloadError('');
+    try {
+      await downloadSlideFile(download, item.fileName || 'slides');
+    } catch (e) {
+      setDownloadError((e as Error).message || '下載失敗，請再試一次。');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   return (
     <>
       <p className="handed">
@@ -35,12 +54,13 @@ export function HandedIn({ item, preview, download, children }: { item: HandedIn
           </a>
         )}
         {item.hasFile && (
-          <a className="key" href={download}>
-            {'下載'}
-          </a>
+          <button type="button" className="key" disabled={downloading} onClick={() => void handleDownload()}>
+            {downloading ? '下載中…' : '下載'}
+          </button>
         )}
         {children}
       </div>
+      {downloadError && <InlineError message={downloadError} />}
     </>
   );
 }

@@ -50,16 +50,34 @@ export function useSheetClose(): () => void {
 }
 
 /** A card in the middle of the screen, built on the native dialog, so focus and Escape work without extra code. */
-export function Sheet({ title, onClose, children, actions }: { title: ReactNode; onClose: () => void; children: ReactNode; actions?: ReactNode }) {
+export function Sheet({
+  title,
+  onClose,
+  beforeClose,
+  children,
+  actions,
+}: {
+  title: ReactNode;
+  onClose: () => void;
+  /** Optional guard called before starting the close animation; return false to keep the sheet open. */
+  beforeClose?: () => boolean | Promise<boolean>;
+  children: ReactNode;
+  actions?: ReactNode;
+}) {
   const titleId = useId();
   const ref = useRef<HTMLDialogElement>(null);
   const closeRequested = useRef(false);
+  const checkingClose = useRef(false);
+  const mounted = useRef(true);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [closing, setClosing] = useState(false);
 
   useEffect(() => {
+    mounted.current = true;
     const dialog = ref.current;
-    if (!dialog) return;
+    if (!dialog) return () => {
+      mounted.current = false;
+    };
 
     // Capture the opener before showModal() moves focus into the dialog, and
     // reference-count body scroll locking so nested sheets never clobber scrollY.
@@ -92,6 +110,7 @@ export function Sheet({ title, onClose, children, actions }: { title: ReactNode;
     notifySheetListeners();
 
     return () => {
+      mounted.current = false;
       const idx = openSheets.lastIndexOf(dialog);
       if (idx >= 0) openSheets.splice(idx, 1);
 
@@ -121,18 +140,35 @@ export function Sheet({ title, onClose, children, actions }: { title: ReactNode;
   }, []);
 
   const requestClose = () => {
-    if (closeRequested.current) return;
-    closeRequested.current = true;
-    const delay = sheetExitDelay();
-    if (delay === 0) {
-      onClose();
+    if (closeRequested.current || checkingClose.current) return;
+    const startClose = () => {
+      if (closeRequested.current) return;
+      closeRequested.current = true;
+      const delay = sheetExitDelay();
+      if (delay === 0) {
+        onClose();
+        return;
+      }
+      setClosing(true);
+      closeTimer.current = setTimeout(() => {
+        closeTimer.current = null;
+        onClose();
+      }, delay);
+    };
+    if (beforeClose) {
+      checkingClose.current = true;
+      void Promise.resolve(beforeClose())
+        .then((allow) => {
+          checkingClose.current = false;
+          if (!mounted.current || !allow || closeRequested.current) return;
+          startClose();
+        })
+        .catch(() => {
+          checkingClose.current = false;
+        });
       return;
     }
-    setClosing(true);
-    closeTimer.current = setTimeout(() => {
-      closeTimer.current = null;
-      onClose();
-    }, delay);
+    startClose();
   };
 
   // The card stays in the middle of what is left above the on-screen keyboard.

@@ -136,6 +136,16 @@ function normalizeSubmissionType(raw: string): SlideSubmissionType {
   return raw === 'link' ? 'link' : 'file';
 }
 
+function normalizeUtcTimestamp(raw: string): string {
+  const trimmed = raw.trim();
+  // SQLite CURRENT_TIMESTAMP yields "YYYY-MM-DD HH:MM:SS" in UTC without T/Z,
+  // which browsers misparse as local time (8h off in Taipei) or Invalid Date (Safari).
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(trimmed)) {
+    return `${trimmed.replace(' ', 'T')}Z`;
+  }
+  return trimmed;
+}
+
 function mapSubmissionRow(r: RawSubmissionRow): PresentationSubmission {
   const submissionType = normalizeSubmissionType(r.submission_type);
   const chunkCount = Number(r.chunk_count ?? 0);
@@ -163,8 +173,8 @@ function mapSubmissionRow(r: RawSubmissionRow): PresentationSubmission {
       r.presented_order === null || r.presented_order === undefined
         ? null
         : Number(r.presented_order),
-    createdAt: r.created_at,
-    updatedAt: r.updated_at,
+    createdAt: normalizeUtcTimestamp(r.created_at),
+    updatedAt: normalizeUtcTimestamp(r.updated_at),
   };
 }
 
@@ -188,8 +198,8 @@ function mapQuickSlideRow(r: RawQuickSlideRow): QuickSlide {
     hasFile: submissionType === 'file' && chunkCount > 0 && !fileCleared,
     fileCleared,
     presented: Number(r.presented ?? 0) === 1,
-    createdAt: r.created_at,
-    updatedAt: r.updated_at,
+    createdAt: normalizeUtcTimestamp(r.created_at),
+    updatedAt: normalizeUtcTimestamp(r.updated_at),
   };
 }
 
@@ -205,7 +215,7 @@ function mapClassroomKeyRow(r: RawClassroomAccessKeyRow, nowMs: number = Date.no
     expiresAt,
     revokedAt,
     lastUsedAt,
-    createdAt: r.created_at,
+    createdAt: normalizeUtcTimestamp(r.created_at),
     isActive: revokedAt === null && expiresAt > nowMs,
   };
 }
@@ -226,8 +236,8 @@ function mapPresentationRow(
     allowLate: Number(r.allow_late ?? 1) === 1,
     status: normalizeStatus(r.status),
     createdByUserId: r.created_by_user_id ?? '',
-    createdAt: r.created_at,
-    updatedAt: r.updated_at,
+    createdAt: normalizeUtcTimestamp(r.created_at),
+    updatedAt: normalizeUtcTimestamp(r.updated_at),
     submissionCount: Number(agg?.submission_count ?? 0),
     presentedCount: Number(agg?.presented_count ?? 0),
     totalFileBytes: Number(agg?.total_file_bytes ?? 0),
@@ -560,11 +570,42 @@ function resolveSlideByteSource(
   return null;
 }
 
+export class SlideStorageQuotaExceededError extends Error {
+  readonly code = 'STORAGE_QUOTA_EXCEEDED';
+
+  constructor(
+    message = '班級資料庫簡報儲存空間已滿，請通知管理員清理已結束的舊簡報檔案，或先改貼雲端簡報連結'
+  ) {
+    super(message);
+    this.name = 'SlideStorageQuotaExceededError';
+  }
+}
+
+const STAGING_BASE_MIN = 10_000_000;
+const STAGING_BASE_SPAN = 900_000_000;
+const STAGING_RANGE_GUARD = 2_000_000;
+const BACKUP_SCAN_SPAN = 1_000_000;
+
+function allocateStagingBase(avoidBase?: number): number {
+  const buf = new Uint32Array(1);
+  for (let attempt = 0; attempt < 16; attempt += 1) {
+    crypto.getRandomValues(buf);
+    const candidate = (buf[0]! % STAGING_BASE_SPAN) + STAGING_BASE_MIN;
+    if (avoidBase === undefined || Math.abs(candidate - avoidBase) >= STAGING_RANGE_GUARD) {
+      return candidate;
+    }
+  }
+  return avoidBase !== undefined && avoidBase + STAGING_RANGE_GUARD < STAGING_BASE_MIN + STAGING_BASE_SPAN
+    ? avoidBase + STAGING_RANGE_GUARD
+    : STAGING_BASE_MIN;
+}
+
 async function writeChunksStreamed(
   env: WorkerEnv,
   insertSql: string,
   rowId: number,
-  source: SlideByteSource
+  source: SlideByteSource,
+  stageBase = 0
 ): Promise<number> {
   const totalChunks = Math.ceil(source.size / SLIDE_CHUNK_BYTES);
   for (let i = 0; i < totalChunks; i += CHUNKS_PER_WRITE_BATCH) {
@@ -575,7 +616,8 @@ async function writeChunksStreamed(
       const end = Math.min(start + SLIDE_CHUNK_BYTES, source.size);
       const slice = await source.readSlice(start, end);
       const b64 = uint8ArrayToBase64(slice);
-      batch.push(env.DB.prepare(insertSql).bind(rowId, idx, b64));
+      const chunkIndex = stageBase > 0 ? -(stageBase + idx) : idx;
+      batch.push(env.DB.prepare(insertSql).bind(rowId, chunkIndex, b64));
     }
     await env.DB.batch(batch);
   }
@@ -604,6 +646,8 @@ export interface UpsertSubmissionParams {
   fileBlob?: Blob | null;
   /** Optional known submission id from an earlier lookup to skip a redundant SELECT. */
   existingSubmissionId?: number | null;
+  /** Optional global storage ceiling re-checked after commit; overflows roll back cleanly. */
+  maxTotalStorageBytes?: number;
 }
 
 function buildUpdateSubmissionStmt(
@@ -647,11 +691,53 @@ function buildUpdateSubmissionStmt(
   );
 }
 
+function buildRestoreSubmissionStmt(
+  env: WorkerEnv,
+  submissionId: number,
+  row: RawSubmissionRow
+): D1PreparedStatement {
+  return env.DB.prepare(
+    `UPDATE presentation_submissions
+     SET display_name = ?,
+         seat_number = ?,
+         group_label = ?,
+         members_text = ?,
+         title = ?,
+         note = ?,
+         submission_type = ?,
+         link_url = ?,
+         file_name = ?,
+         file_mime = ?,
+         file_size = ?,
+         chunk_count = ?,
+         file_cleared = ?,
+         updated_at = ?
+     WHERE id = ?`
+  ).bind(
+    row.display_name ?? '',
+    row.seat_number === null || row.seat_number === undefined ? null : Number(row.seat_number),
+    row.group_label ?? '',
+    row.members_text ?? '',
+    row.title ?? '',
+    row.note ?? '',
+    row.submission_type,
+    row.link_url ?? '',
+    row.file_name ?? '',
+    row.file_mime ?? '',
+    Number(row.file_size ?? 0),
+    Number(row.chunk_count ?? 0),
+    Number(row.file_cleared ?? 0),
+    row.updated_at,
+    submissionId
+  );
+}
+
 /**
- * Updates an existing submission safely: sets chunk_count = 0 while replacing chunks
- * so readers never see partial/missing chunks, checks `meta.changes === 1` to detect
- * concurrent deletion, and rolls back partial chunks on write failure.
- * Returns `false` if the row no longer existed before writing chunks.
+ * Updates an existing submission atomically without destroying the previous file on error:
+ * new chunks are staged under negative chunk_index values, then swapped with active chunks
+ * (`>= 0`) and metadata in a single D1 transaction (`DB.batch`). If the post-commit storage
+ * re-check exceeds `maxTotalStorageBytes`, the previous file and metadata are restored intact.
+ * Returns `false` if the row no longer existed.
  */
 async function updateExistingSubmissionWithChunks(
   env: WorkerEnv,
@@ -660,49 +746,98 @@ async function updateExistingSubmissionWithChunks(
   fileSize: number,
   source: SlideByteSource | null
 ): Promise<boolean> {
-  const prepRes = await env.DB.batch<unknown>([
-    env.DB.prepare('DELETE FROM presentation_file_chunks WHERE submission_id = ?').bind(
-      submissionId
-    ),
-    buildUpdateSubmissionStmt(env, submissionId, params, source ? 0 : fileSize, 0),
-  ]);
-  const updatedChanges = Number(prepRes[1]?.meta?.changes ?? 0);
-  if (updatedChanges !== 1) {
+  const existingRow = await env.DB.prepare(
+    'SELECT * FROM presentation_submissions WHERE id = ? AND presentation_id = ?'
+  )
+    .bind(submissionId, params.presentationId)
+    .first<RawSubmissionRow>();
+  if (!existingRow) {
     return false;
   }
 
-  if (source) {
-    try {
-      const totalChunks = await writeChunksStreamed(
-        env,
-        INSERT_SUBMISSION_CHUNK_SQL,
-        submissionId,
-        source
-      );
-      const commitRes = await buildUpdateSubmissionStmt(
-        env,
-        submissionId,
-        params,
-        fileSize,
-        totalChunks
-      ).run();
-      if (Number(commitRes.meta?.changes ?? 0) !== 1) {
-        // Submission was concurrently deleted mid-upload; remove orphaned chunks.
-        await env.DB.prepare('DELETE FROM presentation_file_chunks WHERE submission_id = ?')
-          .bind(submissionId)
-          .run()
-          .catch(() => undefined);
-        return false;
-      }
-    } catch (err) {
-      // Clean up any partial chunks; metadata stays at chunk_count = 0 (hasFile = false).
-      await env.DB.prepare('DELETE FROM presentation_file_chunks WHERE submission_id = ?')
-        .bind(submissionId)
-        .run()
-        .catch(() => undefined);
-      throw err;
+  if (!source) {
+    const res = await env.DB.batch<unknown>([
+      env.DB.prepare('DELETE FROM presentation_file_chunks WHERE submission_id = ?').bind(
+        submissionId
+      ),
+      buildUpdateSubmissionStmt(env, submissionId, params, 0, 0),
+    ]);
+    return Number(res[1]?.meta?.changes ?? 0) === 1;
+  }
+
+  const totalChunks = Math.ceil(source.size / SLIDE_CHUNK_BYTES);
+  const stageBase = allocateStagingBase();
+  const backupBase = allocateStagingBase(stageBase);
+  const stageMin = -(stageBase + totalChunks - 1);
+  const stageMax = -stageBase;
+  const backupMin = -(backupBase + BACKUP_SCAN_SPAN);
+  const backupMax = -backupBase;
+
+  const cleanupStaged = () =>
+    env.DB.prepare(
+      'DELETE FROM presentation_file_chunks WHERE submission_id = ? AND chunk_index >= ? AND chunk_index <= ?'
+    )
+      .bind(submissionId, stageMin, stageMax)
+      .run()
+      .catch(() => undefined);
+
+  try {
+    await writeChunksStreamed(env, INSERT_SUBMISSION_CHUNK_SQL, submissionId, source, stageBase);
+  } catch (err) {
+    // Only remove our staged negative chunks; active chunks and metadata stay untouched.
+    await cleanupStaged();
+    throw err;
+  }
+
+  let swapRes: D1Result<unknown>[];
+  try {
+    swapRes = await env.DB.batch<unknown>([
+      env.DB.prepare(
+        'UPDATE presentation_file_chunks SET chunk_index = -chunk_index - ? WHERE submission_id = ? AND chunk_index >= 0'
+      ).bind(backupBase, submissionId),
+      env.DB.prepare(
+        'UPDATE presentation_file_chunks SET chunk_index = -chunk_index - ? WHERE submission_id = ? AND chunk_index >= ? AND chunk_index <= ?'
+      ).bind(stageBase, submissionId, stageMin, stageMax),
+      buildUpdateSubmissionStmt(env, submissionId, params, fileSize, totalChunks),
+    ]);
+  } catch (err) {
+    await cleanupStaged();
+    throw err;
+  }
+
+  if (Number(swapRes[2]?.meta?.changes ?? 0) !== 1) {
+    // Submission was concurrently deleted mid-upload; remove any orphaned chunks.
+    await env.DB.prepare('DELETE FROM presentation_file_chunks WHERE submission_id = ?')
+      .bind(submissionId)
+      .run()
+      .catch(() => undefined);
+    return false;
+  }
+
+  if (params.maxTotalStorageBytes !== undefined) {
+    const postStats = await getPresentationStorageStats(env);
+    if (postStats.usedBytes > params.maxTotalStorageBytes) {
+      await env.DB.batch([
+        env.DB.prepare(
+          'DELETE FROM presentation_file_chunks WHERE submission_id = ? AND chunk_index >= 0'
+        ).bind(submissionId),
+        env.DB.prepare(
+          'UPDATE presentation_file_chunks SET chunk_index = -chunk_index - ? WHERE submission_id = ? AND chunk_index >= ? AND chunk_index <= ?'
+        ).bind(backupBase, submissionId, backupMin, backupMax),
+        buildRestoreSubmissionStmt(env, submissionId, existingRow),
+      ]);
+      throw new SlideStorageQuotaExceededError();
     }
   }
+
+  // Reclaim backup chunks once the new version is safely committed within quota.
+  await env.DB.prepare(
+    'DELETE FROM presentation_file_chunks WHERE submission_id = ? AND chunk_index >= ? AND chunk_index <= ?'
+  )
+    .bind(submissionId, backupMin, backupMax)
+    .run()
+    .catch(() => undefined);
+
   return true;
 }
 
@@ -791,8 +926,14 @@ export async function upsertPresentationSubmission(
           if (Number(commitRes.meta?.changes ?? 0) !== 1) {
             throw new Error('Submission removed during chunk upload');
           }
+          if (params.maxTotalStorageBytes !== undefined) {
+            const postStats = await getPresentationStorageStats(env);
+            if (postStats.usedBytes > params.maxTotalStorageBytes) {
+              throw new SlideStorageQuotaExceededError();
+            }
+          }
         } catch (err) {
-          // Roll back the metadata row and any partial chunks if persistence failed.
+          // Roll back the metadata row and any partial chunks if persistence or quota check failed.
           await env.DB.batch([
             env.DB.prepare('DELETE FROM presentation_file_chunks WHERE submission_id = ?').bind(
               submissionId
@@ -803,6 +944,7 @@ export async function upsertPresentationSubmission(
         }
       }
     } catch (err) {
+      if (err instanceof SlideStorageQuotaExceededError) throw err;
       // Concurrent double-submit can hit UNIQUE(presentation_id, user_id); recover via update.
       const msg = err instanceof Error ? err.message : String(err);
       if (!/unique/i.test(msg)) throw err;
@@ -997,8 +1139,9 @@ export async function createQuickSlide(
       ? resolveSlideByteSource(params.fileBlob, params.fileBytes)
       : null;
   const fileSize = source ? source.size : 0;
-  const totalChunks = source ? Math.ceil(source.size / SLIDE_CHUNK_BYTES) : 0;
 
+  // Insert with file_size = 0, chunk_count = 0 first when uploading a file so concurrent
+  // readers never download partial files and aborted uploads never leave phantom quota usage.
   const insertRes = await env.DB.prepare(
     `INSERT INTO quick_slides
        (user_id, display_name, seat_number, title, note,
@@ -1016,15 +1159,32 @@ export async function createQuickSlide(
       params.submissionType === 'link' ? params.linkUrl : '',
       params.submissionType === 'file' ? params.fileName : '',
       params.submissionType === 'file' ? params.fileMime : '',
-      fileSize,
-      totalChunks
+      0,
+      0
     )
     .run();
 
   const slideId = Number(insertRes.meta?.last_row_id ?? 0);
   if (source) {
     try {
-      await writeChunksStreamed(env, INSERT_QUICK_SLIDE_CHUNK_SQL, slideId, source);
+      const totalChunks = await writeChunksStreamed(
+        env,
+        INSERT_QUICK_SLIDE_CHUNK_SQL,
+        slideId,
+        source
+      );
+      const commitRes = await env.DB.prepare(
+        `UPDATE quick_slides
+         SET file_size = ?,
+             chunk_count = ?,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`
+      )
+        .bind(fileSize, totalChunks, slideId)
+        .run();
+      if (Number(commitRes.meta?.changes ?? 0) !== 1) {
+        throw new Error('Quick slide removed during chunk upload');
+      }
     } catch (err) {
       await env.DB.batch([
         env.DB.prepare('DELETE FROM quick_slide_chunks WHERE slide_id = ?').bind(slideId),

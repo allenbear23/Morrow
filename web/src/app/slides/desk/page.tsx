@@ -18,32 +18,85 @@ import { BlankSay, ListSkeleton } from '../../../components/Skeleton';
 import { nameOf } from '../../../components/slides/HandedIn';
 import { findEntries, quickEntry, reportEntry, type Entry, type Filter } from '../../../components/slides/entries';
 import { api, ApiError } from '../../../lib/api';
-import { detectLinkProvider, formatDateKeyShort, formatRemainingTime } from '../../../lib/slides';
+import { detectLinkProvider, downloadSlideFile, formatDateKeyShort, formatRemainingTime } from '../../../lib/slides';
+import { useApp } from '../../../lib/store';
 
 const CLOCK_MS = 30_000;
 
-const DeskKeyCountdown = memo(function DeskKeyCountdown({ expiresAt }: { expiresAt: number }) {
+const DeskKeyCountdown = memo(function DeskKeyCountdown({
+  expiresAt,
+  onExpired,
+}: {
+  expiresAt: number;
+  onExpired: () => void;
+}) {
   const [now, setNow] = useState(() => Date.now());
+  const expiredFiredRef = useRef(false);
+  const onExpiredRef = useRef(onExpired);
+  onExpiredRef.current = onExpired;
 
   useEffect(() => {
-    let timer: number | null = null;
-    const tick = () => setNow(Date.now());
-    const start = () => {
-      if (timer !== null) return;
-      tick();
-      timer = window.setInterval(tick, CLOCK_MS);
+    expiredFiredRef.current = false;
+    let intervalId: number | null = null;
+    let expireTimerId: number | null = null;
+
+    const triggerIfExpired = (ts: number): boolean => {
+      if (ts >= expiresAt) {
+        if (!expiredFiredRef.current) {
+          expiredFiredRef.current = true;
+          onExpiredRef.current();
+        }
+        return true;
+      }
+      return false;
     };
+
+    const tick = () => {
+      const ts = Date.now();
+      setNow(ts);
+      if (triggerIfExpired(ts)) stop();
+    };
+
+    const scheduleExactExpiry = () => {
+      if (expireTimerId !== null) {
+        window.clearTimeout(expireTimerId);
+        expireTimerId = null;
+      }
+      const remaining = expiresAt - Date.now();
+      if (remaining <= 0) {
+        triggerIfExpired(Date.now());
+        return;
+      }
+      // Cap setTimeout delay below 32-bit signed max (~24.8 days).
+      expireTimerId = window.setTimeout(tick, Math.min(remaining + 50, 2_147_483_000));
+    };
+
+    const start = () => {
+      if (intervalId !== null) return;
+      tick();
+      if (expiredFiredRef.current) return;
+      scheduleExactExpiry();
+      intervalId = window.setInterval(tick, CLOCK_MS);
+    };
+
     const stop = () => {
-      if (timer !== null) {
-        window.clearInterval(timer);
-        timer = null;
+      if (intervalId !== null) {
+        window.clearInterval(intervalId);
+        intervalId = null;
+      }
+      if (expireTimerId !== null) {
+        window.clearTimeout(expireTimerId);
+        expireTimerId = null;
       }
     };
+
     const onVis = () => {
       if (document.hidden) stop();
       else start();
     };
+
     if (!document.hidden) start();
+    else scheduleExactExpiry();
     document.addEventListener('visibilitychange', onVis);
     return () => {
       stop();
@@ -60,8 +113,10 @@ const DeskKeyCountdown = memo(function DeskKeyCountdown({ expiresAt }: { expires
 });
 
 export default function ClassroomDeskPage() {
+  const app = useApp();
   const [checking, setChecking] = useState(true);
   const [access, setAccess] = useState<ClassroomDeskAccessInfo | null>(null);
+  const [needsUnlock, setNeedsUnlock] = useState(false);
   const [code, setCode] = useState('');
   const [unlocking, setUnlocking] = useState(false);
   const [unlockError, setUnlockError] = useState('');
@@ -74,12 +129,15 @@ export default function ClassroomDeskPage() {
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [downloadingId, setDownloadingId] = useState<number | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const list = useRef<HTMLUListElement>(null);
   const reportSeqRef = useRef(0);
 
   const forget = useCallback(() => {
     reportSeqRef.current += 1;
     setAccess(null);
+    setNeedsUnlock(true);
     setQuick([]);
     setReports([]);
     setSubmissions(null);
@@ -99,18 +157,25 @@ export default function ClassroomDeskPage() {
     [forget]
   );
 
+  const handleKeyExpired = useCallback(() => {
+    forget();
+    setUnlockError('金鑰過期了，再輸入一組。');
+    void api('/api/classroom-desk/lock', { method: 'POST', auth: false }).catch(() => undefined);
+  }, [forget]);
+
   const loadOverview = useCallback(async () => {
     setError('');
     try {
       const res = await api<ClassroomDeskOverviewResponse>('/api/classroom-desk/overview', { auth: false });
       setAccess(res.data.access);
+      setNeedsUnlock(false);
       setQuick(res.data.quickSlides);
       setReports(res.data.presentations);
       setSource((now) => (now === 'quick' || res.data.presentations.some((p) => p.id === now) ? now : 'quick'));
     } catch (e) {
       // Not unlocked yet is the ordinary start, not a mistake to report.
       if (e instanceof ApiError && e.status === 401) forget();
-      else setError((e as Error).message);
+      else setError((e as Error).message || '讀不到班級電腦資料，請再試一次。');
     } finally {
       setChecking(false);
     }
@@ -144,7 +209,13 @@ export default function ClassroomDeskPage() {
   }, [isOpen, source, loadReport]);
 
   const refresh = async () => {
-    await Promise.all([loadOverview(), source === 'quick' ? null : loadReport(source)]);
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await Promise.all([loadOverview(), isOpen && source !== 'quick' ? loadReport(source) : null]);
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const unlock = async () => {
@@ -173,6 +244,22 @@ export default function ClassroomDeskPage() {
     }
   };
 
+  const downloadEntry = useCallback(
+    async (entry: Entry) => {
+      if (downloadingId !== null) return;
+      setDownloadingId(entry.id);
+      setError('');
+      try {
+        await downloadSlideFile(entry.download, entry.item.fileName || 'slides', { auth: false });
+      } catch (e) {
+        fail(e);
+      } finally {
+        setDownloadingId(null);
+      }
+    },
+    [downloadingId, fail]
+  );
+
   const report = reports.find((p) => p.id === source);
   const entries = useMemo((): Entry[] | null => {
     if (source === 'quick') return quick.map((slide, i) => quickEntry(slide, i, 'desk'));
@@ -180,6 +267,7 @@ export default function ClassroomDeskPage() {
   }, [source, quick, report, submissions]);
   const shown = entries ? findEntries(entries, filter, query) : [];
   const next = entries?.find((e) => !e.item.presented);
+  const canOpenNext = Boolean(next && (next.item.submissionType === 'link' || next.item.hasFile));
   const done = entries?.filter((e) => e.item.presented).length ?? 0;
 
   const mark = async (entry: Entry) => {
@@ -220,17 +308,54 @@ export default function ClassroomDeskPage() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen]);
 
+  const retryKey = (
+    <button type="button" className="key is-small is-sky" disabled={refreshing} onClick={() => void refresh()}>
+      <Icon name="refresh" />
+      {'再試一次'}
+    </button>
+  );
+
+  const initError = !checking && !access && !needsUnlock;
+
   const say = checking
     ? <BlankSay />
-    : !access
-      ? '輸入金鑰'
-      : entries
-        ? next
-          ? `換 ${next.who}`
-          : entries.length === 0
-            ? '還沒有人交'
-            : '都報告完了'
-        : <BlankSay />;
+    : !app.online
+      ? '沒有網路'
+      : initError
+        ? '讀不到班級電腦'
+        : !access
+          ? '輸入金鑰'
+          : entries
+            ? next
+              ? `換 ${next.who}`
+              : entries.length === 0
+                ? '還沒有人交'
+                : '都報告完了'
+            : <BlankSay />;
+
+  const below = checking
+    ? null
+    : !app.online || initError
+      ? retryKey
+      : next
+        ? (
+          <>
+            {canOpenNext && (
+              <OpenLink
+                entry={next}
+                className="key is-small is-sky"
+                downloading={downloadingId === next.id}
+                onDownload={downloadEntry}
+              >
+                {downloadingId === next.id ? '下載中…' : '打開'}
+              </OpenLink>
+            )}
+            <button type="button" className="key is-small is-sky" disabled={busyId !== null} onClick={() => void mark(next)}>
+              {'報完了'}
+            </button>
+          </>
+        )
+        : null;
 
   return (
     <main className="page">
@@ -249,23 +374,14 @@ export default function ClassroomDeskPage() {
             </button>
           )
         }
-        below={
-          next && (
-            <>
-              <OpenLink entry={next} className="key is-small is-sky">
-                {'打開'}
-              </OpenLink>
-              <button type="button" className="key is-small is-sky" disabled={busyId !== null} onClick={() => void mark(next)}>
-                {'報完了'}
-              </button>
-            </>
-          )
-        }
+        below={below}
       />
-      <div className={`ground is-stack${access ? '' : ' is-narrow'}`}>
+      <div className={`ground is-stack${access ? '' : ' is-narrow'}${app.online ? '' : ' is-stale'}`}>
         {error && <InlineError message={error} onRetry={() => void refresh()} />}
         {checking ? (
           <ListSkeleton rows={3} />
+        ) : initError ? (
+          !error && <InlineError message="讀不到班級電腦資料，請再試一次。" onRetry={() => void refresh()} />
         ) : !access ? (
           <form
             className="edit"
@@ -286,7 +402,7 @@ export default function ClassroomDeskPage() {
               spellCheck={false}
               autoFocus
             />
-            <button type="submit" className="key is-main is-big" disabled={!code.trim() || unlocking}>
+            <button type="submit" className="key is-main is-big" disabled={!code.trim() || unlocking || !app.online}>
               {unlocking ? '打開中…' : '打開'}
             </button>
             {unlockError && <InlineError message={unlockError} />}
@@ -313,7 +429,7 @@ export default function ClassroomDeskPage() {
                 ))}
               </select>
               <input className="input" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="找人或檔名" aria-label="找簡報" />
-              <button type="button" className="key add-key" aria-label="重新整理" onClick={() => void refresh()}>
+              <button type="button" className="key add-key" aria-label="重新整理" disabled={refreshing} onClick={() => void refresh()}>
                 <Icon name="refresh" />
               </button>
             </div>
@@ -345,22 +461,33 @@ export default function ClassroomDeskPage() {
                           aria-label={`${entry.who}報告過了`}
                         />
                       </label>
-                      <OpenLink entry={entry} className="list-main is-two">
+                      <OpenLink
+                        entry={entry}
+                        className="list-main is-two"
+                        downloading={downloadingId === entry.id}
+                        onDownload={downloadEntry}
+                      >
                         <span className="board-name">{entry.members ? `${entry.who}，${entry.members}` : entry.who}</span>
                         <span className="board-name">{entry.item.note ? `${nameOf(entry.item)}，${entry.item.note}` : nameOf(entry.item)}</span>
                       </OpenLink>
                       <span className="tag">{kindOf(entry)}</span>
                       {entry.item.hasFile && (
-                        <a className="list-tool" href={entry.download} aria-label={`下載${entry.who}的簡報`}>
+                        <button
+                          type="button"
+                          className="list-tool"
+                          disabled={downloadingId !== null}
+                          aria-label={`下載${entry.who}的簡報`}
+                          onClick={() => void downloadEntry(entry)}
+                        >
                           <Icon name="download" />
-                        </a>
+                        </button>
                       )}
                     </li>
                   ))}
                 </ul>
               </>
             )}
-            {access.expiresAt && <DeskKeyCountdown expiresAt={access.expiresAt} />}
+            {access.expiresAt && <DeskKeyCountdown expiresAt={access.expiresAt} onExpired={handleKeyExpired} />}
           </>
         )}
       </div>
@@ -381,15 +508,27 @@ function kindOf({ item }: Entry): string {
   return (item.fileName.split('.').pop()?.toUpperCase() ?? '檔案').slice(0, 6);
 }
 
-/** Opens a link or a PDF in a new tab. Any other file cannot be shown by the browser, so it is downloaded. */
-function OpenLink({ entry, className, children }: { entry: Entry; className: string; children: React.ReactNode }) {
+/** Opens a link or a PDF in a new tab. Any other file is downloaded via verified fetch+Blob. */
+function OpenLink({
+  entry,
+  className,
+  downloading = false,
+  onDownload,
+  children,
+}: {
+  entry: Entry;
+  className: string;
+  downloading?: boolean;
+  onDownload: (entry: Entry) => Promise<void>;
+  children: React.ReactNode;
+}) {
   const { item } = entry;
   if (item.submissionType === 'file' && !item.hasFile) return <span className={className}>{children}</span>;
   if (item.submissionType === 'file' && item.fileMime !== 'application/pdf') {
     return (
-      <a className={className} href={entry.download}>
+      <button type="button" className={className} disabled={downloading} onClick={() => void onDownload(entry)}>
         {children}
-      </a>
+      </button>
     );
   }
   return (

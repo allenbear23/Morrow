@@ -1,6 +1,6 @@
 import type { PresentationSession, PresentationSubmission } from '@shared/contracts';
 import { ALLOWED_SLIDE_EXTENSIONS, SLIDE_MAX_FILE_BYTES } from '@shared/slideFiles';
-import { API_BASE } from './api';
+import { API_BASE, ApiError } from './api';
 
 export const SLIDE_ACCEPT_ATTR =
   '.pptx,.ppt,.pdf,.key,.odp,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.ms-powerpoint,application/vnd.oasis.opendocument.presentation';
@@ -28,10 +28,22 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(bytes >= 10 * 1024 * 1024 ? 1 : 2)} MB`;
 }
 
+/** Parses an ISO-8601 or legacy SQLite UTC timestamp ("YYYY-MM-DD HH:MM:SS") safely in all browsers including Safari. */
+export function parseTimestamp(iso: string | null | undefined): Date | null {
+  if (!iso) return null;
+  const trimmed = iso.trim();
+  if (!trimmed) return null;
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(trimmed)
+    ? `${trimmed.replace(' ', 'T')}Z`
+    : trimmed;
+  const d = new Date(normalized);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 export function formatDateTimeTaipei(iso: string | null | undefined): string {
   if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
+  const d = parseTimestamp(iso);
+  if (!d) return iso;
   return new Intl.DateTimeFormat('zh-TW', {
     timeZone: 'Asia/Taipei',
     month: 'numeric',
@@ -51,9 +63,8 @@ export function formatDateKeyShort(dateKey: string | null | undefined): string {
 
 /** Converts an ISO timestamp into a `datetime-local` input value in Asia/Taipei (UTC+8). */
 export function isoToTaipeiInput(iso: string | null | undefined): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
+  const d = parseTimestamp(iso);
+  if (!d) return '';
   const taipei = new Date(d.getTime() + 8 * 60 * 60 * 1000);
   const yyyy = taipei.getUTCFullYear();
   const mm = String(taipei.getUTCMonth() + 1).padStart(2, '0');
@@ -264,8 +275,85 @@ export function formatRemainingTime(expiresAtMs: number | null | undefined, nowM
   return mins > 0 ? `剩餘 ${hours} 小時 ${mins} 分` : `剩餘 ${hours} 小時`;
 }
 
+/** Compact remaining-time label for narrow 320px rows (e.g. ClassroomKeys). */
+export function formatRemainingTimeShort(expiresAtMs: number | null | undefined, nowMs = Date.now()): string {
+  if (!expiresAtMs) return '';
+  const diffMs = expiresAtMs - nowMs;
+  if (diffMs <= 0) return '已過期';
+  const totalMin = Math.ceil(diffMs / 60_000);
+  if (totalMin < 60) return `剩 ${totalMin} 分`;
+  const hours = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  return mins > 0 ? `${hours}時${mins}分` : `剩 ${hours} 時`;
+}
+
 export function formatTimestampTaipei(ms: number | null | undefined): string {
   if (!ms) return '';
   return formatDateTimeTaipei(new Date(ms).toISOString());
+}
+
+function filenameFromDisposition(header: string | null, fallback: string): string {
+  if (header) {
+    const utf8Match = /filename\*\s*=\s*UTF-8''([^;\r\n]+)/i.exec(header);
+    if (utf8Match?.[1]) {
+      try {
+        const decoded = decodeURIComponent(utf8Match[1].trim());
+        if (decoded) return decoded;
+      } catch {
+        // Fall through to plain filename / fallback.
+      }
+    }
+    const plainMatch = /filename\s*=\s*"([^"]+)"|filename\s*=\s*([^;\r\n]+)/i.exec(header);
+    const candidate = (plainMatch?.[1] ?? plainMatch?.[2] ?? '').trim();
+    if (candidate) return candidate;
+  }
+  return fallback || 'slides';
+}
+
+/**
+ * Fetches a slide file, verifies HTTP status before triggering a Blob download so 401/404
+ * JSON errors never hijack the page, and throws ApiError with server status/message on failure.
+ */
+export async function downloadSlideFile(
+  url: string,
+  fallbackName: string,
+  { auth = true }: { auth?: boolean } = {}
+): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      credentials: API_BASE ? 'include' : 'same-origin',
+      cache: 'no-store',
+    });
+  } catch {
+    throw new ApiError('連不上伺服器，請檢查網路。', 0, 'OFFLINE');
+  }
+
+  if (!res.ok) {
+    if (res.status === 401 && auth && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('morrow:unauthorized'));
+    }
+    const json = (await res.json().catch(() => null)) as { error?: string; code?: string } | null;
+    const fallback =
+      res.status === 401
+        ? auth
+          ? '登入已失效，請重新登入。'
+          : '金鑰過期了，再輸入一組。'
+        : res.status === 404
+          ? '找不到這個簡報檔案，可能已被清除或刪除。'
+          : `下載失敗（${res.status}）。`;
+    throw new ApiError(json?.error || fallback, res.status, json?.code);
+  }
+
+  const blob = await res.blob();
+  const downloadName = filenameFromDisposition(res.headers.get('content-disposition'), fallbackName);
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = objectUrl;
+  a.download = downloadName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
 }
 

@@ -1244,6 +1244,28 @@ export class InMemoryD1Database {
       return this._ok([], 1, id);
     }
 
+    if (/^UPDATE presentation_submissions SET display_name = \?.*file_cleared = \?, updated_at = \? WHERE id = \?$/i.test(sql)) {
+      this.writes += 1;
+      const subId = Number(params[14]);
+      const found = this.tables.presentation_submissions.find((s) => s.id === subId);
+      if (!found) return this._ok([], 0);
+      found.display_name = String(params[0] ?? '');
+      found.seat_number = params[1] === null || params[1] === undefined ? null : Number(params[1]);
+      found.group_label = String(params[2] ?? '');
+      found.members_text = String(params[3] ?? '');
+      found.title = String(params[4] ?? '');
+      found.note = String(params[5] ?? '');
+      found.submission_type = String(params[6]);
+      found.link_url = String(params[7] ?? '');
+      found.file_name = String(params[8] ?? '');
+      found.file_mime = String(params[9] ?? '');
+      found.file_size = Number(params[10] ?? 0);
+      found.chunk_count = Number(params[11] ?? 0);
+      found.file_cleared = Number(params[12] ?? 0);
+      found.updated_at = String(params[13] ?? nowIso);
+      return this._ok([], 1);
+    }
+
     if (/^UPDATE presentation_submissions SET display_name = \?/i.test(sql)) {
       this.writes += 1;
       const subId = Number(params[12]);
@@ -1343,6 +1365,58 @@ export class InMemoryD1Database {
         (c) => !subIds.has(c.submission_id)
       );
       return this._ok([], before - this.tables.presentation_file_chunks.length);
+    }
+
+    if (/^DELETE FROM presentation_file_chunks WHERE submission_id = \? AND chunk_index >= 0$/i.test(sql)) {
+      this.writes += 1;
+      const subId = Number(params[0]);
+      const before = this.tables.presentation_file_chunks.length;
+      this.tables.presentation_file_chunks = this.tables.presentation_file_chunks.filter(
+        (c) => !(c.submission_id === subId && c.chunk_index >= 0)
+      );
+      return this._ok([], before - this.tables.presentation_file_chunks.length);
+    }
+
+    if (/^DELETE FROM presentation_file_chunks WHERE submission_id = \? AND chunk_index >= \? AND chunk_index <= \?$/i.test(sql)) {
+      this.writes += 1;
+      const subId = Number(params[0]);
+      const minIdx = Number(params[1]);
+      const maxIdx = Number(params[2]);
+      const before = this.tables.presentation_file_chunks.length;
+      this.tables.presentation_file_chunks = this.tables.presentation_file_chunks.filter(
+        (c) => !(c.submission_id === subId && c.chunk_index >= minIdx && c.chunk_index <= maxIdx)
+      );
+      return this._ok([], before - this.tables.presentation_file_chunks.length);
+    }
+
+    if (/^UPDATE presentation_file_chunks SET chunk_index = -chunk_index - \? WHERE submission_id = \? AND chunk_index >= 0$/i.test(sql)) {
+      this.writes += 1;
+      const base = Number(params[0]);
+      const subId = Number(params[1]);
+      let changes = 0;
+      for (const c of this.tables.presentation_file_chunks) {
+        if (c.submission_id === subId && c.chunk_index >= 0) {
+          c.chunk_index = -c.chunk_index - base;
+          changes += 1;
+        }
+      }
+      return this._ok([], changes);
+    }
+
+    if (/^UPDATE presentation_file_chunks SET chunk_index = -chunk_index - \? WHERE submission_id = \? AND chunk_index >= \? AND chunk_index <= \?$/i.test(sql)) {
+      this.writes += 1;
+      const base = Number(params[0]);
+      const subId = Number(params[1]);
+      const minIdx = Number(params[2]);
+      const maxIdx = Number(params[3]);
+      let changes = 0;
+      for (const c of this.tables.presentation_file_chunks) {
+        if (c.submission_id === subId && c.chunk_index >= minIdx && c.chunk_index <= maxIdx) {
+          c.chunk_index = -c.chunk_index - base;
+          changes += 1;
+        }
+      }
+      return this._ok([], changes);
     }
 
     if (/^DELETE FROM presentation_file_chunks WHERE submission_id = \?$/i.test(sql)) {
@@ -1469,6 +1543,17 @@ export class InMemoryD1Database {
         updated_at: nowIso,
       });
       return this._ok([], 1, id);
+    }
+
+    if (/^UPDATE quick_slides SET file_size = \?, chunk_count = \?/i.test(sql)) {
+      this.writes += 1;
+      const id = Number(params[2]);
+      const found = this.tables.quick_slides.find((s) => s.id === id);
+      if (!found) return this._ok([], 0);
+      found.file_size = Number(params[0] ?? 0);
+      found.chunk_count = Number(params[1] ?? 0);
+      found.updated_at = nowIso;
+      return this._ok([], 1);
     }
 
     if (/^UPDATE quick_slides SET presented = \?/i.test(sql)) {

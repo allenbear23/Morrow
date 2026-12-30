@@ -41,9 +41,10 @@ async function crc32Async(bytes: Uint8Array, signal?: AbortSignal): Promise<numb
 }
 
 function dosDateTime(date: Date): { time: number; date: number } {
-  const year = Math.max(1980, Math.min(2107, date.getFullYear()));
-  const dosDate = ((year - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate();
-  const dosTime = (date.getHours() << 11) | (date.getMinutes() << 5) | Math.floor(date.getSeconds() / 2);
+  const safe = date instanceof Date && !Number.isNaN(date.getTime()) ? date : new Date();
+  const year = Math.max(1980, Math.min(2107, safe.getFullYear()));
+  const dosDate = ((year - 1980) << 9) | ((safe.getMonth() + 1) << 5) | safe.getDate();
+  const dosTime = (safe.getHours() << 11) | (safe.getMinutes() << 5) | Math.floor(safe.getSeconds() / 2);
   return { time: dosTime, date: dosDate };
 }
 
@@ -102,18 +103,25 @@ function buildZipHeaders(
   return { localHeader, centralHeader };
 }
 
-function uniqueEntryName(rawName: string, usedNames: Map<string, number>): string {
-  let cleanName = rawName.replace(/^\/+/, '').replace(/\\/g, '/') || 'file';
-  const seen = usedNames.get(cleanName.toLowerCase()) ?? 0;
-  usedNames.set(cleanName.toLowerCase(), seen + 1);
-  if (seen > 0) {
-    const dot = cleanName.lastIndexOf('.');
-    cleanName =
-      dot > 0
-        ? `${cleanName.slice(0, dot)}_${seen + 1}${cleanName.slice(dot)}`
-        : `${cleanName}_${seen + 1}`;
+function uniqueEntryName(rawName: string, usedNames: Set<string>): string {
+  const base = rawName.replace(/^\/+/, '').replace(/\\/g, '/') || 'file';
+  if (!usedNames.has(base.toLowerCase())) {
+    usedNames.add(base.toLowerCase());
+    return base;
   }
-  return cleanName;
+  const dot = base.lastIndexOf('.');
+  const slash = base.lastIndexOf('/');
+  const hasExt = dot > slash + 1;
+  const stem = hasExt ? base.slice(0, dot) : base;
+  const ext = hasExt ? base.slice(dot) : '';
+  let suffix = 2;
+  let candidate = `${stem}_${suffix}${ext}`;
+  while (usedNames.has(candidate.toLowerCase())) {
+    suffix += 1;
+    candidate = `${stem}_${suffix}${ext}`;
+  }
+  usedNames.add(candidate.toLowerCase());
+  return candidate;
 }
 
 function finalizeZip(localParts: Uint8Array[], centralParts: Uint8Array[], entryCount: number, offset: number): Blob {
@@ -143,7 +151,7 @@ export function buildZipBlob(entries: ZipEntryInput[]): Blob {
   const encoder = new TextEncoder();
   const localParts: Uint8Array[] = [];
   const centralParts: Uint8Array[] = [];
-  const usedNames = new Map<string, number>();
+  const usedNames = new Set<string>();
 
   let offset = 0;
 
@@ -168,7 +176,7 @@ export async function buildZipBlobAsync(entries: ZipEntryInput[], signal?: Abort
   const encoder = new TextEncoder();
   const localParts: Uint8Array[] = [];
   const centralParts: Uint8Array[] = [];
-  const usedNames = new Map<string, number>();
+  const usedNames = new Set<string>();
 
   let offset = 0;
 
