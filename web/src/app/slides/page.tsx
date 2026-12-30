@@ -48,7 +48,6 @@ export default function SlidesPage() {
   const [error, setError] = useState('');
   const [panel, setPanel] = useState<Panel>(null);
   const [focusedZoneId, setFocusedZoneId] = useState<number | null>(null);
-  const deepLinkAppliedRef = useRef(false);
   const [creatingZone, setCreatingZone] = useState(false);
   const [newZoneTitle, setNewZoneTitle] = useState('');
   const [newZoneBusy, setNewZoneBusy] = useState(false);
@@ -108,19 +107,8 @@ export default function SlidesPage() {
   const focusedZone = focusedZoneId !== null ? (reports ?? []).find((p) => p.id === focusedZoneId) ?? null : null;
   const report = panel?.show === 'report' ? (reports ?? []).find((p) => p.id === panel.id) : undefined;
 
-  // Auto-open the specific upload zone when arriving from a LINE card (?p=<id>).
-  useEffect(() => {
-    if (deepLinkAppliedRef.current || !focusedZone) return;
-    deepLinkAppliedRef.current = true;
-    if (focusedZone.mySubmission || !canStudentSubmit(focusedZone).ok) {
-      setPanel({ show: 'report', id: focusedZone.id });
-    } else {
-      setPanel({ show: 'send', kind: 'file', file: null, report: focusedZone });
-    }
-  }, [focusedZone]);
-
   const close = () => setPanel(null);
-  const defaultTargetZone = focusedZone && canStudentSubmit(focusedZone).ok ? focusedZone : null;
+  const defaultTargetZone = focusedZone && (canStudentSubmit(focusedZone).ok || app.isAdmin) ? focusedZone : null;
   const sendFile = (file: File | null) => setPanel({ show: 'send', kind: 'file', file, report: defaultTargetZone });
 
   const createZoneNow = async () => {
