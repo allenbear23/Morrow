@@ -66,7 +66,7 @@ export function Scene({ title, say, below, left, right, sky = 'after', day, thin
       </div>
       <div className={`scene-say${typeof say === 'string' && say.length > LONG_SAY ? ' is-long' : ''}`}>
         <p role="status">{say}</p>
-        {below}
+        {below && <div className="scene-actions">{below}</div>}
       </div>
       <div className="scene-horizon" aria-hidden="true">
         {placed && (
@@ -276,7 +276,7 @@ export function Mo({
         <ellipse className="mo-aura" cx="500" cy="605" rx="360" ry="230" fill={`url(#${auraId})`} />
       </g>
       <g className="mo-dome-group">
-        <path className="mo-sun" d="M218 732C218 562 352 442 506 442C664 442 792 562 792 732Z" />
+        <path className="mo-sun" d="M212 732C212 556 346 432 500 432C654 432 788 556 788 732Z" />
         <path className="mo-dome" d="M200 732C200 545 340 420 500 420C660 420 800 545 800 732" />
       </g>
       <g className="mo-rays">

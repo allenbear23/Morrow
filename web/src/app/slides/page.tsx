@@ -21,6 +21,7 @@ import { Sheet } from '../../components/Sheet';
 import { BlankSay, GroupSkeleton, useRowMemory } from '../../components/Skeleton';
 import { HandedIn, nameOf, type HandedInItem } from '../../components/slides/HandedIn';
 import { api, apiUpload, preload } from '../../lib/api';
+import { isInLine } from '../../lib/auth';
 import {
   canStudentSubmit,
   detectLinkProvider,
@@ -279,14 +280,16 @@ export default function SlidesPage() {
             <button type="button" className="key is-line is-big" onClick={app.login}>
               {'用 LINE 登入'}
             </button>
-            <QrLoginCard
-              target="admin"
-              compact
-              onApproved={({ user }) => {
-                if (user) app.setUser(user, true);
-                else window.location.reload();
-              }}
-            />
+            {!isInLine() && (
+              <QrLoginCard
+                target="admin"
+                compact
+                onApproved={({ user }) => {
+                  if (user) app.setUser(user, true);
+                  else window.location.reload();
+                }}
+              />
+            )}
           </>
         ) : (
           <>

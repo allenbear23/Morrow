@@ -155,8 +155,8 @@ const EXTRA_ICONS: Record<ExtraIconName, string[]> = {
     'M6 6h8a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z',
   ],
   qr: [
-    'M3.5 3.5h4.5v4.5H3.5zM12 3.5h4.5v4.5H12zM3.5 12h4.5v4.5H3.5z',
-    'M12 12h1.8v1.8H12zM14.8 12h1.7v1.7M12 15h4.5v1.5',
+    'M3.2 3.2h4.8v4.8H3.2zM12 3.2h4.8v4.8H12zM3.2 12h4.8v4.8H3.2z',
+    'M12 12h2v2h-2zM15.4 12v4.8M12 16.8h2',
   ],
 };
 
@@ -176,10 +176,10 @@ const EXTRA_FILLED_ICONS: Partial<Record<ExtraIconName, { fills: { d: string; ev
   music: {
     fills: [
       { d: 'M7.6 14.3a2.3 2.3 0 1 1-4.6 0 2.3 2.3 0 0 1 4.6 0Z' },
-      { d: 'M16.7 12.6a2.3 2.3 0 1 1-4.6 0 2.3 2.3 0 0 1 4.6 0Z' },
-      { d: 'M6.8 5.1 16.7 3.1v2.8L6.8 7.9V5.1Z' },
+      { d: 'M16.6 12.6a2.3 2.3 0 1 1-4.6 0 2.3 2.3 0 0 1 4.6 0Z' },
+      { d: 'M6.6 5.2 16.6 3.2v2.6L6.6 7.8V5.2Z' },
     ],
-    strokes: ['M7.5 14.2V5.4', 'M16.2 12.6V3.9'],
+    strokes: ['M6.9 14.2V5.6', 'M15.9 12.6V3.9'],
   },
   monitor: {
     fills: [

@@ -571,6 +571,17 @@ export function createAuthRoutes(): Hono<AppEnv> {
         expiresAt: keyExpiresAt,
       });
       const deskToken = await signClassroomDeskToken(c.env, key.id, key.expiresAt);
+      await recordAuditLog(c.env, {
+        actorUserId: challenge.approved_by_user_id || 'admin',
+        action: 'qr_login_desk_issued',
+        target: String(key.id),
+        detail: {
+          challengeId: challenge.id,
+          keyHint: key.keyHint,
+          ttlMinutes,
+          expiresAt: key.expiresAt,
+        },
+      });
       c.header('Set-Cookie', buildClassroomDeskCookieHeader(deskToken, key.expiresAt));
       return c.json({
         success: true,
@@ -583,7 +594,9 @@ export function createAuthRoutes(): Hono<AppEnv> {
     // Full admin login: verify the approving user is still an admin right now.
     const approverUid = challenge.approved_by_user_id;
     const stillAdmin = approverUid
-      ? approverUid.startsWith('admin_') || (await isUserAdmin(c.env, approverUid, true))
+      ? approverUid.startsWith('admin_')
+        ? Boolean(readEnvString(c.env, 'ADMIN_KEY'))
+        : await isUserAdmin(c.env, approverUid, true)
       : false;
     if (!stillAdmin) {
       return c.json({ success: false, error: '核准者的管理員權限已失效', code: 'ADMIN_REQUIRED' }, 403);

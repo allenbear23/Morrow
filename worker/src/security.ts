@@ -592,7 +592,7 @@ export const securityHeadersMiddleware: MiddlewareHandler<AppEnv> = async (c, ne
   c.header('X-Content-Type-Options', 'nosniff');
   c.header('X-Frame-Options', 'SAMEORIGIN');
   c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
-  c.header('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
+  c.header('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=()');
   c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   if (!c.res.headers.has('Content-Security-Policy')) {
     c.header('Content-Security-Policy', CSP_HEADER);

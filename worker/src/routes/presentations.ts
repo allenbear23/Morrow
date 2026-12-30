@@ -1328,6 +1328,10 @@ export function createPresentationRoutes(): Hono<AppEnv> {
     const rawSubject = typeof rawBody.subject === 'string' ? rawBody.subject.trim().slice(0, 40) : '';
     const title = rawTitle || `${todayKey.slice(5).replace('-', '/')} 簡報上傳區`;
 
+    const actorId =
+      auth.access.mode === 'admin'
+        ? (c.get('user')?.userId ?? 'admin')
+        : `desk:${auth.access.keyHint || auth.access.label || 'key'}`;
     const created = await createPresentation(
       c.env,
       {
@@ -1339,8 +1343,15 @@ export function createPresentationRoutes(): Hono<AppEnv> {
         allowLate: true,
         status: 'open',
       },
-      auth.access.mode === 'admin' ? (c.get('user')?.userId ?? 'admin') : `desk:${auth.access.label || 'key'}`
+      actorId
     );
+
+    await recordAuditLog(c.env, {
+      actorUserId: actorId,
+      action: 'create_presentation_desk',
+      target: String(created.id),
+      detail: { mode: auth.access.mode, title: created.title },
+    });
 
     return c.json({ success: true, data: created }, 201);
   });

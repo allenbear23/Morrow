@@ -245,7 +245,7 @@ button:disabled { cursor: default; opacity: 0.5; }
   justify-content: center;
   gap: 4px;
   white-space: nowrap;
-  transition: background var(--duration-hover) var(--ease-out-quart), color var(--duration-hover) var(--ease-out-quart), box-shadow var(--duration-hover) var(--ease-out-quart);
+  transition: background-color var(--duration-hover) var(--ease-out-quart), color var(--duration-hover) var(--ease-out-quart);
 }
 .segmented > button .icon { width: 16px; height: 16px; }
 .segmented > [aria-selected="true"], .segmented > [aria-checked="true"] {

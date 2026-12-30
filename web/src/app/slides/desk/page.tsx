@@ -432,48 +432,21 @@ export default function ClassroomDeskPage() {
     ? null
     : !app.online || initError
       ? retryKey
-      : access
+      : access && next
         ? (
           <>
-            {next && (
-              <>
-                {canOpenNext && (
-                  <OpenLink
-                    entry={next}
-                    className="key is-small is-sky"
-                    downloading={downloadingId === next.id}
-                    onDownload={downloadEntry}
-                  >
-                    {downloadingId === next.id ? '下載中…' : '打開'}
-                  </OpenLink>
-                )}
-                <button type="button" className="key is-small is-sky" disabled={busyId !== null} onClick={() => void mark(next)}>
-                  {'報完了'}
-                </button>
-              </>
+            {canOpenNext && (
+              <OpenLink
+                entry={next}
+                className="key is-small is-sky"
+                downloading={downloadingId === next.id}
+                onDownload={downloadEntry}
+              >
+                {downloadingId === next.id ? '下載中…' : '打開'}
+              </OpenLink>
             )}
-            <button
-              type="button"
-              className="key is-small is-sky"
-              onClick={() => setShowQr(true)}
-            >
-              <Icon name="qr" />
-              {'QR Code'}
-            </button>
-            <button
-              type="button"
-              className="key is-small is-sky"
-              onClick={() => {
-                setNewZoneError('');
-                setCreatingZone(true);
-              }}
-            >
-              <Icon name="plus" />
-              {'開上傳區'}
-            </button>
-            <button type="button" className="key is-small is-sky" onClick={() => void copyUploadLink()}>
-              <Icon name="link" />
-              {copiedLink ? '已複製' : '複製連結'}
+            <button type="button" className="key is-small is-sky" disabled={busyId !== null} onClick={() => void mark(next)}>
+              {'報完了'}
             </button>
           </>
         )
@@ -486,7 +459,7 @@ export default function ClassroomDeskPage() {
   return (
     <main className="page">
       <Scene
-        title={access ? `班級電腦 · ${currentZoneTitle}` : '班級電腦'}
+        title="班級電腦"
         say={say}
         left={
           <Link href={report ? `/slides/?p=${report.id}` : '/slides/'} className="key is-square is-sky" aria-label="回到簡報">
@@ -522,6 +495,27 @@ export default function ClassroomDeskPage() {
           </div>
         ) : (
           <>
+            <div className="desk-actions">
+              <button type="button" className="key is-main" onClick={() => setShowQr(true)}>
+                <Icon name="qr" />
+                {'QR Code'}
+              </button>
+              <button
+                type="button"
+                className="key"
+                onClick={() => {
+                  setNewZoneError('');
+                  setCreatingZone(true);
+                }}
+              >
+                <Icon name="plus" />
+                {'開上傳區'}
+              </button>
+              <button type="button" className="key" onClick={() => void copyUploadLink()}>
+                <Icon name="link" />
+                {copiedLink ? '已複製' : '複製連結'}
+              </button>
+            </div>
             <div className="desk-tools">
               <select
                 className="input"
