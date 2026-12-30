@@ -141,6 +141,7 @@ export interface AuthContextVariables {
   user: SessionUser | null;
   sessionToken: string | null;
   sessionExpiresAt: number;
+  musicGuestId?: string | null;
 }
 
 export type AppEnv = {
@@ -493,6 +494,7 @@ async function afterReply(c: Context<AppEnv>, work: Promise<unknown>): Promise<v
 export const authenticateMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
   c.set('user', null);
   c.set('sessionToken', null);
+  c.set('musicGuestId', null);
 
   const bearerToken = extractBearerToken(c);
   const cookieToken = bearerToken ? null : extractCookieToken(c);
@@ -671,13 +673,23 @@ export function createRateLimiter(options: {
   maxRequests: number;
   message: string;
   keyStrategy?: 'ip' | 'user-or-ip';
+  keyFn?: (c: Context<AppEnv>) => string | null | undefined | Promise<string | null | undefined>;
 }): MiddlewareHandler<AppEnv> {
   const hits = new Map<string, RateRecord>();
-  const { windowMs, maxRequests, message, keyStrategy = 'ip' } = options;
+  const { windowMs, maxRequests, message, keyStrategy = 'ip', keyFn } = options;
 
   return async (c, next) => {
+    const customKey = keyFn ? (await keyFn(c))?.trim() : '';
     const userId = keyStrategy === 'user-or-ip' ? c.get('user')?.userId : undefined;
-    const key = userId ? `u:${userId}` : `ip:${getClientIp(c)}`;
+    const guestId =
+      keyStrategy === 'user-or-ip' && !userId ? (c.get('musicGuestId') ?? '').trim() : '';
+    const key = customKey
+      ? customKey
+      : userId
+        ? `u:${userId}`
+        : guestId
+          ? `g:${guestId}`
+          : `ip:${getClientIp(c)}`;
     const now = Date.now();
 
     // Opportunistic prune to keep isolate memory bounded without setInterval

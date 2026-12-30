@@ -19,7 +19,17 @@ export function UsersTab() {
   const [actionBusy, setActionBusy] = useState(false);
   const [editingUser, setEditingUser] = useState<UserRecord | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [bindNote, setBindNote] = useState<{ ok: boolean; text: string } | null>(null);
   const { confirm, sheet } = useConfirm();
+
+  const openBind = () => {
+    setBindNote(null);
+    setBinding(true);
+  };
+  const closeBind = () => {
+    setBinding(false);
+    setBindNote(null);
+  };
 
   const load = useCallback(() => {
     setError('');
@@ -34,7 +44,7 @@ export function UsersTab() {
     const id = bindId.trim();
     if (!id || bindBusy) return;
     setBindBusy(true);
-    setNote(null);
+    setBindNote(null);
     try {
       const r = await api<{ alreadyAdmin?: boolean }>('/api/auth/claim-admin', {
         method: 'POST',
@@ -45,10 +55,10 @@ export function UsersTab() {
         text: r.alreadyAdmin ? '這個帳號本來就是管理員。' : '已設為管理員，對方重新登入後即有管理權限。',
       });
       setBindId('');
-      setBinding(false);
+      closeBind();
       load();
     } catch (e) {
-      setNote({ ok: false, text: `沒有設定：${(e as Error).message}` });
+      setBindNote({ ok: false, text: `沒有設定：${(e as Error).message}` });
     } finally {
       setBindBusy(false);
     }
@@ -111,12 +121,12 @@ export function UsersTab() {
       <Group
         title={users ? `${users.length} 個人` : '成員'}
         tool={
-          <button type="button" className="key is-small" onClick={() => setBinding(true)}>
+          <button type="button" className="key is-small" onClick={openBind}>
             {'加管理員'}
           </button>
         }
       >
-        {!binding && <Note note={note} />}
+        <Note note={note} />
         {error ? (
           <InlineError message={error} onRetry={load} />
         ) : !users ? (
@@ -141,7 +151,7 @@ export function UsersTab() {
       </Group>
 
       {binding && (
-        <Sheet title="加管理員" onClose={() => setBinding(false)}>
+        <Sheet title="加管理員" onClose={closeBind}>
           <form
             className="edit"
             onSubmit={(e) => {
@@ -160,7 +170,7 @@ export function UsersTab() {
             <button type="submit" className="key is-main is-big" disabled={!bindId.trim() || bindBusy}>
               {bindBusy ? '設定中…' : '設為管理員'}
             </button>
-            <Note note={note} />
+            <Note note={bindNote} />
           </form>
         </Sheet>
       )}

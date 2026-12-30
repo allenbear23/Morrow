@@ -20,6 +20,7 @@ export default function MePage() {
   const app = useApp();
   const router = useRouter();
   const user = app.user;
+  const isKeyAdmin = Boolean(user?.userId.startsWith('admin_'));
   const nextDuty = useNextDuty(user?.userId ?? null, user?.seatNumber ?? null);
   const { confirm, sheet } = useConfirm();
   const [canShare, setCanShare] = useState<boolean | null>(null);
@@ -58,7 +59,7 @@ export default function MePage() {
           )
         }
         below={
-          waiting ? <BlankKey small /> : user && (
+          waiting ? <BlankKey small /> : user && !isKeyAdmin && (
             <button type="button" className="key is-small is-sky" onClick={() => setPanel('seat')}>
               {user.seatNumber ? `${user.seatNumber} 號` : '設定座號'}
               <Icon name="chevronRight" />
@@ -129,7 +130,7 @@ export default function MePage() {
         </footer>
       </div>
 
-      {panel === 'seat' && user && <SeatSheet user={user} onClose={close} />}
+      {panel === 'seat' && user && !isKeyAdmin && <SeatSheet user={user} onClose={close} />}
       {panel === 'admin-key' && (
         <Sheet title="管理員登入" onClose={close}>
           <AdminKeyForm

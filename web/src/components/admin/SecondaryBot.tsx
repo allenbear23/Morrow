@@ -1,5 +1,9 @@
 'use client';
 
+import {
+  buildAdminGroupOptions,
+  resolveAdminGroupTarget,
+} from '@shared/adminGroups';
 import type {
   ListGroupsResponse,
   ListUsersResponse,
@@ -253,11 +257,9 @@ export function SecondaryBotTab() {
 
   const badge = status ? STATUS_LABEL[status.status] : '查詢中…';
   const ready = Boolean(status?.connected);
-  const groupOptions =
-    bridgeGroups.length > 0
-      ? bridgeGroups.map((g) => ({ id: g.id, name: g.name }))
-      : officialGroups.map((g) => ({ id: g.group_id, name: g.group_name || g.group_id }));
-  const groupNameOf = (id: string) => groupOptions.find((g) => g.id === id)?.name ?? id;
+  const groupOptions = buildAdminGroupOptions(officialGroups, bridgeGroups);
+  const groupNameOf = (id: string) =>
+    resolveAdminGroupTarget(groupOptions, bridgeGroups, id).option?.name ?? id;
 
   const trigger = async () => {
     const target = status?.targetGroupId ?? form?.targetGroupId ?? '';
@@ -381,11 +383,11 @@ export function SecondaryBotTab() {
                   </option>
                 ))}
                 {form.targetGroupId && !groupOptions.some((g) => g.id === form.targetGroupId) && (
-                  <option value={form.targetGroupId}>{form.targetGroupId}</option>
+                  <option value={form.targetGroupId}>{groupNameOf(form.targetGroupId)}</option>
                 )}
               </select>
             </SetRow>
-            {status?.bridgeUrlEnvLocked !== true && (
+            {status !== null && !status.bridgeUrlEnvLocked && (
               <SetRow name="橋接網址">
                 <input
                   className="input"
@@ -542,9 +544,15 @@ function QrSheet({ onClose }: { onClose: () => void }) {
           </div>
         )}
         {qr.status === 'error' && <InlineError message={qr.error || '沒有拿到登入碼，再試一次。'} />}
-        <button type="button" className="key is-big" onClick={() => void request(true)}>
-          {'換一個碼'}
-        </button>
+        {qr.status === 'logged_in' ? (
+          <button type="button" className="key is-main is-big" onClick={onClose}>
+            {'完成'}
+          </button>
+        ) : (
+          <button type="button" className="key is-big" onClick={() => void request(true)}>
+            {'換一個碼'}
+          </button>
+        )}
       </div>
     </Sheet>
   );

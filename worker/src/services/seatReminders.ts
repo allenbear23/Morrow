@@ -254,6 +254,37 @@ export function getOrderBatchSeats(
   return seats;
 }
 
+export class SeatReminderValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SeatReminderValidationError';
+  }
+}
+
+function getNextFixedGroupPreviewSeats(
+  scheduleDays: string,
+  state: Record<string, unknown>,
+  todayDateKey: string,
+  assignedDate: string | null
+): number[] {
+  const days = scheduleDays
+    .split(',')
+    .map((s) => parseInt(s.trim(), 10))
+    .filter((n) => !Number.isNaN(n))
+    .map((n) => (n === 7 ? 0 : n));
+  const startOffset = assignedDate === todayDateKey ? 1 : 0;
+  for (let offset = startOffset; offset <= startOffset + 60; offset += 1) {
+    const candidateKey = addDaysToKey(todayDateKey, offset);
+    const dow = dayOfWeekOfKey(candidateKey);
+    if (dow < 1 || dow > 5) continue;
+    if (!days.includes(dow)) continue;
+    if (isHoliday(candidateKey)) continue;
+    const seats = getFixedGroupSeatsForDate(state, candidateKey);
+    if (seats.length > 0) return seats;
+  }
+  return [];
+}
+
 function formatSeatReminderRow(
   row: RawSeatReminderRow,
   todayDateKey: string
@@ -297,7 +328,7 @@ function formatSeatReminderRow(
     mode === 'order'
       ? getOrderBatchSeats(row.count_per_time || 1, pool, state)
       : mode === 'fixed_groups'
-        ? getFixedGroupSeatsForDate(state, todayDateKey)
+        ? getNextFixedGroupPreviewSeats(row.schedule_days, state, todayDateKey, assignedDate)
         : [];
 
   return {
@@ -361,9 +392,10 @@ export async function createSeatReminder(
 
   if (data.mode === 'fixed_groups') {
     const groups = parseFixedGroupsInput(data.fixed_groups ?? stateObj.fixed_groups);
-    if (groups.length > 0) {
-      stateObj.fixed_groups = groups;
+    if (groups.length === 0) {
+      throw new SeatReminderValidationError('固定分組模式至少需要填入 1 組有效座號（1 ~ 99）');
     }
+    stateObj.fixed_groups = groups;
     stateObj.anchor_week_start =
       normalizeDateKeyOrNull(data.anchor_week_start ?? stateObj.anchor_week_start) ??
       '2026-11-09';
@@ -372,6 +404,11 @@ export async function createSeatReminder(
   const candidateNext = data.next_seat ?? stateObj.next_seat;
   if (candidateNext !== undefined && candidateNext !== null && String(candidateNext).trim() !== '') {
     const nextNum = parseInt(String(candidateNext), 10);
+    if (data.mode === 'order' && (Number.isNaN(nextNum) || !pool.includes(nextNum))) {
+      throw new SeatReminderValidationError(
+        `指定的下次起始座號 (${String(candidateNext)}) 不在有效範圍 (${data.seat_min} ~ ${data.seat_max}) 或已被排除`
+      );
+    }
     if (!Number.isNaN(nextNum) && pool.includes(nextNum)) {
       stateObj.next_seat = nextNum;
     }
@@ -440,13 +477,21 @@ export async function updateSeatReminder(
     }
   }
 
-  if (mode === 'fixed_groups' && (data.fixed_groups !== undefined || data.anchor_week_start !== undefined)) {
-    if (data.fixed_groups !== undefined) {
-      state.fixed_groups = parseFixedGroupsInput(data.fixed_groups);
+  if (mode === 'fixed_groups') {
+    const groupsInput =
+      data.fixed_groups !== undefined
+        ? data.fixed_groups
+        : data.current_state?.fixed_groups !== undefined
+          ? data.current_state.fixed_groups
+          : state.fixed_groups;
+    const parsedGroups = parseFixedGroupsInput(groupsInput);
+    if (parsedGroups.length === 0) {
+      throw new SeatReminderValidationError('固定分組模式至少需要填入 1 組有效座號（1 ~ 99）');
     }
-    if (data.anchor_week_start !== undefined) {
+    state.fixed_groups = parsedGroups;
+    if (data.anchor_week_start !== undefined || data.current_state?.anchor_week_start !== undefined) {
       state.anchor_week_start =
-        normalizeDateKeyOrNull(data.anchor_week_start) ??
+        normalizeDateKeyOrNull(data.anchor_week_start ?? data.current_state?.anchor_week_start) ??
         normalizeDateKeyOrNull(state.anchor_week_start) ??
         '2026-11-09';
     }
@@ -457,7 +502,7 @@ export async function updateSeatReminder(
     const nextSeatNum = parseInt(String(candidateNext), 10);
     const pool = getSeatPool(seatMin, seatMax, excludeSeats);
     if (Number.isNaN(nextSeatNum) || !pool.includes(nextSeatNum)) {
-      throw new Error(
+      throw new SeatReminderValidationError(
         `指定的下次起始座號 (${String(candidateNext)}) 不在有效範圍 (${seatMin} ~ ${seatMax}) 或已被排除`
       );
     }
@@ -539,7 +584,7 @@ export async function setSeatReminderNextSeat(
   const pool = getSeatPool(existing.seat_min, existing.seat_max, existing.exclude_seats);
   const seatNum = Math.trunc(nextSeat);
   if (!pool.includes(seatNum)) {
-    throw new Error(
+    throw new SeatReminderValidationError(
       `座號 ${seatNum} 不在有效座號清單中（有效範圍：${existing.seat_min} ~ ${existing.seat_max}，且不可被排除）`
     );
   }
@@ -1242,6 +1287,19 @@ function nextDateOfSeat(reminder: SeatReminderWithPreview, seat: number, fromKey
   const includeWeekend = days.includes(0) || days.includes(6);
   const pool = getSeatPool(reminder.seat_min, reminder.seat_max, reminder.exclude_seats);
   let state = reminder.current_state;
+  let assignedDate: string | null =
+    typeof state.last_assigned_date === 'string' ? state.last_assigned_date : null;
+  if (!assignedDate && typeof state.last_assigned_at === 'string') {
+    try {
+      assignedDate = formatDateKey(state.last_assigned_at);
+    } catch {
+      assignedDate = null;
+    }
+  }
+  const hasExplicitNextSeat =
+    state.next_seat !== undefined &&
+    state.next_seat !== null &&
+    String(state.next_seat).trim() !== '';
 
   for (let i = 0; i < NEXT_DUTY_HORIZON_DAYS; i += 1) {
     const dateKey = addDaysToKey(fromKey, i);
@@ -1254,6 +1312,11 @@ function nextDateOfSeat(reminder: SeatReminderWithPreview, seat: number, fromKey
     } else if (i === 0 && reminder.today_assigned) {
       seats = reminder.today_assigned;
     } else if (reminder.mode === 'order') {
+      // If today's run already executed (even if the rule was edited later today,
+      // invalidating today_assigned), state already reflects today's run.
+      if (i === 0 && !hasExplicitNextSeat && assignedDate === fromKey) {
+        continue;
+      }
       seats = getOrderBatchSeats(reminder.count_per_time, pool, state);
       state = { last_seat: seats.at(-1) };
     }

@@ -29,6 +29,7 @@ import {
 import { createRateLimiter, requireAdmin, type AppEnv } from '../security.ts';
 import {
   invalidateDutiesTodayCache,
+  invalidateLeaderboardCache,
   invalidatePublicConfigCache,
 } from '../services/edgeCache.ts';
 import { recordAuditLog } from '../services/auditLog.ts';
@@ -95,9 +96,14 @@ export function createAdminRoutes(): Hono<AppEnv> {
     const userId = c.req.param('userId');
     const result = await updateUserProfileByAdmin(c.env, userId, parsed.data);
     if (!result.success) {
+      const isSeatTaken = result.code === 'SEAT_TAKEN';
       return c.json(
-        { success: false, error: result.error ?? '更新使用者資料失敗', code: 'VALIDATION_ERROR' },
-        400
+        {
+          success: false,
+          error: result.error ?? '更新使用者資料失敗',
+          code: isSeatTaken ? 'SEAT_TAKEN' : 'VALIDATION_ERROR',
+        },
+        isSeatTaken ? 409 : 400
       );
     }
     await recordAuditLog(c.env, {
@@ -106,8 +112,8 @@ export function createAdminRoutes(): Hono<AppEnv> {
       target: userId,
       detail: { fields: Object.keys(parsed.data) },
     });
-    // Display name / seat number changes are reflected in scheduled duty labels.
-    await invalidateDutiesTodayCache();
+    // Display name / seat number changes are reflected in scheduled duty labels and leaderboard.
+    await Promise.all([invalidateDutiesTodayCache(), invalidateLeaderboardCache()]);
     const data = await listUsers(c.env);
     return c.json(ListUsersResponseSchema.parse({ success: true, data }));
   });
@@ -121,7 +127,7 @@ export function createAdminRoutes(): Hono<AppEnv> {
         400
       );
     }
-    await invalidateDutiesTodayCache();
+    await Promise.all([invalidateDutiesTodayCache(), invalidateLeaderboardCache()]);
     await recordAuditLog(c.env, {
       actorUserId: c.get('user')!.userId,
       action: 'delete_user',

@@ -12,7 +12,7 @@ import {
   UserProfileUpdateResponseSchema,
 } from '../../../shared/contracts.ts';
 import { SEMESTER_START_KEY, TOTAL_WEEKS } from '../../../shared/school.ts';
-import { readEnvString } from '../env.ts';
+import { getEnvAdminUserIds, readEnvString } from '../env.ts';
 import {
   claimAdminUser,
   getSettings,
@@ -45,6 +45,7 @@ import {
   PUBLIC_CONFIG_EDGE_CACHE_POLICY,
   edgeJsonResponse,
   invalidateDutiesTodayCache,
+  invalidateLeaderboardCache,
   publicConfigCacheKey,
   serveWithEdgeCache,
 } from '../services/edgeCache.ts';
@@ -199,11 +200,12 @@ export function createAuthRoutes(): Hono<AppEnv> {
       );
     }
 
+    const isEnvAdmin = getEnvAdminUserIds(c.env).includes(profile.userId);
     const [existingUser, isAdmin] = await Promise.all([
       getUser(c.env, profile.userId),
       isUserAdmin(c.env, profile.userId, true),
     ]);
-    if (!isAdmin) {
+    if (!isEnvAdmin) {
       const access = await verifyClassAccess(c.env, profile);
       if (!access.allowed) {
         c.header('Cache-Control', 'no-store');
@@ -360,11 +362,21 @@ export function createAuthRoutes(): Hono<AppEnv> {
     if (!parsed.ok) return parsed.response;
 
     const sessionUser = c.get('user')!;
+    if (sessionUser.userId.startsWith('admin_')) {
+      return c.json(
+        {
+          success: false,
+          error: '管理員密鑰帳號無法設定座號，請使用 LINE 班級帳號登入後設定',
+          code: 'ADMIN_KEY_NO_SEAT',
+        },
+        400
+      );
+    }
+
     const cleanName = sessionUser.displayName || '班級成員';
 
     const { seatNumber } = parsed.data;
-    // Sign-in by admin key has no member row, so it has no seat to claim.
-    const claims = seatNumber !== null && !sessionUser.userId.startsWith('admin_');
+    const claims = seatNumber !== null;
     const ok = await recordUser(c.env, {
       userId: sessionUser.userId,
       displayName: cleanName,
@@ -385,8 +397,8 @@ export function createAuthRoutes(): Hono<AppEnv> {
       );
     }
 
-    // Seat number changes can alter who is assigned to scheduled duties.
-    await invalidateDutiesTodayCache();
+    // Seat number changes can alter who is assigned to scheduled duties and leaderboard labels.
+    await Promise.all([invalidateDutiesTodayCache(), invalidateLeaderboardCache()]);
 
     const updatedUser = await getUser(c.env, sessionUser.userId);
     const payload = UserProfileUpdateResponseSchema.parse({

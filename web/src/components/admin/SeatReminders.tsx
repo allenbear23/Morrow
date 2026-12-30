@@ -2,7 +2,9 @@
 
 import type {
   CreateSeatReminderRequest,
+  PlannedSeatReminderItem,
   SeatReminder,
+  SeatReminderAiPlanResponse,
   SeatReminderFormat,
   SeatReminderMode,
 } from '@shared/contracts';
@@ -243,17 +245,19 @@ function ReminderSheet({ r, onClose, onEdit, onAct }: {
   );
 }
 
-type PlanReply = {
-  message?: string;
-  summary?: string;
-  reminders?: CreateSeatReminderRequest[];
-  data?: { reminders?: CreateSeatReminderRequest[]; summary?: string };
-};
+type PlanReply =
+  | SeatReminderAiPlanResponse
+  | {
+      message?: string;
+      summary?: string;
+      reminders?: PlannedSeatReminderItem[];
+      data?: PlannedSeatReminderItem[] | { reminders?: PlannedSeatReminderItem[]; summary?: string };
+    };
 
 function AiPlanner({ onClose, onDone }: { onClose: () => void; onDone: (text: string) => void }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
-  const [planned, setPlanned] = useState<CreateSeatReminderRequest[] | null>(null);
+  const [planned, setPlanned] = useState<PlannedSeatReminderItem[] | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   const generatePlan = async () => {
@@ -266,9 +270,12 @@ function AiPlanner({ onClose, onDone }: { onClose: () => void; onDone: (text: st
         method: 'POST',
         body: { instruction: text.trim() },
       });
-      const list = r.reminders ?? r.data?.reminders ?? [];
+      const list = Array.isArray(r.data)
+        ? r.data
+        : (('reminders' in r ? r.reminders : undefined) ?? r.data?.reminders ?? []);
       if (list.length === 0) {
-        setNote({ ok: false, text: r.message || r.summary || 'Mo 看不懂，寫清楚幾點、幾個人再試一次。' });
+        const fallback = ('summary' in r ? r.summary : undefined) ?? 'Mo 看不懂，寫清楚幾點、幾個人再試一次。';
+        setNote({ ok: false, text: r.message || fallback });
       } else {
         setPlanned(list);
         setNote(null);
@@ -343,14 +350,7 @@ function AiPlanner({ onClose, onDone }: { onClose: () => void; onDone: (text: st
           autoFocus
         />
         <button type="submit" className="key is-main is-big" disabled={busy || !text.trim()}>
-          {busy ? (
-            <>
-              <span className="mo-spinner" aria-hidden="true" />
-              {'Mo 思考中…'}
-            </>
-          ) : (
-            '請 Mo 排'
-          )}
+          {busy ? 'Mo 思考中…' : '請 Mo 排'}
         </button>
         {busy && (
           <MoThinking
@@ -391,6 +391,15 @@ function parseFixedGroups(raw: string): number[][] {
     .filter((group) => group.length > 0);
 }
 
+function parseExcludedSeatSet(raw: string): Set<number> {
+  return new Set(
+    raw
+      .split(GROUP_SPLIT_RE)
+      .map((s) => parseInt(s.trim(), 10))
+      .filter((n) => Number.isInteger(n) && n >= 1 && n <= 99)
+  );
+}
+
 function ReminderForm({
   reminder,
   onClose,
@@ -423,25 +432,49 @@ function ReminderForm({
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
 
   const save = async () => {
-    const min = Math.max(1, Math.min(99, parseInt(f.min, 10) || 1));
-    const max = Math.max(min, Math.min(99, parseInt(f.max, 10) || DEFAULT_SEAT_MAX));
-    const nextSeat = f.next.trim() ? parseInt(f.next, 10) : min;
-    if (f.mode === 'order' && (Number.isNaN(nextSeat) || nextSeat < min || nextSeat > max)) {
-      setError(`下次從幾號開始要在 ${min} 到 ${max} 號之間。`);
+    const rawMin = parseInt(f.min, 10);
+    const rawMax = parseInt(f.max, 10);
+    const min = Math.max(1, Math.min(99, Number.isNaN(rawMin) ? 1 : rawMin));
+    const max = Math.max(1, Math.min(99, Number.isNaN(rawMax) ? DEFAULT_SEAT_MAX : rawMax));
+    if (f.mode !== 'fixed_groups' && min > max) {
+      setError('最小座號不能大於最大座號。');
       return;
     }
-    const days =
-      WEEKDAYS.map(([v]) => v)
-        .filter((v) => f.days.has(v))
-        .join(',') || '1,2,3,4,5';
+
+    const fixedGroups = f.mode === 'fixed_groups' ? parseFixedGroups(f.groups) : [];
+    if (f.mode === 'fixed_groups' && fixedGroups.length === 0) {
+      setError('請至少輸入一組有效座號（1 到 99 號，一行一組）。');
+      return;
+    }
+
+    const nextSeat = f.next.trim() ? parseInt(f.next, 10) : min;
+    if (f.mode === 'order') {
+      if (Number.isNaN(nextSeat) || nextSeat < min || nextSeat > max) {
+        setError(`下次從幾號開始要在 ${min} 到 ${max} 號之間。`);
+        return;
+      }
+      const excluded = parseExcludedSeatSet(f.exclude);
+      if (excluded.has(nextSeat)) {
+        setError(`下次從幾號開始（${nextSeat} 號）已被排除，請換一個座號。`);
+        return;
+      }
+    }
+
+    const selectedDays = WEEKDAYS.map(([v]) => v).filter((v) => f.days.has(v));
+    if (selectedDays.length === 0) {
+      setError('請至少選一天星期幾提醒。');
+      return;
+    }
+    const days = selectedDays.join(',');
 
     const currentState: Record<string, unknown> =
       f.mode === 'fixed_groups'
-        ? { fixed_groups: parseFixedGroups(f.groups), anchor_week_start: f.anchor }
+        ? { fixed_groups: fixedGroups, anchor_week_start: f.anchor }
         : f.mode === 'order'
           ? { next_seat: nextSeat }
           : {};
 
+    const safeMax = Math.max(min, max);
     const body: CreateSeatReminderRequest = {
       title: f.title.trim(),
       content: f.content.trim(),
@@ -450,7 +483,7 @@ function ReminderForm({
       count_per_time: Math.max(1, Math.min(45, parseInt(f.count, 10) || 1)),
       schedule_time: f.time,
       seat_min: min,
-      seat_max: max,
+      seat_max: safeMax,
       exclude_seats: f.exclude.trim(),
       schedule_days: days,
       current_state: currentState,
@@ -542,7 +575,7 @@ function ReminderForm({
                   role="checkbox"
                   aria-checked={f.days.has(v)}
                   aria-label={`星期${label}`}
-                  className={`key${f.days.has(v) ? ' is-main' : ''}`}
+                  className={`key${f.days.has(v) ? ' cat-bring' : ''}`}
                   onClick={() => {
                     const d = new Set(f.days);
                     if (d.has(v)) d.delete(v);

@@ -19,12 +19,17 @@ export const BRIDGE_KEEPALIVE_CRON = '*/10 * * * *';
  */
 export async function pingBridgeHealth(env: WorkerEnv, timeoutMs = 20_000): Promise<boolean> {
   if (readEnvString(env, 'SECONDARY_BOT_ENABLED') === '0') return false;
+  const envBridgeUrl = readEnvString(env, 'SECONDARY_BOT_URL');
+  let dbBridgeUrl = '';
   if (env.DB) {
     const enabled = await getSetting(env, 'secondary_bot_enabled').catch(() => null);
     if (enabled === '0') return false;
+    if (!envBridgeUrl) {
+      dbBridgeUrl = (await getSetting(env, 'secondary_bot_url').catch(() => null)) ?? '';
+    }
   }
 
-  const base = normalizeBridgeBaseUrl(readEnvString(env, 'SECONDARY_BOT_URL'));
+  const base = normalizeBridgeBaseUrl(envBridgeUrl || dbBridgeUrl);
   if (!base) return false;
 
   const controller = new AbortController();

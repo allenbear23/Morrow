@@ -585,10 +585,11 @@ function createBridgeHandler(options = {}) {
           return config.getSetting(key);
         };
 
-  async function isSecondaryBotDisabled() {
+  async function readSecondaryBotDisabledState() {
     try {
       const value = await readLocalSetting('secondary_bot_enabled');
-      return value !== null && value !== undefined && String(value) === '0';
+      const disabled = value !== null && value !== undefined && String(value) === '0';
+      return { disabled, configError: null };
     } catch (err) {
       // Fail closed: if the local setting cannot be read, block state-changing
       // routes rather than risk acting while the bot may be disabled.
@@ -601,8 +602,16 @@ function createBridgeHandler(options = {}) {
       } catch {
         /* ignore logging failures */
       }
-      return true;
+      return {
+        disabled: true,
+        configError: `無法讀取副帳號設定，已暫時停用（${detail}）`,
+      };
     }
+  }
+
+  async function isSecondaryBotDisabled() {
+    const state = await readSecondaryBotDisabledState();
+    return state.disabled;
   }
 
   const log = (line) => {
@@ -726,7 +735,8 @@ function createBridgeHandler(options = {}) {
       }
 
       if (method === 'GET' && pathname === '/status') {
-        if (await isSecondaryBotDisabled()) {
+        const disabledState = await readSecondaryBotDisabledState();
+        if (disabledState.disabled) {
           sendJson(res, 200, {
             success: true,
             data: {
@@ -735,12 +745,14 @@ function createBridgeHandler(options = {}) {
               login_status: 'idle',
               connectedClients: 0,
               user: null,
-              error: null,
+              error: disabledState.configError,
               embedded: true,
               deviceProfile: null,
             },
           });
-          log(`${method} ${pathname} -> 200 (disabled)`);
+          log(
+            `${method} ${pathname} -> 200 (${disabledState.configError ? 'config-error' : 'disabled'})`
+          );
           return;
         }
       }

@@ -391,4 +391,38 @@ describe('secondary bot & bridge audit regression tests (BOT-01..BOT-10, PERF-11
       cleanup();
     }
   });
+
+  it('P12: bridge-server GET /status reports clear sanitized error on fail-closed settings read', async () => {
+    const { createBridgeServer } = require(BRIDGE_PATH);
+    const token = 'secret-bridge-token-p12-must-redact';
+    const server = createBridgeServer({
+      token,
+      bot: {
+        async checkSecondaryBotStatus() {
+          throw new Error('must not be called when fail-closed');
+        },
+      },
+      logger: { log() {}, error() {} },
+      getSetting: async () => {
+        throw new Error(`HTTP 401 unauthorized with ${token}`);
+      },
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    try {
+      const res = await fetch(`${base}/status`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.success, true);
+      assert.equal(body.data.online, false);
+      assert.equal(body.data.status, 'offline');
+      assert.equal(typeof body.data.error, 'string');
+      assert.match(body.data.error, /無法讀取副帳號設定/);
+      assert.equal(body.data.error.includes(token), false, 'token must be redacted from error');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
 });

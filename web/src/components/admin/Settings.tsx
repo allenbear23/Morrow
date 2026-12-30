@@ -51,6 +51,7 @@ export function SettingsTab() {
   const [metaFlags, setMetaFlags] = useState<{ hasLine: boolean; hasGemini: boolean } | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [previewRefreshKey, setPreviewRefreshKey] = useState(0);
 
   const mounted = useRef(true);
   const officialSeq = useRef(0);
@@ -222,6 +223,7 @@ export function SettingsTab() {
         setTargetTouched(false);
       }
       setNote({ ok: true, text: '存好了。' });
+      setPreviewRefreshKey((k) => k + 1);
       refreshGroups();
     } catch (e) {
       setNote({ ok: false, text: `沒有儲存：${(e as Error).message}` });
@@ -307,6 +309,7 @@ export function SettingsTab() {
       <TomorrowPreview
         targetGroupId={resolvedTarget.value || undefined}
         secondaryOnly={secondaryOnlyTarget}
+        refreshKey={previewRefreshKey}
       />
       <Quota metaFlags={metaFlags} />
     </>
@@ -359,9 +362,11 @@ function Quota({ metaFlags }: { metaFlags: { hasLine: boolean; hasGemini: boolea
 function TomorrowPreview({
   targetGroupId,
   secondaryOnly = false,
+  refreshKey = 0,
 }: {
   targetGroupId?: string;
   secondaryOnly?: boolean;
+  refreshKey?: number;
 }) {
   const [preview, setPreview] = useState<ReminderPreviewResponse['data'] | null>(null);
   const [view, setView] = useState<'card' | 'text'>('card');
@@ -377,7 +382,9 @@ function TomorrowPreview({
       .catch((e: Error) => setError(e.message));
   }, []);
 
-  useEffect(load, [load]);
+  useEffect(() => {
+    load();
+  }, [load, refreshKey]);
 
   const sendTest = async () => {
     if (
