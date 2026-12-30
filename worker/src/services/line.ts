@@ -1,5 +1,5 @@
 // LINE Messaging API client & OAuth verification using pure Web Fetch,
-// plus Vega-styled Flex Message card builders.
+// plus Apple HIG + Liquid Glass Flex Message card builders.
 
 import { getAllowlistedLineChannelIds, readEnvString, type WorkerEnv } from '../env.ts';
 import { recordLinePushLog } from '../db/repositories.ts';
@@ -11,6 +11,23 @@ import {
 } from '../../../shared/school.ts';
 import type { AiParsedTask, DutyEntry, TodoItem } from '../../../shared/contracts.ts';
 import type { DetailedWeatherForecast } from './weather.ts';
+import {
+  buildGlassFlexBubble,
+  buildPorcelainFlexBubble,
+  FLEX_PRIMARY_CTA_LABEL,
+  FLEX_RADIUS,
+  FLEX_SPACE,
+  flexDivider,
+  flexGlassTile,
+  flexPill,
+  flexPillButton,
+  flexQuietCard,
+  flexText,
+  getFlexTheme,
+  normalizeSiteUrl,
+  type FlexThemeTokens,
+  type FlexTone,
+} from './lineFlexTheme.ts';
 
 // The light colours of design.md. LINE shows one version of a card, whatever the phone is set to.
 export const VEGA_CARD = {
@@ -23,6 +40,7 @@ export const VEGA_CARD = {
   background: '#ffffff',
   sky: '#ffdcc2',
   clay: '#cf430b',
+  clayInk: '#8f2d06',
   clayBg: '#ffdcc2',
   clayLine: '#f7b98f',
   exam: '#8f1d16',
@@ -30,54 +48,40 @@ export const VEGA_CARD = {
   examLine: '#eda39c',
   homework: '#6b4200',
   homeworkBg: '#ffe7b3',
+  homeworkLine: '#e5bd68',
   bring: '#2a5a12',
   bringBg: '#d6f0c6',
+  bringLine: '#a0cd85',
+  other: '#1c4a80',
+  otherBg: '#d9e6f7',
+  otherLine: '#a5bfe0',
   rain: '#1c4a80',
 } as const;
 
-interface CategoryStyle {
+export interface CategoryStyle {
   readonly type: 'exam' | 'homework' | 'bring' | 'other';
   readonly label: string;
   readonly color: string;
   readonly tagBg: string;
+  readonly borderColor: string;
   readonly textColor: string;
+  readonly tone: FlexTone;
 }
 
-export function getCategoryStyle(item: Pick<TodoItem, 'text' | 'category'>): CategoryStyle {
+export function getCategoryStyle(
+  item: Pick<TodoItem, 'text' | 'category'>,
+  theme: FlexThemeTokens = getFlexTheme('light')
+): CategoryStyle {
   const cat = categorizeTaskText(item.text, item.category);
-  if (cat === 'exam') {
-    return {
-      type: 'exam',
-      label: CATEGORY_LABELS.exam,
-      color: VEGA_CARD.exam,
-      tagBg: VEGA_CARD.examBg,
-      textColor: VEGA_CARD.exam,
-    };
-  }
-  if (cat === 'homework') {
-    return {
-      type: 'homework',
-      label: CATEGORY_LABELS.homework,
-      color: VEGA_CARD.homework,
-      tagBg: VEGA_CARD.homeworkBg,
-      textColor: VEGA_CARD.homework,
-    };
-  }
-  if (cat === 'bring') {
-    return {
-      type: 'bring',
-      label: CATEGORY_LABELS.bring,
-      color: VEGA_CARD.bring,
-      tagBg: VEGA_CARD.bringBg,
-      textColor: VEGA_CARD.bring,
-    };
-  }
+  const tone = theme.category[cat];
   return {
-    type: 'other',
-    label: CATEGORY_LABELS.other,
-    color: VEGA_CARD.inkSoft,
-    tagBg: VEGA_CARD.line,
-    textColor: VEGA_CARD.inkSoft,
+    type: cat,
+    label: CATEGORY_LABELS[cat],
+    color: tone.ink,
+    tagBg: tone.bg,
+    borderColor: tone.border,
+    textColor: tone.ink,
+    tone,
   };
 }
 
@@ -434,7 +438,7 @@ export async function getLineUserProfile(
 }
 
 // ---------------------------------------------------------------------------
-// Vega-Styled Flex Card Builders
+// Apple HIG + Tinted Liquid Glass Flex Card Builders
 // ---------------------------------------------------------------------------
 
 export interface ScheduleCardClassInput {
@@ -459,64 +463,51 @@ export interface ScheduleCardInput {
   readonly siteUrl: string;
 }
 
-function buildTodoItemRow(item: TodoItem): Record<string, unknown> {
-  const cat = getCategoryStyle(item);
+const AI_CONFIRM_DISPLAY_CAP = 6;
+const AI_DELETE_DISPLAY_CAP = 8;
+
+function buildTodoItemRow(item: TodoItem, theme: FlexThemeTokens): Record<string, unknown> {
+  const cat = getCategoryStyle(item, theme);
   const cleanContent = cleanTaskText(item.text);
   const rawAuthor = item.author?.displayName ?? item.author?.name ?? '';
   const authorName = rawAuthor.replace(/^\[\d+\]\s*/, '').trim();
 
+  const textStack: Record<string, unknown>[] = [
+    flexText(cleanContent, {
+      size: 'sm',
+      weight: 'bold',
+      color: theme.ink,
+      wrap: true,
+      lineSpacing: '4px',
+    }),
+  ];
+
+  // Keep author metadata under the task line so long LINE nicknames never squeeze task text.
+  if (authorName) {
+    textStack.push(
+      flexText(authorName, {
+        size: 'xs',
+        color: theme.inkTertiary,
+        wrap: true,
+        maxLines: 1,
+        margin: FLEX_SPACE.xxs,
+      })
+    );
+  }
+
   return {
     type: 'box',
     layout: 'horizontal',
-    margin: 'sm',
-    alignItems: 'center',
+    alignItems: 'flex-start',
+    spacing: FLEX_SPACE.sm,
     contents: [
+      flexPill(cat.label, cat.tone, { paddingX: '7px', paddingY: '2px' }),
       {
         type: 'box',
-        layout: 'horizontal',
-        backgroundColor: cat.tagBg,
-        cornerRadius: 'sm',
-        width: '46px',
-        paddingTop: 'xs',
-        paddingBottom: 'xs',
-        justifyContent: 'center',
-        alignItems: 'center',
-        flex: 0,
-        contents: [
-          {
-            type: 'text',
-            text: cat.label,
-            size: 'xxs',
-            color: cat.textColor,
-            weight: 'bold',
-            align: 'center',
-            flex: 0,
-          },
-        ],
-      },
-      {
-        type: 'text',
-        text: cleanContent,
-        size: 'sm',
-        color: VEGA_CARD.ink,
-        weight: 'bold',
-        margin: 'md',
+        layout: 'vertical',
         flex: 1,
-        wrap: true,
+        contents: textStack,
       },
-      ...(authorName
-        ? [
-            {
-              type: 'text',
-              text: authorName,
-              size: 'xxs',
-              color: VEGA_CARD.faint,
-              flex: 0,
-              align: 'end',
-              margin: 'sm',
-            },
-          ]
-        : []),
     ],
   };
 }
@@ -525,7 +516,11 @@ export function buildTomorrowScheduleMessage(input: ScheduleCardInput): {
   text: string;
   flexMessage: Record<string, unknown>;
 } {
+  const theme = getFlexTheme('light');
   const dutyLines = input.duties.filter((d) => d.assignedList.length > 0);
+  const cleanSiteUrl = normalizeSiteUrl(input.siteUrl);
+
+  // Plain-text representation preserved for logs and text fallbacks.
   let text = `${input.displayDateTitle}\n`;
   if (input.weather) {
     text += `天氣預報：${input.weather.singleLineText}\n`;
@@ -549,7 +544,7 @@ export function buildTomorrowScheduleMessage(input: ScheduleCardInput): {
     input.classes.forEach((cls, idx) => {
       text += cls.period === 9 ? '【其他事項】\n' : `【${cls.periodName} ${cls.subject}】\n`;
       for (const todo of cls.todos) {
-        const cat = getCategoryStyle(todo);
+        const cat = getCategoryStyle(todo, theme);
         const clean = cleanTaskText(todo.text);
         const author = todo.author?.displayName ?? todo.author?.name ?? '';
         const authorSuffix = author ? ` (${author})` : '';
@@ -563,481 +558,493 @@ export function buildTomorrowScheduleMessage(input: ScheduleCardInput): {
     text += `\n距 ${input.examCountdown.examName} 還有 ${input.examCountdown.days} 天\n`;
   }
 
-  const flexClassItems: Record<string, unknown>[] = [];
+  // ---- Header: Airy Morrow sky/dawn 3-stop glass header ----
+  const isSpecialDay = input.isHoliday || Boolean(input.exam);
+  const headerGradient = isSpecialDay ? theme.gradients.skyWarm : theme.gradients.skyCalm;
+  const totalTodos =
+    !input.isHoliday && !input.isWeekend
+      ? input.classes.reduce((sum, cls) => sum + cls.todos.length, 0)
+      : 0;
+
+  let statusPill: Record<string, unknown> | null = null;
+  if (input.isHoliday) {
+    statusPill = flexPill('國定假日', theme.status.brand);
+  } else if (input.exam) {
+    statusPill = flexPill('定期考', theme.status.danger);
+  } else if (input.isWeekend) {
+    statusPill = flexPill('週末', theme.status.neutral);
+  } else if (totalTodos > 0) {
+    statusPill = flexPill(`${totalTodos} 項待辦`, theme.status.info);
+  }
+
+  const headerContents: Record<string, unknown>[] = [
+    {
+      type: 'box',
+      layout: 'horizontal',
+      alignItems: 'center',
+      spacing: FLEX_SPACE.sm,
+      contents: [
+        flexText('Morrow · 明日課表', {
+          size: 'xs',
+          weight: 'bold',
+          color: isSpecialDay ? theme.brandTextStrong : theme.inkSecondary,
+          flex: 1,
+          wrap: true,
+        }),
+        ...(statusPill ? [statusPill] : []),
+      ],
+    },
+    flexText(input.displayDateTitle, {
+      size: 'xl',
+      weight: 'bold',
+      color: theme.ink,
+      margin: '6px',
+      wrap: true,
+      lineSpacing: '4px',
+    }),
+  ];
+
+  // Weather belongs in the sky: one compact frosted translucent strip inside the sky header.
+  if (input.weather) {
+    const weatherLines: Record<string, unknown>[] = [
+      {
+        type: 'text',
+        size: 'xs',
+        wrap: true,
+        scaling: true,
+        lineSpacing: '4px',
+        contents: [
+          {
+            type: 'span',
+            text: `${input.weather.cityName} ${input.weather.condition}`,
+            weight: 'bold',
+            color: theme.ink,
+          },
+          { type: 'span', text: ' · ', color: theme.inkMuted },
+          {
+            type: 'span',
+            text: `${input.weather.tempMin}–${input.weather.tempMax}°C`,
+            color: theme.inkSoft,
+          },
+          { type: 'span', text: ' · ', color: theme.inkMuted },
+          {
+            type: 'span',
+            text: `降雨 ${input.weather.rainProb}%`,
+            color: input.weather.rainProb >= 40 ? theme.rain : theme.inkSecondary,
+            weight: input.weather.rainProb >= 40 ? 'bold' : 'regular',
+          },
+        ],
+      },
+    ];
+    if (input.weather.tip) {
+      weatherLines.push(
+        flexText(input.weather.tip, {
+          size: 'xs',
+          color: input.weather.rainProb >= 50 ? theme.rain : theme.inkSecondary,
+          wrap: true,
+          lineSpacing: '4px',
+          margin: FLEX_SPACE.xs,
+        })
+      );
+    }
+    headerContents.push(
+      flexGlassTile(weatherLines, theme, {
+        backgroundColor: theme.glassSoftBg,
+        borderColor: theme.glassSoftBorder,
+        paddingAll: '10px',
+        margin: FLEX_SPACE.md,
+      })
+    );
+  }
+
+  // ---- Body: Calm porcelain surface with quiet hierarchy ----
+  const bodyContents: Record<string, unknown>[] = [];
+
+  if (dutyLines.length > 0) {
+    const dutyRows: Record<string, unknown>[] = [
+      flexText('明日值日', {
+        size: 'xs',
+        weight: 'bold',
+        color: theme.inkSecondary,
+      }),
+    ];
+    dutyLines.forEach((d, idx) => {
+      if (idx > 0) {
+        dutyRows.push(flexDivider(theme, FLEX_SPACE.sm));
+      }
+      dutyRows.push({
+        type: 'box',
+        layout: 'vertical',
+        margin: idx === 0 ? '6px' : FLEX_SPACE.sm,
+        spacing: FLEX_SPACE.xxs,
+        contents: [
+          flexText(d.title, {
+            size: 'xs',
+            color: theme.inkTertiary,
+            wrap: true,
+          }),
+          flexText(d.assignedList.map((a) => a.label).join('、'), {
+            size: 'sm',
+            weight: 'bold',
+            color: theme.ink,
+            wrap: true,
+            lineSpacing: '4px',
+          }),
+        ],
+      });
+    });
+
+    bodyContents.push(
+      flexQuietCard(dutyRows, theme, {
+        paddingAll: FLEX_SPACE.md,
+      })
+    );
+  }
+
+  const scheduleSection: Record<string, unknown>[] = [];
 
   if (input.isHoliday) {
-    flexClassItems.push({
-      type: 'box',
-      layout: 'vertical',
-      backgroundColor: VEGA_CARD.examBg,
-      borderColor: VEGA_CARD.examLine,
-      borderWidth: '1px',
-      cornerRadius: 'md',
-      paddingAll: 'lg',
-      margin: 'lg',
-      alignItems: 'center',
-      contents: [
+    scheduleSection.push(
+      flexQuietCard(
+        [
+          flexText(`明日為 ${input.holidayName ?? '國定假日'}`, {
+            size: 'md',
+            weight: 'bold',
+            color: theme.brandTextStrong,
+            align: 'center',
+            wrap: true,
+          }),
+          flexText('國定假日放假，無排定課程', {
+            size: 'xs',
+            color: theme.inkSecondary,
+            align: 'center',
+            wrap: true,
+            margin: FLEX_SPACE.xs,
+          }),
+        ],
+        theme,
         {
-          type: 'text',
-          text: `明日為 ${input.holidayName ?? '國定假日'}，國定假日放假`,
-          color: VEGA_CARD.exam,
-          size: 'sm',
-          weight: 'bold',
-          align: 'center',
-        },
-      ],
-    });
+          backgroundColor: theme.brandSoftBg,
+          borderColor: theme.brandSoftBorder,
+          paddingAll: FLEX_SPACE.lg,
+          alignItems: 'center',
+        }
+      )
+    );
   } else if (input.exam) {
-    flexClassItems.push({
-      type: 'box',
-      layout: 'vertical',
-      backgroundColor: VEGA_CARD.examBg,
-      borderColor: VEGA_CARD.examLine,
-      borderWidth: '1px',
-      cornerRadius: 'md',
-      paddingAll: 'md',
-      margin: 'lg',
-      alignItems: 'center',
-      contents: [
+    scheduleSection.push(
+      flexQuietCard(
+        [
+          flexText(`明日為 ${input.exam.name}`, {
+            size: 'sm',
+            weight: 'bold',
+            color: theme.category.exam.ink,
+            align: 'center',
+            wrap: true,
+          }),
+        ],
+        theme,
         {
-          type: 'text',
-          text: `明日為 ${input.exam.name}`,
-          color: VEGA_CARD.exam,
-          size: 'sm',
-          weight: 'bold',
-          align: 'center',
-        },
-      ],
-    });
+          backgroundColor: theme.category.exam.bg,
+          borderColor: theme.category.exam.border,
+          paddingAll: FLEX_SPACE.md,
+          alignItems: 'center',
+        }
+      )
+    );
   } else if (input.isWeekend) {
-    flexClassItems.push({
-      type: 'box',
-      layout: 'vertical',
-      backgroundColor: VEGA_CARD.panel,
-      cornerRadius: 'md',
-      paddingAll: 'lg',
-      margin: 'lg',
-      alignItems: 'center',
-      contents: [
+    scheduleSection.push(
+      flexQuietCard(
+        [
+          flexText('週末無排定課程', {
+            size: 'sm',
+            weight: 'bold',
+            color: theme.inkSoft,
+            align: 'center',
+            wrap: true,
+          }),
+          flexText('好好休息，下週見', {
+            size: 'xs',
+            color: theme.inkTertiary,
+            align: 'center',
+            wrap: true,
+            margin: FLEX_SPACE.xs,
+          }),
+        ],
+        theme,
         {
-          type: 'text',
-          text: '明日為週末無排定課程',
-          color: VEGA_CARD.muted,
-          size: 'sm',
-          align: 'center',
-        },
-      ],
-    });
+          paddingAll: FLEX_SPACE.lg,
+          alignItems: 'center',
+        }
+      )
+    );
   } else if (input.classes.length === 0) {
-    flexClassItems.push({
-      type: 'box',
-      layout: 'vertical',
-      backgroundColor: VEGA_CARD.panel,
-      cornerRadius: 'md',
-      paddingAll: 'lg',
-      margin: 'lg',
-      alignItems: 'center',
-      contents: [
+    scheduleSection.push(
+      flexQuietCard(
+        [
+          flexText('明天沒有待辦事項', {
+            size: 'sm',
+            weight: 'bold',
+            color: theme.inkSoft,
+            align: 'center',
+            wrap: true,
+          }),
+          flexText('課表一切輕鬆', {
+            size: 'xs',
+            color: theme.inkTertiary,
+            align: 'center',
+            wrap: true,
+            margin: FLEX_SPACE.xs,
+          }),
+        ],
+        theme,
         {
-          type: 'text',
-          text: '明日無排定待辦事項',
-          color: VEGA_CARD.muted,
-          size: 'sm',
-          align: 'center',
-        },
-      ],
-    });
+          paddingAll: FLEX_SPACE.lg,
+          alignItems: 'center',
+        }
+      )
+    );
   }
 
   if (!input.isHoliday && !input.isWeekend && input.classes.length > 0) {
     input.classes.forEach((cls, idx) => {
-      const todoItems = cls.todos.map(buildTodoItemRow);
-      flexClassItems.push({
+      const title = cls.period === 9 ? '其他事項' : `${cls.periodName} ${cls.subject}`;
+      const showTime = cls.period !== 9 && Boolean(cls.time.trim());
+      const todoRows = cls.todos.map((todo) => buildTodoItemRow(todo, theme));
+
+      scheduleSection.push({
         type: 'box',
         layout: 'vertical',
-        ...(idx > 0 || input.exam ? { margin: 'xl' } : {}),
+        ...(idx > 0 || input.exam ? { margin: '14px' } : {}),
         contents: [
           {
             type: 'box',
             layout: 'horizontal',
             alignItems: 'center',
+            spacing: FLEX_SPACE.sm,
             contents: [
               {
                 type: 'box',
                 layout: 'vertical',
                 width: '3px',
-                height: '13px',
-                backgroundColor: VEGA_CARD.clay,
-                cornerRadius: 'xs',
+                height: '14px',
+                backgroundColor: theme.brand,
+                cornerRadius: FLEX_RADIUS.pill,
                 flex: 0,
                 contents: [],
               },
-              {
-                type: 'text',
-                text: cls.period === 9 ? '其他事項' : `${cls.periodName} ${cls.subject}`,
+              flexText(title, {
                 size: 'md',
                 weight: 'bold',
-                color: VEGA_CARD.ink,
-                margin: 'sm',
+                color: theme.ink,
                 flex: 1,
-              },
+                wrap: true,
+                lineSpacing: '4px',
+              }),
+              ...(showTime
+                ? [
+                    flexText(cls.time.trim(), {
+                      size: 'xs',
+                      color: theme.inkTertiary,
+                      flex: 0,
+                      align: 'end',
+                    }),
+                  ]
+                : []),
             ],
           },
-          ...todoItems,
-        ],
-      });
-      if (idx < input.classes.length - 1) {
-        flexClassItems.push({
-          type: 'separator',
-          margin: 'xl',
-          color: VEGA_CARD.line,
-        });
-      }
-    });
-  }
-
-  if (!input.exam && input.examCountdown) {
-    flexClassItems.push({
-      type: 'box',
-      layout: 'vertical',
-      backgroundColor: VEGA_CARD.clayBg,
-      borderColor: VEGA_CARD.clayLine,
-      borderWidth: '1px',
-      cornerRadius: 'md',
-      paddingAll: 'md',
-      margin: 'xl',
-      alignItems: 'center',
-      contents: [
-        {
-          type: 'text',
-          text: `距 ${input.examCountdown.examName} 還有 ${input.examCountdown.days} 天`,
-          size: 'sm',
-          weight: 'bold',
-          color: VEGA_CARD.clay,
-          align: 'center',
-        },
-      ],
-    });
-  }
-
-  const dutyBoxes =
-    dutyLines.length === 0
-      ? []
-      : [
-          {
-            type: 'box',
-            layout: 'vertical',
-            margin: 'lg',
-            paddingAll: 'md',
-            cornerRadius: 'md',
-            backgroundColor: VEGA_CARD.clayBg,
-            spacing: 'xs',
-            contents: [
-              {
-                type: 'text',
-                text: '明天輪值',
-                size: 'xs',
-                weight: 'bold',
-                color: VEGA_CARD.clay,
-              },
-              ...dutyLines.map((d) => ({
-                type: 'box',
-                layout: 'horizontal',
-                spacing: 'md',
-                contents: [
-                  {
-                    type: 'text',
-                    text: d.title,
-                    size: 'sm',
-                    color: VEGA_CARD.inkSoft,
-                    flex: 2,
-                    wrap: true,
-                  },
-                  {
-                    type: 'text',
-                    text: d.assignedList.map((a) => a.label).join('、'),
-                    size: 'sm',
-                    weight: 'bold',
-                    color: VEGA_CARD.ink,
-                    flex: 3,
-                    wrap: true,
-                    align: 'end',
-                  },
-                ],
-              })),
-            ],
-          },
-        ];
-
-  const cleanSiteUrl = input.siteUrl.replace(/\/+$/, '') || 'https://morrow.example.com';
-
-  const flexMessage: Record<string, unknown> = {
-    type: 'flex',
-    altText: `${input.displayDateTitle} 課表與待辦事項`,
-    contents: {
-      type: 'bubble',
-      size: 'mega',
-      action: { type: 'uri', uri: cleanSiteUrl },
-      styles: {
-        body: { backgroundColor: VEGA_CARD.background },
-        footer: { backgroundColor: VEGA_CARD.background },
-      },
-      body: {
-        type: 'box',
-        layout: 'vertical',
-        paddingAll: 'xl',
-        action: { type: 'uri', uri: cleanSiteUrl },
-        contents: [
-          {
-            type: 'text',
-            text: 'Morrow・Mo 的明日提醒',
-            size: 'xxs',
-            weight: 'bold',
-            color: VEGA_CARD.faint,
-          },
-          {
-            type: 'text',
-            text: input.displayDateTitle,
-            size: 'xxl',
-            weight: 'bold',
-            color: VEGA_CARD.ink,
-            margin: 'xs',
-            wrap: true,
-          },
-          ...(input.weather
+          ...(todoRows.length > 0
             ? [
                 {
                   type: 'box',
                   layout: 'vertical',
-                  backgroundColor: VEGA_CARD.panel,
-                  cornerRadius: 'md',
-                  paddingAll: 'md',
-                  margin: 'md',
-                  contents: [
-                    {
-                      type: 'text',
-                      size: 'xs',
-                      wrap: true,
-                      contents: [
-                        {
-                          type: 'span',
-                          text: `${input.weather.cityName} ${input.weather.condition}`,
-                          weight: 'bold',
-                          color: VEGA_CARD.ink,
-                        },
-                        { type: 'span', text: ' · ', color: VEGA_CARD.faint },
-                        {
-                          type: 'span',
-                          text: `${input.weather.tempMin}~${input.weather.tempMax}°C`,
-                          color: VEGA_CARD.inkSoft,
-                        },
-                        { type: 'span', text: ' · ', color: VEGA_CARD.faint },
-                        {
-                          type: 'span',
-                          text: `降雨率 ${input.weather.rainProb}%`,
-                          color:
-                            input.weather.rainProb >= 40 ? VEGA_CARD.rain : VEGA_CARD.muted,
-                          weight: input.weather.rainProb >= 40 ? 'bold' : 'regular',
-                        },
-                      ],
-                    },
-                    ...(input.weather.tip
-                      ? [
-                          {
-                            type: 'text',
-                            text: input.weather.tip,
-                            size: 'xxs',
-                            color:
-                              input.weather.rainProb >= 50 ? VEGA_CARD.rain : VEGA_CARD.muted,
-                            margin: 'xs',
-                            wrap: true,
-                          },
-                        ]
-                      : []),
-                  ],
+                  margin: FLEX_SPACE.sm,
+                  spacing: FLEX_SPACE.sm,
+                  contents: todoRows,
                 },
               ]
             : []),
-          ...dutyBoxes,
-          { type: 'separator', margin: 'lg', color: VEGA_CARD.line },
-          {
-            type: 'box',
-            layout: 'vertical',
-            margin: 'lg',
-            contents: flexClassItems,
-          },
         ],
-      },
-      footer: {
-        type: 'box',
-        layout: 'vertical',
-        paddingAll: 'lg',
-        paddingTop: 'none',
-        contents: [
-          {
-            type: 'button',
-            action: { type: 'uri', label: '開啟課表與待辦事項', uri: cleanSiteUrl },
-            style: 'primary',
-            color: VEGA_CARD.clay,
-            height: 'sm',
-          },
-        ],
-      },
-    },
-  };
+      });
+
+      if (idx < input.classes.length - 1) {
+        scheduleSection.push(flexDivider(theme, '14px'));
+      }
+    });
+  }
+
+  bodyContents.push({
+    type: 'box',
+    layout: 'vertical',
+    margin: dutyLines.length > 0 ? FLEX_SPACE.lg : FLEX_SPACE.xs,
+    contents: scheduleSection,
+  });
+
+  // Distinct quiet capsule for exam countdown (never competes visually with duties).
+  if (!input.exam && input.examCountdown) {
+    bodyContents.push({
+      type: 'box',
+      layout: 'horizontal',
+      backgroundColor: theme.brandSoftBg,
+      borderColor: theme.brandSoftBorder,
+      borderWidth: '1px',
+      cornerRadius: FLEX_RADIUS.pill,
+      paddingTop: FLEX_SPACE.sm,
+      paddingBottom: FLEX_SPACE.sm,
+      paddingStart: FLEX_SPACE.md,
+      paddingEnd: FLEX_SPACE.md,
+      margin: FLEX_SPACE.lg,
+      justifyContent: 'center',
+      alignItems: 'center',
+      contents: [
+        flexText(`距離 ${input.examCountdown.examName} 還有 ${input.examCountdown.days} 天`, {
+          size: 'xs',
+          weight: 'bold',
+          color: theme.brandTextStrong,
+          align: 'center',
+          wrap: true,
+        }),
+      ],
+    });
+  }
+
+  const flexMessage = buildPorcelainFlexBubble({
+    altText: `${input.displayDateTitle} 課表與待辦事項`,
+    headerGradient,
+    headerContents,
+    bodyContents,
+    footerContents: [
+      flexPillButton({
+        label: FLEX_PRIMARY_CTA_LABEL,
+        uri: cleanSiteUrl,
+        variant: 'primary',
+        theme,
+      }),
+    ],
+    actionUri: cleanSiteUrl,
+    theme,
+  });
 
   return { text, flexMessage };
 }
 
 export function createGroupWelcomeCard(
-  groupId: string,
+  _groupId: string,
   remindTime: string,
   siteUrl: string
 ): Record<string, unknown> {
-  const cleanSiteUrl = siteUrl.replace(/\/+$/, '') || 'https://morrow.example.com';
-  return {
-    type: 'flex',
-    altText: '【Morrow 班級智慧課表】已加入群組並就緒',
-    contents: {
-      type: 'bubble',
-      size: 'mega',
-      header: {
+  const theme = getFlexTheme('light');
+  const cleanSiteUrl = normalizeSiteUrl(siteUrl);
+  const displayTime = remindTime.trim() || '18:00';
+
+  return buildGlassFlexBubble({
+    altText: `Morrow 已加入群組，每日 ${displayTime} 提醒明日課表`,
+    gradient: theme.gradients.skyDawn,
+    actionUri: cleanSiteUrl,
+    theme,
+    contents: [
+      {
         type: 'box',
-        layout: 'vertical',
-        backgroundColor: VEGA_CARD.sky,
-        paddingAll: 'lg',
+        layout: 'horizontal',
         contents: [
-          {
-            type: 'text',
-            text: '高二10 · 班級課業智慧助理',
-            size: 'xxs',
-            color: VEGA_CARD.clay,
-            weight: 'bold',
-          },
-          {
-            type: 'text',
-            text: 'Morrow 班級智慧課表',
-            weight: 'bold',
-            size: 'xl',
-            color: VEGA_CARD.ink,
-            margin: 'sm',
-          },
-          {
-            type: 'text',
-            text: '已成功加入本群組並就緒',
-            size: 'xs',
-            color: VEGA_CARD.muted,
-            margin: 'xs',
-            wrap: true,
-          },
+          flexPill('高二 10 班', {
+            bg: theme.glassSoftBg,
+            border: theme.glassSoftBorder,
+            ink: theme.inkSecondary,
+          }),
         ],
       },
-      body: {
-        type: 'box',
-        layout: 'vertical',
-        paddingAll: 'lg',
-        spacing: 'sm',
-        contents: [
+      flexText('嗨，我是 Mo', {
+        size: 'xl',
+        weight: 'bold',
+        color: theme.ink,
+        margin: FLEX_SPACE.sm,
+        wrap: true,
+      }),
+      flexText('每天幫班上整理課表、考試與值日。', {
+        size: 'sm',
+        color: theme.inkSecondary,
+        margin: FLEX_SPACE.xs,
+        wrap: true,
+      }),
+      flexGlassTile(
+        [
           {
             type: 'box',
-            layout: 'vertical',
-            backgroundColor: VEGA_CARD.panel,
-            cornerRadius: 'sm',
-            paddingAll: 'md',
+            layout: 'horizontal',
+            alignItems: 'center',
+            spacing: FLEX_SPACE.sm,
             contents: [
-              {
-                type: 'text',
-                text: `推播設定：每日 ${remindTime || '18:00'} 自動向本群組推播`,
-                size: 'xs',
-                color: VEGA_CARD.inkSoft,
+              flexText('每日推播', { size: 'xs', color: theme.inkTertiary, flex: 0 }),
+              flexText(`每天 ${displayTime}`, {
+                size: 'sm',
                 weight: 'bold',
-              },
-              {
-                type: 'text',
-                text: `群組識別碼：${groupId}`,
-                size: 'xxs',
-                color: VEGA_CARD.muted,
+                color: theme.ink,
+                flex: 1,
+                align: 'end',
                 wrap: true,
-                margin: 'xs',
-              },
+              }),
             ],
           },
         ],
-      },
-      footer: {
-        type: 'box',
-        layout: 'vertical',
-        spacing: 'sm',
-        paddingAll: 'md',
-        contents: [
-          {
-            type: 'button',
-            style: 'primary',
-            color: VEGA_CARD.clay,
-            height: 'sm',
-            action: { type: 'uri', label: '開啟班級課表網站', uri: cleanSiteUrl },
-          },
-          {
-            type: 'button',
-            style: 'secondary',
-            color: VEGA_CARD.line,
-            height: 'sm',
-            action: { type: 'uri', label: '查看使用說明', uri: `${cleanSiteUrl}/guide` },
-          },
-        ],
-      },
-    },
-  };
+        theme,
+        { margin: FLEX_SPACE.lg }
+      ),
+      flexPillButton({
+        label: FLEX_PRIMARY_CTA_LABEL,
+        uri: cleanSiteUrl,
+        variant: 'primary',
+        theme,
+        margin: FLEX_SPACE.lg,
+      }),
+      flexPillButton({
+        label: '使用說明',
+        uri: `${cleanSiteUrl}/guide`,
+        variant: 'glass',
+        theme,
+        margin: FLEX_SPACE.sm,
+      }),
+    ],
+  });
 }
 
-export function createGroupBindCard(groupId: string, siteUrl: string): Record<string, unknown> {
-  const cleanSiteUrl = siteUrl.replace(/\/+$/, '') || 'https://morrow.example.com';
-  return {
-    type: 'flex',
-    altText: '群組綁定成功',
-    contents: {
-      type: 'bubble',
-      size: 'mega',
-      body: {
+export function createGroupBindCard(_groupId: string, siteUrl: string): Record<string, unknown> {
+  const theme = getFlexTheme('light');
+  const cleanSiteUrl = normalizeSiteUrl(siteUrl);
+
+  return buildGlassFlexBubble({
+    altText: '群組綁定成功，已設為每日推播目標',
+    gradient: theme.gradients.skyMint,
+    actionUri: cleanSiteUrl,
+    theme,
+    contents: [
+      {
         type: 'box',
-        layout: 'vertical',
-        paddingAll: 'xl',
-        contents: [
-          { type: 'text', text: '群組綁定成功', weight: 'bold', size: 'xl', color: VEGA_CARD.ink },
-          {
-            type: 'text',
-            text: '本群組已設為每日提醒推播目標',
-            size: 'xs',
-            color: VEGA_CARD.muted,
-            margin: 'xs',
-          },
-          { type: 'separator', margin: 'md', color: VEGA_CARD.line },
-          {
-            type: 'text',
-            text: `群組識別碼：${groupId}`,
-            size: 'xxs',
-            color: VEGA_CARD.muted,
-            margin: 'lg',
-            wrap: true,
-          },
-        ],
+        layout: 'horizontal',
+        contents: [flexPill('已完成綁定', theme.status.success)],
       },
-      footer: {
-        type: 'box',
-        layout: 'vertical',
-        paddingAll: 'md',
-        contents: [
-          {
-            type: 'button',
-            action: { type: 'uri', label: '開啟課表與待辦事項', uri: cleanSiteUrl },
-            style: 'primary',
-            color: VEGA_CARD.clay,
-            height: 'sm',
-          },
-        ],
-      },
-    },
-  };
+      flexText('這個群組已綁定', {
+        size: 'xl',
+        weight: 'bold',
+        color: theme.ink,
+        margin: FLEX_SPACE.sm,
+        wrap: true,
+      }),
+      flexText('每日課表與輪值將自動推播到這裡。', {
+        size: 'sm',
+        color: theme.inkSecondary,
+        margin: FLEX_SPACE.xs,
+        wrap: true,
+      }),
+      flexPillButton({
+        label: FLEX_PRIMARY_CTA_LABEL,
+        uri: cleanSiteUrl,
+        variant: 'primary',
+        theme,
+        margin: FLEX_SPACE.lg,
+      }),
+    ],
+  });
 }
 
 export function createGroupInfoCard(
@@ -1045,97 +1052,102 @@ export function createGroupInfoCard(
   isCurrentPushTarget: boolean,
   siteUrl: string
 ): Record<string, unknown> {
-  const cleanSiteUrl = siteUrl.replace(/\/+$/, '') || 'https://morrow.example.com';
-  return {
-    type: 'flex',
-    altText: `群組識別碼：${groupId}`,
-    contents: {
-      type: 'bubble',
-      size: 'mega',
-      body: {
+  const theme = getFlexTheme('light');
+  const cleanSiteUrl = normalizeSiteUrl(siteUrl);
+
+  return buildGlassFlexBubble({
+    altText: `群組識別碼：${groupId || '未知'}`,
+    gradient: isCurrentPushTarget ? theme.gradients.skyMint : theme.gradients.skyCalm,
+    actionUri: cleanSiteUrl,
+    theme,
+    contents: [
+      {
         type: 'box',
-        layout: 'vertical',
-        paddingAll: 'xl',
+        layout: 'horizontal',
         contents: [
-          { type: 'text', text: '群組識別資訊', weight: 'bold', size: 'xl', color: VEGA_CARD.ink },
-          {
-            type: 'text',
-            text: isCurrentPushTarget ? '目前推播目標' : '未設為推播目標',
+          flexPill(
+            isCurrentPushTarget ? '目前推播目標' : '未設為推播目標',
+            isCurrentPushTarget ? theme.status.success : theme.status.neutral
+          ),
+        ],
+      },
+      flexText('群組資訊', {
+        size: 'xl',
+        weight: 'bold',
+        color: theme.ink,
+        margin: FLEX_SPACE.sm,
+        wrap: true,
+      }),
+      flexGlassTile(
+        [
+          flexText('群組 Group ID', { size: 'xs', weight: 'bold', color: theme.inkTertiary }),
+          flexText(groupId || '未知', {
             size: 'xs',
-            color: isCurrentPushTarget ? VEGA_CARD.bring : VEGA_CARD.muted,
-            weight: 'bold',
-            margin: 'xs',
-          },
-          { type: 'separator', margin: 'md', color: VEGA_CARD.line },
-          {
-            type: 'text',
-            text: `群組 Group ID：${groupId || '未知'}`,
-            size: 'xs',
-            color: VEGA_CARD.muted,
+            color: theme.ink,
+            margin: FLEX_SPACE.xs,
             wrap: true,
-            margin: 'lg',
-          },
+            lineSpacing: '4px',
+          }),
         ],
-      },
-      footer: {
-        type: 'box',
-        layout: 'vertical',
-        paddingAll: 'md',
-        contents: [
-          {
-            type: 'button',
-            action: { type: 'uri', label: '開啟班級課表網站', uri: cleanSiteUrl },
-            style: 'primary',
-            color: VEGA_CARD.clay,
-            height: 'sm',
-          },
-        ],
-      },
-    },
-  };
+        theme,
+        { margin: FLEX_SPACE.lg }
+      ),
+      flexPillButton({
+        label: FLEX_PRIMARY_CTA_LABEL,
+        uri: cleanSiteUrl,
+        variant: 'primary',
+        theme,
+        margin: FLEX_SPACE.lg,
+      }),
+    ],
+  });
 }
 
 export function createUserProfileCard(userId: string, siteUrl: string): Record<string, unknown> {
-  const cleanSiteUrl = siteUrl.replace(/\/+$/, '') || 'https://morrow.example.com';
-  return {
-    type: 'flex',
-    altText: '使用者識別碼',
-    contents: {
-      type: 'bubble',
-      size: 'mega',
-      body: {
+  const theme = getFlexTheme('light');
+  const cleanSiteUrl = normalizeSiteUrl(siteUrl);
+
+  return buildGlassFlexBubble({
+    altText: '你的 LINE 帳號資訊',
+    gradient: theme.gradients.skyCalm,
+    actionUri: cleanSiteUrl,
+    theme,
+    contents: [
+      {
         type: 'box',
-        layout: 'vertical',
-        paddingAll: 'xl',
-        contents: [
-          { type: 'text', text: '使用者識別資訊', weight: 'bold', size: 'xl', color: VEGA_CARD.ink },
-          { type: 'separator', margin: 'md', color: VEGA_CARD.line },
-          {
-            type: 'text',
-            text: `個人 User ID：${userId || '未知'}`,
+        layout: 'horizontal',
+        contents: [flexPill('個人資訊', theme.status.info)],
+      },
+      flexText('你的 LINE 帳號', {
+        size: 'xl',
+        weight: 'bold',
+        color: theme.ink,
+        margin: FLEX_SPACE.sm,
+        wrap: true,
+      }),
+      flexGlassTile(
+        [
+          flexText('個人 User ID', { size: 'xs', weight: 'bold', color: theme.inkTertiary }),
+          flexText(userId || '未知', {
             size: 'xs',
-            color: VEGA_CARD.muted,
+            color: theme.ink,
+            margin: FLEX_SPACE.xs,
             wrap: true,
-            margin: 'lg',
-          },
+            lineSpacing: '4px',
+          }),
         ],
-      },
-      footer: {
-        type: 'box',
-        layout: 'vertical',
-        paddingAll: 'md',
-        contents: [
-          {
-            type: 'button',
-            action: { type: 'uri', label: '開啟課表與待辦事項', uri: cleanSiteUrl },
-            style: 'primary',
-            color: VEGA_CARD.clay,
-            height: 'sm',
-          },
-        ],
-      },
-    },
-  };
+        theme,
+        { margin: FLEX_SPACE.lg }
+      ),
+      flexPillButton({
+        label: FLEX_PRIMARY_CTA_LABEL,
+        uri: cleanSiteUrl,
+        variant: 'primary',
+        theme,
+        margin: FLEX_SPACE.lg,
+      }),
+    ],
+  });
 }
 
 export function createAiTaskConfirmationCard(
@@ -1143,106 +1155,139 @@ export function createAiTaskConfirmationCard(
   siteUrl: string,
   authorName = ''
 ): Record<string, unknown> {
-  const cleanSiteUrl = siteUrl.replace(/\/+$/, '') || 'https://morrow.example.com';
-  const contents = tasks.slice(0, 6).map((t) => {
-    const isExam = t.category === 'exam';
-    const isHw = t.category === 'homework';
-    const isBring = t.category === 'bring';
-    const badgeBg = isExam ? VEGA_CARD.examBg : isHw ? VEGA_CARD.homeworkBg : isBring ? VEGA_CARD.bringBg : VEGA_CARD.panel;
-    const badgeColor = isExam ? VEGA_CARD.exam : isHw ? VEGA_CARD.homework : isBring ? VEGA_CARD.bring : VEGA_CARD.muted;
-    const label = isExam ? '考試' : isHw ? '作業' : isBring ? '帶東西' : '事項';
+  const theme = getFlexTheme('light');
+  const cleanSiteUrl = normalizeSiteUrl(siteUrl);
+  const visibleTasks = tasks.slice(0, AI_CONFIRM_DISPLAY_CAP);
+  const overflowCount = Math.max(0, tasks.length - visibleTasks.length);
 
-    return {
+  const taskTiles: Record<string, unknown>[] =
+    visibleTasks.length > 0
+      ? visibleTasks.map((t, idx) => {
+          const cat = getCategoryStyle({ text: t.content, category: t.category }, theme);
+          return flexGlassTile(
+            [
+              {
+                type: 'box',
+                layout: 'horizontal',
+                alignItems: 'center',
+                spacing: FLEX_SPACE.sm,
+                contents: [
+                  flexText(`第${t.week ?? 1}週 ${t.day_name} ${t.period_name}`, {
+                    size: 'xs',
+                    weight: 'bold',
+                    color: theme.inkSecondary,
+                    flex: 1,
+                    wrap: true,
+                  }),
+                  flexPill(cat.label, cat.tone, { paddingX: FLEX_SPACE.sm, paddingY: '2px' }),
+                ],
+              },
+              flexText(`${t.subject}：${t.content}`, {
+                size: 'sm',
+                weight: 'bold',
+                color: theme.ink,
+                margin: '6px',
+                wrap: true,
+                lineSpacing: '4px',
+              }),
+            ],
+            theme,
+            {
+              paddingAll: FLEX_SPACE.md,
+              margin: idx === 0 ? FLEX_SPACE.md : FLEX_SPACE.sm,
+            }
+          );
+        })
+      : [
+          flexGlassTile(
+            [
+              flexText('尚未登記任何事項', {
+                size: 'sm',
+                color: theme.inkSecondary,
+                align: 'center',
+                wrap: true,
+              }),
+            ],
+            theme,
+            { paddingAll: FLEX_SPACE.md, margin: FLEX_SPACE.md, alignItems: 'center' }
+          ),
+        ];
+
+  if (overflowCount > 0) {
+    taskTiles.push({
       type: 'box',
-      layout: 'vertical',
-      backgroundColor: VEGA_CARD.panel,
-      cornerRadius: 'md',
-      paddingAll: 'md',
-      margin: 'md',
+      layout: 'horizontal',
+      backgroundColor: theme.glassSoftBg,
+      borderColor: theme.glassSoftBorder,
+      borderWidth: '1px',
+      cornerRadius: FLEX_RADIUS.pill,
+      paddingTop: FLEX_SPACE.sm,
+      paddingBottom: FLEX_SPACE.sm,
+      paddingStart: FLEX_SPACE.md,
+      paddingEnd: FLEX_SPACE.md,
+      margin: FLEX_SPACE.sm,
+      justifyContent: 'center',
+      alignItems: 'center',
       contents: [
-        {
-          type: 'box',
-          layout: 'horizontal',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          contents: [
-            {
-              type: 'text',
-              text: `第${t.week ?? 1}週 ${t.day_name} ${t.period_name}`,
-              size: 'xs',
-              color: VEGA_CARD.muted,
-              weight: 'bold',
-            },
-            {
-              type: 'box',
-              layout: 'horizontal',
-              backgroundColor: badgeBg,
-              cornerRadius: 'sm',
-              paddingStart: 'sm',
-              paddingEnd: 'sm',
-              paddingTop: 'xs',
-              paddingBottom: 'xs',
-              contents: [
-                { type: 'text', text: label, size: 'xxs', color: badgeColor, weight: 'bold' },
-              ],
-            },
-          ],
-        },
-        {
-          type: 'text',
-          text: `${t.subject}：${t.content}`,
-          size: 'sm',
+        flexText(`還有 ${overflowCount} 筆，點開課表看全部`, {
+          size: 'xs',
           weight: 'bold',
-          color: VEGA_CARD.ink,
+          color: theme.brandTextStrong,
+          align: 'center',
           wrap: true,
-          margin: 'sm',
-        },
+        }),
       ],
-    };
-  });
+    });
+  }
 
-  return {
-    type: 'flex',
-    altText: `AI 課堂事項已登記：已新增 ${tasks.length} 筆事項至課表`,
-    contents: {
-      type: 'bubble',
-      size: 'mega',
-      header: {
+  return buildGlassFlexBubble({
+    altText: `已登記 ${tasks.length} 筆課堂事項至課表`,
+    gradient: theme.gradients.skyWarm,
+    actionUri: cleanSiteUrl,
+    theme,
+    contents: [
+      {
         type: 'box',
-        layout: 'vertical',
-        backgroundColor: VEGA_CARD.sky,
-        paddingAll: 'lg',
+        layout: 'horizontal',
+        alignItems: 'center',
+        spacing: FLEX_SPACE.sm,
         contents: [
-          { type: 'text', text: 'AI 課堂事項已登記', color: VEGA_CARD.ink, weight: 'bold', size: 'md' },
-          {
-            type: 'text',
-            text: authorName
-              ? `已由「${authorName}」登記以下事項至課表：`
-              : '已辨識並登記以下事項至課表：',
-            color: VEGA_CARD.muted,
+          flexPill('已登記', theme.status.success),
+          flexText(`共 ${tasks.length} 筆`, {
             size: 'xs',
-            margin: 'xs',
-            wrap: true,
-          },
+            weight: 'bold',
+            color: theme.inkSecondary,
+            flex: 1,
+            align: 'end',
+          }),
         ],
       },
-      body: { type: 'box', layout: 'vertical', paddingAll: 'md', contents },
-      footer: {
-        type: 'box',
-        layout: 'vertical',
-        paddingAll: 'md',
-        contents: [
-          {
-            type: 'button',
-            style: 'primary',
-            color: VEGA_CARD.clay,
-            height: 'sm',
-            action: { type: 'uri', label: '查看新增的事項', uri: cleanSiteUrl },
-          },
-        ],
-      },
-    },
-  };
+      flexText('已記下課堂事項', {
+        size: 'lg',
+        weight: 'bold',
+        color: theme.ink,
+        margin: FLEX_SPACE.sm,
+        wrap: true,
+      }),
+      flexText(
+        authorName ? `由 ${authorName} 登記到班級課表` : '已同步更新到班級課表',
+        {
+          size: 'xs',
+          color: theme.inkSecondary,
+          margin: FLEX_SPACE.xs,
+          wrap: true,
+        }
+      ),
+      ...taskTiles,
+      flexPillButton({
+        label: FLEX_PRIMARY_CTA_LABEL,
+        uri: cleanSiteUrl,
+        variant: 'primary',
+        theme,
+        margin: FLEX_SPACE.lg,
+      }),
+    ],
+  });
 }
 
 export function createAiTaskDeletionCard(
@@ -1255,192 +1300,207 @@ export function createAiTaskDeletionCard(
   siteUrl: string,
   authorName = ''
 ): Record<string, unknown> {
-  const cleanSiteUrl = siteUrl.replace(/\/+$/, '') || 'https://morrow.example.com';
-  const contents = items.slice(0, 8).map((it) => {
-    const cleanText = cleanTaskText(it.text);
-    const timeText = [it.day_name, it.period_name].filter(Boolean).join(' ').trim();
-    return {
-      type: 'box',
-      layout: 'vertical',
-      backgroundColor: VEGA_CARD.examBg,
-      cornerRadius: 'md',
-      paddingAll: 'md',
-      margin: 'md',
-      contents: [
-        {
-          type: 'box',
-          layout: 'horizontal',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          contents: [
-            {
-              type: 'text',
-              text: timeText || '課表事項',
-              size: 'xs',
-              color: VEGA_CARD.exam,
-              weight: 'bold',
-            },
-            {
-              type: 'text',
-              text: '已刪除',
-              size: 'xxs',
-              color: VEGA_CARD.exam,
-              weight: 'bold',
-            },
-          ],
-        },
-        {
-          type: 'text',
-          text: it.subject ? `${it.subject}：${cleanText}` : cleanText,
-          size: 'sm',
-          weight: 'bold',
-          color: VEGA_CARD.ink,
-          wrap: true,
-          margin: 'sm',
-        },
-      ],
-    };
-  });
+  const theme = getFlexTheme('light');
+  const cleanSiteUrl = normalizeSiteUrl(siteUrl);
+  const visibleItems = items.slice(0, AI_DELETE_DISPLAY_CAP);
+  const overflowCount = Math.max(0, items.length - visibleItems.length);
 
-  return {
-    type: 'flex',
-    altText: `AI 課堂事項已刪除：已自課表移除 ${items.length} 筆事項`,
-    contents: {
-      type: 'bubble',
-      size: 'mega',
-      header: {
+  const deletedTiles: Record<string, unknown>[] =
+    visibleItems.length > 0
+      ? visibleItems.map((it, idx) => {
+          const cleanText = cleanTaskText(it.text);
+          const timeText = [it.day_name, it.period_name].filter(Boolean).join(' ').trim();
+          return flexGlassTile(
+            [
+              {
+                type: 'box',
+                layout: 'horizontal',
+                alignItems: 'center',
+                spacing: FLEX_SPACE.sm,
+                contents: [
+                  flexText(timeText || '課表事項', {
+                    size: 'xs',
+                    weight: 'bold',
+                    color: theme.category.exam.ink,
+                    flex: 1,
+                    wrap: true,
+                  }),
+                  flexPill('已刪除', theme.status.danger, { paddingX: FLEX_SPACE.sm, paddingY: '2px' }),
+                ],
+              },
+              flexText(it.subject ? `${it.subject}：${cleanText}` : cleanText, {
+                size: 'sm',
+                weight: 'bold',
+                color: theme.ink,
+                margin: '6px',
+                wrap: true,
+                lineSpacing: '4px',
+              }),
+            ],
+            theme,
+            {
+              borderColor: theme.glassRoseTileBorder,
+              paddingAll: FLEX_SPACE.md,
+              margin: idx === 0 ? FLEX_SPACE.md : FLEX_SPACE.sm,
+            }
+          );
+        })
+      : [
+          flexGlassTile(
+            [
+              flexText('沒有移除任何事項', {
+                size: 'sm',
+                color: theme.inkSecondary,
+                align: 'center',
+                wrap: true,
+              }),
+            ],
+            theme,
+            {
+              borderColor: theme.glassRoseTileBorder,
+              paddingAll: FLEX_SPACE.md,
+              margin: FLEX_SPACE.md,
+              alignItems: 'center',
+            }
+          ),
+        ];
+
+  if (overflowCount > 0) {
+    deletedTiles.push({
+      type: 'box',
+      layout: 'horizontal',
+      backgroundColor: theme.glassSoftBg,
+      borderColor: theme.glassRoseTileBorder,
+      borderWidth: '1px',
+      cornerRadius: FLEX_RADIUS.pill,
+      paddingTop: FLEX_SPACE.sm,
+      paddingBottom: FLEX_SPACE.sm,
+      paddingStart: FLEX_SPACE.md,
+      paddingEnd: FLEX_SPACE.md,
+      margin: FLEX_SPACE.sm,
+      justifyContent: 'center',
+      alignItems: 'center',
+      contents: [
+        flexText(`還有 ${overflowCount} 筆，點開課表看全部`, {
+          size: 'xs',
+          weight: 'bold',
+          color: theme.category.exam.ink,
+          align: 'center',
+          wrap: true,
+        }),
+      ],
+    });
+  }
+
+  return buildGlassFlexBubble({
+    altText: `已從課表移除 ${items.length} 筆事項`,
+    gradient: theme.gradients.skyRose,
+    actionUri: cleanSiteUrl,
+    theme,
+    contents: [
+      {
         type: 'box',
-        layout: 'vertical',
-        backgroundColor: VEGA_CARD.sky,
-        paddingAll: 'lg',
+        layout: 'horizontal',
+        alignItems: 'center',
+        spacing: FLEX_SPACE.sm,
         contents: [
-          { type: 'text', text: 'AI 課堂事項已刪除', color: VEGA_CARD.ink, weight: 'bold', size: 'md' },
-          {
-            type: 'text',
-            text: authorName
-              ? `已由「${authorName}」自課表移除以下事項：`
-              : '已自課表成功移除以下事項：',
-            color: VEGA_CARD.muted,
+          flexPill('已移除', theme.status.danger),
+          flexText(`共 ${items.length} 筆`, {
             size: 'xs',
-            margin: 'xs',
-            wrap: true,
-          },
+            weight: 'bold',
+            color: theme.category.exam.ink,
+            flex: 1,
+            align: 'end',
+          }),
         ],
       },
-      body: { type: 'box', layout: 'vertical', paddingAll: 'md', contents },
-      footer: {
-        type: 'box',
-        layout: 'vertical',
-        paddingAll: 'md',
-        contents: [
-          {
-            type: 'button',
-            style: 'primary',
-            color: VEGA_CARD.clay,
-            height: 'sm',
-            action: { type: 'uri', label: '查看課表與待辦事項', uri: cleanSiteUrl },
-          },
-        ],
-      },
-    },
-  };
+      flexText('已從課表移除事項', {
+        size: 'lg',
+        weight: 'bold',
+        color: theme.ink,
+        margin: FLEX_SPACE.sm,
+        wrap: true,
+      }),
+      flexText(
+        authorName ? `由 ${authorName} 協助更新課表` : '課表已同步更新',
+        {
+          size: 'xs',
+          color: theme.inkSecondary,
+          margin: FLEX_SPACE.xs,
+          wrap: true,
+        }
+      ),
+      ...deletedTiles,
+      flexPillButton({
+        label: FLEX_PRIMARY_CTA_LABEL,
+        uri: cleanSiteUrl,
+        variant: 'primary',
+        theme,
+        margin: FLEX_SPACE.lg,
+      }),
+    ],
+  });
 }
 
 export function createPromptInjectionWarningCard(siteUrl: string): Record<string, unknown> {
-  const cleanSiteUrl = siteUrl.replace(/\/+$/, '') || 'https://morrow.example.com';
-  return {
-    type: 'flex',
-    altText: '安全性攔截：偵測到異常指令',
-    contents: {
-      type: 'bubble',
-      size: 'mega',
-      action: { type: 'uri', uri: cleanSiteUrl },
-      body: {
+  const theme = getFlexTheme('light');
+  const cleanSiteUrl = normalizeSiteUrl(siteUrl);
+
+  return buildGlassFlexBubble({
+    altText: '安全提醒：這則訊息無法由 Mo 處理',
+    gradient: theme.gradients.skyRose,
+    actionUri: cleanSiteUrl,
+    theme,
+    contents: [
+      {
         type: 'box',
-        layout: 'vertical',
-        paddingAll: 'xl',
-        contents: [
-          {
-            type: 'box',
-            layout: 'horizontal',
-            alignItems: 'center',
-            contents: [
-              {
-                type: 'box',
-                layout: 'vertical',
-                backgroundColor: VEGA_CARD.exam,
-                cornerRadius: 'xs',
-                paddingTop: 'xs',
-                paddingBottom: 'xs',
-                paddingStart: 'sm',
-                paddingEnd: 'sm',
-                contents: [
-                  { type: 'text', text: '安全攔截', size: 'xxs', color: '#FFFFFF', weight: 'bold' },
-                ],
-              },
-              {
-                type: 'text',
-                text: '偵測到異常控制指令',
-                weight: 'bold',
-                size: 'md',
-                color: VEGA_CARD.ink,
-                margin: 'md',
-                flex: 1,
-              },
-            ],
-          },
-          {
-            type: 'text',
-            text: '系統已自動阻斷並拒絕執行該要求',
+        layout: 'horizontal',
+        contents: [flexPill('安全提醒', theme.status.danger)],
+      },
+      flexText('這則訊息無法由 Mo 處理', {
+        size: 'lg',
+        weight: 'bold',
+        color: theme.ink,
+        margin: FLEX_SPACE.sm,
+        wrap: true,
+      }),
+      flexText('為了保護班級課表，已略過這次要求。', {
+        size: 'sm',
+        color: theme.inkSecondary,
+        margin: FLEX_SPACE.xs,
+        wrap: true,
+      }),
+      flexGlassTile(
+        [
+          flexText('Mo 負責協助高二 10 班整理課表、考試與作業，不支援更改系統規則或執行控制指令。', {
             size: 'xs',
-            color: VEGA_CARD.muted,
-            margin: 'sm',
-          },
-          { type: 'separator', margin: 'md', color: VEGA_CARD.line },
-          {
-            type: 'box',
-            layout: 'vertical',
-            margin: 'md',
-            spacing: 'sm',
-            backgroundColor: VEGA_CARD.panel,
-            cornerRadius: 'md',
-            paddingAll: 'md',
-            contents: [
-              {
-                type: 'text',
-                text: '攔截原因：輸入內容包含指令覆蓋、系統提示詞探測或非授權之控制語法。',
-                size: 'xs',
-                color: VEGA_CARD.inkSoft,
-                wrap: true,
-              },
-              {
-                type: 'text',
-                text: '服務規範：Mo 僅限查詢與管理高二10班課表、小考與作業事項。',
-                size: 'xs',
-                color: VEGA_CARD.muted,
-                wrap: true,
-              },
-            ],
-          },
+            color: theme.inkSoft,
+            wrap: true,
+            lineSpacing: '5px',
+          }),
+          flexText('想記小考或作業，直接留言給我就好。', {
+            size: 'xs',
+            color: theme.inkSecondary,
+            margin: FLEX_SPACE.sm,
+            wrap: true,
+            lineSpacing: '5px',
+          }),
         ],
-      },
-      footer: {
-        type: 'box',
-        layout: 'vertical',
-        paddingAll: 'lg',
-        paddingTop: 'none',
-        contents: [
-          {
-            type: 'button',
-            action: { type: 'uri', label: '開啟課表系統', uri: cleanSiteUrl },
-            style: 'secondary',
-            height: 'sm',
-            color: VEGA_CARD.line,
-          },
-        ],
-      },
-    },
-  };
+        theme,
+        {
+          borderColor: theme.glassRoseTileBorder,
+          margin: FLEX_SPACE.lg,
+        }
+      ),
+      flexPillButton({
+        label: FLEX_PRIMARY_CTA_LABEL,
+        uri: cleanSiteUrl,
+        variant: 'glass',
+        theme,
+        margin: FLEX_SPACE.lg,
+      }),
+    ],
+  });
 }
 
 export function createSlideUploadZoneCard(
@@ -1453,111 +1513,382 @@ export function createSlideUploadZoneCard(
   } | null,
   siteUrl: string
 ): Record<string, unknown> {
-  const cleanSiteUrl = (siteUrl || 'https://morrow.allenwesu.workers.dev').trim().replace(/\/+$/, '');
+  const theme = getFlexTheme('light');
+  const cleanSiteUrl = normalizeSiteUrl(siteUrl);
   const uploadUrl = zone ? `${cleanSiteUrl}/slides/?p=${zone.id}` : `${cleanSiteUrl}/slides/`;
-  const deskUrl = zone ? `${cleanSiteUrl}/slides/desk/?p=${zone.id}` : `${cleanSiteUrl}/slides/desk/`;
+  const deskUrl = zone
+    ? `${cleanSiteUrl}/slides/desk/?p=${zone.id}`
+    : `${cleanSiteUrl}/slides/desk/`;
   const titleText = zone ? zone.title : '簡報上傳區';
-  const metaParts: string[] = [];
-  if (zone?.subject) metaParts.push(zone.subject);
-  if (zone?.presentationDate) metaParts.push(zone.presentationDate.replaceAll('-', '/'));
-  if (zone && typeof zone.submissionCount === 'number') {
-    metaParts.push(`目前 ${zone.submissionCount} 份`);
-  }
-  const subtitle = zone
-    ? metaParts.length > 0
-      ? `${metaParts.join(' · ')}｜支援上傳檔案或貼上雲端連結`
-      : '點擊下方按鈕直接上傳到此區（支援檔案與雲端連結）'
-    : '目前沒有開放中的指定上傳區，點此查看全部或使用臨時上傳';
 
-  return {
-    type: 'flex',
-    altText: `簡報上傳區：${titleText}`,
-    contents: {
-      type: 'bubble',
-      size: 'kilo',
-      body: {
-        type: 'box',
-        layout: 'vertical',
-        paddingAll: 'lg',
-        backgroundColor: VEGA_CARD.background,
-        contents: [
-          {
-            type: 'box',
-            layout: 'horizontal',
-            alignItems: 'center',
-            contents: [
-              {
-                type: 'box',
-                layout: 'vertical',
-                backgroundColor: '#C44614',
-                cornerRadius: 'sm',
-                paddingTop: 'xs',
-                paddingBottom: 'xs',
-                paddingStart: 'sm',
-                paddingEnd: 'sm',
-                contents: [
-                  {
-                    type: 'text',
-                    text: zone ? '簡報上傳區' : '快速上傳',
-                    size: 'xxs',
-                    color: '#FFFFFF',
-                    weight: 'bold',
-                  },
-                ],
-              },
-              {
-                type: 'text',
-                text: titleText,
+  const dateText = zone?.presentationDate ? zone.presentationDate.replaceAll('-', '/') : '';
+  const hasSubjectOrDate = Boolean(zone?.subject || dateText);
+  const hasCount = Boolean(zone && typeof zone.submissionCount === 'number');
+
+  const tileContents: Record<string, unknown>[] = [];
+  if (hasSubjectOrDate) {
+    tileContents.push({
+      type: 'box',
+      layout: 'horizontal',
+      alignItems: 'center',
+      spacing: FLEX_SPACE.sm,
+      contents: [
+        flexText(zone?.subject || '報告日期', {
+          size: zone?.subject ? 'sm' : 'xs',
+          weight: zone?.subject ? 'bold' : 'regular',
+          color: zone?.subject ? theme.ink : theme.inkTertiary,
+          flex: 1,
+          wrap: true,
+          lineSpacing: '4px',
+        }),
+        ...(dateText
+          ? [
+              flexText(dateText, {
+                size: 'xs',
                 weight: 'bold',
-                size: 'md',
-                color: VEGA_CARD.ink,
-                margin: 'md',
-                flex: 1,
-                wrap: true,
-              },
-            ],
-          },
-          {
-            type: 'text',
-            text: subtitle,
-            size: 'xs',
-            color: VEGA_CARD.muted,
-            margin: 'md',
-            wrap: true,
-          },
+                color: theme.inkSecondary,
+                flex: 0,
+                align: 'end',
+              }),
+            ]
+          : []),
+      ],
+    });
+  }
+
+  if (hasCount && zone) {
+    if (tileContents.length > 0) {
+      tileContents.push(flexDivider(theme, '10px'));
+    }
+    tileContents.push({
+      type: 'box',
+      layout: 'horizontal',
+      alignItems: 'center',
+      spacing: FLEX_SPACE.sm,
+      ...(tileContents.length > 0 ? { margin: '10px' } : {}),
+      contents: [
+        flexText('目前已交', {
+          size: 'xs',
+          color: theme.inkTertiary,
+          flex: 1,
+        }),
+        flexText(`${zone.submissionCount} 份`, {
+          size: 'sm',
+          weight: 'bold',
+          color: theme.ink,
+          flex: 0,
+          align: 'end',
+        }),
+      ],
+    });
+  }
+
+  if (tileContents.length === 0) {
+    tileContents.push(
+      flexText(
+        zone
+          ? '點下方按鈕即可直接上傳到此區，支援檔案或雲端連結。'
+          : '目前沒有開放中的指定上傳區，點此查看全部或使用臨時上傳。',
+        {
+          size: 'sm',
+          color: theme.inkSoft,
+          wrap: true,
+          lineSpacing: '5px',
+        }
+      )
+    );
+  }
+
+  return buildGlassFlexBubble({
+    altText: `簡報上傳區：${titleText}`,
+    gradient: theme.gradients.skyDawn,
+    actionUri: uploadUrl,
+    theme,
+    contents: [
+      {
+        type: 'box',
+        layout: 'horizontal',
+        contents: [
+          flexPill(
+            zone ? '簡報上傳區' : '快速上傳',
+            zone ? theme.status.brand : theme.status.info
+          ),
         ],
       },
-      footer: {
+      flexText(titleText, {
+        size: 'xl',
+        weight: 'bold',
+        color: theme.ink,
+        margin: FLEX_SPACE.sm,
+        wrap: true,
+        lineSpacing: '4px',
+      }),
+      flexGlassTile(tileContents, theme, { margin: FLEX_SPACE.md }),
+      flexPillButton({
+        label: zone ? '上傳簡報' : '立即上傳',
+        uri: uploadUrl,
+        variant: 'primary',
+        theme,
+        margin: FLEX_SPACE.lg,
+      }),
+      flexPillButton({
+        label: '班級電腦開啟',
+        uri: deskUrl,
+        variant: 'glass',
+        theme,
+        margin: FLEX_SPACE.sm,
+      }),
+    ],
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Pre-designed AI Answer Flex Card Templates (LLM selects enum, never raw JSON)
+// ---------------------------------------------------------------------------
+
+export interface AiAnswerCardItem {
+  readonly label: string;
+  readonly value: string;
+  readonly tag?: 'exam' | 'homework' | 'bring' | 'other' | undefined;
+}
+
+export interface AiAnswerCardData {
+  readonly template: 'qa_answer' | 'schedule_brief' | 'duty_notice' | 'quick_tip';
+  readonly badge?: string | undefined;
+  readonly title?: string | undefined;
+  readonly items?: readonly AiAnswerCardItem[] | undefined;
+  readonly cta?: 'timetable' | 'slides' | 'mo' | 'none' | undefined;
+  readonly source_note?: string | undefined;
+}
+
+function clampCardText(raw: string | undefined, maxLen: number): string {
+  const cleaned = (raw ?? '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  return cleaned.length <= maxLen ? cleaned : `${cleaned.slice(0, Math.max(1, maxLen - 1))}…`;
+}
+
+function resolveAiAnswerCta(
+  cta: AiAnswerCardData['cta'],
+  cleanSiteUrl: string
+): { readonly label: string; readonly uri: string } | null {
+  if (cta === 'none') return null;
+  if (cta === 'slides') return { label: '開啟簡報區', uri: `${cleanSiteUrl}/slides/` };
+  if (cta === 'mo') return { label: '開啟 Mo 助理', uri: `${cleanSiteUrl}/mo/` };
+  return { label: FLEX_PRIMARY_CTA_LABEL, uri: cleanSiteUrl };
+}
+
+export function createAiAnswerCard(
+  card: AiAnswerCardData,
+  answerText: string,
+  siteUrl?: string
+): Record<string, unknown> {
+  const theme = getFlexTheme('light');
+  const cleanSiteUrl = normalizeSiteUrl(siteUrl);
+  const safeAnswer = clampCardText(answerText, 240) || '已為你整理好資訊。';
+  const safeItems = (card.items ?? [])
+    .slice(0, 6)
+    .map((item) => ({
+      label: clampCardText(item.label, 24),
+      value: clampCardText(item.value, 80),
+      tag: item.tag,
+    }))
+    .filter((item) => item.label || item.value);
+  const sourceNote = clampCardText(card.source_note, 28);
+  const cta = resolveAiAnswerCta(card.cta, cleanSiteUrl);
+
+  const templateMeta = {
+    qa_answer: {
+      gradient: theme.gradients.skyCalm,
+      pillTone: theme.status.info,
+      defaultBadge: '課表回覆',
+      defaultTitle: 'Mo 幫你查到了',
+    },
+    schedule_brief: {
+      gradient: theme.gradients.skyDawn,
+      pillTone: theme.status.brand,
+      defaultBadge: '課表摘要',
+      defaultTitle: '整理好的事項',
+    },
+    duty_notice: {
+      gradient: theme.gradients.skyMint,
+      pillTone: theme.status.success,
+      defaultBadge: '輪值查詢',
+      defaultTitle: '輪值與值日名單',
+    },
+    quick_tip: {
+      gradient: theme.gradients.skyWarm,
+      pillTone: theme.status.brand,
+      defaultBadge: '小提醒',
+      defaultTitle: '目前沒有相關紀錄',
+    },
+  }[card.template];
+
+  const badgeText = clampCardText(card.badge, 10) || templateMeta.defaultBadge;
+  const titleText = clampCardText(card.title, 24) || templateMeta.defaultTitle;
+
+  const contents: Record<string, unknown>[] = [
+    {
+      type: 'box',
+      layout: 'horizontal',
+      contents: [flexPill(badgeText, templateMeta.pillTone)],
+    },
+    flexText(titleText, {
+      size: 'lg',
+      weight: 'bold',
+      color: theme.ink,
+      margin: FLEX_SPACE.sm,
+      wrap: true,
+      lineSpacing: '4px',
+    }),
+  ];
+
+  if (card.template === 'schedule_brief' && safeItems.length > 0) {
+    safeItems.forEach((item, idx) => {
+      const tagTone = item.tag ? theme.category[item.tag] : null;
+      const tagLabel = item.tag ? CATEGORY_LABELS[item.tag] : '';
+      contents.push(
+        flexGlassTile(
+          [
+            {
+              type: 'box',
+              layout: 'horizontal',
+              alignItems: 'center',
+              spacing: FLEX_SPACE.sm,
+              contents: [
+                flexText(item.label || '課表事項', {
+                  size: 'xs',
+                  weight: 'bold',
+                  color: theme.inkSecondary,
+                  flex: 1,
+                  wrap: true,
+                }),
+                ...(tagTone && tagLabel
+                  ? [flexPill(tagLabel, tagTone, { paddingX: '7px', paddingY: '2px' })]
+                  : []),
+              ],
+            },
+            flexText(item.value || item.label, {
+              size: 'sm',
+              weight: 'bold',
+              color: theme.ink,
+              margin: '6px',
+              wrap: true,
+              lineSpacing: '4px',
+            }),
+          ],
+          theme,
+          {
+            paddingAll: FLEX_SPACE.md,
+            margin: idx === 0 ? FLEX_SPACE.md : FLEX_SPACE.sm,
+          }
+        )
+      );
+    });
+  } else if (card.template === 'duty_notice' && safeItems.length > 0) {
+    const dutyRows: Record<string, unknown>[] = [];
+    safeItems.forEach((item, idx) => {
+      if (idx > 0) {
+        dutyRows.push(flexDivider(theme, '10px'));
+      }
+      dutyRows.push({
         type: 'box',
         layout: 'vertical',
-        spacing: 'sm',
-        paddingAll: 'lg',
-        paddingTop: 'none',
+        ...(idx > 0 ? { margin: '10px' } : {}),
+        spacing: FLEX_SPACE.xxs,
         contents: [
-          {
-            type: 'button',
-            action: {
-              type: 'uri',
-              label: zone ? '上傳到此區' : '立即上傳簡報',
-              uri: uploadUrl,
-            },
-            style: 'primary',
-            height: 'sm',
-            color: '#C44614',
-          },
-          {
-            type: 'button',
-            action: {
-              type: 'uri',
-              label: '班級電腦開啟',
-              uri: deskUrl,
-            },
-            style: 'secondary',
-            height: 'sm',
-            color: VEGA_CARD.line,
-          },
+          ...(item.label
+            ? [
+                flexText(item.label, {
+                  size: 'xs',
+                  weight: 'bold',
+                  color: theme.inkTertiary,
+                  wrap: true,
+                }),
+              ]
+            : []),
+          flexText(item.value || item.label, {
+            size: 'sm',
+            weight: 'bold',
+            color: theme.ink,
+            wrap: true,
+            lineSpacing: '4px',
+          }),
         ],
-      },
-    },
-  };
+      });
+    });
+    contents.push(flexGlassTile(dutyRows, theme, { margin: FLEX_SPACE.md }));
+  } else {
+    const tileRows: Record<string, unknown>[] = [
+      flexText(safeAnswer, {
+        size: 'sm',
+        color: card.template === 'quick_tip' ? theme.inkSoft : theme.ink,
+        wrap: true,
+        lineSpacing: '5px',
+      }),
+    ];
+
+    if (safeItems.length > 0) {
+      safeItems.forEach((item) => {
+        tileRows.push(flexDivider(theme, '10px'));
+        tileRows.push({
+          type: 'box',
+          layout: 'vertical',
+          margin: '10px',
+          spacing: FLEX_SPACE.xxs,
+          contents: [
+            ...(item.label
+              ? [
+                  flexText(item.label, {
+                    size: 'xs',
+                    weight: 'bold',
+                    color: theme.inkTertiary,
+                    wrap: true,
+                  }),
+                ]
+              : []),
+            flexText(item.value || item.label, {
+              size: 'sm',
+              weight: 'bold',
+              color: theme.ink,
+              wrap: true,
+              lineSpacing: '4px',
+            }),
+          ],
+        });
+      });
+    }
+
+    contents.push(flexGlassTile(tileRows, theme, { margin: FLEX_SPACE.md }));
+  }
+
+  if (sourceNote) {
+    contents.push(
+      flexText(sourceNote, {
+        size: 'xs',
+        color: theme.inkTertiary,
+        margin: '10px',
+        wrap: true,
+      })
+    );
+  }
+
+  if (cta) {
+    contents.push(
+      flexPillButton({
+        label: cta.label,
+        uri: cta.uri,
+        variant: 'primary',
+        theme,
+        margin: FLEX_SPACE.lg,
+      })
+    );
+  }
+
+  return buildGlassFlexBubble({
+    altText: `${titleText}：${safeAnswer}`,
+    gradient: templateMeta.gradient,
+    ...(cta ? { actionUri: cta.uri } : {}),
+    theme,
+    contents,
+  });
 }

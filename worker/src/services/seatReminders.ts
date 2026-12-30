@@ -7,7 +7,20 @@
 import { readEnvString, type WorkerEnv } from '../env.ts';
 import { getSetting, getSettings, recordLinePushLog } from '../db/repositories.ts';
 import { GEMINI_MODELS } from './geminiModels.ts';
-import { sendLinePushMessage, VEGA_CARD } from './line.ts';
+import { sendLinePushMessage } from './line.ts';
+import {
+  buildGlassFlexBubble,
+  FLEX_PRIMARY_CTA_LABEL,
+  FLEX_RADIUS,
+  FLEX_SPACE,
+  flexDivider,
+  flexGlassTile,
+  flexPill,
+  flexPillButton,
+  flexText,
+  getFlexTheme,
+  normalizeSiteUrl,
+} from './lineFlexTheme.ts';
 import {
   addDaysToKey,
   dayOfWeekOfKey,
@@ -841,156 +854,150 @@ export function buildSeatReminderFlexMessage(
   siteUrl: string,
   targetDateKey?: string
 ): Record<string, unknown> {
+  const theme = getFlexTheme('light');
+  const cleanSiteUrl = normalizeSiteUrl(siteUrl);
   const dateKey = targetDateKey ?? getTaipeiNowParts().dateKey;
   const [, mm = '01', dd = '01'] = dateKey.split('-');
   const dow = dayOfWeekOfKey(dateKey);
-  const dateStr = `${Number(mm)}月${Number(dd)}日 ${FULL_DAY_NAMES[dow] ?? ''}`;
+  const dateStr = `${Number(mm)}月${Number(dd)}日 ${FULL_DAY_NAMES[dow] ?? ''}`.trim();
 
-  const studentRows = assignedList.map((item) => ({
-    type: 'box',
-    layout: 'horizontal',
-    backgroundColor: VEGA_CARD.panel,
-    cornerRadius: 'md',
-    paddingAll: 'md',
-    margin: 'sm',
-    alignItems: 'center',
-    contents: [
-      {
-        type: 'box',
-        layout: 'horizontal',
-        backgroundColor: VEGA_CARD.clay,
-        cornerRadius: 'sm',
-        width: '56px',
-        paddingTop: 'xs',
-        paddingBottom: 'xs',
-        justifyContent: 'center',
-        alignItems: 'center',
-        flex: 0,
-        contents: [
-          {
-            type: 'text',
-            text: `${item.seatNumber} 號`,
-            size: 'sm',
-            color: VEGA_CARD.background,
-            weight: 'bold',
-            align: 'center',
-          },
-        ],
-      },
-      {
-        type: 'text',
-        text: item.displayName ?? '（尚未登記姓名）',
-        size: 'md',
-        weight: 'bold',
-        color: item.displayName ? VEGA_CARD.ink : VEGA_CARD.muted,
-        margin: 'md',
-        flex: 1,
-      },
-    ],
-  }));
-
-  const bodyContents: Record<string, unknown>[] = [
-    {
-      type: 'box',
-      layout: 'horizontal',
-      alignItems: 'center',
-      contents: [
-        {
-          type: 'text',
-          text: reminder.title,
-          size: 'xl',
-          weight: 'bold',
-          color: VEGA_CARD.ink,
-          flex: 1,
-        },
-        {
-          type: 'box',
-          layout: 'horizontal',
-          backgroundColor: VEGA_CARD.clayBg,
-          cornerRadius: 'sm',
-          paddingStart: 'sm',
-          paddingEnd: 'sm',
-          paddingTop: 'xs',
-          paddingBottom: 'xs',
-          flex: 0,
-          contents: [
-            {
-              type: 'text',
-              text: MODE_LABELS[reminder.mode],
-              size: 'xxs',
-              color: VEGA_CARD.clay,
-              weight: 'bold',
-            },
-          ],
-        },
-      ],
-    },
-    { type: 'text', text: dateStr, size: 'sm', color: VEGA_CARD.muted, margin: 'xs' },
-    { type: 'separator', margin: 'md', color: VEGA_CARD.line },
-    {
-      type: 'box',
-      layout: 'vertical',
-      margin: 'lg',
-      contents: [
-        {
-          type: 'text',
-          text: '今日排定名單：',
-          size: 'sm',
-          weight: 'bold',
-          color: VEGA_CARD.inkSoft,
-          margin: 'xs',
-        },
-        ...studentRows,
-      ],
-    },
+  const rosterContents: Record<string, unknown>[] = [
+    flexText('今日排定名單', {
+      size: 'xs',
+      weight: 'bold',
+      color: theme.inkSecondary,
+    }),
   ];
 
-  if (reminder.content.trim()) {
-    bodyContents.push({
-      type: 'box',
-      layout: 'vertical',
-      margin: 'lg',
-      backgroundColor: VEGA_CARD.homeworkBg,
-      cornerRadius: 'md',
-      paddingAll: 'md',
-      contents: [
-        { type: 'text', text: '任務說明', size: 'xs', weight: 'bold', color: VEGA_CARD.homework },
-        {
-          type: 'text',
-          text: reminder.content.trim(),
-          size: 'sm',
-          color: VEGA_CARD.homework,
-          wrap: true,
-          margin: 'xs',
-        },
-      ],
+  if (assignedList.length === 0) {
+    rosterContents.push(
+      flexText('目前沒有排定名單', {
+        size: 'sm',
+        color: theme.inkTertiary,
+        margin: FLEX_SPACE.sm,
+        wrap: true,
+      })
+    );
+  } else {
+    assignedList.forEach((item, idx) => {
+      if (idx > 0) {
+        rosterContents.push(flexDivider(theme, '10px'));
+      }
+      rosterContents.push({
+        type: 'box',
+        layout: 'horizontal',
+        alignItems: 'center',
+        spacing: FLEX_SPACE.md,
+        margin: '10px',
+        contents: [
+          {
+            type: 'box',
+            layout: 'horizontal',
+            backgroundColor: theme.brand,
+            cornerRadius: FLEX_RADIUS.pill,
+            paddingStart: '10px',
+            paddingEnd: '10px',
+            paddingTop: FLEX_SPACE.xs,
+            paddingBottom: FLEX_SPACE.xs,
+            justifyContent: 'center',
+            alignItems: 'center',
+            flex: 0,
+            contents: [
+              {
+                type: 'text',
+                text: `${item.seatNumber} 號`,
+                size: 'xs',
+                color: theme.brandOnSolid,
+                weight: 'bold',
+                align: 'center',
+                scaling: true,
+                flex: 0,
+              },
+            ],
+          },
+          flexText(item.displayName ?? '尚未登記姓名', {
+            size: 'md',
+            weight: item.displayName ? 'bold' : 'regular',
+            color: item.displayName ? theme.ink : theme.inkTertiary,
+            flex: 1,
+            wrap: true,
+            lineSpacing: '4px',
+          }),
+        ],
+      });
     });
   }
 
-  return {
-    type: 'flex',
-    altText: `【${reminder.title}】${assignedList.map((a) => a.label).join('、')}`,
-    contents: {
-      type: 'bubble',
-      size: 'mega',
-      action: { type: 'uri', uri: siteUrl },
-      body: { type: 'box', layout: 'vertical', paddingAll: 'xl', contents: bodyContents },
-      footer: {
-        type: 'box',
-        layout: 'vertical',
-        paddingAll: 'md',
-        contents: [
-          {
-            type: 'button',
-            action: { type: 'uri', label: '開啟智慧提醒系統', uri: siteUrl },
-            style: 'primary',
-            color: VEGA_CARD.clay,
-            height: 'sm',
-          },
-        ],
-      },
+  const cardContents: Record<string, unknown>[] = [
+    {
+      type: 'box',
+      layout: 'horizontal',
+      contents: [flexPill(MODE_LABELS[reminder.mode], theme.status.brand)],
     },
-  };
+    flexText(reminder.title, {
+      size: 'xl',
+      weight: 'bold',
+      color: theme.ink,
+      margin: FLEX_SPACE.sm,
+      wrap: true,
+      lineSpacing: '4px',
+    }),
+    flexText(dateStr, {
+      size: 'xs',
+      weight: 'bold',
+      color: theme.inkSecondary,
+      margin: FLEX_SPACE.xs,
+      wrap: true,
+    }),
+    flexGlassTile(rosterContents, theme, { margin: FLEX_SPACE.md }),
+  ];
+
+  const noteText = reminder.content.trim();
+  if (noteText) {
+    cardContents.push(
+      flexGlassTile(
+        [
+          flexText('任務說明', {
+            size: 'xs',
+            weight: 'bold',
+            color: theme.category.homework.ink,
+          }),
+          flexText(noteText, {
+            size: 'sm',
+            color: theme.category.homework.ink,
+            margin: FLEX_SPACE.xs,
+            wrap: true,
+            lineSpacing: '5px',
+          }),
+        ],
+        theme,
+        {
+          backgroundColor: theme.glassNoteBg,
+          borderColor: theme.glassNoteBorder,
+          paddingAll: FLEX_SPACE.md,
+          margin: '10px',
+        }
+      )
+    );
+  }
+
+  cardContents.push(
+    flexPillButton({
+      label: FLEX_PRIMARY_CTA_LABEL,
+      uri: cleanSiteUrl,
+      variant: 'primary',
+      theme,
+      margin: FLEX_SPACE.lg,
+    })
+  );
+
+  return buildGlassFlexBubble({
+    altText: `【${reminder.title}】${assignedList.map((a) => a.label).join('、')}`,
+    gradient: theme.gradients.skyDawn,
+    actionUri: cleanSiteUrl,
+    theme,
+    contents: cardContents,
+  });
 }
 
 export async function executeSeatReminder(
