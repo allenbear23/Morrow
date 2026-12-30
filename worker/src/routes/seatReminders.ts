@@ -4,11 +4,13 @@ import {
   CreateSeatReminderRequestSchema,
   SeatReminderAiApplyRequestSchema,
   SeatReminderAiPlanRequestSchema,
+  SeatReminderAiPlanResponseSchema,
   UpdateSeatReminderRequestSchema,
 } from '../../../shared/contracts.ts';
 import { createRateLimiter, requireAdmin, type AppEnv } from '../security.ts';
 import { invalidateDutiesTodayCache } from '../services/edgeCache.ts';
 import {
+  SeatReminderValidationError,
   createSeatReminder,
   deleteSeatReminder,
   executeSeatReminder,
@@ -55,18 +57,33 @@ export function createSeatReminderRoutes(): Hono<AppEnv> {
     if (!parsed.ok) return parsed.response;
 
     const raw = parsed.raw as Record<string, unknown>;
-    const created = await createSeatReminder(c.env, {
-      ...parsed.data,
-      next_seat:
-        typeof raw.next_seat === 'number' || typeof raw.next_seat === 'string'
-          ? Number(raw.next_seat)
-          : undefined,
-      fixed_groups: raw.fixed_groups,
-      anchor_week_start:
-        typeof raw.anchor_week_start === 'string' ? raw.anchor_week_start : undefined,
-    });
-    await invalidateDutiesTodayCache();
-    return c.json({ success: true, data: created, message: '客製化座號提醒已成功建立！' });
+    try {
+      const created = await createSeatReminder(c.env, {
+        ...parsed.data,
+        next_seat:
+          typeof raw.next_seat === 'number' || typeof raw.next_seat === 'string'
+            ? Number(raw.next_seat)
+            : undefined,
+        fixed_groups: raw.fixed_groups,
+        anchor_week_start:
+          typeof raw.anchor_week_start === 'string' ? raw.anchor_week_start : undefined,
+      });
+      await invalidateDutiesTodayCache();
+      return c.json({ success: true, data: created, message: '客製化座號提醒已成功建立！' });
+    } catch (err) {
+      if (err instanceof SeatReminderValidationError) {
+        return c.json({ success: false, error: err.message, code: 'VALIDATION_ERROR' }, 400);
+      }
+      console.error('[seat-reminders]', err);
+      return c.json(
+        {
+          success: false,
+          error: '建立座號提醒失敗，請確認輸入內容是否正確',
+          code: 'VALIDATION_ERROR',
+        },
+        400
+      );
+    }
   });
 
   router.post('/api/seat-reminders/ai-plan', writeLimiter, requireAdmin, async (c) => {
@@ -74,11 +91,13 @@ export function createSeatReminderRoutes(): Hono<AppEnv> {
     if (!parsed.ok) return parsed.response;
 
     const planned = await planSeatReminderWithAi(c.env, parsed.data.instruction);
-    return c.json({
-      success: true,
-      data: planned,
-      message: '已成功分析排人邏輯！',
-    });
+    return c.json(
+      SeatReminderAiPlanResponseSchema.parse({
+        success: true,
+        data: planned,
+        message: '已成功分析排人邏輯！',
+      })
+    );
   });
 
   router.post('/api/seat-reminders/ai-apply', writeLimiter, requireAdmin, async (c) => {
@@ -161,6 +180,9 @@ export function createSeatReminderRoutes(): Hono<AppEnv> {
       await invalidateDutiesTodayCache();
       return c.json({ success: true, data: updated, message: '客製化座號提醒已更新！' });
     } catch (err) {
+      if (err instanceof SeatReminderValidationError) {
+        return c.json({ success: false, error: err.message, code: 'VALIDATION_ERROR' }, 400);
+      }
       console.error('[seat-reminders]', err);
       return c.json(
         {
@@ -223,6 +245,9 @@ export function createSeatReminderRoutes(): Hono<AppEnv> {
         message: `已將「${updated.title}」下次起始座號設定為 ${seat} 號！`,
       });
     } catch (err) {
+      if (err instanceof SeatReminderValidationError) {
+        return c.json({ success: false, error: err.message, code: 'VALIDATION_ERROR' }, 400);
+      }
       console.error('[seat-reminders]', err);
       return c.json(
         {

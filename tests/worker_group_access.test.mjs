@@ -213,8 +213,25 @@ describe('LINE class-group access control', () => {
     assert.equal(db.tables.sessions.has(existing.token), false);
   });
 
-  it('exempts LINE admins from group membership and denies everyone when no group is configured', async () => {
+  it('exempts env-managed admins from group membership, rejects DB admins outside the group, and denies everyone when no group is configured', async () => {
     enableClassGroup();
+    const envAdminEnv = makeEnv(db, { ADMIN_USER_IDS: 'U_ENV_ADMIN_LINE' });
+    mockLine({ userId: 'U_ENV_ADMIN_LINE', groupStatus: 404 });
+
+    const envAdminRes = await app.fetch(
+      new Request('https://morrow.test/api/auth/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accessToken: 'access-env-admin' }),
+      }),
+      envAdminEnv
+    );
+    assert.equal(envAdminRes.status, 200);
+    const envAdminJson = await envAdminRes.json();
+    assert.equal(envAdminJson.user.isAdmin, true);
+    assert.equal(await isActiveGroupMember(env, CLASS_GROUP, 'U_ENV_ADMIN_LINE'), false);
+
+    // A DB-only admin who is not in the class group must not bypass group access.
     db.tables.admin_users.set('U_ADMIN_LINE', {
       user_id: 'U_ADMIN_LINE',
       user_name: '',
@@ -222,11 +239,11 @@ describe('LINE class-group access control', () => {
     });
     mockLine({ userId: 'U_ADMIN_LINE', groupStatus: 404 });
 
-    const adminRes = await login('access-admin');
-    assert.equal(adminRes.status, 200);
-    const adminJson = await adminRes.json();
-    assert.equal(adminJson.user.isAdmin, true);
-    assert.equal(await isActiveGroupMember(env, CLASS_GROUP, 'U_ADMIN_LINE'), false);
+    const dbAdminRes = await login('access-admin');
+    assert.equal(dbAdminRes.status, 403);
+    const dbAdminJson = await dbAdminRes.json();
+    assert.equal(dbAdminJson.code, 'GROUP_MEMBERSHIP_REQUIRED');
+    assert.equal(db.tables.admin_users.has('U_ADMIN_LINE'), false);
 
     db.tables.settings.set('line_group_id', '');
     invalidateSettingsCache();

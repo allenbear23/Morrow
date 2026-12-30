@@ -86,7 +86,7 @@ Everything that can be pressed is the same key: a face with a 5 px edge below it
 | 班級電腦 | who is next, with keys to open and to mark as done | the report to show, a search field, and the list with a box to tick |
 | 簡報管理 | 報告都在這裡, or the name of the open report | the reports and the space used; inside a report, what was handed in |
 | 點歌管理 | 歌要怎麼放？ | the queue, then the rules, blocked words and blocked people |
-| 管理 | a question for each tab | 推播, 值日, 成員 and 副帳號 |
+| 管理 | a question for each tab | 推播, 值日, 成員, 副帳號 and 教室 |
 | 大螢幕點歌 | no sky while a song plays; 掃一下，點首歌 when nothing does | the video, the queue or what was played, a QR code, one row of keys |
 
 The big screen fits one screen without scrolling from 900 px, and its text can be read from the back of a classroom. The video keeps YouTube's 16:9 and takes all the room that the side column (280 to 380 px) and the row of keys leave. Someone who may control it taps a waiting song for 現在播, 拿掉, 往前 and 往後. The + beside a song under 播過 puts it back in the queue.

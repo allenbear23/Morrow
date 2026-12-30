@@ -572,6 +572,13 @@ export async function isUserAdmin(
   return Boolean(row);
 }
 
+/** System/automated pseudo-accounts that must never appear in member lists or leaderboards. */
+export const SYSTEM_AUTHOR_IDS: ReadonlySet<string> = new Set(['google_classroom']);
+
+export function isSystemAuthorId(userId: string | null | undefined): boolean {
+  return Boolean(userId && SYSTEM_AUTHOR_IDS.has(userId.trim()));
+}
+
 /**
  * Records or updates a user with hourly write-throttling on `last_seen`.
  * Profile fields (displayName, pictureUrl, seatNumber, admin flags) always persist immediately when changed,
@@ -590,7 +597,7 @@ export async function recordUser(
 ): Promise<boolean> {
   const uid = params.userId.trim();
   if (!uid) return false;
-  if (uid.startsWith('admin_')) return true;
+  if (uid.startsWith('admin_') || isSystemAuthorId(uid)) return true;
 
   const isEnvAdmin = getEnvAdminUserIds(env).includes(uid) ? 1 : 0;
   const dbAdminRow = await env.DB.prepare('SELECT 1 AS found FROM admin_users WHERE user_id = ?')
@@ -635,10 +642,13 @@ export async function recordUser(
       ? parsedSeat
       : existing.seat_number;
 
+  const leaderboardFieldsChanged =
+    nextName !== (existing.display_name ?? '') ||
+    nextSeat !== (existing.seat_number ?? null);
+
   const profileUnchanged =
-    nextName === (existing.display_name ?? '') &&
+    !leaderboardFieldsChanged &&
     nextPic === (existing.picture_url ?? '') &&
-    nextSeat === (existing.seat_number ?? null) &&
     dbAdmin === Number(existing.is_admin) &&
     isEnvAdmin === Number(existing.is_env_admin);
 
@@ -661,6 +671,10 @@ export async function recordUser(
     .bind(nextName, nextSeat, nextPic, dbAdmin, isEnvAdmin, nowIso, uid)
     .run();
 
+  if (leaderboardFieldsChanged) {
+    await invalidateLeaderboardCache().catch(() => undefined);
+  }
+
   return true;
 }
 
@@ -676,7 +690,11 @@ export async function claimSeat(env: WorkerEnv, userId: string, seatNumber: numb
   )
     .bind(seatNumber, userId)
     .run();
-  return result.meta.changes > 0;
+  const changed = result.meta.changes > 0;
+  if (changed) {
+    await invalidateLeaderboardCache().catch(() => undefined);
+  }
+  return changed;
 }
 
 /** Whether a visit is worth writing down: at most once an hour. */
@@ -691,7 +709,7 @@ export async function touchUserLastSeen(
   nowMs = Date.now()
 ): Promise<boolean> {
   const uid = userId.trim();
-  if (!uid || uid.startsWith('admin_')) return false;
+  if (!uid || uid.startsWith('admin_') || isSystemAuthorId(uid)) return false;
   const row = await env.DB.prepare('SELECT last_seen FROM users WHERE user_id = ?')
     .bind(uid)
     .first<{ last_seen: string | null }>();
@@ -712,20 +730,22 @@ export async function listUsers(env: WorkerEnv): Promise<UserRecord[]> {
 
   const envAdmins = getEnvAdminUserIds(env);
   const envAdminSet = new Set(envAdmins);
-  const rows: UserRecord[] = (res.results ?? []).map((r) => ({
-    user_id: r.user_id,
-    display_name: r.display_name ?? null,
-    seat_number: r.seat_number ?? null,
-    picture_url: r.picture_url ?? null,
-    is_admin: Number(r.is_admin) === 1 || envAdminSet.has(r.user_id),
-    is_env_admin: Number(r.is_env_admin) === 1 || envAdminSet.has(r.user_id),
-    last_seen: r.last_seen ?? null,
-    created_at: r.created_at ?? null,
-  }));
+  const rows: UserRecord[] = (res.results ?? [])
+    .filter((r) => !isSystemAuthorId(r.user_id))
+    .map((r) => ({
+      user_id: r.user_id,
+      display_name: r.display_name ?? null,
+      seat_number: r.seat_number ?? null,
+      picture_url: r.picture_url ?? null,
+      is_admin: Number(r.is_admin) === 1 || envAdminSet.has(r.user_id),
+      is_env_admin: Number(r.is_env_admin) === 1 || envAdminSet.has(r.user_id),
+      last_seen: r.last_seen ?? null,
+      created_at: r.created_at ?? null,
+    }));
 
   const known = new Set(rows.map((r) => r.user_id));
   for (const id of envAdmins) {
-    if (!known.has(id)) {
+    if (!known.has(id) && !isSystemAuthorId(id)) {
       rows.push({
         user_id: id,
         display_name: '管理員 (環境變數)',
@@ -787,7 +807,7 @@ export async function updateUserProfileByAdmin(
   env: WorkerEnv,
   userId: string,
   updates: { displayName?: string | undefined; seatNumber?: number | null | undefined }
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; code?: 'SEAT_TAKEN'; error?: string }> {
   const uid = userId.trim();
   if (!uid) return { success: false, error: '缺少 userId' };
 
@@ -813,6 +833,49 @@ export async function updateUserProfileByAdmin(
     }
   }
 
+  const seatChangingToNumber =
+    updates.seatNumber !== undefined &&
+    nextSeat !== null &&
+    (existing === null || nextSeat !== existing.seatNumber);
+
+  if (seatChangingToNumber && nextSeat !== null) {
+    const allUsers = await listUsers(env);
+    const conflict = allUsers.find((u) => u.user_id !== uid && u.seat_number === nextSeat);
+    if (conflict) {
+      const ownerLabel = conflict.display_name?.trim() || '其他成員';
+      return {
+        success: false,
+        code: 'SEAT_TAKEN',
+        error: `${nextSeat} 號已經是 ${ownerLabel} 的座號，請先更改對方座號再設定`,
+      };
+    }
+
+    // Upsert the user row without assigning the new seat yet, then claim atomically
+    // so concurrent requests cannot create duplicate seat numbers.
+    const preserveSeat = existing?.seatNumber ?? null;
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO users (user_id, display_name, seat_number, last_seen)
+         VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+         ON CONFLICT(user_id) DO UPDATE SET
+           display_name = excluded.display_name,
+           seat_number = excluded.seat_number`
+      ).bind(uid, nextName, preserveSeat),
+      env.DB.prepare('UPDATE sessions SET display_name = ? WHERE user_id = ?').bind(nextName, uid),
+    ]);
+
+    const claimed = await claimSeat(env, uid, nextSeat);
+    if (!claimed) {
+      return {
+        success: false,
+        code: 'SEAT_TAKEN',
+        error: `${nextSeat} 號已經有人用了，請先更改對方座號再設定`,
+      };
+    }
+    await invalidateLeaderboardCache().catch(() => undefined);
+    return { success: true };
+  }
+
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO users (user_id, display_name, seat_number, last_seen)
@@ -824,6 +887,7 @@ export async function updateUserProfileByAdmin(
     env.DB.prepare('UPDATE sessions SET display_name = ? WHERE user_id = ?').bind(nextName, uid),
   ]);
 
+  await invalidateLeaderboardCache().catch(() => undefined);
   return { success: true };
 }
 
@@ -988,7 +1052,10 @@ export async function recordContributions(
   env: WorkerEnv,
   items: readonly TodoItem[]
 ): Promise<{ inserted: number; total: number }> {
-  const withUid = items.filter((t) => Boolean(t.author?.userId?.trim()));
+  const withUid = items.filter((t) => {
+    const uid = t.author?.userId?.trim();
+    return Boolean(uid) && !isSystemAuthorId(uid);
+  });
   if (withUid.length === 0) return { inserted: 0, total: 0 };
 
   const batchSeen = new Set<string>();
@@ -1110,27 +1177,34 @@ export async function queryLeaderboard(
   period: 'week' | 'all',
   now = new Date()
 ): Promise<LeaderboardEntry[]> {
-  let whereSql = '';
+  let whereSql = "WHERE c.user_id != 'google_classroom'";
   const bindings: string[] = [];
   if (period === 'week') {
     const bounds = getCurrentTaipeiWeekBounds(now);
-    whereSql = 'WHERE c.created_at >= ? AND c.created_at < ?';
+    whereSql = "WHERE c.created_at >= ? AND c.created_at < ? AND c.user_id != 'google_classroom'";
     bindings.push(bounds.weekStartUtc, bounds.weekEndUtc);
   }
 
   const sql = `
     SELECT
       c.user_id AS userid,
-      COALESCE(NULLIF((
-        SELECT c2.display_name FROM contributions c2
-        WHERE c2.user_id = c.user_id AND c2.display_name IS NOT NULL AND c2.display_name != ''
-        ORDER BY c2.created_at DESC, c2.id DESC LIMIT 1
-      ), ''), '班級成員') AS displayname,
-      (
-        SELECT c2.seat_number FROM contributions c2
-        WHERE c2.user_id = c.user_id AND c2.seat_number IS NOT NULL
-        ORDER BY c2.created_at DESC, c2.id DESC LIMIT 1
-      ) AS seatnumber,
+      COALESCE(
+        NULLIF(u.display_name, ''),
+        NULLIF((
+          SELECT c2.display_name FROM contributions c2
+          WHERE c2.user_id = c.user_id AND c2.display_name IS NOT NULL AND c2.display_name != ''
+          ORDER BY c2.created_at DESC, c2.id DESC LIMIT 1
+        ), ''),
+        '班級成員'
+      ) AS displayname,
+      CASE
+        WHEN u.user_id IS NOT NULL THEN u.seat_number
+        ELSE (
+          SELECT c2.seat_number FROM contributions c2
+          WHERE c2.user_id = c.user_id AND c2.seat_number IS NOT NULL
+          ORDER BY c2.created_at DESC, c2.id DESC LIMIT 1
+        )
+      END AS seatnumber,
       SUM(c.points) AS points,
       COUNT(*) AS taskcount,
       SUM(CASE WHEN c.category = 'exam' THEN 1 ELSE 0 END) AS exam_count,
@@ -1138,6 +1212,7 @@ export async function queryLeaderboard(
       SUM(CASE WHEN c.category = 'bring' THEN 1 ELSE 0 END) AS bring_count,
       SUM(CASE WHEN c.category NOT IN ('exam', 'homework', 'bring') THEN 1 ELSE 0 END) AS other_count
     FROM contributions c
+    LEFT JOIN users u ON u.user_id = c.user_id
     ${whereSql}
     GROUP BY c.user_id
     ORDER BY points DESC, taskcount DESC, c.user_id ASC
@@ -1145,19 +1220,21 @@ export async function queryLeaderboard(
 
   const stmt = bindings.length > 0 ? env.DB.prepare(sql).bind(...bindings) : env.DB.prepare(sql);
   const res = await stmt.all<RawRankRow>();
-  return (res.results ?? []).map((r, idx) => ({
-    rank: idx + 1,
-    userId: String(r.userid ?? ''),
-    displayName: cleanContributorName(r.displayname ?? '班級成員'),
-    seatNumber:
-      r.seatnumber !== undefined && r.seatnumber !== null ? Math.trunc(r.seatnumber) : null,
-    points: Number(r.points) || 0,
-    count: Number(r.taskcount) || 0,
-    examCount: Number(r.exam_count) || 0,
-    homeworkCount: Number(r.homework_count) || 0,
-    bringCount: Number(r.bring_count) || 0,
-    otherCount: Number(r.other_count) || 0,
-  }));
+  return (res.results ?? [])
+    .filter((r) => !isSystemAuthorId(r.userid))
+    .map((r, idx) => ({
+      rank: idx + 1,
+      userId: String(r.userid ?? ''),
+      displayName: cleanContributorName(r.displayname ?? '班級成員'),
+      seatNumber:
+        r.seatnumber !== undefined && r.seatnumber !== null ? Math.trunc(r.seatnumber) : null,
+      points: Number(r.points) || 0,
+      count: Number(r.taskcount) || 0,
+      examCount: Number(r.exam_count) || 0,
+      homeworkCount: Number(r.homework_count) || 0,
+      bringCount: Number(r.bring_count) || 0,
+      otherCount: Number(r.other_count) || 0,
+    }));
 }
 
 // ---------------------------------------------------------------------------
@@ -1356,8 +1433,8 @@ export function formatLineGroupHistoryForAi(messages: readonly LineGroupMessageR
 
 /**
  * Revokes every session belonging to a LINE user who left the class group or
- * was verified as no longer a member. Environment-managed admins
- * (ADMIN_USER_IDS) keep their sessions; database admins do not.
+ * was verified as no longer a member, and strips database-managed admin rights.
+ * Environment-managed admins (ADMIN_USER_IDS) keep their sessions and rights.
  */
 export async function revokeStudentSessionsForUser(
   env: WorkerEnv,
@@ -1366,8 +1443,12 @@ export async function revokeStudentSessionsForUser(
   const uid = userId.trim();
   if (!uid || uid.startsWith('admin_')) return 0;
   if (getEnvAdminUserIds(env).includes(uid)) return 0;
-  const res = await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(uid).run();
-  return res.meta.changes ?? 0;
+  const results = await env.DB.batch([
+    env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(uid),
+    env.DB.prepare('DELETE FROM admin_users WHERE user_id = ?').bind(uid),
+    env.DB.prepare('UPDATE users SET is_admin = 0 WHERE user_id = ?').bind(uid),
+  ]);
+  return results[0]?.meta.changes ?? 0;
 }
 
 export async function recordLinePushLog(
