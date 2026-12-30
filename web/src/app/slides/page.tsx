@@ -50,16 +50,22 @@ export default function SlidesPage() {
 
   const load = useCallback(async () => {
     setError('');
-    try {
-      const [reportList, slideList] = await Promise.all([
-        api<PresentationListResponse>('/api/presentations'),
-        api<QuickSlideListResponse>('/api/quick-slides').catch((): QuickSlideListResponse => ({ success: true, data: [] })),
-      ]);
-      setReports(reportList.data);
-      setSlides(slideList.data);
-    } catch (e) {
-      setError((e as Error).message);
+    const [reportRes, slideRes] = await Promise.allSettled([
+      api<PresentationListResponse>('/api/presentations'),
+      api<QuickSlideListResponse>('/api/quick-slides'),
+    ]);
+    const errors: string[] = [];
+    if (reportRes.status === 'fulfilled') {
+      setReports(reportRes.value.data);
+    } else {
+      errors.push((reportRes.reason as Error).message || '讀不到報告清單。');
     }
+    if (slideRes.status === 'fulfilled') {
+      setSlides(slideRes.value.data);
+    } else {
+      errors.push((slideRes.reason as Error).message || '讀不到直接交的簡報。');
+    }
+    if (errors.length > 0) setError(errors[0]!);
   }, []);
 
   useEffect(() => {
@@ -86,13 +92,37 @@ export default function SlidesPage() {
   const close = () => setPanel(null);
   const sendFile = (file: File | null) => setPanel({ show: 'send', kind: 'file', file, report: null });
 
+  const retryKey = (
+    <button type="button" className="key is-small is-sky" onClick={() => void load()}>
+      <Icon name="refresh" />
+      {'再試一次'}
+    </button>
+  );
+
   const say = !app.sessionReady
     ? <BlankSay />
-    : !app.user
-      ? '你是誰？'
-      : missing > 0
-        ? `還有 ${missing} 份要交`
-        : '要交什麼？';
+    : !app.online
+      ? '沒有網路'
+      : !app.user
+        ? '你是誰？'
+        : error && !reports
+          ? '讀不到簡報'
+          : missing > 0
+            ? `還有 ${missing} 份要交`
+            : '要交什麼？';
+
+  const below = !app.sessionReady
+    ? null
+    : !app.online || (Boolean(app.user) && Boolean(error) && !reports)
+      ? retryKey
+      : app.isAdmin
+        ? (
+          <Link href="/slides/admin/" className="key is-small is-sky">
+            {'管理'}
+            <Icon name="chevronRight" />
+          </Link>
+        )
+        : null;
 
   return (
     <main className="page">
@@ -104,17 +134,10 @@ export default function SlidesPage() {
             <Icon name="monitor" />
           </Link>
         }
-        below={
-          app.isAdmin && (
-            <Link href="/slides/admin/" className="key is-small is-sky">
-              {'管理'}
-              <Icon name="chevronRight" />
-            </Link>
-          )
-        }
+        below={below}
       />
       <div
-        className="ground is-narrow is-stack"
+        className={`ground is-narrow is-stack${app.online ? '' : ' is-stale'}`}
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           e.preventDefault();
@@ -170,7 +193,7 @@ export default function SlidesPage() {
                   {slides.map((slide) => (
                     <li key={slide.id}>
                       <button type="button" className="list-main" onClick={() => setPanel({ show: 'mine', slide })}>
-                        <span className="board-name">{nameOf(slide)}</span>
+                        <span className="song-name">{nameOf(slide)}</span>
                       </button>
                       {slide.presented && <span className="tag">{'報告過了'}</span>}
                       <Icon name="chevronRight" />
@@ -197,7 +220,10 @@ export default function SlidesPage() {
           kind={panel.kind}
           file={panel.file}
           report={panel.report}
-          onClose={close}
+          onClose={(reload) => {
+            close();
+            if (reload) void load();
+          }}
           onSent={() => {
             close();
             void load();
@@ -248,7 +274,7 @@ function ReportRow({ report: p, onOpen }: { report: PresentationSession; onOpen:
   return (
     <li>
       <button type="button" className="list-main" onClick={onOpen}>
-        <span className="board-name">{p.title}</span>
+        <span className="song-name">{p.title}</span>
       </button>
       {state && <span className={`tag${tone}`}>{state}</span>}
       <Icon name="chevronRight" />
@@ -263,18 +289,29 @@ function dayOf(iso: string): string {
 }
 
 /** A key that opens the file chooser. */
-function PickFile({ className, onPick, children }: { className: string; onPick: (file: File) => void; children: ReactNode }) {
+function PickFile({
+  className,
+  disabled = false,
+  onPick,
+  children,
+}: {
+  className: string;
+  disabled?: boolean;
+  onPick: (file: File) => void;
+  children: ReactNode;
+}) {
   return (
-    <label className={className}>
+    <label className={className} aria-disabled={disabled || undefined}>
       {children}
       <input
         type="file"
         accept={SLIDE_ACCEPT_ATTR}
+        disabled={disabled}
         className="visually-hidden"
         onChange={(e) => {
           const file = e.target.files?.[0];
           e.target.value = '';
-          if (file) onPick(file);
+          if (file && !disabled) onPick(file);
         }}
       />
     </label>
@@ -377,7 +414,7 @@ function SendSheet({ kind, file: firstFile, report, onClose, onSent }: {
   file: File | null;
   /** The report this belongs to; null for something handed in freely. */
   report: PresentationSession | null;
-  onClose: () => void;
+  onClose: (reload?: boolean) => void;
   onSent: () => void;
 }) {
   const app = useApp();
@@ -391,8 +428,13 @@ function SendSheet({ kind, file: firstFile, report, onClose, onSent }: {
   const [note, setNote] = useState(mine?.note ?? '');
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState('');
+  const { confirm, sheet: confirmSheet } = useConfirm();
   const shown = useRef(true);
   const uploadAbort = useRef<AbortController | null>(null);
+  const progressRef = useRef<number | null>(progress);
+  progressRef.current = progress;
+  const reloadOnCloseRef = useRef(false);
+  const closingByUserRef = useRef(false);
   useEffect(() => {
     shown.current = true;
     return () => {
@@ -407,10 +449,25 @@ function SendSheet({ kind, file: firstFile, report, onClose, onSent }: {
   const hasContent = kind === 'file' ? file !== null && !fileProblem : linkUrl.trim() !== '';
   const ready = hasContent && (!isGroup || groupLabel.trim() !== '');
 
+  const beforeClose = async () => {
+    if (progressRef.current === null) return true;
+    const ok = await confirm('取消上傳？', '檔案還在傳，關掉就會中斷。', '中斷上傳', true);
+    if (!ok) return false;
+    // Once upload progress reaches 99% the payload is already with the server; reload so
+    // any submission that finished committing appears instead of tempting a duplicate upload.
+    if ((progressRef.current ?? 0) >= 99) reloadOnCloseRef.current = true;
+    closingByUserRef.current = true;
+    uploadAbort.current?.abort();
+    uploadAbort.current = null;
+    return true;
+  };
+
   const send = async () => {
     if (!ready || busy) return;
     setError('');
     setProgress(0);
+    closingByUserRef.current = false;
+    reloadOnCloseRef.current = false;
     const controller = new AbortController();
     uploadAbort.current = controller;
     const path = report ? `/api/presentations/${report.id}/submissions` : '/api/quick-slides';
@@ -439,7 +496,7 @@ function SendSheet({ kind, file: firstFile, report, onClose, onSent }: {
       }
       if (shown.current) onSent();
     } catch (e) {
-      if (!shown.current) return;
+      if (!shown.current || closingByUserRef.current) return;
       setError((e as Error).message || '沒有交出去，請再試一次。');
       setProgress(null);
     } finally {
@@ -454,54 +511,66 @@ function SendSheet({ kind, file: firstFile, report, onClose, onSent }: {
   };
 
   return (
-    <Sheet title={report ? report.title : kind === 'file' ? '交檔案' : '交連結'} onClose={onClose}>
-      <form
-        className="edit"
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={drop}
-        onSubmit={(e) => {
-          e.preventDefault();
-          void send();
-        }}
+    <>
+      <Sheet
+        title={report ? report.title : kind === 'file' ? '直接交檔案' : '直接交連結'}
+        beforeClose={beforeClose}
+        onClose={() => onClose(reloadOnCloseRef.current)}
       >
-        {kind === 'link' ? (
-          <input
-            className="input"
-            type="url"
-            aria-label="簡報連結"
-            value={linkUrl}
-            onChange={(e) => setLinkUrl(e.target.value)}
-            placeholder="貼上連結"
-            maxLength={1024}
-            autoFocus
+        <form
+          className="edit"
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={drop}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void send();
+          }}
+        >
+          <Facts
+            rows={[
+              ['交到', report ? (mine ? '指定報告（替換已交）' : '指定報告') : '直接交的（非指定報告）'],
+            ]}
           />
-        ) : file ? (
-          <p className="handed">
-            <Icon name="file" />
-            <span className="board-name">{file.name}</span>
-            <span>{formatBytes(file.size)}</span>
-          </p>
-        ) : null}
-        {fileProblem && <InlineError message={fileProblem} />}
-        {kind === 'file' && (!file || fileProblem) && (
-          <PickFile className="key is-big" onPick={setFile}>
-            {'選檔案'}
-          </PickFile>
-        )}
-        {isGroup && (
-          <>
-            <input className="input" aria-label="組別" value={groupLabel} onChange={(e) => setGroupLabel(e.target.value)} placeholder="第幾組" maxLength={40} />
-            <input className="input" aria-label="組員" value={membersText} onChange={(e) => setMembersText(e.target.value)} placeholder="組員，可不填" maxLength={200} />
-          </>
-        )}
-        <input className="input" aria-label="名稱" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="名稱，可不填" maxLength={120} />
-        <input className="input" aria-label="備註" value={note} onChange={(e) => setNote(e.target.value)} placeholder="備註，可不填" maxLength={500} />
-        {kind === 'link' && <p>{'記得把連結設成「知道連結的人都能看」。'}</p>}
-        <button type="submit" className="key is-main is-big" disabled={!ready || busy || !app.online}>
-          {!busy ? '交出去' : kind === 'file' && progress < 99 ? `上傳中 ${progress}%` : '快好了…'}
-        </button>
-        {error && <InlineError message={error} />}
-      </form>
-    </Sheet>
+          {kind === 'link' ? (
+            <input
+              className="input"
+              type="url"
+              aria-label="簡報連結"
+              value={linkUrl}
+              onChange={(e) => setLinkUrl(e.target.value)}
+              placeholder="貼上連結"
+              maxLength={1024}
+              autoFocus
+            />
+          ) : file ? (
+            <p className="handed">
+              <Icon name="file" />
+              <span className="board-name">{file.name}</span>
+              <span>{formatBytes(file.size)}</span>
+            </p>
+          ) : null}
+          {fileProblem && <InlineError message={fileProblem} />}
+          {kind === 'file' && (
+            <PickFile className="key is-big" disabled={busy} onPick={setFile}>
+              {file && !fileProblem ? '換檔案' : '選檔案'}
+            </PickFile>
+          )}
+          {isGroup && (
+            <>
+              <input className="input" aria-label="組別" value={groupLabel} onChange={(e) => setGroupLabel(e.target.value)} placeholder="第幾組" maxLength={40} />
+              <input className="input" aria-label="組員" value={membersText} onChange={(e) => setMembersText(e.target.value)} placeholder="組員，可不填" maxLength={200} />
+            </>
+          )}
+          <input className="input" aria-label="名稱" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="名稱，可不填" maxLength={120} />
+          <input className="input" aria-label="備註" value={note} onChange={(e) => setNote(e.target.value)} placeholder="備註，可不填" maxLength={500} />
+          {kind === 'link' && <p>{'記得把連結設成「知道連結的人都能看」。'}</p>}
+          <button type="submit" className="key is-main is-big" disabled={!ready || busy || !app.online}>
+            {!busy ? '交出去' : kind === 'file' && progress < 99 ? `上傳中 ${progress}%` : '快好了…'}
+          </button>
+          {error && <InlineError message={error} />}
+        </form>
+      </Sheet>
+      {confirmSheet}
+    </>
   );
 }

@@ -55,6 +55,7 @@ import {
   readQuickSlideChunksRange,
   readSubmissionChunksRange,
   revokeClassroomAccessKey,
+  SlideStorageQuotaExceededError,
   touchClassroomAccessKeyLastUsed,
   updatePresentation,
   updateQuickSlide,
@@ -100,6 +101,15 @@ function sanitizeFileName(raw: string): string {
     .replace(/[\r\n\0"<>|:*?\\/]+/g, '_')
     .trim();
   if (!base) return 'slides.pptx';
+  if (base.length <= 140) return base;
+  const dot = base.lastIndexOf('.');
+  if (dot > 0 && dot < base.length - 1) {
+    const ext = base.slice(dot);
+    if (ext.length <= 20) {
+      const stem = base.slice(0, 140 - ext.length);
+      return `${stem || 'slides'}${ext}`;
+    }
+  }
   return base.slice(0, 140);
 }
 
@@ -685,22 +695,38 @@ export function createPresentationRoutes(): Hono<AppEnv> {
       );
     }
 
-    const saved = await upsertPresentationSubmission(c.env, {
-      presentationId: id,
-      userId: user.userId,
-      displayName: user.displayName,
-      seatNumber: user.seatNumber,
-      groupLabel,
-      membersText,
-      title,
-      note,
-      submissionType: 'file',
-      linkUrl: '',
-      fileName: cleanName,
-      fileMime: CANONICAL_SLIDE_MIMES[ext],
-      fileBlob: file,
-      existingSubmissionId: existingMine?.id ?? null,
-    });
+    let saved: PresentationSubmission;
+    try {
+      saved = await upsertPresentationSubmission(c.env, {
+        presentationId: id,
+        userId: user.userId,
+        displayName: user.displayName,
+        seatNumber: user.seatNumber,
+        groupLabel,
+        membersText,
+        title,
+        note,
+        submissionType: 'file',
+        linkUrl: '',
+        fileName: cleanName,
+        fileMime: CANONICAL_SLIDE_MIMES[ext],
+        fileBlob: file,
+        existingSubmissionId: existingMine?.id ?? null,
+        maxTotalStorageBytes: SLIDE_TOTAL_STORAGE_LIMIT_BYTES,
+      });
+    } catch (err) {
+      if (err instanceof SlideStorageQuotaExceededError) {
+        return c.json(
+          {
+            success: false,
+            error: err.message,
+            code: err.code,
+          },
+          507
+        );
+      }
+      throw err;
+    }
 
     return c.json(PresentationSubmissionSingleResponseSchema.parse({ success: true, data: saved }));
   });

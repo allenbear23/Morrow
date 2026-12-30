@@ -24,13 +24,13 @@ import { Facts, Group } from '../../../components/Group';
 import { Icon } from '../../../components/Icon';
 import { Scene } from '../../../components/Scene';
 import { Sheet } from '../../../components/Sheet';
-import { BlankSay, ListSkeleton } from '../../../components/Skeleton';
+import { BlankKey, BlankSay, ListSkeleton, useLikelyAdmin } from '../../../components/Skeleton';
 import { ClassroomKeys } from '../../../components/slides/ClassroomKeys';
 import { HandedIn, nameOf } from '../../../components/slides/HandedIn';
 import { findEntries, quickEntry, reportEntry, type Entry, type Filter } from '../../../components/slides/entries';
 import { ReportEditor } from '../../../components/slides/ReportEditor';
 import { api } from '../../../lib/api';
-import { formatBytes, formatDateTimeTaipei } from '../../../lib/slides';
+import { formatBytes, formatDateTimeTaipei, parseTimestamp } from '../../../lib/slides';
 import { useApp } from '../../../lib/store';
 import { buildZipBlobAsync, type ZipEntryInput } from '../../../lib/zip';
 
@@ -40,8 +40,9 @@ type ClearResponse = { success: true; data: { clearedCount: number; freedBytes: 
 
 export default function SlidesAdminPage() {
   const app = useApp();
+  const likelyAdmin = useLikelyAdmin();
   const [reports, setReports] = useState<PresentationSession[] | null>(null);
-  const [quick, setQuick] = useState<QuickSlide[]>([]);
+  const [quick, setQuick] = useState<QuickSlide[] | null>(null);
   const [submissions, setSubmissions] = useState<PresentationSubmission[] | null>(null);
   const [keys, setKeys] = useState<ClassroomAccessKey[]>([]);
   const [storage, setStorage] = useState<PresentationStorageStats | null>(null);
@@ -54,22 +55,47 @@ export default function SlidesAdminPage() {
   const { confirm, sheet } = useConfirm();
   const openedSeqRef = useRef(0);
 
+  const loadMembers = useCallback(async () => {
+    try {
+      const r = await api<ListUsersResponse>('/api/users');
+      setMembers(r.data);
+    } catch {
+      // Preserve any previously loaded member list on transient errors.
+    }
+  }, []);
+
   const loadHome = useCallback(async () => {
     setError('');
-    try {
-      const [reportList, stored, quickList, keyList] = await Promise.all([
-        api<PresentationListResponse>('/api/presentations'),
-        api<PresentationStorageResponse>('/api/presentations/storage'),
-        api<QuickSlideAdminListResponse>('/api/quick-slides/all').catch(() => null),
-        api<ClassroomKeyListResponse>('/api/presentations/classroom-keys').catch(() => null),
-      ]);
-      setReports(reportList.data);
-      setStorage(quickList?.data.storage ?? stored.data);
-      if (quickList) setQuick(quickList.data.slides);
-      if (keyList) setKeys(keyList.data);
-    } catch (e) {
-      setError((e as Error).message);
+    const [reportRes, storageRes, quickRes, keyRes] = await Promise.allSettled([
+      api<PresentationListResponse>('/api/presentations'),
+      api<PresentationStorageResponse>('/api/presentations/storage'),
+      api<QuickSlideAdminListResponse>('/api/quick-slides/all'),
+      api<ClassroomKeyListResponse>('/api/presentations/classroom-keys'),
+    ]);
+    const errors: string[] = [];
+    if (reportRes.status === 'fulfilled') {
+      setReports(reportRes.value.data);
+    } else {
+      errors.push((reportRes.reason as Error).message || '讀不到報告清單。');
     }
+    if (quickRes.status === 'fulfilled') {
+      setQuick(quickRes.value.data.slides);
+      setStorage(quickRes.value.data.storage);
+    } else {
+      errors.push((quickRes.reason as Error).message || '讀不到直接交的簡報。');
+      if (storageRes.status === 'fulfilled') {
+        setStorage(storageRes.value.data);
+      }
+    }
+    if (storageRes.status === 'rejected' && quickRes.status === 'rejected') {
+      errors.push((storageRes.reason as Error).message || '讀不到儲存空間資訊。');
+    }
+    if (keyRes.status === 'fulfilled') {
+      setKeys(keyRes.value.data);
+    } else {
+      errors.push((keyRes.reason as Error).message || '讀不到電腦金鑰清單。');
+    }
+    if (errors.length > 0) setError(errors[0]!);
   }, []);
 
   const loadOpened = useCallback(async () => {
@@ -93,16 +119,14 @@ export default function SlidesAdminPage() {
   }, [opened]);
 
   const refresh = async () => {
-    await Promise.all([loadHome(), loadOpened()]);
+    await Promise.all([loadHome(), loadOpened(), members === null ? loadMembers() : null]);
   };
 
   useEffect(() => {
     if (!app.sessionReady || !app.isAdmin) return;
     void loadHome();
-    api<ListUsersResponse>('/api/users')
-      .then((r) => setMembers(r.data))
-      .catch(() => setMembers(null));
-  }, [app.sessionReady, app.isAdmin, loadHome]);
+    void loadMembers();
+  }, [app.sessionReady, app.isAdmin, loadHome, loadMembers]);
 
   useEffect(() => {
     if (app.isAdmin) void loadOpened();
@@ -111,7 +135,7 @@ export default function SlidesAdminPage() {
   const report = typeof opened === 'number' ? (reports?.find((p) => p.id === opened) ?? null) : null;
 
   const entries = useMemo((): Entry[] | null => {
-    if (opened === 'quick') return quick.map((slide, i) => quickEntry(slide, i, 'admin'));
+    if (opened === 'quick') return quick ? quick.map((slide, i) => quickEntry(slide, i, 'admin')) : null;
     return report && submissions ? submissions.map((sub) => reportEntry(report, sub, 'admin')) : null;
   }, [opened, quick, report, submissions]);
 
@@ -145,7 +169,7 @@ export default function SlidesAdminPage() {
     try {
       await api(entry.path, { method: 'PATCH', body: { presented } });
       if (opened === 'quick') {
-        setQuick((all) => all.map((s) => (s.id === entry.id ? { ...s, presented } : s)));
+        setQuick((all) => all?.map((s) => (s.id === entry.id ? { ...s, presented } : s)) ?? null);
       } else {
         setSubmissions((all) => all?.map((s) => (s.id === entry.id ? { ...s, presented } : s)) ?? null);
       }
@@ -197,18 +221,40 @@ export default function SlidesAdminPage() {
 
   const openList = (target: 'quick' | number) => {
     setNote(null);
-    setSubmissions(null);
-    setOpened(target);
+    if (target === opened) {
+      if (typeof target === 'number') void loadOpened();
+      else void loadHome();
+    } else {
+      setSubmissions(null);
+      setOpened(target);
+    }
     window.scrollTo(0, 0);
   };
 
+  const retryKey = (
+    <button type="button" className="key is-small is-sky" onClick={() => void refresh()}>
+      <Icon name="refresh" />
+      {'再試一次'}
+    </button>
+  );
+
   const say = !app.sessionReady
     ? <BlankSay />
-    : !app.isAdmin
-      ? '這裡要管理員'
-      : opened === 'quick'
-        ? '直接交的'
-        : (report?.title ?? '報告都在這裡');
+    : !app.online
+      ? '沒有網路'
+      : !app.isAdmin
+        ? '這裡要管理員'
+        : error && !reports && opened === null
+          ? '讀不到簡報'
+          : opened === 'quick'
+            ? '直接交的'
+            : (report?.title ?? '報告都在這裡');
+
+  const below = !app.sessionReady
+    ? null
+    : !app.online || (app.isAdmin && Boolean(error) && !reports && opened === null)
+      ? retryKey
+      : null;
 
   const usedShare = storage ? Math.min(1, storage.usedBytes / Math.max(1, storage.limitBytes)) : 0;
   const fileBytes = (entries ?? []).reduce((sum, e) => sum + (e.item.hasFile ? e.item.fileSize : 0), 0);
@@ -218,6 +264,7 @@ export default function SlidesAdminPage() {
       <Scene
         title="簡報管理"
         say={say}
+        below={below}
         left={
           opened === null ? (
             <Link href="/slides/" className="key is-square is-sky" aria-label="回到簡報">
@@ -235,9 +282,17 @@ export default function SlidesAdminPage() {
           </Link>
         }
       />
-      <div className="ground is-narrow is-stack">
+      <div className={`ground is-narrow is-stack${app.online ? '' : ' is-stale'}`}>
         {!app.sessionReady ? (
-          <ListSkeleton rows={3} />
+          <>
+            {likelyAdmin && (
+              <div className="key-pair">
+                <BlankKey />
+                <BlankKey />
+              </div>
+            )}
+            <ListSkeleton rows={4} />
+          </>
         ) : !app.isAdmin ? (
           <AdminKeyForm />
         ) : (
@@ -258,7 +313,7 @@ export default function SlidesAdminPage() {
                   !error && <ListSkeleton rows={4} />
                 ) : (
                   <ul className="list">
-                    <ListRow name="直接交的" count={quick.length} onOpen={() => openList('quick')} />
+                    <ListRow name="直接交的" count={quick ? quick.length : null} onOpen={() => openList('quick')} />
                     {reports.map((p) => (
                       <ListRow key={p.id} name={p.title} count={p.submissionCount} isClosed={p.status === 'closed'} onOpen={() => openList(p.id)} />
                     ))}
@@ -306,8 +361,18 @@ export default function SlidesAdminPage() {
           onClose={() => setSheetOpen(null)}
           onSaved={(saved) => {
             setSheetOpen(null);
-            setReports((all) => [saved, ...(all ?? []).filter((p) => p.id !== saved.id)]);
-            openList(saved.id);
+            setReports((all) => {
+              const list = all ?? [];
+              return list.some((p) => p.id === saved.id)
+                ? list.map((p) => (p.id === saved.id ? saved : p))
+                : [saved, ...list];
+            });
+            if (opened === saved.id) {
+              setNote(null);
+              void loadOpened();
+            } else {
+              openList(saved.id);
+            }
             void loadHome();
           }}
         />
@@ -354,14 +419,14 @@ export default function SlidesAdminPage() {
   );
 }
 
-function ListRow({ name, count, isClosed, onOpen }: { name: string; count: number; isClosed?: boolean; onOpen: () => void }) {
+function ListRow({ name, count, isClosed, onOpen }: { name: string; count: number | null; isClosed?: boolean; onOpen: () => void }) {
   return (
     <li>
       <button type="button" className="list-main" onClick={onOpen}>
         <span className="song-name">{name}</span>
       </button>
       {isClosed && <span className="tag">{'不收了'}</span>}
-      <span className={`tag${count > 0 ? ' cat-bring' : ''}`}>{`${count} 份`}</span>
+      {count !== null && <span className={`tag${count > 0 ? ' cat-bring' : ''}`}>{`${count} 份`}</span>}
       <Icon name="chevronRight" />
     </li>
   );
@@ -383,19 +448,31 @@ function EntryList({ entries, missing, isGroup, title, onMore, onMark, onRemove,
   const [query, setQuery] = useState('');
   const [openId, setOpenId] = useState<number | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
   const [zipping, setZipping] = useState('');
   const [copied, setCopied] = useState(false);
+
+  const activeFilter: Filter | 'missing' = !missing && filter === 'missing' ? 'all' : filter;
+  const activeSort: Sort = !isGroup && sort === 'group' ? 'first' : sort;
+
+  useEffect(() => {
+    if (!missing && filter === 'missing') setFilter('all');
+  }, [missing, filter]);
+
+  useEffect(() => {
+    if (!isGroup && sort === 'group') setSort('first');
+  }, [isGroup, sort]);
 
   const files = entries.filter((e) => e.item.submissionType === 'file' && e.item.hasFile);
   const presented = entries.filter((e) => e.item.presented).length;
   const seen = entries.find((e) => e.id === openId);
 
   const shown = useMemo(() => {
-    const list = findEntries(entries, filter === 'missing' ? 'all' : filter, query);
-    if (sort === 'last') return list.sort((a, b) => b.item.updatedAt.localeCompare(a.item.updatedAt));
-    if (sort === 'group') return list.sort((a, b) => a.who.localeCompare(b.who, 'zh-Hant', { numeric: true }));
+    const list = findEntries(entries, activeFilter === 'missing' ? 'all' : activeFilter, query);
+    if (activeSort === 'last') return list.sort((a, b) => b.item.updatedAt.localeCompare(a.item.updatedAt));
+    if (activeSort === 'group') return list.sort((a, b) => a.who.localeCompare(b.who, 'zh-Hant', { numeric: true }));
     return list;
-  }, [entries, filter, query, sort]);
+  }, [entries, activeFilter, query, activeSort]);
 
   const mark = async (entry: Entry) => {
     if (busyId !== null) return;
@@ -404,9 +481,12 @@ function EntryList({ entries, missing, isGroup, title, onMore, onMark, onRemove,
     setBusyId(null);
   };
 
+  const mountedRef = useRef(true);
   const zipAbortRef = useRef<AbortController | null>(null);
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       zipAbortRef.current?.abort();
       zipAbortRef.current = null;
     };
@@ -434,23 +514,28 @@ function EntryList({ entries, missing, isGroup, title, onMore, onMark, onRemove,
             cache: 'no-store',
             signal: controller.signal,
           });
-          if (!res.ok) throw new Error(`「${entry.item.fileName}」下載不下來（${res.status}）。`);
+          if (!res.ok) {
+            controller.abort();
+            throw new Error(`「${entry.item.fileName}」下載不下來（${res.status}）。`);
+          }
+          const data = new Uint8Array(await res.arrayBuffer());
+          if (controller.signal.aborted) return;
           packed[idx] = {
             name: entry.zipName,
-            data: new Uint8Array(await res.arrayBuffer()),
-            modified: new Date(entry.item.createdAt),
+            data,
+            modified: parseTimestamp(entry.item.updatedAt) ?? new Date(),
           };
           completed += 1;
-          if (!controller.signal.aborted) setZipping(`${completed} / ${files.length}`);
+          if (!controller.signal.aborted && mountedRef.current) setZipping(`${completed} / ${files.length}`);
         }
       };
 
       await Promise.all(Array.from({ length: Math.min(CONCURRENCY, files.length) }, () => worker()));
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || !mountedRef.current) return;
       setZipping('打包中…');
       const entriesToZip = packed.filter((item): item is ZipEntryInput => item !== undefined);
       const blob = await buildZipBlobAsync(entriesToZip, controller.signal);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || !mountedRef.current) return;
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -460,11 +545,13 @@ function EntryList({ entries, missing, isGroup, title, onMore, onMark, onRemove,
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     } catch (e) {
-      if (controller.signal.aborted) return;
-      onError((e as Error).message);
+      controller.abort();
+      if (!mountedRef.current) return;
+      onError((e as Error).message || '打包下載失敗，請再試一次。');
     } finally {
+      controller.abort();
       if (zipAbortRef.current === controller) zipAbortRef.current = null;
-      if (!controller.signal.aborted) setZipping('');
+      if (mountedRef.current) setZipping('');
     }
   };
 
@@ -498,13 +585,13 @@ function EntryList({ entries, missing, isGroup, title, onMore, onMark, onRemove,
       </div>
       <div className="segmented" role="tablist" aria-label="看哪些">
         {tabs.map((t) => (
-          <button key={t.id} type="button" role="tab" aria-selected={filter === t.id} onClick={() => setFilter(t.id)}>
+          <button key={t.id} type="button" role="tab" aria-selected={activeFilter === t.id} onClick={() => setFilter(t.id)}>
             {t.label}
           </button>
         ))}
       </div>
 
-      {filter === 'missing' ? (
+      {activeFilter === 'missing' ? (
         <>
           {missing && missing.length > 0 && (
             <button type="button" className="key is-big" onClick={() => void copyMissing()}>
@@ -526,7 +613,7 @@ function EntryList({ entries, missing, isGroup, title, onMore, onMark, onRemove,
           {entries.length > 1 && (
             <div className="find-line">
               <input className="input" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="找人或檔名" aria-label="找簡報" />
-              <select className="input" value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="順序">
+              <select className="input" value={activeSort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="順序">
                 <option value="first">{'照順序'}</option>
                 <option value="last">{'最新的'}</option>
                 {isGroup && <option value="group">{'照組別'}</option>}
@@ -571,11 +658,20 @@ function EntryList({ entries, missing, isGroup, title, onMore, onMark, onRemove,
               <button
                 type="button"
                 className="key cat-exam"
+                disabled={deletingId === seen.id}
                 onClick={() => {
-                  void onRemove(seen).then((done) => done && setOpenId(null));
+                  if (deletingId !== null) return;
+                  setDeletingId(seen.id);
+                  void onRemove(seen)
+                    .then((done) => {
+                      if (done) setOpenId(null);
+                    })
+                    .finally(() => {
+                      if (mountedRef.current) setDeletingId(null);
+                    });
                 }}
               >
-                {'刪除'}
+                {deletingId === seen.id ? '刪除中…' : '刪除'}
               </button>
             </HandedIn>
           </div>

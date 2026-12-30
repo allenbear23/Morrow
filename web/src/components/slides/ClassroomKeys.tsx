@@ -7,7 +7,7 @@ import { SetRow } from '../Group';
 import { QrCode } from '../QrCode';
 import { Sheet } from '../Sheet';
 import { api } from '../../lib/api';
-import { formatRemainingTime, formatTimestampTaipei } from '../../lib/slides';
+import { formatRemainingTimeShort, formatTimestampTaipei } from '../../lib/slides';
 
 const KEY_TTL_OPTIONS = [
   { minutes: 30, label: '30 分鐘' },
@@ -137,9 +137,9 @@ export function ClassroomKeys({ keys, onChanged, onClose }: { keys: ClassroomAcc
             {activeKeys.map((k) => (
               <li key={k.id}>
                 <span className="board-name">{k.label || k.keyHint}</span>
-                <span className="tag">{formatRemainingTime(k.expiresAt)}</span>
+                <span className="tag">{formatRemainingTimeShort(k.expiresAt)}</span>
                 <button type="button" className="key is-small" disabled={revokingId === k.id} onClick={() => void handleRevoke(k.id)}>
-                  {revokingId === k.id ? '停用中…' : '停用'}
+                  {revokingId === k.id ? '停用中' : '停用'}
                 </button>
               </li>
             ))}
