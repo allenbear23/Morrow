@@ -4,16 +4,16 @@ import type { AiAttachment, AiParseResponse } from '@shared/contracts';
 import { ALLOWED_ATTACHMENT_MIMES } from '@shared/school';
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { API_BASE, api, ApiError } from '../lib/api';
+import { API_BASE, ApiError } from '../lib/api';
 import { publicConfig } from '../lib/auth';
 import { celebrateContribution } from '../lib/celebration';
 import { loadTurnstileSdk, turnstileSdkFailureMessage } from '../lib/turnstile';
-import { fullKey, homeWeek, nextSchoolDay, schoolDayOf } from '../lib/dates';
+import { clampWeek, fullKey, nextBusinessDay, schoolDayOfKey, weekOf } from '../lib/dates';
 import { CATEGORY_LABEL, storedText, type Item } from '../lib/items';
+import { prefersReducedMotion } from '../lib/motion';
 import { OTHER_PERIOD, pointsForCategory } from '../lib/school';
 import { useApp, type Slot } from '../lib/store';
 import { useNow } from '../lib/useNow';
-import { InlineError } from './Controls';
 import { Icon } from './Icon';
 import { MoThinking } from './MoThinking';
 import { RichText } from './RichText';
@@ -23,6 +23,7 @@ const MAX_CHARS = 500;
 const MAX_FILES = 3;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
+const STREAM_TIMEOUT_MS = 45_000;
 const MO_TEXT_STEPS = [
   '正在閱讀你的內容…',
   '正在比對課表與 Google Classroom 資料…',
@@ -47,8 +48,41 @@ type AttachmentItem = AiAttachment & { name: string; size: number };
 
 const ALLOWED_SET = new Set<string>(ALLOWED_ATTACHMENT_MIMES);
 
+const EXT_TO_MIME: Readonly<Record<string, AiAttachment['mimeType']>> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.heic': 'image/heic',
+  '.heif': 'image/heif',
+  '.pdf': 'application/pdf',
+  '.webm': 'audio/webm',
+  '.mp4': 'audio/mp4',
+  '.m4a': 'audio/x-m4a',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
+  '.oga': 'audio/ogg',
+  '.wav': 'audio/wav',
+  '.aac': 'audio/aac',
+};
+
 function normalizeMime(raw: string): string {
   return raw.split(';')[0]!.trim().toLowerCase();
+}
+
+function resolveAttachmentMime(file: File): AiAttachment['mimeType'] | null {
+  const declared = normalizeMime(file.type || '');
+  if (declared && ALLOWED_SET.has(declared)) {
+    return declared as AiAttachment['mimeType'];
+  }
+  const name = (file.name || '').trim().toLowerCase();
+  const dot = name.lastIndexOf('.');
+  if (dot >= 0) {
+    const mapped = EXT_TO_MIME[name.slice(dot)];
+    if (mapped && ALLOWED_SET.has(mapped)) return mapped;
+  }
+  return null;
 }
 
 function pickRecorderMimeType(): string {
@@ -88,106 +122,181 @@ function readBlobAsAttachment(blob: Blob, name: string, fallbackMime = 'audio/we
   });
 }
 
-function readFileAsAttachment(file: File): Promise<AttachmentItem> {
-  return readBlobAsAttachment(file, file.name || '貼上的檔案', 'image/png');
+function readFileAsAttachment(file: File, resolvedMime: AiAttachment['mimeType']): Promise<AttachmentItem> {
+  return readBlobAsAttachment(file, file.name || '貼上的檔案', resolvedMime);
 }
 
 function explain(e: unknown): string {
   const err = e as ApiError;
-  if (err.status === 0) return '連不上伺服器，Mo 現在沒辦法整理。';
+  if (err.code === 'ABORTED') return '已取消整理。';
+  if (err.code === 'TIMEOUT') return 'Mo 想太久沒有回應，請再試一次，或改成自己輸入。';
+  if (err.status === 401) return '登入已失效，請重新登入。';
+  if (err.code === 'AI_QUOTA_EXHAUSTED') return 'Mo 今天的 AI 額度用完了，改成自己輸入就可以加入。';
   if (err.status === 429) return 'Mo 這一分鐘整理太多次了，等一下再試，或改成自己輸入。';
   if (err.code === 'TURNSTILE_FAILED') return '人機驗證沒通過，請在上面重新完成驗證再試一次。';
-  if (err.code === 'MISSING_API_KEY') return 'Mo 的 AI 金鑰還沒設定好，請管理員檢查。';
-  if (/quota|額度|429|RESOURCE_EXHAUSTED/i.test(err.message)) return 'Mo 今天的 AI 額度用完了，改成自己輸入就可以加入。';
+  if (err.code === 'MISSING_GEMINI_CONFIG' || err.code === 'MISSING_API_KEY') {
+    return 'Mo 的 AI 金鑰還沒設定好，請管理員檢查。';
+  }
+  if (err.status === 0) return '連不上伺服器，Mo 現在沒辦法整理。';
+  if (/quota|額度|RESOURCE_EXHAUSTED/i.test(err.message)) {
+    return 'Mo 今天的 AI 額度用完了，改成自己輸入就可以加入。';
+  }
   return `Mo 整理不了：${err.message}`;
 }
 
 async function parseAiStream(
   body: Record<string, unknown>,
-  onThought: (delta: string) => void
+  {
+    onThought,
+    onThoughtReset,
+    signal,
+    timeoutMs = STREAM_TIMEOUT_MS,
+  }: {
+    onThought: (delta: string) => void;
+    onThoughtReset?: () => void;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+  }
 ): Promise<AiParseResponse> {
-  let res: Response;
+  if (signal?.aborted) {
+    throw new ApiError('已取消', 0, 'ABORTED');
+  }
+
+  const controller = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort();
+  signal?.addEventListener('abort', onExternalAbort, { once: true });
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+
   try {
-    res = await fetch(`${API_BASE}/api/ai/parse/stream`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-      credentials: API_BASE ? 'include' : 'same-origin',
-      body: JSON.stringify(body),
-    });
-  } catch {
-    throw new ApiError('連不上伺服器', 0);
-  }
-
-  const contentType = res.headers.get('content-type') ?? '';
-  if (!res.ok) {
-    let errMsg = 'AI 解析服務暫時無法使用';
-    let errCode: string | undefined;
+    let res: Response;
     try {
-      const errJson = (await res.json()) as { error?: string; code?: string };
-      if (typeof errJson.error === 'string' && errJson.error) errMsg = errJson.error;
-      if (typeof errJson.code === 'string' && errJson.code) errCode = errJson.code;
+      res = await fetch(`${API_BASE}/api/ai/parse/stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        credentials: API_BASE ? 'include' : 'same-origin',
+        signal: controller.signal,
+        body: JSON.stringify(body),
+      });
     } catch {
-      // ignore non-JSON error body
+      if (timedOut) throw new ApiError('請求逾時', 408, 'TIMEOUT');
+      if (signal?.aborted) throw new ApiError('已取消', 0, 'ABORTED');
+      throw new ApiError('連不上伺服器', 0, 'OFFLINE');
     }
-    throw new ApiError(errMsg, res.status, errCode);
-  }
 
-  if (!contentType.includes('text/event-stream') || !res.body) {
-    return (await res.json()) as AiParseResponse;
-  }
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let currentEvent = 'message';
-  let finalResult: AiParseResponse | null = null;
-  let streamError: ApiError | null = null;
-
-  const handleLine = (rawLine: string) => {
-    const line = rawLine.replace(/\r$/, '');
-    if (!line) {
-      currentEvent = 'message';
-      return;
+    if (res.status === 401 && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('morrow:unauthorized'));
     }
-    if (line.startsWith('event:')) {
-      currentEvent = line.slice(6).trim();
-      return;
+
+    const contentType = res.headers.get('content-type') ?? '';
+    if (!res.ok) {
+      let errMsg = res.status === 401 ? '登入已失效，請重新登入。' : 'AI 解析服務暫時無法使用';
+      let errCode: string | undefined;
+      try {
+        const errJson = (await res.json()) as { error?: string; code?: string };
+        if (typeof errJson.error === 'string' && errJson.error) errMsg = errJson.error;
+        if (typeof errJson.code === 'string' && errJson.code) errCode = errJson.code;
+      } catch {
+        // ignore non-JSON error body
+      }
+      throw new ApiError(errMsg, res.status, errCode);
     }
-    if (!line.startsWith('data:')) return;
-    const rawData = line.slice(5).trim();
-    if (!rawData) return;
+
+    if (!contentType.includes('text/event-stream') || !res.body) {
+      try {
+        return (await res.json()) as AiParseResponse;
+      } catch {
+        if (timedOut) throw new ApiError('請求逾時', 408, 'TIMEOUT');
+        if (signal?.aborted) throw new ApiError('已取消', 0, 'ABORTED');
+        throw new ApiError('AI 回應格式錯誤，請再試一次', 502);
+      }
+    }
+
+    reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let currentEvent = 'message';
+    let finalResult: AiParseResponse | null = null;
+    let streamError: ApiError | null = null;
+
+    const handleLine = (rawLine: string) => {
+      const line = rawLine.replace(/\r$/, '');
+      if (!line) {
+        currentEvent = 'message';
+        return;
+      }
+      if (line.startsWith('event:')) {
+        currentEvent = line.slice(6).trim();
+        return;
+      }
+      if (!line.startsWith('data:')) return;
+      const rawData = line.slice(5).trim();
+      if (!rawData) return;
+      try {
+        const parsed = JSON.parse(rawData) as Record<string, unknown>;
+        if (currentEvent === 'thought' && typeof parsed.text === 'string') {
+          onThought(parsed.text);
+        } else if (currentEvent === 'thought_reset') {
+          onThoughtReset?.();
+        } else if (currentEvent === 'result') {
+          finalResult = parsed as unknown as AiParseResponse;
+        } else if (currentEvent === 'error') {
+          const msg = typeof parsed.error === 'string' ? parsed.error : 'AI 解析服務暫時無法使用';
+          const code = typeof parsed.code === 'string' ? parsed.code : undefined;
+          const status =
+            typeof parsed.status === 'number'
+              ? parsed.status
+              : code === 'AI_QUOTA_EXHAUSTED'
+                ? 429
+                : 400;
+          streamError = new ApiError(msg, status, code);
+        }
+      } catch {
+        // ignore malformed SSE chunk
+      }
+    };
+
     try {
-      const parsed = JSON.parse(rawData) as Record<string, unknown>;
-      if (currentEvent === 'thought' && typeof parsed.text === 'string') {
-        onThought(parsed.text);
-      } else if (currentEvent === 'result') {
-        finalResult = parsed as unknown as AiParseResponse;
-      } else if (currentEvent === 'error') {
-        const msg = typeof parsed.error === 'string' ? parsed.error : 'AI 解析服務暫時無法使用';
-        const code = typeof parsed.code === 'string' ? parsed.code : undefined;
-        streamError = new ApiError(msg, 400, code);
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let nlIdx = buffer.indexOf('\n');
+        while (nlIdx !== -1) {
+          handleLine(buffer.slice(0, nlIdx));
+          buffer = buffer.slice(nlIdx + 1);
+          nlIdx = buffer.indexOf('\n');
+        }
       }
     } catch {
-      // ignore malformed SSE chunk
+      if (timedOut) throw new ApiError('請求逾時', 408, 'TIMEOUT');
+      if (signal?.aborted) throw new ApiError('已取消', 0, 'ABORTED');
+      throw new ApiError('連線中斷，請檢查網路後再試。', 0, 'OFFLINE');
     }
-  };
+    if (buffer.trim()) handleLine(buffer);
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let nlIdx = buffer.indexOf('\n');
-    while (nlIdx !== -1) {
-      handleLine(buffer.slice(0, nlIdx));
-      buffer = buffer.slice(nlIdx + 1);
-      nlIdx = buffer.indexOf('\n');
+    if (streamError) throw streamError;
+    if (!finalResult) throw new ApiError('AI 回應不完整，請再試一次', 502);
+    return finalResult;
+  } finally {
+    window.clearTimeout(timer);
+    signal?.removeEventListener('abort', onExternalAbort);
+    if (reader) {
+      if (controller.signal.aborted) {
+        void reader.cancel().catch(() => {});
+      }
+      try {
+        reader.releaseLock();
+      } catch {
+        // ignore
+      }
     }
   }
-  if (buffer.trim()) handleLine(buffer);
-
-  if (streamError) throw streamError;
-  if (!finalResult) throw new ApiError('AI 回應不完整，請再試一次', 502);
-  return finalResult;
 }
 
 export function MoPaste({
@@ -208,10 +317,10 @@ export function MoPaste({
   const fallbackSlot = useMemo<Slot>(() => {
     if (propSlot) return propSlot;
     if (!now) return { week: 1, day: 1, period: OTHER_PERIOD };
-    const next = nextSchoolDay(now);
+    const nextKey = nextBusinessDay(now);
     return {
-      week: homeWeek(now),
-      day: schoolDayOf(next) ?? 1,
+      week: clampWeek(weekOf(nextKey)),
+      day: schoolDayOfKey(nextKey) ?? 1,
       period: OTHER_PERIOD,
     };
   }, [propSlot, now]);
@@ -241,6 +350,7 @@ export function MoPaste({
   const [added, setAdded] = useState(0);
   const [recording, setRecording] = useState(false);
   const [recordSec, setRecordSec] = useState(0);
+  const [reducedMotion, setReducedMotion] = useState(false);
   const [voiceError, setVoiceError] = useState('');
   const [transcript, setTranscript] = useState('');
   const [liveThoughts, setLiveThoughts] = useState('');
@@ -256,6 +366,8 @@ export function MoPaste({
   const recordTimerRef = useRef<number | null>(null);
   const recordStartRef = useRef<number>(0);
   const cancelRecordRef = useRef<boolean>(false);
+  const busyRef = useRef<boolean>(false);
+  const parseAbortRef = useRef<AbortController | null>(null);
   const autoFilledTextRef = useRef<string>('');
   const textRef = useRef(text);
   const tokenRef = useRef(token);
@@ -283,6 +395,8 @@ export function MoPaste({
 
   useEffect(() => {
     return () => {
+      parseAbortRef.current?.abort();
+      parseAbortRef.current = null;
       if (recordTimerRef.current !== null) window.clearInterval(recordTimerRef.current);
       if (waveRafRef.current) window.cancelAnimationFrame(waveRafRef.current);
       cancelRecordRef.current = true;
@@ -347,6 +461,7 @@ export function MoPaste({
         const id = sdk.render(widget.current, {
           sitekey: siteKey,
           language: 'zh-tw',
+          size: 'flexible',
           callback: (t) => {
             if (cancelled) return;
             setToken(t);
@@ -447,6 +562,7 @@ export function MoPaste({
 
   function startWaveform(stream: MediaStream) {
     stopWaveform();
+    if (prefersReducedMotion()) return;
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -588,10 +704,20 @@ export function MoPaste({
   }
 
   async function startRecording() {
+    if (busyRef.current) return;
     if (app.needLogin('使用 Mo 語音輸入要先用 LINE 登入。', propSlot)) return;
     setVoiceError('');
     setFailure('');
+    setSaveError('');
+    setAnswer(null);
+    setLiveThoughts('');
+    setThoughts('');
     setTranscript('');
+    const nonAudioCount = filesRef.current.filter((f) => !f.mimeType.startsWith('audio/')).length;
+    if (nonAudioCount >= MAX_FILES) {
+      setVoiceError(`最多附加 ${MAX_FILES} 個檔案，請先拿掉一個再錄音。`);
+      return;
+    }
     // If the box still only holds the previous auto-filled voice transcript, clear it so old voice doesn't leak into the new clip.
     if (autoFilledTextRef.current && textRef.current.trim() === autoFilledTextRef.current) {
       setText('');
@@ -640,24 +766,44 @@ export function MoPaste({
         void readBlobAsAttachment(blob, `語音輸入 (${formatRecordTime(elapsedSec)})`, fallbackMime)
           .then((att) => {
             const withoutOldVoice = filesRef.current.filter((f) => !f.mimeType.startsWith('audio/'));
-            const nextFiles = [...withoutOldVoice.slice(0, MAX_FILES - 1), att];
+            if (withoutOldVoice.length >= MAX_FILES) {
+              setVoiceError(`最多附加 ${MAX_FILES} 個檔案，請先拿掉一個再錄音。`);
+              return;
+            }
+            const existingBytes = withoutOldVoice.reduce((n, a) => n + a.size, 0);
+            if (existingBytes + att.size > MAX_TOTAL_BYTES) {
+              setVoiceError('所有附件合計不能超過 10 MB，請先拿掉部分檔案再錄音。');
+              return;
+            }
+            const nextFiles = [...withoutOldVoice, att];
             updateFiles(nextFiles);
             const latestSiteKey = siteKeyRef.current;
             const latestToken = tokenRef.current;
             const latestConfigPending = Boolean(userId && configStatusRef.current !== 'ready');
-            // Auto-submit immediately if Turnstile is already ready so voice feels 1-tap.
-            if (onlineRef.current && !latestConfigPending && !(latestSiteKey && !latestToken)) {
-              void parse(nextFiles, latestToken, textRef.current);
+            const latestText = textRef.current;
+            // Auto-submit immediately if Turnstile is already ready and text fits the limit so voice feels 1-tap.
+            if (
+              onlineRef.current &&
+              !busyRef.current &&
+              latestText.length <= MAX_CHARS &&
+              !latestConfigPending &&
+              !(latestSiteKey && !latestToken)
+            ) {
+              void parse(nextFiles, latestToken, latestText);
             }
           })
           .catch(() => setVoiceError('語音處理失敗，請再試一次。'));
       };
 
+      const isReducedMotion = prefersReducedMotion();
+      setReducedMotion(isReducedMotion);
       recordStartRef.current = Date.now();
       setRecordSec(0);
       setRecording(true);
       recorder.start(250);
-      startWaveform(stream);
+      if (!isReducedMotion) {
+        startWaveform(stream);
+      }
 
       recordTimerRef.current = window.setInterval(() => {
         const sec = Math.floor((Date.now() - recordStartRef.current) / 1000);
@@ -682,20 +828,34 @@ export function MoPaste({
   async function addFiles(list: Iterable<File> | null) {
     setFileError('');
     if (!list) return;
-    const picked = Array.from(list).filter((f) => ALLOWED_SET.has(normalizeMime(f.type)));
+    const allFiles = Array.from(list);
+    if (allFiles.length === 0) return;
+    const picked: Array<{ file: File; mime: AiAttachment['mimeType'] }> = [];
+    let skippedUnsupported = 0;
+    for (const f of allFiles) {
+      const mime = resolveAttachmentMime(f);
+      if (mime) {
+        picked.push({ file: f, mime });
+      } else {
+        skippedUnsupported += 1;
+      }
+    }
     if (picked.length === 0) {
       setFileError('僅支援圖片（JPG、PNG、WEBP、HEIC、GIF）、PDF 或語音檔案。');
       return;
     }
     const loaded: AttachmentItem[] = [];
-    let problem = '';
-    for (const f of picked) {
+    let problem =
+      skippedUnsupported > 0
+        ? '部分檔案格式不支援，僅支援圖片（JPG、PNG、WEBP、HEIC、GIF）、PDF 或語音檔案。'
+        : '';
+    for (const { file: f, mime } of picked) {
       if (f.size > MAX_FILE_BYTES) {
         problem = `「${f.name}」超過 5 MB 上限。`;
         continue;
       }
       try {
-        loaded.push(await readFileAsAttachment(f));
+        loaded.push(await readFileAsAttachment(f, mime));
       } catch {
         problem = `讀不到「${f.name || '檔案'}」，請換一個檔案試試。`;
       }
@@ -718,10 +878,22 @@ export function MoPaste({
     if (problem) setFileError(problem);
   }
 
+  function cancelParse() {
+    parseAbortRef.current?.abort();
+  }
+
   async function parse(overrideFiles?: AttachmentItem[], overrideToken?: string, overrideText?: string) {
+    if (busyRef.current) return;
     if (app.needLogin('使用 Mo 助理整理公告要先用 LINE 登入。', propSlot)) return;
     const token = overrideToken ?? tokenRef.current;
-    const activeText = (overrideText ?? textRef.current).trim();
+    const rawText = overrideText ?? textRef.current;
+    if (rawText.length > MAX_CHARS) {
+      setFailure(`太長了，請刪掉 ${rawText.length - MAX_CHARS} 個字。`);
+      return;
+    }
+    const activeText = rawText.trim();
+    const sendFiles = overrideFiles ?? filesRef.current;
+    if (!activeText && sendFiles.length === 0) return;
     const activeConfigPending = Boolean(userId && configStatusRef.current !== 'ready');
     if (activeConfigPending) {
       setFailure('人機驗證還在載入，請稍等一下再試。');
@@ -731,10 +903,13 @@ export function MoPaste({
       setFailure('請先完成上方的人機驗證。');
       return;
     }
-    const sendFiles = overrideFiles ?? filesRef.current;
     const hadAudio = sendFiles.some((f) => f.mimeType.startsWith('audio/'));
+    const abortController = new AbortController();
+    parseAbortRef.current = abortController;
+    busyRef.current = true;
     setBusy(true);
     setFailure('');
+    setSaveError('');
     setVoiceError('');
     setAnswer(null);
     setLiveThoughts('');
@@ -748,9 +923,16 @@ export function MoPaste({
           turnstileToken: token || undefined,
           attachments: sendFiles.map((f) => ({ mimeType: f.mimeType, data: f.data })),
         },
-        (delta) => {
-          streamedThoughts += delta;
-          setLiveThoughts(streamedThoughts);
+        {
+          signal: abortController.signal,
+          onThought: (delta) => {
+            streamedThoughts += delta;
+            setLiveThoughts(streamedThoughts);
+          },
+          onThoughtReset: () => {
+            streamedThoughts = '';
+            setLiveThoughts('');
+          },
         }
       );
 
@@ -779,9 +961,12 @@ export function MoPaste({
           body: reply.answer || reply.summary || '沒有找到相關資訊。',
         });
       } else if (reply.action === 'delete') {
+        const ref = reply.summary?.trim();
         setAnswer({
-          title: '刪除查詢結果',
-          body: reply.summary || '如果需要刪除特定事項，請直接在課表該節取消或刪除。',
+          title: '網頁版不會自動刪除',
+          body: ref
+            ? `網頁版 Mo 目前不會直接刪除課表事項，請回到課表點該節手動刪除。\n（辨識對象：${ref}）`
+            : '網頁版 Mo 目前不會直接刪除課表事項，請回到課表點該節手動刪除。',
         });
       } else {
         const tasks = reply.tasks ?? [];
@@ -792,8 +977,15 @@ export function MoPaste({
         }
       }
     } catch (e) {
-      setFailure(explain(e));
+      const apiErr = e as ApiError;
+      if (apiErr.code !== 'ABORTED') {
+        setFailure(explain(e));
+      }
     } finally {
+      if (parseAbortRef.current === abortController) {
+        parseAbortRef.current = null;
+      }
+      busyRef.current = false;
       setBusy(false);
       setToken('');
       const id = widgetId.current;
@@ -850,6 +1042,11 @@ export function MoPaste({
       setRows(null);
       setText('');
       setTranscript('');
+      setThoughts('');
+      setLiveThoughts('');
+      setSaveError('');
+      setAnswer(null);
+      setFailure('');
       autoFilledTextRef.current = '';
       updateFiles([]);
     } else {
@@ -867,7 +1064,18 @@ export function MoPaste({
         ) : (
           <p className="fact">{words}</p>
         )}
-        <button type="button" className="key is-big" onClick={() => setAdded(0)}>
+        <button
+          type="button"
+          className="key is-big"
+          onClick={() => {
+            setAdded(0);
+            setThoughts('');
+            setLiveThoughts('');
+            setSaveError('');
+            setAnswer(null);
+            setFailure('');
+          }}
+        >
           {'再貼一則'}
         </button>
       </div>
@@ -894,7 +1102,12 @@ export function MoPaste({
           fallbackSlot={fallbackSlot}
           transcript={transcript}
           backLabel="重新貼"
-          onBack={() => setRows(null)}
+          onBack={() => {
+            setRows(null);
+            setSaveError('');
+            setThoughts('');
+            setLiveThoughts('');
+          }}
           onSubmit={addSelected}
           busy={saving}
           disabled={!app.online}
@@ -905,11 +1118,11 @@ export function MoPaste({
   }
 
   const tooLong = text.length > MAX_CHARS;
-  let blockedLabel = '先完成驗證';
-  if (configFailed) blockedLabel = '驗證載入失敗';
-  else if (configPending) blockedLabel = '載入驗證…';
+  let blockedLabel = '先驗證';
+  if (configFailed) blockedLabel = '驗證失敗';
+  else if (configPending) blockedLabel = '驗證中…';
   else if (widgetFailed) blockedLabel = '驗證沒過';
-  else if (turnstileLoading) blockedLabel = '載入驗證…';
+  else if (turnstileLoading) blockedLabel = '驗證中…';
 
   return (
     <form
@@ -957,7 +1170,7 @@ export function MoPaste({
               {'完成'}
             </button>
           </div>
-          <canvas ref={waveCanvasRef} className="mo-waveform-canvas" aria-hidden="true" />
+          {!reducedMotion && <canvas ref={waveCanvasRef} className="mo-waveform-canvas" aria-hidden="true" />}
         </div>
       )}
       {voiceError && <p className="inline-error" role="alert">{voiceError}</p>}
@@ -1005,6 +1218,7 @@ export function MoPaste({
       {busy ? (
         <MoThinking
           thoughts={liveThoughts}
+          onCancel={cancelParse}
           steps={
             files.some((f) => f.mimeType.startsWith('audio/'))
               ? MO_VOICE_STEPS

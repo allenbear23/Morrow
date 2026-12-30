@@ -51,16 +51,12 @@ import {
 } from '../services/aiParser.ts';
 import { invalidateTodosCache } from '../services/edgeCache.ts';
 import { buildClassroomContextForAi } from '../services/googleClassroom.ts';
-import { buildTomorrowPreview } from '../services/reminder.ts';
 import {
-  buildSeatUserMap,
-  getAllSeatReminders,
-  getFixedGroupSeatsForDate,
-  getSeatPool,
-  predictOrderSeatsForDate,
-} from '../services/seatReminders.ts';
-import { addDaysToKey, dayOfWeekOfKey, getTaipeiNowParts, isHoliday } from '../../../shared/dates.ts';
-import { FULL_DAY_NAMES } from '../../../shared/school.ts';
+  MANUAL_BRIDGE_TRIGGER_UNTIL_KEY,
+  buildDutiesContextForAi,
+  buildTomorrowPreview,
+} from '../services/reminder.ts';
+import { getTaipeiNowParts } from '../../../shared/dates.ts';
 
 const BOT_MENTION = new RegExp('[@＠]Mo(?![A-Za-z])', 'i');
 const BOT_MENTION_ALL = new RegExp('[@＠]Mo(?![A-Za-z])', 'gi');
@@ -100,73 +96,6 @@ interface LineWebhookEvent {
   left?: {
     members?: Array<{ userId?: string }>;
   };
-}
-
-async function buildDutiesContextForAi(env: WorkerEnv, daysAhead = 7): Promise<string> {
-  try {
-    const todayKey = getTaipeiNowParts().dateKey;
-    // Fetch seat reminders and seat->user map ONCE instead of 16 sequential queries across 8 days.
-    const [allReminders, userMap] = await Promise.all([
-      getAllSeatReminders(env, todayKey),
-      buildSeatUserMap(env),
-    ]);
-    const activeReminders = allReminders.filter((r) => r.is_active);
-    if (activeReminders.length === 0) return '';
-
-    const lines: string[] = [];
-    for (let i = 0; i <= daysAhead; i += 1) {
-      const dateKey = addDaysToKey(todayKey, i);
-      const dow = dayOfWeekOfKey(dateKey);
-      const dayName = FULL_DAY_NAMES[dow] ?? '';
-      const daySummaries: string[] = [];
-
-      for (const reminder of activeReminders) {
-        const days = reminder.schedule_days
-          .split(',')
-          .map((s) => parseInt(s.trim(), 10))
-          .filter((n) => !Number.isNaN(n))
-          .map((n) => (n === 7 ? 0 : n));
-        if (!days.includes(dow)) continue;
-
-        const includeWeekend = days.includes(0) || days.includes(6);
-        if (!includeWeekend && isHoliday(dateKey)) continue;
-
-        const pool = getSeatPool(reminder.seat_min, reminder.seat_max, reminder.exclude_seats);
-        if (pool.length === 0) continue;
-
-        const state = reminder.current_state;
-        let pickedSeats: number[] = [];
-
-        if (reminder.mode === 'fixed_groups') {
-          pickedSeats = getFixedGroupSeatsForDate(state, dateKey);
-          if (pickedSeats.length === 0) continue;
-        } else if (dateKey === todayKey && reminder.today_assigned && reminder.today_assigned.length > 0) {
-          pickedSeats = reminder.today_assigned;
-        } else if (reminder.mode === 'order') {
-          pickedSeats = predictOrderSeatsForDate(reminder, pool, dateKey, todayKey);
-          if (pickedSeats.length === 0) continue;
-        } else {
-          // Random / random_cycle reminders are not predetermined for future dates.
-          daySummaries.push(`${reminder.title}：待當日抽籤`);
-          continue;
-        }
-
-        const labels = pickedSeats.map((seat) => {
-          const matched = userMap.get(seat);
-          const displayName = matched?.displayName ? matched.displayName : null;
-          return displayName ? `${seat} 號 (${displayName})` : `${seat} 號`;
-        });
-        daySummaries.push(`${reminder.title}：${labels.join('、')}`);
-      }
-
-      if (daySummaries.length > 0) {
-        lines.push(`- ${dateKey} (${dayName}): ${daySummaries.join(' ｜ ')}`);
-      }
-    }
-    return lines.join('\n');
-  } catch {
-    return '';
-  }
 }
 
 async function canUseScheduleCommand(
@@ -358,10 +287,19 @@ async function processWebhookEvents(
               // Intentional trade-off: when /課表 (or @Mo 課表) succeeds inside the
               // configured class group, record last_daily_schedule_date so the 18:00 cron
               // does not spam the class again that evening. Never set this on reply failure,
-              // in 1-on-1 DMs, or in unrelated groups.
+              // in 1-on-1 DMs, in unrelated groups, or during a manual test bridge trigger.
               if (source.type === 'group' && configuredGroupId && groupId === configuredGroupId) {
-                const todayKey = getTaipeiNowParts().dateKey;
-                await setSetting(env, 'last_daily_schedule_date', todayKey).catch(() => undefined);
+                const skipRow = await env.DB.prepare('SELECT value FROM settings WHERE key = ?')
+                  .bind(MANUAL_BRIDGE_TRIGGER_UNTIL_KEY)
+                  .first<{ value?: string }>()
+                  .catch(() => null);
+                const skipUntil = Number(skipRow?.value ?? 0);
+                if (Number.isFinite(skipUntil) && skipUntil > Date.now()) {
+                  await setSetting(env, MANUAL_BRIDGE_TRIGGER_UNTIL_KEY, '').catch(() => undefined);
+                } else {
+                  const todayKey = getTaipeiNowParts().dateKey;
+                  await setSetting(env, 'last_daily_schedule_date', todayKey).catch(() => undefined);
+                }
               }
               await recordLinePushLog(env, {
                 targetId: groupId,
@@ -444,13 +382,7 @@ async function processWebhookEvents(
 
         if (!hasMention) {
           if (isPromptInjectionAttempt(cleanText)) {
-            if (mightBeScheduleRelated(cleanText) && cleanText.length <= MAX_QA_INPUT_CHARS) {
-              await sendLineReplyMessage(
-                lineCred,
-                evt.replyToken,
-                createPromptInjectionWarningCard(siteUrl)
-              ).catch(() => undefined);
-            }
+            // Never proactively post warning cards into unmentioned group chat.
             continue;
           }
 

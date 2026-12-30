@@ -55,9 +55,12 @@ export function toReviewRows(tasks: readonly RawParsedTask[], fallbackSlot: Slot
   });
 }
 
+export const MAX_REVIEW_WORDS_CHARS = 190;
+
 export function reviewRowToAiTask(row: ReviewRow): AiParsedTask {
   const date = dateKeyOf(row.week, row.day);
   const subject = row.period === OTHER_PERIOD ? '其他事項' : subjectFor(row.week, row.day, row.period).full;
+  const content = row.words.trim().slice(0, MAX_REVIEW_WORDS_CHARS);
   return {
     date,
     week: row.week,
@@ -69,8 +72,8 @@ export function reviewRowToAiTask(row: ReviewRow): AiParsedTask {
     slot_key: `${row.period}-${row.day}`,
     category: row.category,
     category_tag: `[${CATEGORY_LABELS[row.category]}]`,
-    content: row.words.trim(),
-    text: storedText(row.words, row.category),
+    content,
+    text: storedText(content, row.category).slice(0, 200),
   };
 }
 
@@ -82,6 +85,7 @@ export function TaskReview({
   transcript,
   backLabel,
   onBack,
+  backDisabled = false,
   onSubmit,
   busy = false,
   disabled = false,
@@ -93,6 +97,7 @@ export function TaskReview({
   transcript?: string;
   backLabel?: string;
   onBack?: () => void;
+  backDisabled?: boolean;
   onSubmit: (chosen: ReviewRow[]) => Promise<void>;
   busy?: boolean;
   disabled?: boolean;
@@ -158,7 +163,7 @@ export function TaskReview({
       </button>
       <div className="button-row">
         {onBack && backLabel && (
-          <button type="button" className="key" onClick={onBack} disabled={busy}>
+          <button type="button" className="key" onClick={onBack} disabled={busy || backDisabled}>
             {backLabel}
           </button>
         )}
@@ -210,7 +215,7 @@ function RowSheet({ row, onClose, onSave, onRemove }: {
           onChange={(e) => change({ words: e.target.value })}
           aria-label="事項內容"
           placeholder="寫下內容"
-          maxLength={200}
+          maxLength={MAX_REVIEW_WORDS_CHARS}
         />
         <div className="review-slot">
           <select className="input" value={draft.week} onChange={(e) => change({ week: clampWeek(Number(e.target.value)) })} aria-label="週次">

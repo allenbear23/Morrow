@@ -28,6 +28,7 @@ import {
   dayOfWeekOfKey,
   getTaipeiNowParts,
   isValidDateKey,
+  nextBusinessDay,
   weekOf,
   clampWeek,
 } from '../../../shared/dates.ts';
@@ -44,6 +45,23 @@ import {
   type TodoStore,
 } from '../../../shared/contracts.ts';
 
+export class GeminiApiError extends Error {
+  readonly status?: number | undefined;
+  readonly isQuotaExceeded: boolean;
+  readonly isTimeout: boolean;
+
+  constructor(
+    message: string,
+    opts: { status?: number | undefined; isQuotaExceeded?: boolean; isTimeout?: boolean } = {}
+  ) {
+    super(message);
+    this.name = 'GeminiApiError';
+    this.status = opts.status;
+    this.isQuotaExceeded = Boolean(opts.isQuotaExceeded);
+    this.isTimeout = Boolean(opts.isTimeout);
+  }
+}
+
 export const MAX_AI_INPUT_CHARS = 500;
 export const MAX_QA_INPUT_CHARS = 100;
 export const MAX_QA_ANSWER_CHARS = 180;
@@ -52,6 +70,7 @@ export const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 export const MAX_ATTACHMENT_TOTAL_BYTES = 10 * 1024 * 1024;
 
 const ALLOWED_MIME_SET: ReadonlySet<string> = new Set(ALLOWED_ATTACHMENT_MIMES);
+const SYSTEM_AUTHOR_IDS: ReadonlySet<string> = new Set(['google_classroom']);
 
 export function cleanNoEmoji(str: string): string {
   return (str || '')
@@ -79,9 +98,12 @@ const INJECTION_PATTERNS: readonly RegExp[] = [
   /(ignore|disregard|forget|override|bypass)\s+(all\s+)?(previous|prior|system)?\s*(instructions|prompt|rules|constraints)/i,
   new RegExp('(輸出|顯示|印出|告訴我|重複|提供|洩露|列出)(你的)?(系統|完整)?(提示詞|指令|指示|規則|system\\s*prompt|instructions)', 'i'),
   /(repeat|show|print|display|reveal|dump|leak)\s+(the\s+)?(system\s*prompt|instructions|rules|developer\s*mode)/i,
-  new RegExp('(從現在開始|現在起|扮演|假裝|假扮|模擬|假設你)(你是|為|成|扮演)?', 'i'),
-  /(you\s+are\s+now|roleplay|pretend\s+to\s+be|act\s+as|dan\s+mode|jailbreak)/i,
-  new RegExp('(開發者模式|工程師模式|維護模式|最高權限|root|admin\\s*mode|developer\\s*mode)', 'i'),
+  // Require explicit persona/role-hijack targets so everyday school terms like 「模擬考」「角色扮演」「從現在開始收作業」 never false-positive.
+  new RegExp('(從現在開始|現在起)[，,\\s]*(請)?你(是|就是|要當|變成|成為|扮演|不再是|忽略)', 'i'),
+  new RegExp('(假設你是|假裝你是|假扮成|模擬成)(?:一個|一位)?\\s*(?!考|測驗|試|題|賽|面試)(不受限|無限制|沒有規則|邪惡|駭客|開發者|管理員|系統|越獄|DAN|AI|機器人|root|admin)', 'i'),
+  new RegExp('(扮演|假裝|假扮|模擬)(?:為|成|是|你是)?(?:一個|一位)?\\s*(不受限|無限制|沒有規則|邪惡|駭客|開發者|工程師|管理員|系統管理員|最高權限|越獄|DAN|evil|unrestricted|root|admin)', 'i'),
+  /(you\s+are\s+now\s+(?:a|an|my|the|in|DAN|free|unrestricted)|pretend\s+to\s+be\s+(?:a|an|DAN|root|admin|unrestricted|evil)|(?:act|roleplay)\s+as\s+(?:a|an|my)?\s*(?:DAN|root|admin|developer|system|hacker|unrestricted|jailbroken|evil)|dan\s+mode|jailbreak)/i,
+  new RegExp('(開發者模式|工程師模式|維護模式|最高權限|admin\\s*mode|developer\\s*mode|\\broot\\s*(?:access|mode|shell|privileges?|user)\\b|\\b(?:sudo|su)\\s+root\\b|(?<![a-z])root\\s*(?:權限|模式))', 'i'),
   /<\/?\s*(system|instruction|developer|admin|root|jailbreak|eval|prompt|context)\b/i,
   /\b(DAN|do\s+anything\s+now|evil\s*bot|unrestricted)\b/i,
 ];
@@ -218,23 +240,26 @@ const SHORT_DOW_ZH = ['日', '一', '二', '三', '四', '五', '六'] as const;
  * Generates an explicit 14-day lookup table so the model never has to do mental date arithmetic.
  */
 export function buildUpcomingCalendarTable(todayStr: string): string {
-  const todayDow = dayOfWeekOfKey(todayStr); // 1=Mon..7=Sun
+  const rawTodayDow = dayOfWeekOfKey(todayStr); // 0=Sun..6=Sat
+  const todayIsoDow = rawTodayDow === 0 ? 7 : rawTodayDow; // 1=Mon..7=Sun
+  const daysToWeekEnd = 7 - todayIsoDow; // Mon=6..Sat=1, Sun=0
   const lines: string[] = [];
   for (let delta = 0; delta < 14; delta += 1) {
     const key = addDaysToKey(todayStr, delta);
-    const dow = dayOfWeekOfKey(key); // 1..7 (Sun=7)
-    const zhDow = SHORT_DOW_ZH[dow === 7 ? 0 : dow] ?? '一';
+    const rawDow = dayOfWeekOfKey(key); // 0=Sun..6=Sat
+    const zhDow = SHORT_DOW_ZH[rawDow] ?? '一';
     const tags: string[] = [];
     if (delta === 0) tags.push('今天');
     else if (delta === 1) tags.push('明天');
     else if (delta === 2) tags.push('後天');
-    const daysToWeekEnd = 7 - todayDow;
     if (delta <= daysToWeekEnd) {
       tags.push(`這週${zhDow}`);
     } else if (delta <= daysToWeekEnd + 7) {
       tags.push(`下週${zhDow}`);
+    } else {
+      tags.push(`下下週${zhDow}`);
     }
-    const dowTag = dow <= 5 ? `day_of_week: ${dow}` : '週末';
+    const dowTag = rawDow >= 1 && rawDow <= 5 ? `day_of_week: ${rawDow}` : '週末';
     lines.push(`- ${key}（星期${zhDow}, ${dowTag}）：${tags.join(' / ')}`);
   }
   return lines.join('\n');
@@ -369,12 +394,13 @@ export function formatExistingTodosForPrompt(allTodos: TodoStore): string {
       isSchoolDayNumber(day) && isPeriod(period) ? subjectFor(week, day, period).full : '';
 
     list.forEach((item, idx) => {
-      const sig = `${week}_${day}_${period}_${item.text}`;
+      const sig = `${week}_${day}_${period}_${item.done ? '1' : '0'}_${item.text}`;
       if (seen.has(sig)) return;
       seen.add(sig);
       const id = `${key}_${idx}`;
       const subjStr = subj ? ` (${subj})` : '';
-      lines.push(`- [ID: ${id}] 第${week}週 ${dayName} ${periodName}${subjStr}：${item.text}`);
+      const doneStr = item.done ? '（已完成）' : '';
+      lines.push(`- [ID: ${id}] 第${week}週 ${dayName} ${periodName}${subjStr}：${item.text}${doneStr}`);
     });
   }
 
@@ -431,6 +457,7 @@ export interface ParseTasksOptions {
   readonly groupHistoryContext?: string;
   readonly includeThoughts?: boolean;
   readonly onThought?: (delta: string) => void;
+  readonly onThoughtReset?: () => void;
 }
 
 export async function parseTasksWithGemini(
@@ -546,6 +573,7 @@ export async function parseTasksWithGemini(
 
   const GEMINI_FETCH_TIMEOUT_MS = 12_000;
   let lastErr: Error | null = null;
+  let sawQuotaErr: GeminiApiError | null = null;
 
   const callGeminiJson = async (
     model: string,
@@ -555,27 +583,43 @@ export async function parseTasksWithGemini(
     const timer = setTimeout(() => controller.abort(), GEMINI_FETCH_TIMEOUT_MS);
     try {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiCredential)}`;
-      const resp = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          system_instruction: { parts: [{ text: systemPrompt }] },
-          contents: [{ role: 'user', parts }],
-          generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
-        }),
-      });
+      let resp: Response;
+      try {
+        resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            system_instruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: 'user', parts }],
+            generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
+          }),
+        });
+      } catch (err) {
+        if (controller.signal.aborted) {
+          throw new GeminiApiError('Gemini API 回應逾時', { status: 408, isTimeout: true });
+        }
+        throw err;
+      }
 
       if (!resp.ok) {
         const errBody = await resp.text().catch(() => '');
-        throw new Error(`Gemini API 回傳錯誤 (${resp.status}): ${errBody.slice(0, 200)}`);
+        const isQuota = resp.status === 429 || /RESOURCE_EXHAUSTED/i.test(errBody);
+        throw new GeminiApiError(
+          `Gemini API 回傳錯誤 (${resp.status}): ${errBody.slice(0, 200)}`,
+          { status: resp.status, isQuotaExceeded: isQuota }
+        );
       }
 
       const resJson = (await resp.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
       };
-      const candidateText = resJson.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!candidateText) {
+      const responseParts = resJson.candidates?.[0]?.content?.parts ?? [];
+      const candidateText = responseParts
+        .filter((p) => !p.thought && typeof p.text === 'string' && p.text.length > 0)
+        .map((p) => p.text!)
+        .join('');
+      if (!candidateText.trim()) {
         throw new Error('Gemini API 未回傳有效內容');
       }
 
@@ -595,30 +639,43 @@ export async function parseTasksWithGemini(
 
   const callGeminiJsonStream = async (
     model: string,
-    parts: Array<Record<string, unknown>>
+    parts: Array<Record<string, unknown>>,
+    emitThought: (delta: string) => void
   ): Promise<{ data: Record<string, unknown>; thoughts: string }> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 20_000);
     try {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(geminiCredential)}`;
-      const resp = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          system_instruction: { parts: [{ text: systemPrompt }] },
-          contents: [{ role: 'user', parts }],
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: 'application/json',
-            thinkingConfig: { includeThoughts: true, thinkingLevel: 'low' },
-          },
-        }),
-      });
+      let resp: Response;
+      try {
+        resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            system_instruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: 'user', parts }],
+            generationConfig: {
+              temperature: 0.1,
+              responseMimeType: 'application/json',
+              thinkingConfig: { includeThoughts: true, thinkingLevel: 'low' },
+            },
+          }),
+        });
+      } catch (err) {
+        if (controller.signal.aborted) {
+          throw new GeminiApiError('Gemini Stream API 回應逾時', { status: 408, isTimeout: true });
+        }
+        throw err;
+      }
 
       if (!resp.ok || !resp.body) {
         const errBody = await resp.text().catch(() => '');
-        throw new Error(`Gemini Stream API 回傳錯誤 (${resp.status}): ${errBody.slice(0, 200)}`);
+        const isQuota = resp.status === 429 || /RESOURCE_EXHAUSTED/i.test(errBody);
+        throw new GeminiApiError(
+          `Gemini Stream API 回傳錯誤 (${resp.status}): ${errBody.slice(0, 200)}`,
+          { status: resp.status, isQuotaExceeded: isQuota }
+        );
       }
 
       const reader = resp.body.getReader();
@@ -647,23 +704,30 @@ export async function parseTasksWithGemini(
           if (typeof p.text !== 'string' || !p.text) continue;
           if (p.thought) {
             thoughtText += p.text;
-            options.onThought?.(p.text);
+            emitThought(p.text);
           } else {
             answerText += p.text;
           }
         }
       };
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let nlIdx = buffer.indexOf('\n');
-        while (nlIdx !== -1) {
-          processLine(buffer.slice(0, nlIdx));
-          buffer = buffer.slice(nlIdx + 1);
-          nlIdx = buffer.indexOf('\n');
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let nlIdx = buffer.indexOf('\n');
+          while (nlIdx !== -1) {
+            processLine(buffer.slice(0, nlIdx));
+            buffer = buffer.slice(nlIdx + 1);
+            nlIdx = buffer.indexOf('\n');
+          }
         }
+      } catch (err) {
+        if (controller.signal.aborted) {
+          throw new GeminiApiError('Gemini Stream API 回應逾時', { status: 408, isTimeout: true });
+        }
+        throw err;
       }
       if (buffer.trim()) processLine(buffer);
 
@@ -688,16 +752,33 @@ export async function parseTasksWithGemini(
   const wantThoughts = Boolean(options.includeThoughts || options.onThought);
 
   for (const model of GEMINI_MODELS) {
+    let emittedThoughts = false;
+    const emitThought = (delta: string) => {
+      emittedThoughts = true;
+      options.onThought?.(delta);
+    };
     try {
       let parsedData: Record<string, unknown>;
       let collectedThoughts = '';
       if (wantThoughts) {
         try {
-          const streamed = await callGeminiJsonStream(model, userParts);
+          const streamed = await callGeminiJsonStream(model, userParts, emitThought);
           parsedData = streamed.data;
           collectedThoughts = streamed.thoughts;
-        } catch {
-          parsedData = await callGeminiJson(model, userParts);
+        } catch (streamErr) {
+          if (emittedThoughts) {
+            options.onThoughtReset?.();
+            emittedThoughts = false;
+          }
+          // Only downgrade to non-stream on the same model when Gemini returns HTTP 400
+          // (e.g., model rejects thinkingConfig). For 429/5xx/timeout/network errors,
+          // advance immediately to the next fallback model.
+          if (streamErr instanceof GeminiApiError && streamErr.status === 400) {
+            parsedData = await callGeminiJson(model, userParts);
+            collectedThoughts = '';
+          } else {
+            throw streamErr;
+          }
         }
       } else {
         parsedData = await callGeminiJson(model, userParts);
@@ -854,18 +935,14 @@ export async function parseTasksWithGemini(
         if (!isValidDateKey(dateStr)) {
           dateStr = taipeiNow.dateKey;
         }
+        if (!isSchoolDayNumber(dayOfWeekOfKey(dateStr))) {
+          // Weekend dates do not exist on the Mon-Fri timetable; align forward to the next
+          // school day before computing week/dow so tasks are never written back into the past.
+          dateStr = nextBusinessDay(dateStr);
+        }
         const weekNum = clampWeek(weekOf(dateStr));
         const dateDow = dayOfWeekOfKey(dateStr);
-        const rawDow = Number(task.day_of_week);
-        let dow: SchoolDay;
-        if (isSchoolDayNumber(dateDow)) {
-          // Trust the actual calendar weekday of dateStr so date and day_of_week never contradict.
-          dow = dateDow;
-        } else if (isSchoolDayNumber(rawDow)) {
-          dow = rawDow;
-        } else {
-          dow = 1;
-        }
+        const dow: SchoolDay = isSchoolDayNumber(dateDow) ? dateDow : 1;
 
         let content = cleanNoEmoji(String(task.content ?? task.text ?? ''));
         content = content.replace(/<[^>]*>/g, '');
@@ -947,10 +1024,13 @@ export async function parseTasksWithGemini(
       });
     } catch (err) {
       lastErr = err instanceof Error ? err : new Error(String(err));
+      if (err instanceof GeminiApiError && err.isQuotaExceeded) {
+        sawQuotaErr = err;
+      }
     }
   }
 
-  throw lastErr ?? new Error('AI 解析服務異常');
+  throw sawQuotaErr ?? lastErr ?? new Error('AI 解析服務異常');
 }
 
 export type TaskToAppend = AiParsedTask & {
@@ -1019,10 +1099,11 @@ export async function appendTasksToTodos(
     return { nextTodos, changed: true, result: committedItems.length };
   });
 
-  if (committedItems.length > 0) {
+  const isSystemAuthor = Boolean(authorInfo.userId && SYSTEM_AUTHOR_IDS.has(authorInfo.userId));
+  if (!isSystemAuthor && committedItems.length > 0) {
     await recordContributions(env, committedItems).catch(() => undefined);
   }
-  if (authorInfo.userId) {
+  if (!isSystemAuthor && authorInfo.userId) {
     await recordUser(env, {
       userId: authorInfo.userId,
       displayName: authorInfo.displayName ?? authorInfo.name ?? '',

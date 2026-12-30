@@ -20,7 +20,14 @@ import {
   sanitizeBridgeText,
 } from './secondaryBotBridge.ts';
 import { getWeatherForecast, type DetailedWeatherForecast } from './weather.ts';
-import { getScheduledDutiesForDate } from './seatReminders.ts';
+import {
+  buildSeatUserMap,
+  getAllSeatReminders,
+  getFixedGroupSeatsForDate,
+  getScheduledDutiesForDate,
+  getSeatPool,
+  predictOrderSeatsForDate,
+} from './seatReminders.ts';
 import {
   buildTomorrowScheduleMessage,
   sendLinePushMessage,
@@ -28,6 +35,7 @@ import {
 } from './line.ts';
 import {
   ALL_PERIODS,
+  FULL_DAY_NAMES,
   PERIOD_NAME,
   PERIOD_TIME,
   examOn,
@@ -35,6 +43,7 @@ import {
   subjectFor,
 } from '../../../shared/school.ts';
 import {
+  addDaysToKey,
   clampWeek,
   dayOfWeekOfKey,
   displayDateTitle,
@@ -49,6 +58,79 @@ import {
   weekOf,
 } from '../../../shared/dates.ts';
 import type { DutyEntry, ReminderPreviewResponse } from '../../../shared/contracts.ts';
+
+/** Short-lived D1 flag key set when a manual test send triggers the secondary bridge. */
+export const MANUAL_BRIDGE_TRIGGER_UNTIL_KEY = 'manual_bridge_trigger_until';
+const MANUAL_BRIDGE_TRIGGER_TTL_MS = 90_000;
+
+/**
+ * Shared upcoming duties summary for AI prompts (used by both LINE webhook and web /mo).
+ */
+export async function buildDutiesContextForAi(env: WorkerEnv, daysAhead = 7): Promise<string> {
+  try {
+    const todayKey = getTaipeiNowParts().dateKey;
+    const [allReminders, userMap] = await Promise.all([
+      getAllSeatReminders(env, todayKey),
+      buildSeatUserMap(env),
+    ]);
+    const activeReminders = allReminders.filter((r) => r.is_active);
+    if (activeReminders.length === 0) return '';
+
+    const lines: string[] = [];
+    for (let i = 0; i <= daysAhead; i += 1) {
+      const dateKey = addDaysToKey(todayKey, i);
+      const dow = dayOfWeekOfKey(dateKey);
+      const dayName = FULL_DAY_NAMES[dow] ?? '';
+      const daySummaries: string[] = [];
+
+      for (const reminder of activeReminders) {
+        const days = reminder.schedule_days
+          .split(',')
+          .map((s) => parseInt(s.trim(), 10))
+          .filter((n) => !Number.isNaN(n))
+          .map((n) => (n === 7 ? 0 : n));
+        if (!days.includes(dow)) continue;
+
+        const includeWeekend = days.includes(0) || days.includes(6);
+        if (!includeWeekend && isHoliday(dateKey)) continue;
+
+        const pool = getSeatPool(reminder.seat_min, reminder.seat_max, reminder.exclude_seats);
+        if (pool.length === 0) continue;
+
+        const state = reminder.current_state;
+        let pickedSeats: number[] = [];
+
+        if (reminder.mode === 'fixed_groups') {
+          pickedSeats = getFixedGroupSeatsForDate(state, dateKey);
+          if (pickedSeats.length === 0) continue;
+        } else if (dateKey === todayKey && reminder.today_assigned && reminder.today_assigned.length > 0) {
+          pickedSeats = reminder.today_assigned;
+        } else if (reminder.mode === 'order') {
+          pickedSeats = predictOrderSeatsForDate(reminder, pool, dateKey, todayKey);
+          if (pickedSeats.length === 0) continue;
+        } else {
+          // Random / random_cycle reminders are not predetermined for future dates.
+          daySummaries.push(`${reminder.title}：待當日抽籤`);
+          continue;
+        }
+
+        const labels = pickedSeats.map((seat) => {
+          const matched = userMap.get(seat);
+          const displayName = matched?.displayName ? matched.displayName : null;
+          return displayName ? `${seat} 號 (${displayName})` : `${seat} 號`;
+        });
+        daySummaries.push(`${reminder.title}：${labels.join('、')}`);
+      }
+
+      if (daySummaries.length > 0) {
+        lines.push(`- ${dateKey} (${dayName}): ${daySummaries.join(' ｜ ')}`);
+      }
+    }
+    return lines.join('\n');
+  } catch {
+    return '';
+  }
+}
 
 /**
  * Thrown when an explicitly requested reminder target is a bridge-only group mid.
@@ -108,7 +190,6 @@ export async function buildScheduleDataForTargetDate(
 
   if (!weekend && !holiday && schoolDay !== null) {
     for (const period of ALL_PERIODS) {
-      if (exam && period !== 9) continue;
       const slotKey = `w${weekNum}_${period}-${schoolDay}`;
       const slotTodos = (todosAll[slotKey] ?? []).filter((t) => !t.done);
       if (slotTodos.length === 0) continue;
@@ -281,6 +362,16 @@ export async function sendDailyReminder(
             errorMessage: target ? 'unresolved_official_group' : 'no_target',
           }).catch(() => undefined);
         } else {
+          // Manual/custom-target sends use the secondary bridge to post `/課表` in the
+          // group, which triggers the LINE webhook. Record a short-lived flag so the
+          // webhook does not mistake this test send for today's scheduled evening push.
+          if (!shouldRecordDailyDate) {
+            await setSetting(
+              env,
+              MANUAL_BRIDGE_TRIGGER_UNTIL_KEY,
+              String(Date.now() + MANUAL_BRIDGE_TRIGGER_TTL_MS)
+            ).catch(() => undefined);
+          }
           const result = await bridgeTrigger(secondary, { target, force: true });
           if (result.ok && !result.data.skipped) {
             return {
@@ -291,6 +382,9 @@ export async function sendDailyReminder(
               via: 'secondary',
               message: '明日課表與提醒已透過副帳號觸發推播',
             };
+          }
+          if (!shouldRecordDailyDate) {
+            await setSetting(env, MANUAL_BRIDGE_TRIGGER_UNTIL_KEY, '').catch(() => undefined);
           }
           await recordLinePushLog(env, {
             targetId: target || null,
