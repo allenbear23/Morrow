@@ -56,7 +56,14 @@ export function Sheets() {
   }
 
   const { week, day, period } = sheet.slot;
-  return <SlotSheet key={`${week}-${day}-${period}`} slot={sheet.slot} mode={sheet.mode} />;
+  return (
+    <SlotSheet
+      key={`${week}-${day}-${period}-${sheet.focusItem ?? ''}`}
+      slot={sheet.slot}
+      mode={sheet.mode}
+      focusItem={sheet.focusItem}
+    />
+  );
 }
 
 /** How long the undo bar stays before it starts leaving. */

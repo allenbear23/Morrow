@@ -9,6 +9,7 @@ import {
   cleanTaskText,
   type Period,
 } from '../../../shared/school.ts';
+import { clampWeek, isValidDateKey, schoolDayOfKey, weekOf } from '../../../shared/dates.ts';
 import type { AiParsedTask, DutyEntry, TodoItem } from '../../../shared/contracts.ts';
 import type { DetailedWeatherForecast } from './weather.ts';
 import {
@@ -466,9 +467,39 @@ export interface ScheduleCardInput {
 const AI_CONFIRM_DISPLAY_CAP = 6;
 const AI_DELETE_DISPLAY_CAP = 8;
 
-function buildTodoItemRow(item: TodoItem, theme: FlexThemeTokens): Record<string, unknown> {
+function buildTodoItemUri(
+  cleanSiteUrl: string,
+  week: number,
+  day: number,
+  period: Period,
+  item: TodoItem
+): string {
+  const base = cleanSiteUrl.replace(/\/+$/, '');
+  const itemToken = (item.createdAt || cleanTaskText(item.text) || item.text).trim();
+  const params = new URLSearchParams({
+    w: String(week),
+    d: String(day),
+    p: String(period),
+  });
+  if (itemToken) {
+    params.set('item', itemToken);
+  }
+  return `${base}/?${params.toString()}`;
+}
+
+function buildTodoItemRow(
+  item: TodoItem,
+  theme: FlexThemeTokens,
+  itemUri?: string
+): Record<string, unknown> {
   const cat = getCategoryStyle(item, theme);
   const cleanContent = cleanTaskText(item.text);
+  const rawDetail = typeof item.detail === 'string' ? item.detail.trim() : '';
+  const detailPreview =
+    rawDetail
+      .split('\n')
+      .map((line) => line.trim())
+      .find((line) => line.length > 0) ?? '';
   const rawAuthor = item.author?.displayName ?? item.author?.name ?? '';
   const authorName = rawAuthor.replace(/^\[\d+\]\s*/, '').trim();
 
@@ -481,6 +512,19 @@ function buildTodoItemRow(item: TodoItem, theme: FlexThemeTokens): Record<string
       lineSpacing: '4px',
     }),
   ];
+
+  if (detailPreview) {
+    textStack.push(
+      flexText(detailPreview, {
+        size: 'xs',
+        color: theme.inkSecondary,
+        wrap: true,
+        maxLines: 1,
+        lineSpacing: '3px',
+        margin: FLEX_SPACE.xxs,
+      })
+    );
+  }
 
   // Keep author metadata under the task line so long LINE nicknames never squeeze task text.
   if (authorName) {
@@ -495,20 +539,44 @@ function buildTodoItemRow(item: TodoItem, theme: FlexThemeTokens): Record<string
     );
   }
 
+  const rowContents: Record<string, unknown>[] = [
+    flexPill(cat.label, cat.tone, { paddingX: '7px', paddingY: '2px' }),
+    {
+      type: 'box',
+      layout: 'vertical',
+      flex: 1,
+      contents: textStack,
+    },
+  ];
+
+  if (itemUri) {
+    rowContents.push(
+      flexText('›', {
+        size: 'md',
+        color: theme.inkTertiary,
+        flex: 0,
+      })
+    );
+  }
+
   return {
     type: 'box',
     layout: 'horizontal',
     alignItems: 'flex-start',
     spacing: FLEX_SPACE.sm,
-    contents: [
-      flexPill(cat.label, cat.tone, { paddingX: '7px', paddingY: '2px' }),
-      {
-        type: 'box',
-        layout: 'vertical',
-        flex: 1,
-        contents: textStack,
-      },
-    ],
+    ...(itemUri
+      ? {
+          paddingTop: '4px',
+          paddingBottom: '4px',
+          cornerRadius: '8px',
+          action: {
+            type: 'uri',
+            label: (cleanContent || '查看事項').slice(0, 20),
+            uri: itemUri,
+          },
+        }
+      : {}),
+    contents: rowContents,
   };
 }
 
@@ -807,10 +875,20 @@ export function buildTomorrowScheduleMessage(input: ScheduleCardInput): {
   }
 
   if (!input.isHoliday && !input.isWeekend && input.classes.length > 0) {
+    const validTarget = isValidDateKey(input.targetDate);
+    const targetWeek = validTarget ? clampWeek(weekOf(input.targetDate)) : null;
+    const targetDay = validTarget ? schoolDayOfKey(input.targetDate) : null;
+
     input.classes.forEach((cls, idx) => {
       const title = cls.period === 9 ? '其他事項' : `${cls.periodName} ${cls.subject}`;
       const showTime = cls.period !== 9 && Boolean(cls.time.trim());
-      const todoRows = cls.todos.map((todo) => buildTodoItemRow(todo, theme));
+      const todoRows = cls.todos.map((todo) => {
+        const itemUri =
+          targetWeek !== null && targetDay !== null
+            ? buildTodoItemUri(cleanSiteUrl, targetWeek, targetDay, cls.period, todo)
+            : cleanSiteUrl;
+        return buildTodoItemRow(todo, theme, itemUri);
+      });
 
       scheduleSection.push({
         type: 'box',

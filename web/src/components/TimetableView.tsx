@@ -76,13 +76,55 @@ export function TimetableView() {
     [week]
   );
 
+  const deepLinkHandledRef = useRef(false);
+
   const openSlot = useCallback(
-    (atWeek: number, day: Day, period: Period) => {
+    (atWeek: number, day: Day, period: Period, focusItem?: string) => {
       setPanel(null);
-      app.openSheet({ kind: 'slot', slot: { week: atWeek, day, period } });
+      app.openSheet({
+        kind: 'slot',
+        slot: { week: atWeek, day, period },
+        ...(focusItem ? { focusItem } : {}),
+      });
     },
     [app]
   );
+
+  // Deep link from LINE group schedule cards (`/?w=<week>&d=<day>&p=<period>&item=<token>`):
+  // jump straight to the target week, open the slot sheet, and auto-open item detail if present.
+  useEffect(() => {
+    if (deepLinkHandledRef.current) return;
+    if (!app.sessionReady || !app.user || !now || app.itemsState === 'loading') return;
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const wRaw = Number(params.get('w'));
+    const dRaw = Number(params.get('d'));
+    const pRaw = Number(params.get('p'));
+    const hasSlotParams = params.has('w') || params.has('d') || params.has('p');
+    if (!hasSlotParams) {
+      deepLinkHandledRef.current = true;
+      return;
+    }
+    deepLinkHandledRef.current = true;
+    const itemParam = (params.get('item') ?? '').trim();
+    if (
+      Number.isInteger(wRaw) &&
+      wRaw >= 1 &&
+      wRaw <= TOTAL_WEEKS &&
+      (DAYS as readonly number[]).includes(dRaw) &&
+      (ALL_PERIODS as readonly number[]).includes(pRaw)
+    ) {
+      setChosen(wRaw);
+      openSlot(wRaw, dRaw as Day, pRaw as Period, itemParam || undefined);
+    }
+    params.delete('w');
+    params.delete('d');
+    params.delete('p');
+    params.delete('item');
+    const nextSearch = params.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+    window.history.replaceState(null, '', nextUrl);
+  }, [app.sessionReady, app.user, app.itemsState, now, openSlot]);
 
   const handleOpenWeekSlot = useCallback(
     (day: Day, period: Period) => {

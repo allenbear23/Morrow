@@ -130,18 +130,29 @@ function assertValidFlexCard(flexMessage, label, opts = {}) {
     }
 
     if (node.type === 'box' && node.action?.type === 'uri') {
-      pillButtonCount += 1;
-      assert.equal(node.cornerRadius, '99px', `${label}: pill button must have 99px radius`);
-      assert.equal(node.paddingTop, '12px', `${label}: pill button must meet >=44px touch height`);
-      assert.equal(node.paddingBottom, '12px', `${label}: pill button must meet >=44px touch height`);
+      assert.ok(
+        typeof node.action.uri === 'string' && node.action.uri.startsWith('https://'),
+        `${label}: URI action must use https://`
+      );
       assert.ok(
         typeof node.action.label === 'string' && node.action.label.length > 0,
-        `${label}: pill button action must have label`
+        `${label}: URI box action must have label`
       );
-      assert.ok(
-        node.action.label.length <= 10,
-        `${label}: pill button label "${node.action.label}" should stay concise`
-      );
+      if (node.cornerRadius === '99px') {
+        pillButtonCount += 1;
+        assert.equal(node.paddingTop, '12px', `${label}: pill button must meet >=44px touch height`);
+        assert.equal(node.paddingBottom, '12px', `${label}: pill button must meet >=44px touch height`);
+        assert.ok(
+          node.action.label.length <= 10,
+          `${label}: pill button label "${node.action.label}" should stay concise`
+        );
+      } else {
+        assert.equal(node.cornerRadius, '8px', `${label}: clickable item row must use 8px cornerRadius`);
+        assert.ok(
+          node.action.label.length <= 20,
+          `${label}: clickable item row label "${node.action.label}" must stay <= 20 chars`
+        );
+      }
     }
   });
 
@@ -364,6 +375,57 @@ describe('Tomorrow Schedule card (all 5 state variants)', () => {
     assertValidFlexCard(flexMessage, 'TomorrowSchedule:empty');
     const texts = collectTexts(flexMessage);
     assert.ok(texts.some((t) => t.includes('明天沒有待辦事項')));
+  });
+
+  it('links every todo item row to the exact website slot + item and shows detail preview when present', () => {
+    const { flexMessage } = buildTomorrowScheduleMessage(
+      makeBaseScheduleInput({
+        targetDate: '2026-11-18', // Week 12, Wednesday (Day 3)
+        classes: [
+          {
+            period: 2,
+            periodName: '第 2 節',
+            time: '09:10–10:00',
+            subject: '英語文',
+            todos: [
+              {
+                text: '[考] 英文單字 U5',
+                category: 'exam',
+                detail: '範圍：L5 單字與片語\n記得帶藍筆',
+                createdAt: '2026-11-17T10:00:00.000Z',
+              },
+              {
+                text: '[作] 習作 p.30',
+                category: 'homework',
+              },
+            ],
+          },
+        ],
+      })
+    );
+    assertValidFlexCard(flexMessage, 'TomorrowSchedule:clickable-items');
+
+    const itemActions = [];
+    walkNodes(flexMessage.contents.body, (node) => {
+      if (node.type === 'box' && node.action?.type === 'uri') {
+        itemActions.push(node.action);
+      }
+    });
+    assert.equal(itemActions.length, 2);
+
+    const url0 = new URL(itemActions[0].uri);
+    assert.equal(url0.origin, 'https://morrow.class10.tw');
+    assert.equal(url0.searchParams.get('w'), '12');
+    assert.equal(url0.searchParams.get('d'), '3');
+    assert.equal(url0.searchParams.get('p'), '2');
+    assert.equal(url0.searchParams.get('item'), '2026-11-17T10:00:00.000Z');
+
+    const url1 = new URL(itemActions[1].uri);
+    assert.equal(url1.searchParams.get('p'), '2');
+    assert.equal(url1.searchParams.get('item'), '習作 p.30');
+
+    const texts = collectTexts(flexMessage);
+    assert.ok(texts.includes('範圍：L5 單字與片語'));
   });
 });
 

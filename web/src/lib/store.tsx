@@ -21,7 +21,7 @@ import { parseStore, sanitizeStore, type Item, type ItemStore } from './items';
 
 export type Slot = { week: number; day: SchoolDay; period: Period };
 export type SheetState =
-  | { kind: 'slot'; slot: Slot; mode?: 'manual' | 'mo' }
+  | { kind: 'slot'; slot: Slot; mode?: 'manual' | 'mo'; focusItem?: string }
   | { kind: 'login'; reason: string; auto?: boolean }
   | null;
 export type LoadState = 'loading' | 'ready' | 'offline' | 'error';

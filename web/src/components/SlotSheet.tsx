@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { celebrateContribution } from '../lib/celebration';
 import { fullKey } from '../lib/dates';
@@ -76,7 +76,15 @@ function slotTitle(slot: Slot): string {
   return `週${DAY_SHORT[slot.day]}第 ${slot.period} 節 ${subjectFor(slot.week, slot.day, slot.period).full}`;
 }
 
-function SlotBody({ slot, mode: initialMode }: { slot: Slot; mode: Mode }) {
+function SlotBody({
+  slot,
+  mode: initialMode,
+  focusItem,
+}: {
+  slot: Slot;
+  mode: Mode;
+  focusItem?: string;
+}) {
   const app = useApp();
   const [mode, setMode] = useState<Mode>(initialMode);
   const [manualDraft, setManualDraft] = useState('');
@@ -89,7 +97,7 @@ function SlotBody({ slot, mode: initialMode }: { slot: Slot; mode: Mode }) {
     <div className="slot-body">
       {timeRange && <p className="slot-time">{timeRange}</p>}
 
-      <ItemList slotKey={key} list={list} />
+      <ItemList slotKey={key} list={list} focusItem={focusItem} />
 
       {mode === 'manual' ? (
         <AddForm slot={slot} slotKey={key} existing={list} draft={manualDraft} setDraft={setManualDraft} />
@@ -110,11 +118,19 @@ function SlotBody({ slot, mode: initialMode }: { slot: Slot; mode: Mode }) {
   );
 }
 
-export function SlotSheet({ slot, mode = 'manual' }: { slot: Slot; mode?: Mode }) {
+export function SlotSheet({
+  slot,
+  mode = 'manual',
+  focusItem,
+}: {
+  slot: Slot;
+  mode?: Mode;
+  focusItem?: string;
+}) {
   const app = useApp();
   return (
     <Sheet title={slotTitle(slot)} onClose={() => app.openSheet(null)}>
-      <SlotBody slot={slot} mode={mode} />
+      <SlotBody slot={slot} mode={mode} focusItem={focusItem} />
     </Sheet>
   );
 }
@@ -205,13 +221,38 @@ function canEditItem(
   return Boolean(item.author?.userId && item.author.userId === uid);
 }
 
-function ItemList({ slotKey, list }: { slotKey: string; list: Item[] }) {
+function ItemList({
+  slotKey,
+  list,
+  focusItem,
+}: {
+  slotKey: string;
+  list: Item[];
+  focusItem?: string;
+}) {
   const app = useApp();
   const [editing, setEditing] = useState<{ item: Item; index: number } | null>(null);
   const [viewing, setViewing] = useState<{ item: Item; index: number } | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<{ message: string; retry: () => void } | null>(null);
+  const focusHandledRef = useRef<string | null>(null);
   const writable = app.online;
+
+  useEffect(() => {
+    if (!focusItem || focusHandledRef.current === focusItem || list.length === 0) return;
+    const matchIndex = list.findIndex(
+      (it) =>
+        (it.createdAt && it.createdAt === focusItem) ||
+        cleanText(it.text) === focusItem ||
+        it.text === focusItem
+    );
+    if (matchIndex < 0) return;
+    focusHandledRef.current = focusItem;
+    const matched = list[matchIndex]!;
+    if (hasDetailView(matched)) {
+      setViewing({ item: matched, index: matchIndex });
+    }
+  }, [focusItem, list]);
 
   async function run(label: string, change: (items: Item[]) => Item[], retry: () => void, targetKey: string) {
     if (busyKey !== null) return false;
