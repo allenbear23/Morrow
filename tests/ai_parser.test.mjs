@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   buildUpcomingCalendarTable,
   classifyObviousIntent,
+  formatExistingTodosForPrompt,
   parseTasksWithGemini,
   resolvePeriodForSubject,
 } from '../worker/src/services/aiParser.ts';
@@ -225,6 +226,76 @@ describe('Mo AI intent classification, calendar table, period snapping & self-he
       assert.equal(result.answer, '明天第三節有數學小考。');
       assert.deepEqual(deltas, ['先比對明天的課表與待辦事項。', '發現明天第三節有數學小考。']);
       assert.equal(result.thoughts, '先比對明天的課表與待辦事項。發現明天第三節有數學小考。');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('extracts and sanitizes task detail notes and includes existing notes in prompt context', async () => {
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      action: 'add',
+                      summary: '新增物理小考與數學作業',
+                      tasks: [
+                        {
+                          date: '2026-12-31',
+                          day_of_week: 4,
+                          period: 1,
+                          subject: '物理',
+                          category: 'exam',
+                          content: '物理小考',
+                          detail: '<b>範圍</b>：第三章牛頓運動定律 p.45-62，記得帶計算機 😊',
+                        },
+                        {
+                          date: '2026-12-31',
+                          day_of_week: 4,
+                          period: 4,
+                          subject: '英語文',
+                          category: 'homework',
+                          content: '交英文習作',
+                          detail: '交英文習作',
+                        },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+
+    try {
+      const result = await parseTasksWithGemini(
+        { GEMINI_API_KEY: 'test-key' },
+        '12/31 物理小考考第三章 p.45-62 記得帶計算機，還有交英文習作'
+      );
+      assert.equal(result.action, 'add');
+      assert.equal(result.tasks.length, 2);
+      assert.equal(result.tasks[0]?.detail, '範圍：第三章牛頓運動定律 p.45-62，記得帶計算機');
+      // Identical detail to content should be omitted to avoid redundant noise.
+      assert.equal(result.tasks[1]?.detail, undefined);
+
+      const promptText = formatExistingTodosForPrompt({
+        'w18_1-4': [
+          {
+            text: '[考] 物理小考',
+            category: 'exam',
+            done: false,
+            detail: '範圍：第三章牛頓運動定律 p.45-62\n記得帶計算機',
+          },
+        ],
+      });
+      assert.match(promptText, /物理小考｜備註：範圍：第三章牛頓運動定律 p\.45-62 記得帶計算機/);
     } finally {
       globalThis.fetch = origFetch;
     }

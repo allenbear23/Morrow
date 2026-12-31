@@ -468,6 +468,7 @@ export const AiParsedTaskSchema = z.object({
   category_tag: z.string(),
   content: z.string().min(1).max(200),
   text: z.string().min(1).max(200),
+  detail: z.string().max(4000).optional(),
 });
 export type AiParsedTask = z.infer<typeof AiParsedTaskSchema>;
 

@@ -26,6 +26,7 @@ export interface ReviewRow {
   id: number;
   selected: boolean;
   words: string;
+  detail: string;
   category: Category;
   week: number;
   day: Day;
@@ -49,9 +50,10 @@ export function toReviewRows(tasks: readonly RawParsedTask[], fallbackSlot: Slot
     const day: Day = (DAYS as readonly number[]).includes(dCandidate) ? (dCandidate as Day) : fallbackSlot.day;
     const week = clampWeek(Number(t.week_num ?? t.week) || fallbackSlot.week);
     const words = cleanText(t.task_text || t.content || t.text || '');
+    const detail = typeof t.detail === 'string' ? t.detail.trim() : '';
     const category = categoryOf({ category: t.category, text: words });
     const duplicate = isDuplicate(words, items[fullKey(week, period, day)] ?? []);
-    return { id: i + 1, selected: !duplicate, words, category, week, day, period, duplicate };
+    return { id: i + 1, selected: !duplicate, words, detail, category, week, day, period, duplicate };
   });
 }
 
@@ -61,6 +63,7 @@ export function reviewRowToAiTask(row: ReviewRow): AiParsedTask {
   const date = dateKeyOf(row.week, row.day);
   const subject = row.period === OTHER_PERIOD ? '其他事項' : subjectFor(row.week, row.day, row.period).full;
   const content = row.words.trim().slice(0, MAX_REVIEW_WORDS_CHARS);
+  const detail = row.detail.trim().slice(0, 4000);
   return {
     date,
     week: row.week,
@@ -74,6 +77,7 @@ export function reviewRowToAiTask(row: ReviewRow): AiParsedTask {
     category_tag: `[${CATEGORY_LABELS[row.category]}]`,
     content,
     text: storedText(content, row.category).slice(0, 200),
+    ...(detail ? { detail } : {}),
   };
 }
 
@@ -138,19 +142,29 @@ export function TaskReview({
         </div>
       )}
       <ul className="list">
-        {rows.map((r) => (
-          <li key={r.id}>
-            <label className="check">
-              <input type="checkbox" checked={r.selected} onChange={() => keep({ ...r, selected: !r.selected })} />
-              <span className="visually-hidden">{`加入${r.words}`}</span>
-            </label>
-            <button type="button" className="list-main" onClick={() => setEditing(r)}>
-              {r.words}
-              {r.duplicate && <span className="tag">{'已經有了'}</span>}
-            </button>
-            <span className={`tag cat-${r.category}`}>{placeOf(r)}</span>
-          </li>
-        ))}
+        {rows.map((r) => {
+          const notePreview = r.detail.split('\n').find((l) => l.trim().length > 0)?.trim() ?? '';
+          return (
+            <li key={r.id}>
+              <label className="check">
+                <input type="checkbox" checked={r.selected} onChange={() => keep({ ...r, selected: !r.selected })} />
+                <span className="visually-hidden">{`加入${r.words}`}</span>
+              </label>
+              <button
+                type="button"
+                className={`list-main${notePreview ? ' is-two' : ''}`}
+                onClick={() => setEditing(r)}
+              >
+                <span>
+                  {r.words}
+                  {r.duplicate && <span className="tag">{'已經有了'}</span>}
+                </span>
+                {notePreview && <span className="detail-sub">{notePreview}</span>}
+              </button>
+              <span className={`tag cat-${r.category}`}>{placeOf(r)}</span>
+            </li>
+          );
+        })}
       </ul>
       {error && <InlineError message={error} onRetry={onRetry} />}
       <button
@@ -172,7 +186,7 @@ export function TaskReview({
           className="key"
           disabled={busy}
           onClick={() =>
-            setEditing({ id: Date.now(), selected: true, words: '', category: 'other', ...fallbackSlot, duplicate: false })
+            setEditing({ id: Date.now(), selected: true, words: '', detail: '', category: 'other', ...fallbackSlot, duplicate: false })
           }
         >
           {'再加一筆'}
@@ -216,6 +230,15 @@ function RowSheet({ row, onClose, onSave, onRemove }: {
           aria-label="事項內容"
           placeholder="寫下內容"
           maxLength={MAX_REVIEW_WORDS_CHARS}
+        />
+        <textarea
+          className="input"
+          rows={3}
+          value={draft.detail}
+          onChange={(e) => change({ detail: e.target.value })}
+          aria-label="備註"
+          placeholder="備註（範圍、頁數、繳交方式等，選填）"
+          maxLength={3500}
         />
         <div className="review-slot">
           <select className="input" value={draft.week} onChange={(e) => change({ week: clampWeek(Number(e.target.value)) })} aria-label="週次">

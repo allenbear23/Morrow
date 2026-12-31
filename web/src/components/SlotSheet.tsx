@@ -137,7 +137,7 @@ function ItemDetailSheet({
       ? '課堂公告內容'
       : src?.itemType === 'coursework'
         ? '課堂作業內容'
-        : '事項詳細內容';
+        : '事項備註';
   const displayTitle = cleanText(item.text) || item.text;
   const bodyText = (item.detail ?? '').trim() || src?.title || displayTitle;
   const dueText = src?.dueDate ? `${src.dueDate}${src.dueTime ? ` ${src.dueTime}` : ''}` : '';
@@ -185,7 +185,7 @@ function ItemDetailSheet({
       )}
 
       <div className="answer">
-        <strong>{src?.itemType === 'announcement' ? '公告內文' : '詳細內容'}</strong>
+        <strong>{src?.itemType === 'announcement' ? '公告內文' : src ? '詳細內容' : '備註'}</strong>
         <p>
           <RichText text={bodyText} />
         </p>
@@ -415,8 +415,8 @@ function EditItem({
           rows={4}
           value={detail}
           onChange={(e) => setDetail(e.target.value)}
-          aria-label="詳細內文"
-          placeholder="詳細內文或備註（選填）"
+          aria-label="備註"
+          placeholder="備註（範圍、頁數、詳細說明等，選填）"
           maxLength={3500}
         />
       ) : (
@@ -425,7 +425,7 @@ function EditItem({
           className="slot-other"
           onClick={() => setShowDetail(true)}
         >
-          {'＋ 加入詳細內文'}
+          {'＋ 加備註'}
         </button>
       )}
       <div className="button-row">
@@ -455,6 +455,8 @@ function AddForm({
 }) {
   const app = useApp();
   const [category, setCategory] = useState<Category | null>(null);
+  const [detail, setDetail] = useState('');
+  const [showDetail, setShowDetail] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const chosen = category ?? guessCategory(draft);
@@ -474,10 +476,12 @@ function AddForm({
           seatNumber: app.user.seatNumber,
         }
       : undefined;
+    const trimmedDetail = detail.trim().slice(0, 4000);
     const item: Item = {
       text: storedText(draft, chosen),
       category: chosen,
       done: false,
+      ...(trimmedDetail ? { detail: trimmedDetail } : {}),
       createdAt: new Date().toISOString(),
       ...(author ? { author } : {}),
     };
@@ -488,6 +492,8 @@ function AddForm({
     setBusy(false);
     if (ok) {
       setDraft('');
+      setDetail('');
+      setShowDetail(false);
       setCategory(null);
       celebrateContribution({ kind: 'add', points: pointsForCategory(chosen), label: CATEGORY_LABEL[chosen] });
     } else {
@@ -523,6 +529,25 @@ function AddForm({
           <Icon name="plus" />
         </button>
       </div>
+      {showDetail ? (
+        <textarea
+          className="input"
+          rows={3}
+          value={detail}
+          onChange={(e) => setDetail(e.target.value)}
+          aria-label="備註"
+          placeholder="備註（範圍、頁數、詳細說明等，選填）"
+          maxLength={3500}
+        />
+      ) : (
+        <button
+          type="button"
+          className="slot-other"
+          onClick={() => setShowDetail(true)}
+        >
+          {'＋ 加備註'}
+        </button>
+      )}
       {existing.length > 0 && draft.trim() && existing.some((it) => cleanText(it.text) === cleanText(draft)) && (
         <p className="hint">{'這一節已經有一樣的事項了。'}</p>
       )}

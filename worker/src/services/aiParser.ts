@@ -568,7 +568,11 @@ export function formatExistingTodosForPrompt(allTodos: TodoStore): string {
       const id = `${key}_${idx}`;
       const subjStr = subj ? ` (${subj})` : '';
       const doneStr = item.done ? '（已完成）' : '';
-      lines.push(`- [ID: ${id}] 第${week}週 ${dayName} ${periodName}${subjStr}：${item.text}${doneStr}`);
+      const rawDetail = typeof item.detail === 'string' ? item.detail.replace(/\s+/g, ' ').trim() : '';
+      const detailStr = rawDetail
+        ? `｜備註：${rawDetail.length > 180 ? `${rawDetail.slice(0, 180)}…` : rawDetail}`
+        : '';
+      lines.push(`- [ID: ${id}] 第${week}週 ${dayName} ${periodName}${subjStr}：${item.text}${doneStr}${detailStr}`);
     });
   }
 
@@ -613,7 +617,8 @@ function buildSystemPrompt(todayStr: string, todayDowName: string, todayWeek: nu
     '   - 回傳 matched_ids 陣列與 delete_criteria 物件（week_num, day_of_week, period, subject, category, keywords），tasks 為 []。',
     '4. 與課表、作業、考試、班務完全無關的純閒聊 → action="ignore"，tasks 為 []。',
     '【欄位格式】：',
-    '- 若 action="add"，回傳 tasks 陣列（每筆含 date YYYY-MM-DD, day_of_week 1~5, day_name, period 1~7或9, period_name, subject, slot_key "${period}-${day_of_week}", category "exam"|"homework"|"bring"|"other"|"course", category_tag, content (<=25字純淨標題), text）。',
+    '- 若 action="add"，回傳 tasks 陣列（每筆含 date YYYY-MM-DD, day_of_week 1~5, day_name, period 1~7或9, period_name, subject, slot_key "${period}-${day_of_week}", category "exam"|"homework"|"bring"|"other"|"course", category_tag, content (<=25字純淨標題), text, 以及可選的 detail 備註字串）。',
+    '- 備註欄位 (detail)：讀取文字、公告、照片、PDF 或語音時，若原始內容包含標題放不下的補充資訊（例如考試範圍與章節、頁數題號、繳交方式／連結／截止時間、需攜帶物品細節、集合地點、老師叮嚀等），請整理成精簡純文字寫入該筆 task 的 detail（上限 800 字，禁止 HTML、Markdown 或表情符號）；若沒有額外補充資訊則省略 detail 或留空字串，切勿單純重複標題。',
     '- 複合事項（如同時有作業與考試）必須拆成獨立多筆 tasks。',
     '- 若隨附語音錄音，回傳 JSON 必須包含 "transcript" 字串欄位，填入忠實辨識出的繁體中文逐字稿；辨識時請結合高中課堂語境（如：作業、學資、講義、習作、實驗、結報、小考、段考、報告、抽背、帶東西、交回條）避免同音誤聽，且務必以語音內容為主（若有額外文字則兩者合併解析，絕不可忽略語音）。',
   ].join('\n');
@@ -1185,6 +1190,26 @@ export async function parseTasksWithGemini(
                 ? '[帶]'
                 : '[事]';
 
+        const rawDetail =
+          typeof task.detail === 'string'
+            ? task.detail
+            : typeof task.note === 'string'
+              ? task.note
+              : '';
+        let detail = cleanNoEmoji(rawDetail)
+          .replace(/<[^>]*>/g, '')
+          .replace(/\r\n?/g, '\n')
+          .trim()
+          .slice(0, 4000);
+        if (
+          !detail ||
+          detail === content ||
+          isPromptInjectionAttempt(detail) ||
+          isBlanketWipeAttempt(detail)
+        ) {
+          detail = '';
+        }
+
         processedTasks.push({
           date: dateStr,
           week: weekNum,
@@ -1198,6 +1223,7 @@ export async function parseTasksWithGemini(
           category_tag: categoryTag,
           content,
           text: content,
+          ...(detail ? { detail } : {}),
         });
       }
 
@@ -1227,8 +1253,7 @@ export async function parseTasksWithGemini(
 }
 
 export type TaskToAppend = AiParsedTask & {
-  readonly detail?: string;
-  readonly source?: TodoSource;
+  readonly source?: TodoSource | undefined;
 };
 
 export async function appendTasksToTodos(

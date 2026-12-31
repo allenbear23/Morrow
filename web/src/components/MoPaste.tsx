@@ -1031,10 +1031,12 @@ export function MoPaste({
     const { ok, error: saveErr } = await app.changeItems((store) => {
       chosen.forEach((r, i) => {
         const key = fullKey(r.week, r.period, r.day);
+        const trimmedDetail = r.detail.trim().slice(0, 4000);
         const item: Item = {
           text: storedText(r.words, r.category),
           category: r.category,
           done: false,
+          ...(trimmedDetail ? { detail: trimmedDetail } : {}),
           createdAt: new Date(now + i).toISOString(),
           ...(author ? { author } : {}),
         };

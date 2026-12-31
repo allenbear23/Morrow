@@ -907,7 +907,7 @@ export async function syncGoogleClassroom(
 
                 tasksToCommit.push({
                   ...t,
-                  detail: detailText,
+                  detail: detailText || t.detail || '',
                   source: sourceMeta,
                 });
                 itemRecords.push({
